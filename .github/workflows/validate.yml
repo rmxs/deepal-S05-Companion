@@ -18,6 +18,7 @@ jobs:
           node-version: '22'
       - run: python -m pip install -r requirements-test.txt
       - run: python -m unittest discover -s tests -v
+      - run: python scripts/validate.py --check-registry
       - run: npm ci --ignore-scripts
       # Run before the build: it reads the checked-out (committed) files, so a committed .gz that no longer matches
       # its .js is caught. Home Assistant serves the .gz when present, so a stale one would reach users.
@@ -54,6 +55,7 @@ jobs:
           if stale:
               sys.exit('Frontend files with a different revision than const.py (' + revision + '):\n' + '\n'.join(stale))
           PY
+      - run: npm run test:build
       - run: npm run test:curve
       - run: npm run test:tokens
       - run: npm run test:language

@@ -635,7 +635,10 @@ class Database(HistoryStorage):
     def summary(self, vehicle, db=None):
         records = self.sessions(vehicle, db=db)
         completed = [s for s in records if not s["live"]]
-        return {"sessions": len(completed), "active": next((s for s in records if s["live"]), None),
+        # a charge paused with the cable still in is not a live charge, but it is still one open session
+        active = next((s for s in records if s["live"] and not s.get("held")), None)
+        held = next((s for s in records if s["live"] and s.get("held")), None)
+        return {"sessions": len(completed), "active": active, "held": held,
                 "battery_kwh": round(sum(s.get("kwh") or 0 for s in completed), 4)}
 
     @staticmethod

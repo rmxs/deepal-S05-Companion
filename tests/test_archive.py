@@ -294,6 +294,52 @@ class ChargingTests(unittest.TestCase):
         resumed = engine.feed(1500, 40, True, 18.4)[0]
         self.assertEqual(resumed["id"], first["id"])
 
+    def test_a_pause_while_the_cable_is_in_keeps_one_session(self):
+        engine = ChargingEngine()
+        first = engine.feed(1000, 20, True, 18.4, plugged=True)[0]
+        paused = engine.feed(1000 + 10 * 60, 30, False, 18.4, plugged=True)[0]
+        self.assertEqual(paused["id"], first["id"])
+        self.assertTrue(paused["live"], "a solar dip is not the end of the charge")
+        self.assertTrue(paused["held"], "it is paused, not charging: the summary must not call it live")
+        resumed = engine.feed(1000 + 20 * 60, 40, True, 18.4, plugged=True)[0]
+        self.assertEqual(resumed["id"], first["id"])
+        self.assertFalse(resumed.get("held"), "charging again clears the pause")
+        self.assertAlmostEqual(resumed["kwh"], 20 * 18.4 / 100)
+
+    def test_removing_the_cable_ends_the_session(self):
+        engine = ChargingEngine()
+        first = engine.feed(1000, 20, True, 18.4, plugged=True)[0]
+        engine.feed(1600, 80, False, 18.4, plugged=True)
+        ended = engine.feed(1700, 80, False, 18.4, plugged=False)[0]
+        self.assertEqual(ended["id"], first["id"])
+        self.assertFalse(ended["live"])
+        self.assertAlmostEqual(ended["kwh"], 60 * 18.4 / 100)
+        self.assertIsNone(engine.state["session"])
+
+    def test_the_hold_ends_after_a_day_even_when_the_cable_stays_in(self):
+        engine = ChargingEngine()
+        engine.feed(1000, 20, True, 18.4, plugged=True)
+        engine.feed(1600, 50, False, 18.4, plugged=True)
+        still, ended = None, None
+        for step in range(1, 24 * 6 + 1):   # a reading every ten minutes, so no data gap hides the hold
+            row = engine.feed(1600 + step * 600, 50, False, 18.4, plugged=True)[0]
+            if 1600 + step * 600 < 1600 + 24 * 3600:
+                still = row
+            else:
+                ended = row
+        self.assertTrue(still["live"], "the cable was never removed: it holds")
+        self.assertFalse(ended["live"])
+        self.assertIsNone(engine.state["session"])
+
+    def test_without_a_plug_reading_the_short_gap_rule_still_ends_it(self):
+        engine = ChargingEngine()
+        first = engine.feed(1000, 20, True, 18.4)[0]
+        ended = first
+        for minute in range(1, 17):
+            ended = engine.feed(1000 + minute * 60, 30, False, 18.4)[0]
+        self.assertEqual(ended["id"], first["id"])
+        self.assertFalse(ended["live"], "no plug reading: the old 15 minute gap ends the charge")
+
     def test_restart_recovers_active_session(self):
         engine = ChargingEngine()
         first = engine.feed(1000, 20, True, 18.4)[0]

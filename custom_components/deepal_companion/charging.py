@@ -5,6 +5,7 @@ import math
 from uuid import uuid4
 
 GAP = 15 * 60
+HOLD = 24 * 3600  # a charge that stops while the cable is still in stays one session this long (a solar dip, a charger pause)
 OFFLINE_LIMIT = 6 * 3600  # a charge whose car stays unreachable this long is closed at its last known reading
 JUMP = 20  # a single reading this many points above the session's level must be confirmed by the next one
 
@@ -21,8 +22,12 @@ class ChargingEngine:
     def __init__(self, state=None):
         self.state = state or {"session": None, "off_since": None, "last": None}
 
-    def feed(self, now, level, charging, capacity, dc=False, jump=JUMP):
-        """Return changed sessions; timestamps in records are milliseconds for the card."""
+    def feed(self, now, level, charging, capacity, dc=False, jump=JUMP, plugged=None):
+        """Return changed sessions; timestamps in records are milliseconds for the card.
+
+        `plugged` (True when the cable is in, False when it is out, None when the car does not say) keeps a charge one
+        session: while the cable stays connected a stop is only a pause, and the charge ends when the cable is removed.
+        """
         state = self.state
         session = state.get("session")
         changed = []
@@ -32,6 +37,7 @@ class ChargingEngine:
             session = state["session"] = None
             state["off_since"] = None
             state.pop("unknown_since", None)
+            state.pop("hold_since", None)
         level = number(level)
         if level is not None and not 0 <= level <= 100:
             level = None
@@ -61,6 +67,8 @@ class ChargingEngine:
             if charging is True:
                 state["off_since"] = None
                 state.pop("unknown_since", None)
+                state.pop("hold_since", None)
+                session.pop("held", None)
                 session["e"] = now * 1000
                 session["dc"] = session["dc"] or bool(dc)
             elif charging is None:
@@ -70,15 +78,36 @@ class ChargingEngine:
                     session["live"] = False
                     state["session"] = None
                     state.pop("unknown_since", None)
+                    state.pop("hold_since", None)
             else:
                 state.pop("unknown_since", None)
-                if state.get("off_since") is None:
-                    state["off_since"] = now
-                    session["e"] = now * 1000
-                if now - state["off_since"] >= GAP:
+                if plugged is True:
+                    # The cable is still in: a stop is a pause (a solar dip, a charger pause), not the end of the charge.
+                    state["off_since"] = None
+                    if state.get("hold_since") is None:
+                        state["hold_since"] = now
+                        session["e"] = now * 1000
+                    session["held"] = True  # stopped with the cable still in: a pause, not a live charge
+                    if now - state["hold_since"] >= HOLD:  # the cable was never removed: stop holding after a day
+                        session["live"] = False
+                        state["session"] = None
+                        state.pop("hold_since", None)
+                elif plugged is False:
+                    # The cable was removed: the charge is over, whatever the pause before it.
                     session["live"] = False
                     state["session"] = None
                     state["off_since"] = None
+                    state.pop("hold_since", None)
+                else:
+                    # The car does not say whether the cable is in: keep the old short-gap rule.
+                    state.pop("hold_since", None)
+                    if state.get("off_since") is None:
+                        state["off_since"] = now
+                        session["e"] = now * 1000
+                    if now - state["off_since"] >= GAP:
+                        session["live"] = False
+                        state["session"] = None
+                        state["off_since"] = None
             changed.append(dict(session))
         state["last"] = now
         return changed

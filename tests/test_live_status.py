@@ -344,6 +344,33 @@ class ParkedAfter(Base):
 
 
 class OpenOrUnlocked(Base):
+    async def test_unlocked_car_keeps_the_notification_when_the_parked_odometer_goes_stale(self):
+        # A parked car stops reporting its odometer. That must not turn a showing notification into "unknown" and end it.
+        self.config["live_open"].update(start_delay=0, end_delay=10, include_unlocked=True, only_parked=True)
+        def odometer(reported_ago, changed_ago):
+            self.state("sensor.s05_total_odometer", 1000, age=reported_ago)
+            self.states["sensor.s05_total_odometer"].last_changed = datetime.fromtimestamp(self.now - changed_ago, timezone.utc)
+        odometer(10, 5000)
+        self.doors((), unlocked=True)
+        await self.live.tick()
+        self.assertEqual(len(self.calls), 1, "unlocked and parked: the notification shows")
+        tag = self.calls[0][1]["data"]["tag"]
+        self.now += 7200
+        odometer(7200, 12000)  # two hours without an odometer report, the lock is fresh and unlocked
+        self.doors((), unlocked=True)
+        await self.live.tick()
+        self.assertNotIn("clear_notification", [call[1]["message"] for call in self.calls], "the showing notification stays")
+        self.assertIn("open", self.live.state)
+        self.assertIsNone(self.live.open_snapshot(self.now, {**status.KINDS["open"]["default"], "only_parked": True}),
+                          "a stale odometer still never starts a new notification")
+        self.doors((), unlocked=False)
+        await self.live.tick()
+        self.now += 31  # past "Update at most every" (30 s), so the clear is not throttled
+        self.doors((), unlocked=False)
+        await self.live.tick()
+        self.assertEqual(self.calls[-1][1]["message"], "clear_notification", "the fresh locked reading still ends it")
+        self.assertEqual(self.calls[-1][1]["data"]["tag"], tag)
+
     async def test_missing_or_stale_second_lock_sensor_does_not_hide_an_unlocked_car(self):
         options = {**status.KINDS["open"]["default"], "include_unlocked": True, "only_parked": False, "items": []}
         self.doors((), unlocked=True)
@@ -373,8 +400,84 @@ class OpenOrUnlocked(Base):
         await self.live.tick()
         self.assertEqual(self.calls[-1][1]["message"], "clear_notification")
 
-    async def test_ios_end_is_sent_with_the_live_activity_command_and_repeated(self):
-        self.live.owner.recipient_os = lambda device: "ios"
+    async def test_unavailable_unknown_or_old_lock_never_ends_a_showing_notification(self):
+        # The doors report fresh and closed; only the lock reading drops out. That is not "locked".
+        self.config["live_open"].update(start_delay=0, end_delay=10, include_unlocked=True, only_parked=False)
+        self.doors((), unlocked=True)
+        await self.live.tick()
+        self.assertEqual(len(self.calls), 1)
+        tag = self.calls[0][1]["data"]["tag"]
+        for value, age in (("unavailable", 0), ("unknown", 0), ("unlocked", 99999)):
+            self.now += 40
+            self.doors(())
+            self.state("lock.s05_doors", value, age=age)
+            await self.live.tick()
+            self.now += 40
+            await self.live.tick()
+            self.assertEqual(len(self.calls), 1, f"lock {value}: nothing sent, nothing cleared")
+            self.assertIn("notify.phone", self.live.state["open"]["active"])
+        self.now += 40
+        self.doors((), unlocked=True)  # back and still unlocked: the same notification, no new one
+        await self.live.tick()
+        self.assertEqual(len(self.calls), 1, "same content: no new visible message")
+        self.now += 40
+        self.doors((), unlocked=False)  # a fresh locked reading ends it
+        await self.live.tick()
+        self.now += 11
+        await self.live.tick()
+        self.assertEqual(self.calls[-1][1], {"message": "clear_notification", "data": {"tag": tag}})
+        self.assertNotIn("open", self.live.state, "the held state goes with the notification")
+
+    async def test_unavailable_door_keeps_its_open_state_until_a_fresh_closed_reading(self):
+        self.config["live_open"].update(start_delay=0, end_delay=10, include_unlocked=True, only_parked=False)
+        self.doors(("trunk",))
+        await self.live.tick()
+        self.assertEqual(self.calls[0][1]["title"], "Trunk")
+        self.now += 40
+        self.doors(())
+        self.state("binary_sensor.s05_trunk", "unavailable")
+        await self.live.tick()
+        self.now += 40
+        await self.live.tick()
+        self.assertEqual(len(self.calls), 1, "trunk unavailable: still open as far as anyone knows")
+        self.now += 40
+        self.doors(())  # fresh closed trunk, fresh locked
+        await self.live.tick()
+        self.now += 11
+        await self.live.tick()
+        self.assertEqual(self.calls[-1][1]["message"], "clear_notification")
+
+    async def test_cloud_outage_keeps_a_showing_notification_silently(self):
+        self.config["live_open"].update(start_delay=0, end_delay=10, include_unlocked=True, only_parked=False)
+        self.doors((), unlocked=True)
+        await self.live.tick()
+        self.assertEqual(len(self.calls), 1)
+        for value in ("off", "unavailable", "unknown"):
+            self.state("binary_sensor.s05_cloud_connection", value)
+            self.now += 7200  # far past "Reports stay valid"
+            await self.live.tick()
+        self.assertEqual(len(self.calls), 1, "an outage neither updates nor ends it")
+        self.assertIn("notify.phone", self.live.state["open"]["active"])
+        self.state("binary_sensor.s05_cloud_connection", "on")
+        self.now += 40
+        self.doors((), unlocked=False)
+        await self.live.tick()
+        self.now += 11
+        await self.live.tick()
+        self.assertEqual(self.calls[-1][1]["message"], "clear_notification", "fresh data after the outage ends it")
+
+    async def test_stale_readings_never_start_a_notification(self):
+        self.config["live_open"].update(start_delay=0, end_delay=10, include_unlocked=True, only_parked=False)
+        self.doors(())
+        self.state("lock.s05_doors", "unlocked", age=99999)
+        self.state("binary_sensor.s05_trunk", "on", age=99999)
+        await self.live.tick()
+        self.state("binary_sensor.s05_cloud_connection", "off")
+        self.now += 7200
+        await self.live.tick()
+        self.assertEqual(self.calls, [])
+
+    async def test_ending_sends_only_the_documented_clear_and_repeats_it(self):
         self.config["live_open"].update(start_delay=0, end_delay=0, include_unlocked=True, only_parked=False)
         self.doors((), unlocked=True)
         await self.live.tick()
@@ -382,21 +485,21 @@ class OpenOrUnlocked(Base):
         self.now += 31
         self.doors((), unlocked=False)
         await self.live.tick()
-        messages = [call[1]["message"] for call in self.calls[1:]]
-        self.assertEqual(messages, ["clear_notification", "end_live_activity"])
-        end = self.calls[2][1]
-        self.assertEqual(end, {"message": "end_live_activity", "data": {"tag": self.live.tag("open"), "live_activity": True}},
-                         "iOS needs the live_activity flag, or the text end_live_activity shows as a visible alert")
-        self.assertNotIn("title", end)
+        self.assertEqual([call[1]["message"] for call in self.calls[1:]], ["clear_notification"],
+                         "a message other than clear_notification is not a command: iOS shows it as a notification")
+        clear = self.calls[1][1]
+        self.assertEqual(clear, {"message": "clear_notification", "data": {"tag": self.live.tag("open")}})
+        self.assertNotIn("live_activity", clear["data"])
+        self.assertNotIn("title", clear)
         self.now += 31
         await self.live.tick()
-        self.assertEqual([call[1]["message"] for call in self.calls[3:]], ["clear_notification"], "only the silent clear is repeated after 30 s")
+        self.assertEqual(len(self.calls), 3, "the clear is repeated once after 30 s")
         self.now += 31
         await self.live.tick()
-        self.assertEqual(len(self.calls), 5, "and once more after 60 s")
+        self.assertEqual(len(self.calls), 4, "and once more after 60 s")
         self.now += 31
         await self.live.tick()
-        self.assertEqual(len(self.calls), 5, "then it stops")
+        self.assertEqual(len(self.calls), 4, "then it stops")
 
     async def test_a_new_notification_is_not_cleared_by_the_repeats(self):
         self.live.owner.recipient_os = lambda device: "ios"
@@ -617,6 +720,13 @@ class OpenOrUnlocked(Base):
         await self.live.tick()
         await self.live.action("DEEPAL_COMPANION_LIVE_OPEN_LOCK")
         self.assertEqual(self.services, [("lock", "lock", "lock.s05_doors")])
+
+    async def test_ending_a_live_test_sends_only_the_clear(self):
+        value = {**status.KINDS["open"]["default"], "devices": ["notify.phone"]}
+        await self.live.test("open", value)
+        sent = len(self.calls)
+        await self.live.test("open", value, stop=True)
+        self.assertEqual([call[1]["message"] for call in self.calls[sent:]], ["clear_notification"])
 
     async def test_live_test_sends_sample_and_stops_without_touching_real_state(self):
         value = {**status.KINDS["open"]["default"], "devices": ["notify.phone"]}

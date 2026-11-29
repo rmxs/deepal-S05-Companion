@@ -7,6 +7,13 @@
  * decide anything about the vehicle. */
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+/* The card popup's own seat and steering wheel icons (source/card.js, ICONS), so both places look the same. */
+const COMFORT_ICONS={
+  seatheat:'<path class="k" fill-rule="evenodd" d="M4.6 5.2C4.1 3.3 5.2 1.7 7 1.7c1.7 0 2.8 1.3 2.5 2.9l1.7 7.1c1.2.5 2 .6 3 .6h4.4c1.6 0 2.9 1.2 2.9 2.8 0 1.4-1.1 2.5-2.5 2.5H9.7c-1.2 0-2.2-.8-2.5-1.9zM5.74 5.53L8.04 13.93C8.3 14.45 9.1 14.73 10.2 14.73L18.5 14.73L18.5 15.68L10.2 15.68C9.5 15.68 9.1 14.8 8.96 13.68L6.66 5.28Z"/><path class="k" d="M7.6 19.3h12.4a.9.9 0 0 1 0 1.8H7.6a.9.9 0 0 1 0-1.8z"/><g fill="none" style="stroke:var(--w,#ff6a4d)" stroke-width="1.5" stroke-linecap="round"><path d="M12.6 10.2c-1.3-1.3 1.3-2.5 0-3.8s1.3-2.5 0-3.8"/><path d="M15.4 10.2c-1.3-1.3 1.3-2.5 0-3.8s1.3-2.5 0-3.8"/><path d="M18.2 10.2c-1.3-1.3 1.3-2.5 0-3.8s1.3-2.5 0-3.8"/></g>',
+  seatvent:'<path class="k" fill-rule="evenodd" d="M4.6 5.2C4.1 3.3 5.2 1.7 7 1.7c1.7 0 2.8 1.3 2.5 2.9l1.7 7.1c1.2.5 2 .6 3 .6h4.4c1.6 0 2.9 1.2 2.9 2.8 0 1.4-1.1 2.5-2.5 2.5H9.7c-1.2 0-2.2-.8-2.5-1.9zM5.74 5.53L8.04 13.93C8.3 14.45 9.1 14.73 10.2 14.73L18.5 14.73L18.5 15.68L10.2 15.68C9.5 15.68 9.1 14.8 8.96 13.68L6.66 5.28Z"/><path class="k" d="M7.6 19.3h12.4a.9.9 0 0 1 0 1.8H7.6a.9.9 0 0 1 0-1.8z"/><g fill="none" style="stroke:var(--w,#38bdf8)" stroke-width="1.5" stroke-linecap="round"><path d="M12.4 10.4c0-2.6 1.6-3.4 1.6-5.4"/><path d="M15.6 10.4c0-3.6 1.6-4.6 1.6-7.4"/><path d="M18.8 10.4c0-2.6 1.4-3.4 1.4-5.4"/></g>',
+  steering:'<circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="1.9"/><path d="M3.9 12h6.2M13.9 12h6.2M12 14v6.2"/>',
+};
+const cico=n=>'<svg class="ci" viewBox="0 0 24 24" aria-hidden="true">'+(COMFORT_ICONS[n]||'')+'</svg>';
 const STATUS={IDLE:['Idle','muted'],START_REQUESTED:['Starting','info'],STARTING:['Starting','info'],VERIFYING_START:['Verifying','info'],RETRYING_START:['Retrying','warn'],ACTIVE:['Active','ok'],STOP_REQUESTED:['Stopping','info'],STOPPING:['Stopping','info'],VERIFYING_STOP:['Verifying','info'],RETRYING_STOP:['Retrying','warn'],INACTIVE:['Stopped','muted'],FAILED:['Failed','bad'],UNKNOWN:['Unknown','warn'],SUPERSEDED:['Replaced','muted']};
 const BUSY=new Set(['START_REQUESTED','STARTING','VERIFYING_START','RETRYING_START','STOP_REQUESTED','STOPPING','VERIFYING_STOP','RETRYING_STOP']);
 const EVENT_LABELS=[['start_confirmed','Climate on confirmed','The car reported that the climate is on.'],['stop_confirmed','Climate off confirmed','The car reported that the climate is off.'],['session_ended','Session ended by the vehicle','The car switched the climate off by itself (15-minute limit or earlier).'],['failure','Command failed','A start or stop could not be completed after the allowed attempts.'],['unknown','State could not be confirmed','The car did not report back, so the real state is unknown.'],['schedule_result','Scheduled run result','A schedule started, failed or was missed.'],['battery','Battery protection','Low battery blocks, skipped schedules and battery stops.'],['retry','Retry warning','A command is being tried again.'],['start_requested','Start requested','Sent as soon as you or a schedule asks to start.'],['stop_requested','Stop requested','Sent as soon as a stop is asked for.']];
@@ -50,6 +57,27 @@ const STYLE=`
 .pc details.adv>summary{display:flex;align-items:center;gap:8px;min-height:48px;line-height:1.3;list-style:none;font-size:13px}.pc details.adv>summary::-webkit-details-marker{display:none}
 .pc details.adv>summary::after{content:'';margin-left:auto;width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);transition:transform .2s;opacity:.6}.pc details.adv[open]>summary::after{transform:rotate(-135deg)}
 .pc details.adv>summary ha-icon{--mdc-icon-size:18px;color:var(--ds-fg2,var(--secondary-text-color))}.pc details.adv>.two{padding:4px 0 14px}
+/* Seats and steering wheel (manual Start and plans): driver flush left, steering wheel exactly centred, passenger flush
+   right. The two side columns always have the width of two buttons, so the centre column sits in the middle whatever a
+   car offers. Own class names: in the card this popup shares the card's shadow root, whose .cmf/.ct/.cc/.sbtn rules
+   (an invisible .cmf::before layer above the buttons) swallowed every tap. One spacing value (--g) everywhere. */
+.pc .pcs{--g:8px;--b:46px;display:grid;grid-template-columns:calc(2*var(--b) + var(--g)) minmax(0,1fr) calc(2*var(--b) + var(--g));gap:var(--g);align-items:end;margin:0;padding:0;min-width:0}
+.pc .pcs-g{display:grid;gap:var(--g);min-width:0}
+.pc .pcs-g.d{grid-column:1;justify-self:start}.pc .pcs-g.w{grid-column:2;justify-items:center}.pc .pcs-g.p{grid-column:3;justify-self:end}
+.pc .pcs-l{width:0;min-width:100%;font-size:11px;line-height:1.2;text-align:center;color:var(--ds-fg2,var(--secondary-text-color))}
+.pc .pcs-b{display:flex;gap:var(--g)}
+.pc .pcsb{--c:251,113,60;display:block;flex:none;width:var(--b);height:var(--b);min-width:0;min-height:0;margin:0;padding:0;border:0;background:none;border-radius:0;font:inherit;cursor:pointer}
+.pc .pcsb.cool{--c:56,189,248}
+.pc .pcsb .pcsc{width:100%;height:100%;box-sizing:border-box;border-radius:15px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:1px solid var(--ds-line,var(--divider-color));background:var(--ds-soft,rgba(127,127,127,.08));color:var(--ds-fg2,var(--secondary-text-color));transition:background .2s,border-color .2s,color .2s}
+.pc .pcsb.lv .pcsc{border-color:rgba(var(--c),.75);background:rgba(var(--c),.16);color:rgb(var(--c));box-shadow:0 0 14px rgba(var(--c),.25)}
+.pc .pcsb .ci{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.pc .pcsb .ci .k{fill:currentColor;stroke:none}
+.pc .pcsb .lvl{display:flex;gap:3px;height:4px}
+.pc .pcsb .lvl i{width:8px;height:4px;border-radius:2px;background:var(--ds-line,rgba(127,127,127,.4))}
+.pc .pcsb .lvl i.f{background:rgb(var(--c))}
+.pc .pcsb:focus-visible{outline:none}
+.pc .pcsb:focus-visible .pcsc{outline:2px solid rgb(var(--ds-info,121,173,255));outline-offset:2px}
+@media(max-width:360px){.pc .pcs{--g:6px;--b:42px}.pc .pcsb .pcsc{border-radius:14px}.pc .pcsb .ci{width:23px;height:23px}}
 .pc input[type=time],.pc input[type=date]{-webkit-appearance:none;appearance:none;display:flex;align-items:center;line-height:44px;padding:0 12px!important;text-align:left;font-size:15px;font-variant-numeric:tabular-nums}
 .pc input[type=time]::-webkit-date-and-time-value,.pc input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0;line-height:44px}
 .pc input[type=time]::-webkit-datetime-edit,.pc input[type=date]::-webkit-datetime-edit{padding:0;line-height:44px}
@@ -108,6 +136,18 @@ const STYLE=`
 .pc.q .q-badge2{padding:3px 10px;border-radius:9px;background:var(--ds-card,rgba(127,127,127,.1));font-size:12px;font-weight:600}.pc.q .q-badge2.on{background:color-mix(in srgb,var(--cp-accent) 15%,transparent);color:var(--cp-accent)}
 .pc.q .q-rowr{display:flex;align-items:center;gap:8px;flex:none}.pc.q .q-chev{transition:transform .2s;opacity:.6}.pc.q .q-chev[data-open=true]{transform:rotate(90deg)}
 .pc.q .q-drawer{display:grid;gap:8px;padding:10px 14px 14px;border-top:1px solid var(--ds-line,var(--divider-color));background:rgba(0,0,0,.08)}
+/* Schedules row: a yellow Off while the main switch is off. Battery cell: one status pill (age, or Low / No data), tap for why. */
+.pc.q .q-badge2.warn{background:rgba(var(--c),.16);color:rgb(var(--c))}
+.pc.q .q-tele>div:last-child{position:relative}
+.pc.q button.q-bpill{display:inline-flex;align-items:center;gap:3px;min-height:22px;margin-top:3px;padding:1px 8px 1px 6px;border:0;border-radius:99px;font-size:11px;font-weight:600;line-height:1.2;white-space:nowrap;max-width:100%;color:rgb(var(--c));background:rgba(var(--c),.16)}
+.pc.q button.q-bpill ha-icon{--mdc-icon-size:13px;flex:none}
+.pc.q .q-btip{top:calc(100% + 6px)}
+.pc.q .q-shead{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px}.pc.q .q-shead b{font-size:13px;font-weight:600}
+/* main switch off: plans greyed and marked Paused (their own switch still works), one line with Turn on above them */
+.pc .paused{opacity:.55}
+.pc .chip.q-ptag{padding:1px 7px;font-size:10.5px;vertical-align:1px;margin-left:4px}
+.pc .q-pnote{color:rgb(var(--ds-warn,250,204,21))}
+.pc button.q-link{display:inline;min-height:0;padding:0;border:0;background:none;color:var(--cp-accent);font-weight:600;text-decoration:underline;text-underline-offset:2px}
 .pc.q .q-row2{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px}.pc.q .q-row2 .q-rowl{flex:1}.pc.q .q-linkrow{min-height:0;padding:0;border:0;background:transparent;justify-content:flex-start;text-align:left;border-radius:var(--ctl-r,12px);cursor:pointer}
 .pc.q .q-rowl>span:last-child,.pc.q .q-rowl b,.pc.q .q-rowl small{min-width:0;overflow-wrap:anywhere}
 @media (max-width:430px){
@@ -169,14 +209,27 @@ const STYLE=`
 export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()=>'',loaderCss='',notify=()=>{},getHass=()=>null,mode='card',admin=true,scrollTo=null}){
   const T=(s,...a)=>{let r=t(s);a.forEach((v,i)=>{r=String(r).replace('{'+i+'}',v);});return r;};
   let testResult='',data=null,dead=false,timer=null,busy=false,edit=null,error='';
-  const ui={temperature:null,duration:null};
+  const ui={temperature:null,duration:null,comfort:null};
   host.innerHTML='<style>'+loaderCss+STYLE+'</style><div class="pc">'+loaderHtml('snow')+'</div>';
   const root=host.querySelector('.pc');if(mode==='quick')root.classList.add('q');
   const PAGE=!['quick','card','notifications'].includes(mode);if(PAGE)root.classList.add('pg');  /* the Companion dashboard page has its own layout */
-  let scrolled=false,infoOpen=false,schedOpen=false,summaryOpen=false,reloading=false,pending=null,clock=null,saveTimer=null,queued={};
+  let scrolled=false,infoOpen=false,batOpen=false,schedOpen=false,summaryOpen=false,reloading=false,pending=null,clock=null,saveTimer=null,queued={},spotBusy=false;
   /* Times follow the Home Assistant profile (12/24 h, language, time zone), not the browser language. */
   const fmt=()=>{const h=getHass(),l=h?.locale||{},tf=l.time_format||'language',tz=h?.config?.time_zone,loc=tf==='system'?undefined:(l.language||h?.language||undefined);const o={hour:tf==='12'?'numeric':'2-digit',minute:'2-digit'};if(tf==='12')o.hour12=true;else if(tf==='24')o.hourCycle='h23';if(tz)o.timeZone=tz;const show=(ts,opts)=>{try{return new Date(ts*1000).toLocaleString(loc,opts);}catch(_){return '—';}};return{hm:ts=>ts?show(ts,o):'—',wd:ts=>ts?show(ts,{weekday:'short',...o}):'—',dt:ts=>ts?show(ts,{weekday:'short',day:'numeric',month:'short',...o}):'—'};};
   const ago=ts=>{if(!ts)return '—';const s=Math.max(0,Date.now()/1000-ts);return s<60?T('now'):s<3600?T('{0} min ago',Math.floor(s/60)):fmt().dt(ts);};
+  /* short age of a report for the battery pill: minutes up to 2 h ("83 min", at least 1), then hours up to 2 days, then days */
+  const age=ts=>{const s=Math.max(0,Date.now()/1000-ts);return s<7200?T('{0} min',Math.max(1,Math.floor(s/60))):s<172800?T('{0} h',Math.floor(s/3600)):T('{0} d',Math.floor(s/86400));};
+  /* The battery cell's status pill: one place for the age and the start check. Green = fresh (and above the minimum
+     start level when battery protection is on), yellow = older than the validity time (Start asks the car for a new
+     reading first), red = below the minimum start level or no reading at all. why = the text shown on tap. */
+  function batteryStatus(){
+    const b=data.battery,o=data.config.battery;
+    if(b.soc==null||!b.report)return {tone:'bad',icon:'close-circle-outline',text:T('No data'),why:T(REASONS.battery_unavailable)};
+    const read=T('Last battery reading is {0} old. It is refreshed and checked before every start.',age(b.report));
+    if(o.enabled&&b.soc<=o.min_soc)return {tone:'bad',icon:'close-circle-outline',text:T('Low'),why:T(REASONS.battery_low)+' '+read};
+    if(!b.fresh)return {tone:'warn',icon:'alert-outline',text:age(b.report),why:read+' '+T('Older than {0} min, so Start asks the car for a new reading first.',Math.round((b.max_age||o.max_age)/60))};
+    return {tone:'ok',icon:'check-circle-outline',text:age(b.report),why:read+(o.enabled?' '+T('Above the minimum start level ({0} %).',o.min_soc):'')};
+  }
   const sw=(name,on,dis,label)=>'<label class="pcsw"><input type="checkbox" role="switch" data-k="'+name+'"'+(on?' checked':'')+(dis?' disabled':'')+' aria-label="'+esc(label||name)+'"><i></i></label>';
   /* a switch is a whole tappable tile (like Card Settings): the hidden checkbox keeps the same data-k and change handling */
   const row=(label,name,on,note,dis,compact)=>'<label class="ptile'+(compact?' cp':'')+(on?' on':'')+(dis?' dis':'')+'"'+(compact&&note?' title="'+esc(T(note))+'"':'')+'><input type="checkbox" role="switch" data-k="'+name+'"'+(on?' checked':'')+(dis?' disabled':'')+' aria-label="'+esc(T(label))+'"><span class="ptx"><b>'+esc(T(label))+'</b>'+(note?'<small>'+esc(T(note))+'</small>':'')+'</span><i class="ptk" aria-hidden="true"></i></label>';
@@ -188,7 +241,7 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
   const box=(cls,icon,text)=>'<div class="info-box '+cls+'"><ha-icon icon="'+icon+'"></ha-icon><span>'+esc(T(text))+'</span></div>';
   const tempOpts=sel=>{let o='';for(let v=18;v<=32;v+=.5)o+='<option value="'+v+'"'+(Math.abs(v-sel)<.01?' selected':'')+'>'+v.toFixed(1)+' °C</option>';return o;};
   const durOpts=sel=>Array.from({length:15},(_,i)=>i+1).map(v=>'<option value="'+v+'"'+(v===sel?' selected':'')+'>'+v+' '+T('min')+'</option>').join('');
-  const describe=s=>{const when=s.repeat==='once'?s.date:s.repeat==='daily'?T('Every day'):s.repeat==='weekdays'?T('Mon–Fri'):s.days.map(d=>T(DAYS[d])).join(' ');return when+' · '+(s.mode==='ready_by'?T('Ready by')+' ':T('Start')+' ')+s.time+' · '+s.duration+' '+T('min')+' · '+s.temperature+' °C';};
+  const describe=s=>{const when=s.repeat==='once'?s.date:s.repeat==='daily'?T('Every day'):s.repeat==='weekdays'?T('Mon–Fri'):s.days.map(d=>T(DAYS[d])).join(' ');return when+' · '+(s.mode==='ready_by'?T('Ready by')+' ':T('Start')+' ')+s.time+' · '+s.duration+' '+T('min')+' · '+s.temperature+' °C'+(s.comfort&&Object.keys(s.comfort).length?' · '+T('Seats & steering wheel'):'');};
 
   async function load(){
     try{data=await request('precondition_get');error='';}
@@ -211,7 +264,7 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
   async function command(op){
     if(busy)return;pending=op==='precondition_start'?'start':'stop';busy=true;draw();
     try{
-      const r=await request(op,op==='precondition_start'?{temperature:ui.temperature??data.config.default_temperature,duration:ui.duration??data.config.default_duration}:{});
+      const r=await request(op,op==='precondition_start'?{temperature:ui.temperature??data.config.default_temperature,duration:ui.duration??data.config.default_duration,comfort:manualComfort()}:{});
       if(r.accepted===false)notify(T(REASONS[r.reason]||r.reason),true);
       data={...data,...r,recipients:r.recipients||data.recipients};
     }catch(e){notify(window.__DEEPAL_COMPANION_UI.tError(e?.message)||T('Command could not be sent.'),true);}
@@ -265,7 +318,7 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     const tval=ui.temperature??cfg.default_temperature,dval=ui.duration??cfg.default_duration,blocked=data.battery.blocked==='battery_low'&&data.battery.fresh;
     return '<section><h4><ha-icon icon="mdi:gesture-tap"></ha-icon>'+esc(T('Manual control'))+'</h4><div class="two">'+
       field('Temperature',tempBar('data-ui="temperature"',tval),'Cabin temperature sent with Start. Remembered for next time and new schedules.',tval.toFixed(1)+' °C')+
-      field('Duration',durBar('data-ui="duration"',dval),'Companion stops it after this time; the car stops by itself within 15 minutes. Remembered for next time.',dval+' '+T('min'))+'</div>'+batteryIndicator(true)+
+      field('Duration',durBar('data-ui="duration"',dval),'Companion stops it after this time; the car stops by itself within 15 minutes. Remembered for next time.',dval+' '+T('min'))+'</div>'+comfortHtml(shownComfort(),'cm','data-comfort-start')+batteryIndicator(true)+
       '<div class="actions"><button class="go" data-cmd="precondition_start"'+(busy||running||blocked||!admin?' disabled':'')+'><ha-icon icon="mdi:play"></ha-icon>'+esc(T('Start preconditioning'))+'</button>'+
       '<button class="stop" data-cmd="precondition_stop"'+(busy||(!active&&!running)||s.status.startsWith('STOP')||!admin?' disabled':'')+'><ha-icon icon="mdi:stop"></ha-icon>'+esc(T('Stop preconditioning'))+'</button></div></section>';
   }
@@ -283,12 +336,16 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     const est=data.estimated_remaining,ends=owned?[s.deadline,s.stop_at].filter(Boolean):[];
     clock=owned&&est!=null?{rem:est,at:Date.now(),total:Math.max(1,ends.length?Math.min(...ends)-s.session_start:est)}:null;
     const ico=(name,cls='')=>'<ha-icon icon="mdi:'+name+'"></ha-icon>';
+    const bs=batteryStatus();
     const hero='<section class="q-hero"><div class="q-top"><span class="chip '+chip[1]+'">'+esc(T(chip[0]))+'</span><span class="q-rep">'+esc(T('Report'))+': '+esc(f.hm(c.report))+
       '<button type="button" class="q-icon" data-act="info" aria-label="'+esc(T('Auto shutoff information'))+'" aria-expanded="'+infoOpen+'">'+ico('information-outline')+'</button>'+
       (infoOpen?'<span class="q-tip" role="note">'+esc(T('The car turns remote A/C off by itself within 15 minutes. Times shown are estimates.'))+'</span>':'')+'</span></div>'+
       '<div class="q-tele"><div><small>'+esc(T('Cabin'))+'</small><b>'+(c.current==null?'—':esc(Number(c.current).toFixed(1))+' °C')+'</b><em>'+esc(T('Interior'))+'</em></div>'+
       '<div><small>'+esc(T('Target'))+'</small><b>'+(c.target==null?'—':esc(c.target)+' °C')+'</b><em>'+esc(T(active?'Active target':'Last sent'))+'</em></div>'+
-      '<div><small>'+esc(T('Battery'))+'<button type="button" class="q-icon'+(reloading?' spin':'')+'" data-act="reload" aria-label="'+esc(T('Refresh vehicle data'))+'" title="'+esc(T('Refresh vehicle data'))+'"'+(reloading?' aria-busy="true"':'')+'>'+ico('refresh')+'</button></small><b>'+(b.soc==null?'—':esc(b.soc)+'%')+'</b><em>'+esc(ago(b.report))+'</em></div></div></section>';
+      '<div><small>'+esc(T('Battery'))+'<button type="button" class="q-icon'+(reloading?' spin':'')+'" data-act="reload" aria-label="'+esc(T('Refresh vehicle data'))+'" title="'+esc(T('Refresh vehicle data'))+'"'+(reloading?' aria-busy="true"':'')+'>'+ico('refresh')+'</button></small><b>'+(b.soc==null?'—':esc(b.soc)+'%')+'</b>'+
+        '<button type="button" class="q-bpill '+bs.tone+'" data-act="bat-info" aria-expanded="'+batOpen+'" aria-label="'+esc(T('Battery status')+': '+bs.text)+'">'+ico(bs.icon)+esc(bs.text)+'</button>'+
+        (batOpen?'<span class="q-tip q-btip" role="note">'+esc(bs.why)+'</span>':'')+'</div></div></section>';
+    const cmf=comfortHtml(shownComfort(),'cm','data-comfort-start');
     const preset=(k,v,text)=>'<button type="button" data-qset="'+k+':'+v+'" aria-pressed="'+(Math.abs((k==='temperature'?tval:dval)-v)<.05)+'">'+esc(text)+'</button>';
     const manual='<section>'+
       '<div class="f q-temp" data-tone="'+toneOf(tval)+'"><div class="q-trow"><div><small>'+esc(T('Target temperature'))+'</small><b class="q-big" data-out>'+tval.toFixed(1)+' °C</b></div>'+
@@ -297,18 +354,22 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
       '<div class="q-chips">'+preset('temperature',18,T('Cool')+' 18°')+preset('temperature',21,T('Comfort')+' 21°')+preset('temperature',24,T('Warm')+' 24°')+'</div></div><hr>'+
       '<div class="f"><div class="q-dur"><div><span>'+esc(T('Duration'))+'</span><span class="q-tag">'+esc(T('Car turns it off after 15 min'))+'</span></div><b data-out>'+dval+' '+esc(T('min'))+'</b></div>'+
       '<div class="q-segd" role="group" aria-label="'+esc(T('Duration'))+'">'+[5,10,15].map(v=>preset('duration',v,v+' '+T('min'))).join('')+'</div>'+durBar('data-ui="duration"',dval)+'</div>'+
+      (cmf?'<hr>'+cmf:'')+
       (starting||stopping?'<div class="q-wait" role="status"><span class="q-spin"></span>'+esc(T(starting?'Starting':'Stopping'))+'…</div>'
         :active?'<div class="q-live"><span class="q-fill" data-fill style="width:100%"></span><span class="q-now"><span class="q-dot"></span><b data-clock>'+(clock?'--:--':esc(T('On')))+'</b>'+(clock?'<small>'+esc(T('remaining'))+'</small>':'')+'</span>'+
           '<button class="stop" type="button" data-cmd="precondition_stop"'+(busy||!admin?' disabled':'')+'>'+ico('stop')+esc(T('Stop'))+'</button></div>'
-        :'<button class="go q-go" type="button" data-cmd="precondition_start"'+(busy||blocked||!admin?' disabled':'')+'>'+ico('play')+esc(T('Start preconditioning'))+'</button>')+
-      (blocked||(cfg.battery.enabled&&!b.fresh)?batteryIndicator(true):'')+'</section>';
+        :'<button class="go q-go" type="button" data-cmd="precondition_start"'+(busy||blocked||!admin?' disabled':'')+'>'+ico('play')+esc(T('Start preconditioning'))+'</button>')+'</section>';
     const up=data.upcoming.filter(u=>u.next_start).sort((a,b2)=>a.next_start-b2.next_start)[0],onScheds=cfg.schedules.filter(x=>x.enabled);
     const sub=!cfg.scheduling_enabled?T('Scheduled preconditioning is off.'):up?T('Next start')+': '+f.dt(up.next_start):T('No upcoming run.');
-    const badge=cfg.scheduling_enabled&&onScheds.length?['Active schedules',true]:cfg.schedules.length?['Off',false]:['+ Add',false];
+    /* main switch off with plans saved: a yellow "Off", so paused plans are noticed; on but every plan off: a plain "Off" */
+    const badge=cfg.scheduling_enabled&&onScheds.length?['Active schedules',' on']:cfg.schedules.length?['Off',cfg.scheduling_enabled?'':' warn']:['+ Add',''];
     const sched='<section class="q-flush"><button type="button" class="q-rowbtn" data-act="sched-toggle" aria-expanded="'+schedOpen+'"><span class="q-rowl"><span class="q-ico">'+ico('calendar-clock')+'</span><span><b>'+esc(T('Schedules'))+'</b><small>'+esc(sub)+'</small></span></span>'+
-      '<span class="q-rowr"><span class="q-badge2'+(badge[1]?' on':'')+'">'+esc(badge[0]==='+ Add'?'+ '+T('Add'):badge[0]==='Active schedules'?(T(badge[0])===badge[0]?'Active':T(badge[0])):T(badge[0]))+'</span><span class="q-chev" data-open="'+schedOpen+'">'+ico('chevron-right')+'</span></span></button>'+
-      (schedOpen?'<div class="q-drawer">'+(!cfg.scheduling_enabled?'<p class="note">'+esc(T('Scheduled preconditioning is turned off.'))+'</p>':'')+
-        (cfg.schedules.length?cfg.schedules.map(x=>'<div class="row"><span><b>'+esc(x.name||T('Schedule'))+'</b><br><small class="note">'+esc(describe(x))+'</small></span>'+(admin?sw('sched:'+x.id,x.enabled,busy,T('Enabled')+' · '+(x.name||describe(x))):'')+'</div>').join(''):'<p class="note">'+esc(T('No schedules yet.'))+'</p>')+
+      '<span class="q-rowr"><span class="q-badge2'+badge[1]+'">'+esc(badge[0]==='+ Add'?'+ '+T('Add'):badge[0]==='Active schedules'?(T(badge[0])===badge[0]?'Active':T(badge[0])):T(badge[0]))+'</span><span class="q-chev" data-open="'+schedOpen+'">'+ico('chevron-right')+'</span></span></button>'+
+      (schedOpen?'<div class="q-drawer">'+
+        /* the main switch heads the list; while it is off every plan is greyed and marked Paused, its own switch still works */
+        '<div class="q-shead"><b>'+esc(T('Scheduled preconditioning'))+'</b>'+(admin?sw('scheduling_enabled',cfg.scheduling_enabled,busy,T('Scheduled preconditioning')):'<span class="chip '+(cfg.scheduling_enabled?'ok':'warn')+'">'+esc(T(cfg.scheduling_enabled?'On':'Off'))+'</span>')+'</div>'+
+        (!cfg.scheduling_enabled?pausedNote():'')+
+        (cfg.schedules.length?cfg.schedules.map(x=>'<div class="row'+(cfg.scheduling_enabled?'':' paused')+'"><span><b>'+esc(x.name||T('Schedule'))+(cfg.scheduling_enabled?'':pausedTag())+'</b><br><small class="note">'+esc(describe(x))+'</small></span>'+(admin?sw('sched:'+x.id,x.enabled,busy,T('Enabled')+' · '+(x.name||describe(x))):'')+'</div>').join(''):'<p class="note">'+esc(T('No schedules yet.'))+'</p>')+
         (onMore&&admin?'<button type="button" data-act="more">'+ico('plus')+esc(T('Create schedule'))+'</button>':'')+'</div>':'')+'</section>';
     const notif='<section class="q-row2">'+(onMore&&admin?'<button type="button" class="q-rowl q-linkrow" data-act="more" data-to="notifications" aria-label="'+esc(T('Open notification settings'))+'">':'<span class="q-rowl">')+'<span class="q-ico">'+ico('bell-outline')+'</span><span><b>'+esc(T('Preconditioning notifications'))+'</b><small>'+esc(T('Alerts when preconditioning starts or stops'))+'</small></span>'+(onMore&&admin?'</button>':'</span>')+sw('notify.enabled',n.enabled,busy||!admin,T('Preconditioning notifications'))+'</section>';
     return hero+manual+sched+notif;
@@ -332,6 +393,39 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
   }
   const clockTimer=setInterval(tickClock,1000);
   const seg=(k,opts,val)=>'<div class="seg" role="group">'+opts.map(([v,l])=>'<button type="button" data-k="'+k+'" class="'+(v===val?'on':'')+'" data-seg="'+k+'" data-v="'+v+'" aria-pressed="'+(v===val)+'">'+esc(T(l))+'</button>').join('')+'</div><input type="hidden" data-e="'+k+'" value="'+esc(val)+'">';
+  /* Seats and steering wheel, chosen with the manual Start and in a plan: the card's own icons, one tap per level (1, 2, 3,
+     then no change), and a seat is heated or ventilated, never both. Nothing is sent from here: the backend sends them after
+     the climate start is confirmed and turns off what it switched on when the session ends. A missing key = no change. */
+  const cmfBars=n=>'<span class="lvl" aria-hidden="true"><i class="'+(n>0?'f':'')+'"></i><i class="'+(n>1?'f':'')+'"></i><i class="'+(n>2?'f':'')+'"></i></span>';
+  const cmfName=(area,kind,n)=>T(kind?(area==='driver_seat'?'Driver seat ':'Passenger seat ')+(kind==='heat'?'heating':'ventilation'):'Steering wheel heating')+(n?' · '+n:'');
+  const cmfBtn=(attr,area,kind,n,on)=>{const name=cmfName(area,kind,n);
+    return '<button type="button" class="pcsb '+(kind==='vent'?'cool':'hot')+(on?' lv':'')+'" '+attr+' aria-pressed="'+on+'" aria-label="'+esc(name)+'" title="'+esc(name)+'"><span class="pcsc">'+cico(kind==='vent'?'seatvent':kind==='heat'?'seatheat':'steering')+(kind?cmfBars(n):'')+'</span></button>';};
+  const cmfGroup=(cls,label,buttons)=>'<div class="pcs-g '+cls+'"><span class="pcs-l">'+esc(T(label))+'</span><div class="pcs-b">'+buttons+'</div></div>';
+  /* c = the chosen settings, attr = the button data attribute (cb: plan editor, cm: manual Start), mark = the block's own attribute */
+  function comfortHtml(c,attr,mark){
+    const o=data.comfort_options;if(!o)return '';
+    c=c||{};const has=k=>o[k]&&(o[k].heat||o[k].vent);
+    if(!o.steering_wheel&&!has('driver_seat')&&!has('passenger_seat'))return '';
+    /* the level of one function only: a seat's heat and ventilation never share a level */
+    const lvl=(v,kind,m)=>{const a=String(v||'');return a.startsWith(kind)?Math.min(Number(a.slice(kind.length))||0,m):0;};
+    /* a stored level above the car's max is shown at the max: the plan still sends it (the backend clamps), and nothing is dropped */
+    const one=(area,kind)=>{const m=kind?(o[area][kind]||3):0,v=String(c[area]||''),n=kind?lvl(v,kind,m):0,on=kind?(n>0):v==='on';
+      return cmfBtn('data-'+attr+'="'+area+(kind?':'+kind:'')+'"',area,kind,n,on);};
+    const group=(k,label,cls)=>has(k)?cmfGroup(cls,label,(o[k].heat?one(k,'heat'):'')+(o[k].vent?one(k,'vent'):'')):'';
+    return '<div class="pcs" '+mark+'>'+group('driver_seat','Driver','d')+(o.steering_wheel?cmfGroup('w','Steering wheel heating',one('steering_wheel','')):'')+group('passenger_seat','Passenger','p')+'</div>';
+  }
+  /* one tap: off -> 1 -> 2 -> 3 -> off (up to the seat's own highest level); the wheel is on or no change */
+  function cycleComfort(c,key){
+    const [area,kind]=key.split(':');c={...(c||{})};
+    if(!kind){if(c[area]==='on')delete c[area];else c[area]='on';return c;}
+    const max=Math.max(1,Number(data.comfort_options?.[area]?.[kind])||3),cur=String(c[area]||''),same=cur.startsWith(kind),n=same?Number(cur.slice(kind.length))||0:0,next=same&&n?(n>=max?0:n+1):1;
+    if(next)c[area]=kind+next;else delete c[area];return c;
+  }
+  /* the manual Start's choice: what was tapped in this popup, else the last one remembered by Home Assistant */
+  const manualComfort=()=>ui.comfort??(data?.config?.manual_comfort||{});
+  /* while a session runs the same buttons show and change what it set on the car; before a start they are the choice */
+  const liveComfort=()=>!!(data?.state?.owner==='companion'&&data.state.session_start);
+  const shownComfort=()=>liveComfort()?{...(data.state.comfort||{})}:manualComfort();
   function editorHtml(){
     const e=edit;return '<div class="editor" data-editor><div class="two">'+
       field('Name','<input data-e="name" maxlength="60" value="'+esc(e.name)+'">','Optional label shown in the list.')+
@@ -341,19 +435,39 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
       (e.repeat==='once'?field('Date','<input type="date" data-e="date" value="'+esc(e.date)+'">','The day of the one-time run.'):'')+
       field(e.mode==='ready_by'?'Ready time':'Start time','<input type="time" data-e="time" value="'+esc(e.time)+'">',e.mode==='ready_by'?'When you want to leave.':'When the climate starts. Home Assistant time zone.')+
       field(e.mode==='ready_by'?'Preparation time':'Duration',durBar('data-e="duration"',e.duration),'The car limits remote climate to 15 minutes.',e.duration+' '+T('min'))+
-      field('Temperature',tempBar('data-e="temperature"',e.temperature),'Cabin temperature for this schedule.',Number(e.temperature).toFixed(1)+' °C')+'</div>'+
+      field('Temperature',tempBar('data-e="temperature"',e.temperature),'Cabin temperature for this schedule.',Number(e.temperature).toFixed(1)+' °C')+'</div>'+comfortHtml(e.comfort,'cb','data-comfort')+
       (e.mode==='ready_by'?'<p class="note">'+esc(T('Starts the preparation time before the ready time. The cabin may not reach the target by then.'))+'</p>':'')+
       '<div class="actions"><button data-act="cancel">'+esc(T('Cancel'))+'</button><button class="go" data-act="save-sched"'+(busy?' disabled':'')+'>'+esc(T('Save schedule'))+'</button>'+(e.id&&admin?'<button class="stop" data-act="del" data-id="'+esc(e.id)+'">'+esc(T('Delete schedule'))+'</button>':'')+'</div></div>';
   }
+  /* session history: what a session set on the seats and wheel, and what it switched off again at its end */
+  const cmfWho={steering_wheel:'Steering wheel heating',driver_seat:'Driver',passenger_seat:'Passenger'};
+  const cmfNames=l=>[...new Set((l||[]).map(x=>T(cmfWho[x.item||x]||x.item||x)))].join(', ');
+  /* a command the car never got (entity missing, session already over): say so, so it does not pass for Done */
+  const cmfSkipped=l=>esc(T('Skipped: {0}',(l||[]).map(s=>T(cmfWho[s.item]||s.item)+' ('+T(s.reason==='missing'?'Not found':'Session ended')+')').join(', ')));
+  function comfortLine(h){
+    const done=h.kind==='comfort_off'?h.off:h.applied;
+    return esc(T(h.kind==='comfort_off'?'Seats & steering wheel turned off':'Seats & steering wheel set'))+(done?.length?': '+esc(cmfNames(done)):'')+(h.failed?.length?' · <span class="err">'+esc(T('Failed: {0}',cmfNames(h.failed)))+'</span>':'')+(h.skipped?.length?' · '+cmfSkipped(h.skipped):'');
+  }
+  function comfortResult(r){
+    if(!r||(!r.applied?.length&&!r.failed?.length&&!r.skipped?.length))return '';
+    const parts=[];
+    if(r.failed?.length)parts.push('<span class="err">'+esc(T('Failed: {0}',cmfNames(r.failed)))+'</span>');
+    else if(r.applied?.length)parts.push(esc(T('Done')));
+    if(r.skipped?.length)parts.push(cmfSkipped(r.skipped));
+    return ' · '+esc(T('Seats & steering wheel'))+': '+parts.join(' · ');
+  }
+  /* "Schedules are off · Turn on": one line above the plans while the main switch is off; Turn on sets the main switch */
+  const pausedNote=()=>'<p class="note q-pnote">'+esc(T('Schedules are off'))+(admin?' · <button type="button" class="q-link" data-act="sched-on"'+(busy?' disabled':'')+'>'+esc(T('Turn on'))+'</button>':'')+'</p>';
+  const pausedTag=()=>' <span class="chip warn q-ptag">'+esc(T('Paused'))+'</span>';
   function schedulesSection(full,parts){
     const cfg=data.config,f=fmt(),up=Object.fromEntries(data.upcoming.map(u=>[u.id,u]));
     const next=data.upcoming.filter(u=>u.next_start).sort((a,b)=>a.next_start-b.next_start)[0];
-    const list=cfg.schedules.map(s=>{const u=up[s.id]||{},last=u.last;return '<div class="sched"><div><b>'+esc(s.name||T('Schedule'))+'</b><small>'+esc(describe(s))+'</small><br><small>'+
-      (u.next_start?esc(T('Next start'))+' '+esc(f.dt(u.next_start))+' → '+esc(f.hm(u.next_stop)):esc(T('No upcoming run')))+(last?' · '+esc(T('Last'))+': '+esc(T(last.kind.replace(/_/g,' ')))+(last.reason?' ('+esc(T(REASONS[last.reason]||last.reason))+')':''):'')+'</small></div>'+
+    const list=cfg.schedules.map(s=>{const u=up[s.id]||{},last=u.last;return '<div class="sched'+(cfg.scheduling_enabled?'':' paused')+'"><div><b>'+esc(s.name||T('Schedule'))+(cfg.scheduling_enabled?'':pausedTag())+'</b><small>'+esc(describe(s))+'</small><br><small>'+
+      (u.next_start?esc(T('Next start'))+' '+esc(f.dt(u.next_start))+' → '+esc(f.hm(u.next_stop)):esc(T('No upcoming run')))+(last?' · '+esc(T('Last'))+': '+esc(T(last.kind.replace(/_/g,' ')))+(last.reason?' ('+esc(T(REASONS[last.reason]||last.reason))+')':''):'')+comfortResult(u.comfort)+'</small></div>'+
       (admin?sw('sched:'+s.id,s.enabled,busy,T('Enabled')+' · '+(s.name||describe(s)))+'<button data-edit="'+esc(s.id)+'" aria-label="'+esc(T('Edit'))+'"><ha-icon icon="mdi:pencil"></ha-icon></button>':'')+'</div>'+
       '';}).join('');
     const btn=admin&&!edit?'<button data-act="new"><ha-icon icon="mdi:plus"></ha-icon>'+esc(T('Create schedule'))+'</button>':'';
-    const body=(!cfg.scheduling_enabled?box('warn','mdi:pause-circle-outline','Scheduled preconditioning is turned off.'):next?'<p class="note">'+esc(T('Next start'))+': <b>'+esc(f.dt(next.next_start))+'</b> · '+esc(T('requested stop'))+' '+esc(f.hm(next.next_stop))+'</p>':'')+
+    const body=(!cfg.scheduling_enabled?pausedNote():next?'<p class="note">'+esc(T('Next start'))+': <b>'+esc(f.dt(next.next_start))+'</b> · '+esc(T('requested stop'))+' '+esc(f.hm(next.next_stop))+'</p>':'')+
       (edit?editorHtml():'')+
       (list||'<p class="note">'+esc(T('No schedules yet.'))+'</p>');
     if(parts)return {btn,body};
@@ -420,7 +534,7 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
       item('Last confirmed state',s.confirmed||'—')+item('Last vehicle report',f.dt(c.report))+item('Tries last time',String(s.last_retries??0))+
       '<div class="kv wide"><small>'+esc(T('Last failure'))+'</small><b>'+(s.last_failure?esc(f.dt(s.last_failure.time)):'—')+'</b>'+(s.last_failure?.error?'<span class="msg">'+esc(s.last_failure.error)+'</span>':'')+'</div>'+
       '</div><div class="row" style="margin-top:10px"><h4>'+esc(T('Session history'))+'</h4>'+(admin&&data.history.length?'<button data-act="clear-hist"'+(busy?' disabled':'')+'><ha-icon icon="mdi:delete-sweep-outline"></ha-icon>'+esc(T('Clear history'))+'</button>':'')+'</div>'+'<p class="note">'+esc(T('Entries older than 30 days are removed automatically.'))+'</p><div class="hist">'+
-      (data.history.map(h=>'<div><span>'+esc(T(h.kind.replace(/_/g,' ')))+(h.reason?' · '+esc(T(REASONS[h.reason]||h.reason)):'')+(h.error?' · <span class="err">'+esc(h.error)+'</span>':'')+'</span><span>'+esc(f.dt(h.time))+'</span></div>').join('')||'<p class="note">'+esc(T('No activity yet.'))+'</p>')+
+      (data.history.map(h=>'<div><span>'+(h.kind==='comfort_result'||h.kind==='comfort_off'?comfortLine(h):esc(T(h.kind.replace(/_/g,' ')))+(h.reason?' · '+esc(T(REASONS[h.reason]||h.reason)):''))+(h.error?' · <span class="err">'+esc(h.error)+'</span>':'')+'</span><span>'+esc(f.dt(h.time))+'</span></div>').join('')||'<p class="note">'+esc(T('No activity yet.'))+'</p>')+
       '</div></details></section>';
   }
   function askConfirm(title,text,label){
@@ -502,15 +616,35 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     });
     root.querySelectorAll('[data-dev]').forEach(b=>b.onclick=()=>{b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed')!=='true'));settleUntil=Date.now()+450;clearTimeout(settleTimer);settleTimer=setTimeout(()=>{if(!dead){lastHtml='';draw();}},470);const d=b.dataset.dev,cur=data.config.notify.devices,devices=cur.includes(d)?cur.filter(x=>x!==d):[...cur,d];save({notify_devices:devices},'Phones saved.');});
     root.querySelectorAll('[data-diag]').forEach(d=>{d.ontoggle=()=>{diagOpen=d.open;};});
-    root.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{if(edit&&edit.id===b.dataset.edit){edit=null;return draw();}edit=structuredClone(data.config.schedules.find(s=>s.id===b.dataset.edit));draw();});
+    root.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{if(edit&&edit.id===b.dataset.edit){edit=null;return draw();}edit=structuredClone(data.config.schedules.find(s=>s.id===b.dataset.edit));
+      /* the editor has no Off choice any more: a plan saved with an explicit Off is shown as "no change" instead of keeping an invisible command */
+      if(edit.comfort){const c={...edit.comfort};let gone=false;for(const k of Object.keys(c))if(c[k]==='off'){delete c[k];gone=true;}if(gone)edit.comfort=c;}
+      draw();});
     root.querySelectorAll('[data-seg]').forEach(b=>b.onclick=()=>{readEditor();edit[b.dataset.seg]=b.dataset.v;draw();});
+    /* one tap per level: 1, 2, 3 and back to off; heat and ventilation of a seat replace each other */
+    root.querySelectorAll('[data-cb]').forEach(b=>b.onclick=()=>{readEditor();edit.comfort=cycleComfort(edit.comfort,b.dataset.cb);draw();});
+    /* The same buttons: before a start they are the remembered choice; while a session runs they change it on the car
+       at once and stay part of the session, so its end still switches off what is on. */
+    root.querySelectorAll('[data-cm]').forEach(b=>b.onclick=async()=>{
+      const key=b.dataset.cm;
+      if(!liveComfort()){ui.comfort=cycleComfort(manualComfort(),key);draw();if(!admin)return;queued.manual_comfort=ui.comfort;clearTimeout(saveTimer);saveTimer=setTimeout(flushDefaults,700);return;}
+      if(!admin||spotBusy)return;
+      const [area,kind]=key.split(':'),cur=String((data.state.comfort||{})[area]||''),n=kind&&cur.startsWith(kind)?Number(cur.slice(kind.length))||0:0,
+        max=Math.max(1,Number(data.comfort_options?.[area]?.[kind])||3),value=kind?(n>=max?0:n+1):(cur==='on'?0:1);
+      spotBusy=true;
+      try{const r=await request('precondition_comfort',{area,kind:kind||'',value});if(r&&r.state)data={...data,...r,recipients:r.recipients||data.recipients};}
+      catch(e){notify(window.__DEEPAL_COMPANION_UI.tError(e?.message)||T('The command failed'),true);}
+      finally{spotBusy=false;if(!dead)draw();}
+    });
     root.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{
       const a=b.dataset.act;
       if(a==='retry')return load();
       if(a==='clear-hist'){return askConfirm(T('Clear the whole session history?'),T('Removes the history of past preconditioning sessions. Recent activity in Notifications is kept.'),T('Delete')).then(ok=>{if(!ok)return;busy=true;draw();return request('precondition_clear_history').then(r=>{data=r;notify(T('Session history cleared.'));}).catch(e=>notify(window.__DEEPAL_COMPANION_UI.tError(e?.message)||T('Could not clear the history.'),true)).finally(()=>{busy=false;draw();});});}
       if(a==='test-notify'){busy=true;draw();request('precondition_test').then(r=>{const ok=(r.deliveries||[]).filter(d=>d.status==='accepted').length;testResult=T('Sent to {0} of {1} phones. Home Assistant accepted it; delivery is not confirmed.',ok,(r.deliveries||[]).length);}).catch(e=>{testResult=window.__DEEPAL_COMPANION_UI.tError(e?.message)||T('Test failed.');}).finally(()=>{busy=false;draw();});return;}
       if(a==='more'){onMore&&onMore(b.dataset.to||null);return;}
-      if(a==='info'){infoOpen=!infoOpen;return draw();}
+      if(a==='info'){infoOpen=!infoOpen;batOpen=false;return draw();}
+      if(a==='bat-info'){batOpen=!batOpen;infoOpen=false;return draw();}
+      if(a==='sched-on'){if(admin&&!busy)save({scheduling_enabled:true},'Saved');return;}
       if(a==='sched-toggle'){schedOpen=!schedOpen;return draw();}
       if(a==='summary-toggle'){summaryOpen=!summaryOpen;return draw();}
       if(a==='reload'){
@@ -521,9 +655,9 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
           else if(r&&r.fresh===false)notify(T('The car did not send a new report yet.'));
         }).catch(e=>notify(window.__DEEPAL_COMPANION_UI.tError(e?.message)||T('Could not refresh.'),true)).finally(()=>{reloading=false;if(!dead)draw();});
       }
-      if(a==='new'){const d=new Date();d.setDate(d.getDate()+1);edit={name:'',repeat:'weekdays',mode:'ready_by',date:d.toISOString().slice(0,10),time:'07:30',duration:data.config.default_duration,temperature:data.config.default_temperature,days:[0,1,2,3,4],enabled:true};return draw();}
+      if(a==='new'){const d=new Date();d.setDate(d.getDate()+1);edit={name:'',repeat:'weekdays',mode:'ready_by',date:d.toISOString().slice(0,10),time:'07:30',duration:data.config.default_duration,temperature:data.config.default_temperature,days:[0,1,2,3,4],enabled:true,comfort:{}};return draw();}
       if(a==='cancel'){edit=null;return draw();}
-      if(a==='save-sched'){readEditor();const item={...edit};const list=item.id?data.config.schedules.map(s=>s.id===item.id?item:s):[...data.config.schedules,item];return save({schedules:list},'Schedule saved.').then(ok=>{if(ok){edit=null;draw();}});}
+      if(a==='save-sched'){readEditor();const item={...edit};if(!data.comfort_options)delete item.comfort;const list=item.id?data.config.schedules.map(s=>s.id===item.id?item:s):[...data.config.schedules,item];return save({schedules:list},'Schedule saved.').then(ok=>{if(ok){edit=null;draw();}});}
       if(a==='del'){const id=b.dataset.id;return askConfirm(T('Delete this schedule?'),T('The schedule is removed. Sessions that already ran stay in the history.'),T('Delete')).then(ok=>{if(!ok)return;edit=null;return save({schedules:data.config.schedules.filter(s=>s.id!==id)},'Schedule deleted.');});}
     });
   }

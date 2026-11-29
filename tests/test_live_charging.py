@@ -228,6 +228,31 @@ class LiveCharging(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "2026.7"):
             await self.activity.test(self.activity.options())
 
+    async def test_ending_sends_only_the_documented_clear_and_repeats_it(self):
+        await self.activity.tick()
+        old_tag = self.calls[0][1]["data"]["tag"]
+        self.now += 300
+        self.readings(charging=False)
+        await self.activity.tick()
+        self.now += 30
+        await self.activity.tick()
+        self.assertEqual([call[1]["message"] for call in self.calls[1:]], ["clear_notification"],
+                         "a message other than clear_notification is not a command: iOS would show it as a notification")
+        self.assertEqual(self.calls[1][1], {"message": "clear_notification", "data": {"tag": old_tag}})
+        self.assertNotIn("live_activity", self.calls[1][1]["data"])
+        self.now += 31
+        await self.activity.tick()
+        self.assertEqual(len(self.calls), 3, "the clear is repeated once after 30 s")
+        self.now += 31
+        await self.activity.tick()
+        self.assertEqual(len(self.calls), 4, "and once more after 60 s")
+
+    async def test_ending_a_test_sends_only_the_clear(self):
+        await self.activity.test(self.activity.options())
+        sent = len(self.calls)
+        await self.activity.test(self.activity.options(), stop=True)
+        self.assertEqual([call[1]["message"] for call in self.calls[sent:]], ["clear_notification"])
+
     def test_default_interval_is_five_minutes(self):
         self.assertEqual(live.validate_live({})["min_interval"], 300)
 

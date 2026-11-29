@@ -1,5 +1,20 @@
 const fs=require("fs"),vm=require("vm"),cp=require("child_process"),assert=require("assert"),z=require("zlib");
 const root="custom_components/deepal_companion",front=root+"/frontend";
+// Write a generated file only when its bytes differ, so unchanged outputs keep their timestamps. A missing file is created; any other read error is thrown.
+const writes={written:0,unchanged:0};
+function writeIfChanged(file,data){const next=Buffer.isBuffer(data)?data:Buffer.from(data,"utf8");let current=null;try{current=fs.readFileSync(file);}catch(error){if(error.code!=="ENOENT")throw error;}if(current&&current.equals(next)){writes.unchanged++;return false;}fs.writeFileSync(file,next);writes.written++;return true;}
+// Home Assistant serves a .gz next to a .js when one exists, so every .js must have a matching, current .gz and no .gz may be left without its .js.
+const walk=(dir)=>fs.readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(dir+"/"+e.name):[dir+"/"+e.name]);
+function finishFrontend(dir){
+ const all=walk(dir);
+ for(const f of all.filter(x=>x.endsWith(".js.gz")&&!fs.existsSync(x.slice(0,-3))))fs.unlinkSync(f);
+ for(const f of all.filter(x=>x.endsWith(".js"))){const lf=fs.readFileSync(f,"utf8").replace(/\r\n/g,"\n");writeIfChanged(f,lf);writeIfChanged(f+".gz",z.gzipSync(Buffer.from(lf,"utf8")));}
+ for(const f of walk(dir).filter(x=>x.endsWith(".js"))){
+  if(!z.gunzipSync(fs.readFileSync(f+".gz")).equals(fs.readFileSync(f)))throw new Error("Compressed copy differs from "+f);
+ }
+}
+// tests/test_build_incremental.cjs loads these helpers without running the build.
+if(require.main!==module){module.exports={writeIfChanged,finishFrontend,writes};return;}
 const version=JSON.parse(fs.readFileSync(root+"/manifest.json","utf8")).version;
 const revision=fs.readFileSync(root+"/const.py","utf8").match(/FRONTEND_REVISION = "([^"]+)"/)[1];
 cp.execFileSync(process.execPath,["scripts/build-tokens.cjs"],{stdio:"inherit"});
@@ -8,8 +23,8 @@ cp.execFileSync(process.execPath,["scripts/build-cost-design.cjs"],{stdio:"inher
 const original=fs.readFileSync("source/card.js","utf8");
 const defaultsStart=original.indexOf("const SECTIONS ="),defaultsEnd=original.indexOf("// Keys changed from the settings UI");
 const context={};vm.createContext(context);vm.runInContext(original.slice(defaultsStart,defaultsEnd)+";this.defaults=DEFAULTS",context);
-fs.writeFileSync(root+"/setting_keys.json",JSON.stringify([...Object.keys(context.defaults),"companion_design","companion_width"],null,2));
-fs.writeFileSync(root+"/defaults.json",JSON.stringify({...context.defaults,companion_design:"",companion_width:0},null,2));
+writeIfChanged(root+"/setting_keys.json",JSON.stringify([...Object.keys(context.defaults),"companion_design","companion_width"],null,2));
+writeIfChanged(root+"/defaults.json",JSON.stringify({...context.defaults,companion_design:"",companion_width:0},null,2));
 let main=original.replace("const DEFAULTS = {",'const DEFAULTS = { companion_design: "", companion_width: 0,').replaceAll("deepal-s05-card","deepal-companion-card").replaceAll("deepal-s05-settings","deepal-companion-settings").replaceAll("__DEEPAL_S05_","__DEEPAL_COMPANION_");
 // Transient display choices stay separate for independent cards, without changing their UI.
 main=main.replaceAll("deepal-s05-view:"+"$"+"{this._c.prefix}","deepal-companion-view-choice:"+"$"+"{this._companion.view_id}");
@@ -22,7 +37,8 @@ const bridge=fs.readFileSync("source/companion-bridge.js","utf8")+"\n"+fs.readFi
 const hook="customElements.define(SETTINGS_TAG, DeepalS05Settings);";assert(main.includes(hook));main=main.replace(hook,bridge+"\n"+fs.readFileSync("source/companion-charge-prompt.js","utf8")+"\n"+fs.readFileSync("source/companion-charge-curve.js","utf8")+"\n"+fs.readFileSync("source/companion-charge-cost.js","utf8")+"\n"+hook);
 
 main=main.replace('name: "Deepal S05 Control Panel"','name: "Deepal Companion"');
-fs.writeFileSync(front+"/companion-card.js",main);
+// The card and energy bundles are written once, by the loop below, after their version and revision references are added, with the LF line endings finishFrontend() would give them.
+const built={"companion-card.js":main.replace(/\r\n/g,"\n")};
 let energy=fs.readFileSync("source/energy.js","utf8").replaceAll("__DEEPAL_S05_","__DEEPAL_COMPANION_");
 const modelHook="      const m = model(raw, tEnd, cap, t0, period, cur, K.haFmt(hass).timeZone);";assert(energy.includes(modelHook));
 energy=energy.replace(modelHook,modelHook+"\n"+fs.readFileSync("source/companion-energy-hook.js","utf8"));
@@ -38,20 +54,14 @@ energy=energy.replace('      body().innerHTML = view(m, ctx);','      lastEnergy
 energy=energy.replace('if (off === 0) run(false);','if (costView || off === 0) run(false);');
 energy=energy.replace('if(g.pricing&&JSON.stringify(g.assignment||null)===JSON.stringify(r||null))','if(g.pricing&&JSON.stringify(g.assignment||null)===JSON.stringify(r||null))');
 energy=energy.replace('this.sensorHistory={};','if(this.archiveOnly)return;\n    this.sensorHistory={};');
-fs.writeFileSync(front+"/energy/energy.js",energy);
+built["energy/energy.js"]=energy.replace(/\r\n/g,"\n");
 for(const file of ["charging-curve.js","companion-card.js","energy/energy.js","notification-rules.js","companion-panel.js","companion-dashboard.js","companion-notifications.js","companion-health.js","companion-charger.js","companion-car-log.js","companion-live.js","companion-card-panel.js","companion-notifications-design.js","notification-design.js","profile-field.js","notification-layout.js","notification-activity.js","cost-design.js","companion-cost-design.js","loader.js",...fs.readdirSync(front+"/lang").filter(x=>x.endsWith(".js")).map(x=>"lang/"+x)]){
- if(file.startsWith("lang/"))fs.writeFileSync(front+"/"+file,fs.readFileSync(front+"/"+file,"utf8").replaceAll("__DEEPAL_S05_","__DEEPAL_COMPANION_"));
- fs.writeFileSync(front+"/"+file,fs.readFileSync(front+"/"+file,"utf8").replace(/\?v=\d+\.\d+\.\d+(?:-[\w.]+)?(?:&rev=[\w.-]+)?/g,'?v='+version+'&rev='+revision).replaceAll('?v=${CARD_VERSION}', '?v=${CARD_VERSION}&rev='+revision));
+ if(file.startsWith("lang/"))writeIfChanged(front+"/"+file,fs.readFileSync(front+"/"+file,"utf8").replaceAll("__DEEPAL_S05_","__DEEPAL_COMPANION_"));
+ writeIfChanged(front+"/"+file,(built[file]??fs.readFileSync(front+"/"+file,"utf8")).replace(/\?v=\d+\.\d+\.\d+(?:-[\w.]+)?(?:&rev=[\w.-]+)?/g,'?v='+version+'&rev='+revision).replaceAll('?v=${CARD_VERSION}', '?v=${CARD_VERSION}&rev='+revision));
  cp.execFileSync(process.execPath,["--check",front+"/"+file]);
- fs.writeFileSync(front+"/"+file+".gz",z.gzipSync(fs.readFileSync(front+"/"+file)));
+ writeIfChanged(front+"/"+file+".gz",z.gzipSync(fs.readFileSync(front+"/"+file)));
 }
-// Home Assistant serves a .gz next to a .js when one exists, so every .js must have a matching, current .gz and no .gz may be left without its .js.
-const walk=(dir)=>fs.readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(dir+"/"+e.name):[dir+"/"+e.name]);
-const all=walk(front);
-for(const f of all.filter(x=>x.endsWith(".js.gz")&&!fs.existsSync(x.slice(0,-3))))fs.unlinkSync(f);
-for(const f of all.filter(x=>x.endsWith(".js"))){const lf=fs.readFileSync(f,"utf8").replace(/\r\n/g,"\n");fs.writeFileSync(f,lf);fs.writeFileSync(f+".gz",z.gzipSync(Buffer.from(lf,"utf8")));}
-for(const f of walk(front).filter(x=>x.endsWith(".js"))){
- if(!z.gunzipSync(fs.readFileSync(f+".gz")).equals(fs.readFileSync(f)))throw new Error("Compressed copy differs from "+f);
-}
+finishFrontend(front);
+console.log("Generated files: "+writes.written+" written, "+writes.unchanged+" unchanged.");
 console.log("Companion bundles built; all JavaScript syntax checks passed; every .gz matches its .js.");
 require("child_process").execFileSync(process.execPath,["tests/test_accent_contrast.cjs"],{stdio:"inherit"});

@@ -199,7 +199,7 @@ module.exports=async page=>{
   /* the charging target lives here now: presets and the slider save the card's charge_target */
   assert.equal(await S('[data-r=target]').isVisible(),true,'the target is set in this block');
   assert.deepEqual(await S('.cl-pre button').allTextContents(),['Off','70%','80%','90%']);
-  assert.equal(await S('#cl-target').getAttribute('max'),'95','the slider stops at 95 %: a limit at 100 % does nothing');
+  assert.equal(await S('#cl-target').getAttribute('max'),'99','the slider stops at 99 %: a limit at 100 % does nothing');
   await S('.cl-pre button').nth(3).click();
   await page.waitForFunction(()=>document.querySelector('deepal-companion-panel').config.charge_target===90);
   assert.equal(await S('.cl-tv').textContent(),'90%','the value shows beside the label');

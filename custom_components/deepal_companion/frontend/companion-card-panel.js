@@ -1,4 +1,4 @@
-import "/deepal_companion/frontend/companion-card.js?v=2.0.1-b3&rev=20261127-01";
+import "/deepal_companion/frontend/companion-card.js?v=2.0.1-b4&rev=20261128-07";
 
 const TAG = "deepal-companion-card";
 const selectionKey = hass => "deepal-companion-selection:" + String(hass?.user?.id || "local");
@@ -29,9 +29,16 @@ class DeepalCompanionCardPanel extends HTMLElement {
   set narrow(_) {}
   set route(_) {}
   set panel(_) {}
-  /* The page height is what is left below Home Assistant's own top area (status bar, header), so the card never ends below the screen */
-  fit = () => { const top = Math.max(0, Math.round(this.getBoundingClientRect().top)), h = Math.round(window.visualViewport?.height || window.innerHeight); const bar = window.innerWidth < 700 ? Math.round(h * 0.04) : 0; /* phones: leave room for the bottom bar / gesture area */
-    if (h > 0 && window.innerWidth < 700) this.style.setProperty("--card-page-h", Math.max(320, h - top - bar) + "px"); else this.style.removeProperty("--card-page-h"); };
+  /* The page height is what is left below Home Assistant's own top area (status bar, header), so the card never ends below the screen.
+     Measured once per width and only from the page's place in the document: while scrolling, the on-screen position is negative and the
+     page would grow, and a phone's address bar changes the visible height every few seconds as it slides. Either one resized the page
+     under the finger, which pulled it back up mid-scroll. Nothing here follows a scroll any more. */
+  fit = () => { const w = window.innerWidth, h = Math.round(window.visualViewport?.height || window.innerHeight); const bar = w < 700 ? Math.round(h * 0.04) : 0; /* phones: leave room for the bottom bar / gesture area */
+    if (h <= 0 || w >= 700) { this.style.removeProperty("--card-page-h"); this._fitW = w; return; }
+    if (w === this._fitW && this._fitH && this.getBoundingClientRect().top < -1) return; /* scrolled: a height change here moves the page */
+    const top = Math.max(0, Math.round(this.getBoundingClientRect().top + (window.scrollY || 0))); /* document position, the same at any scroll */
+    this._fitW = w; this._fitH = h;
+    this.style.setProperty("--card-page-h", Math.max(320, h - top - bar) + "px"); };
   disconnectedCallback() { this.gone = true; window.removeEventListener("resize", this.fit); window.removeEventListener("orientationchange", this.fit); window.visualViewport?.removeEventListener("resize", this.fit); }
   connectedCallback() { this.gone = false; this.fit(); requestAnimationFrame(this.fit); window.addEventListener("resize", this.fit); window.addEventListener("orientationchange", this.fit); window.visualViewport?.addEventListener("resize", this.fit); }
   async start() {

@@ -8,7 +8,7 @@ const EV = {
   charge_done: {
     g: "charge", icon: "mdi:battery-check-outline", label: "Charging complete", sub: "When charging stops and the battery has reached the limit.",
     d: { on: true, delay: 2, repeat: 0, max: 1, sev: "info", thr: 80, away: false, parked: false, actions: [] }, ctl: ["delay", "sev", "thr"], acts: ["dismiss"],
-    thr: { label: "Counts as complete from", unit: "%", min: 50, max: 100, step: 1, sub: "Sent when charging stops at or above this level. If it stops earlier, see “Plugged in, but not charging”." },
+    thr: { label: "Counts as complete from", unit: "%", min: 50, max: 100, step: 1, sub: "Sent when the cable is removed at or above this level, or when the battery is full. If it stops earlier, see “Plugged in, but not charging”." },
     delayHelp: "Minutes charging must have stopped before you are notified.",
     vars: ["name", "battery", "range"], title: "{name} · Charging complete", text: "Battery {battery}%, range {range} km.",
   },
@@ -222,13 +222,16 @@ function normAdv(a) {
   }).filter(Boolean);
   return { on: a.on === true, mode: a.mode === "all" ? "all" : "any", rows };
 }
+/* "The sensor last changed more (or less) than n seconds ago". A sensor that is not loaded (None, for example just after a
+   Home Assistant restart) makes it false instead of a template error. */
+const sinceChange = (e, op, n) => `(states.${e} is not none and (now() - states.${e}.last_changed).total_seconds() ${op} ${n})`;
 /* One row as a template expression (null when the vehicle has no such sensor) */
 function advRow(x, r) {
   const d = ADV.find((v) => v.k === r.s), list = d ? d.e(x.E).filter((e) => e && x.has(e)) : [];
   if (!d || !list.length) return null;
-  const age = (e) => `(now() - states.${e}.last_changed).total_seconds()`, sec = r.t * 60;
-  if (d.k === "odo") return r.v === "moving" ? `${age(list[0])} < 360` : `${age(list[0])} >= ${Math.max(120, sec)}`; /* the car reports about every 5 minutes: "still" needs at least 2 minutes */
-  const one = (e) => `(is_state('${e}', '${r.v}')${sec ? ` and ${age(e)} >= ${sec}` : ""})`;
+  const sec = r.t * 60;
+  if (d.k === "odo") return r.v === "moving" ? sinceChange(list[0], "<", 360) : sinceChange(list[0], ">=", Math.max(120, sec)); /* the car reports about every 5 minutes: "still" needs at least 2 minutes */
+  const one = (e) => `(is_state('${e}', '${r.v}')${sec ? ` and ${sinceChange(e, ">=", sec)}` : ""})`;
   return `(${list.map(one).join(r.v === "on" ? " or " : " and ")})`; /* lights: any of them on, or all of them off */
 }
 /* The "is the car parked" part of an alert: the user's own advanced rows, or the default (car off, or on and not moving). Returns null when it does not apply. */
@@ -240,9 +243,9 @@ function gate(x, e, s) {
   if (!e.parked) return null;
   /* parked: off, or on and not moving. The car never switches itself off, so a car left on is only "parked" when the odometer stops changing.
      on and not moving: the alert comes after e.wait minutes (never less than 10: while driving the odometer updates every few minutes). The "before first alert" time is part of that wait, so the gate opens (wait - delay) minutes after the car stopped and after it was switched on. */
-  const sec = Math.max(120, (Math.max(e.wait, 10) - e.delay) * 60), still = x.has(E.odo) ? `(now() - states.${E.odo}.last_changed).total_seconds() >= ${sec}` : "";
-  if (x.has(E.power) && x.has(E.odo)) return { kind: "default", sec, expr: `(is_state('${E.power}', 'off') or (is_state('${E.power}', 'on') and (now() - states.${E.power}.last_changed).total_seconds() >= ${sec} and ${still}))` };
-  if (x.has(E.odo)) return { kind: "odo", sec: 120, expr: `((now() - states.${E.odo}.last_changed).total_seconds() >= 120)` };
+  const sec = Math.max(120, (Math.max(e.wait, 10) - e.delay) * 60), still = x.has(E.odo) ? sinceChange(E.odo, ">=", sec) : "";
+  if (x.has(E.power) && x.has(E.odo)) return { kind: "default", sec, expr: `(is_state('${E.power}', 'off') or (is_state('${E.power}', 'on') and ${sinceChange(E.power, ">=", sec)} and ${still}))` };
+  if (x.has(E.odo)) return { kind: "odo", sec: 120, expr: sinceChange(E.odo, ">=", 120) };
   if (x.has(E.power)) return { kind: "power", sec: 0, expr: `is_state('${E.power}', 'off')` };
   return null;
 }
@@ -283,7 +286,7 @@ function ruleChecks(x, evId) {
     help: T("Parked means the power is off, or it is on but the odometer has not changed for the wait time. Nothing is sent while you drive.") });
   if (g.kind === "default") {
     out.push({ label: T("Power status is off"), test: wrap(`is_state('${E.power}', 'off')`), help: T(power.help) + " " + T(LATER), show: now(E.power) });
-    out.push({ label: `${T("Car on and not moving for at least")} ${Math.round(g.sec / 60)} min`, test: wrap(`is_state('${E.power}', 'on') and (now() - states.${E.power}.last_changed).total_seconds() >= ${g.sec} and (now() - states.${E.odo}.last_changed).total_seconds() >= ${g.sec}`),
+    out.push({ label: `${T("Car on and not moving for at least")} ${Math.round(g.sec / 60)} min`, test: wrap(`is_state('${E.power}', 'on') and ${sinceChange(E.power, ">=", g.sec)} and ${sinceChange(E.odo, ">=", g.sec)}`),
       help: T("The car is on, but the power status and odometer have not changed for this long. Never less than 2 minutes.") + " " + T(LATER),
       show: `${T("power status")} ${now(E.power)}; ${odo(E.odo)}` });
   } else if (g.kind === "odo") out.push({ label: `${T("Odometer not changing for at least")} 2 min`, test: wrap(g.expr), help: T(odoDef.help), show: odo(E.odo) });
@@ -331,13 +334,23 @@ function logic(x, evId, e) {
   const plugged = `is_state('${E.plug}', 'on') and not ${charging}`;
   const ref = curs.length ? curs[0] : E.chg;
   switch (evId) {
-    case "charge_done": return { expr: `(${ended}) and (${bat} >= 100 or (${bat} >= ${e.thr} and not is_state('${E.plug}', 'off'))) and (now() - states.${ref}.last_changed).total_seconds() < 1800 and not limit_stopped` };
+    case "charge_done": {
+      /* Complete = the battery is full, or charging stopped at the limit and the cable is out. A car with no plug sensor
+         at all keeps the old "stopped at the limit" test (there is nothing to wait for); a sensor that reads unknown or
+         unavailable never proves the cable is out, so a solar dip with the cable in still cannot send it. */
+      /* the cable is out; a plug sensor that went blind just now also counts (cars do that right after unplugging) */
+      const plugOff = x.has(E.plug) ? `(is_state('${E.plug}', 'off') or (states('${E.plug}') in ['unknown', 'unavailable'] and ${sinceChange(E.plug, "<", 1800)}))` : "true";
+      /* The freshness window follows whichever signal proves it: a car unplugged 40 minutes after it finished charging counts,
+         where watching only the (long quiet) current sensor used to drop it. */
+      const recent = x.has(E.plug) ? `(${sinceChange(ref, "<", 1800)} or (${plugOff} and ${sinceChange(E.plug, "<", 1800)}))` : sinceChange(ref, "<", 1800);
+      return { expr: `(${ended}) and (${bat} >= 100 or (${bat} >= ${e.thr} and ${plugOff})) and ${recent} and not limit_stopped` };
+    }
     case "plugged_idle": return { expr: `${plugged} and ${bat} < ${n.events.charge_done.thr} and not limit_stopped` };
     case "charge_interrupted": {
       /* connected, not charging, below the limit AND charging stopped recently (otherwise it is just "connected but not charging") */
-      return { expr: `${plugged} and ${bat} < ${n.events.charge_done.thr} and ${bat} > 0 and (now() - states.${ref}.last_changed).total_seconds() < 7200 and not limit_stopped` };
+      return { expr: `${plugged} and ${bat} < ${n.events.charge_done.thr} and ${bat} > 0 and ${sinceChange(ref, "<", 7200)} and not limit_stopped` };
     }
-    case "charge_started": return { expr: `${charging} and (now() - states.${x.has(E.chg) ? E.chg : ref}.last_changed).total_seconds() < 900` };
+    case "charge_started": return { expr: `${charging} and ${sinceChange(x.has(E.chg) ? E.chg : ref, "<", 900)}` };
     case "charge_target": {
       /* follows the charging target of the Charger limit (charge_target_pct, supplied by the backend each check); with no usable target (Off, or 100 %) the alert's own number counts */
       const goal = "(charge_target_pct | default(0) | int(0))";

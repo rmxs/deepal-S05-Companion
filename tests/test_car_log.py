@@ -182,6 +182,47 @@ class CarLogTests(unittest.TestCase):
         log.handle("binary_sensor.s05_charging", state("off"), now=1030.0)
         self.assertEqual(len(log.rows), 0)
 
+    def test_a_pause_while_the_cable_is_in_is_not_the_end_of_the_charge(self):
+        hass, runtime, log = build()
+        hass.data["binary_sensor.s05_charger_plugged"] = state("on")
+        log.handle("binary_sensor.s05_charger_plugged", state("on"), now=1000.0)
+        log.handle("binary_sensor.s05_charging", state("on"), now=1010.0)
+        hass.data["sensor.s05_battery_level"] = state("60")
+        log.handle("binary_sensor.s05_charging", state("off"), now=1400.0)   # a solar dip
+        self.assertEqual([r["title"] for r in log.rows if r["cat"] == "charging"], ["Charging cable connected", "Charging started"])
+        log.handle("binary_sensor.s05_charging", state("on"), now=2000.0)
+        self.assertEqual(len([r for r in log.rows if r["kind"] == "charging_start"]), 1, "the pause does not start a second charge")
+        hass.data["sensor.s05_battery_level"] = state("70")
+        log.handle("binary_sensor.s05_charger_plugged", state("off"), now=3000.0)
+        rows = [r for r in log.rows if r["cat"] == "charging"]
+        self.assertEqual([r["title"] for r in rows],
+                         ["Charging cable connected", "Charging started", "Charging ended", "Charging cable disconnected"])
+        self.assertEqual(rows[2]["detail"], {"start_level": 70.0, "level": 70.0, "minutes": 23},
+                         "only the 23 minutes it was charging, not the 33 minutes from the start")
+        self.assertIsNone(log.session)
+
+    def test_the_charge_ends_after_a_day_when_the_cable_never_reports_out(self):
+        hass, runtime, log = build()
+        hass.data["binary_sensor.s05_charger_plugged"] = state("on")
+        log.handle("binary_sensor.s05_charging", state("on"), now=1000.0)
+        log.handle("binary_sensor.s05_charging", state("off"), now=1000.0 + 20 * 60)   # a pause, the cable is in
+        self.assertIsNotNone(log.session, "a pause is not the end of the charge")
+        log._tick(1000.0 + 20 * 60 + car_log.HOLD + 1)
+        self.assertIsNone(log.session, "a cable that never reports out cannot keep the charge open for ever")
+        self.assertEqual([r["title"] for r in log.rows if r["cat"] == "charging"][-1], "Charging ended")
+        self.assertEqual(log.rows[-1]["detail"]["minutes"], 20, "the pause is not counted as charging")
+        log.handle("binary_sensor.s05_charging", state("on"), now=1000.0 + car_log.HOLD + 3600)
+        self.assertEqual(len([r for r in log.rows if r["kind"] == "charging_start"]), 2, "the next charge still gets its row")
+
+    def test_a_pause_without_a_plug_reading_still_ends_the_charge(self):
+        hass, runtime, log = build()
+        log.handle("binary_sensor.s05_charging", state("on"), now=1000.0)
+        hass.data["binary_sensor.s05_charger_plugged"] = state("unavailable")
+        hass.data["sensor.s05_battery_level"] = state("80")
+        log.handle("binary_sensor.s05_charging", state("off"), now=1000.0 + 25 * 60)
+        self.assertIsNone(log.session)
+        self.assertEqual(log.rows[-1]["kind"], "charging_end")
+
     def test_connection_lost_needs_time(self):
         hass, runtime, log = build()
         hass.data["binary_sensor.s05_cloud_connection"] = state("off", time.time() - 300)

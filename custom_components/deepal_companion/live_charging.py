@@ -110,12 +110,20 @@ def number(state):
         return None
 
 
+async def end_live(send, device, tag):
+    """End a live notification with the one command Home Assistant documents for it. On iOS Home Assistant turns this
+    clear into the activity's own end push, which dismisses it at once; any other message (for example a made-up
+    "end_live_activity") is not a command and iOS delivers it as an ordinary notification, so it is never sent."""
+    return await send(device, {"message": "clear_notification", "data": {"tag": tag}})
+
+
 class LiveCharging:
     def __init__(self, owner):
         self.owner, self.runtime, self.hass = owner, owner.runtime, owner.hass
         self.state = {}
         self.last_attempt = {}
         self.last_errors = {}
+        self.repeats = []
 
     async def start(self):
         self.state = await self.owner.db("get", self.runtime.vehicle, "live_charging_state", {})
@@ -223,6 +231,7 @@ class LiveCharging:
         options = self.options()
         enabled = self.owner.config["enabled"] and options["enabled"] and supported()
         before = deepcopy(self.state)
+        await self.repeat_ends(now)  # housekeeping first, so a new activity this tick is still the last thing sent
         active = self.state.setdefault("active", {})
         snap = self.snapshot(now, options) if enabled else None
         # A fresh stop must be observed twice; mixed sensor updates do not end an activity.
@@ -245,8 +254,11 @@ class LiveCharging:
                 if not self.state.get("tag"):  # a restored block without a tag: nothing to clear under a known tag
                     del active[device]
                     continue
-                result = await self.send(device, {"message": "clear_notification", "data": {"tag": self.state["tag"]}})
+                tag = self.state["tag"]
+                result = await end_live(self.send, device, tag)
                 self.last_attempt[device] = now
+                # The push behind a clear can be dropped: repeat the clear twice more, silently.
+                self.repeats = [*self.repeats, *((device, tag, now + delay) for delay in (30, 60))]
                 if result["status"] == "accepted":
                     del active[device]
         if not active and (not enabled or stopped):
@@ -284,6 +296,16 @@ class LiveCharging:
         if before != self.state:
             await self.persist()
 
+    async def repeat_ends(self, now):
+        """Silent clears of activities that already ended, in case the first push was dropped. A clear is a command, never a
+        message, so repeating it shows nothing on the phone."""
+        due = [item for item in self.repeats if item[2] <= now]
+        self.repeats = [item for item in self.repeats if item[2] > now]
+        for device, tag, _ in due:
+            if self.state.get("tag") == tag and self.state.get("active", {}).get(device):
+                continue  # the same activity is showing again: it must stay
+            await self.send(device, {"message": "clear_notification", "data": {"tag": tag}})
+
     async def test(self, value, stop=False):
         options = validate_live(value)
         if not supported():
@@ -293,7 +315,7 @@ class LiveCharging:
                 targets = self.state.get("test_devices", [])
                 if not targets:
                     return {"deliveries": [], "ended": True}
-                payload = {"message": "clear_notification", "data": {"tag": self.tag(test=True)}}
+                results = [await end_live(self.send, device, self.tag(test=True)) for device in targets]
             else:
                 snap = self.snapshot(time.time(), options)
                 if snap is None:
@@ -302,7 +324,7 @@ class LiveCharging:
                 if not targets:
                     raise ValueError("Choose a Mobile App phone first")
                 payload = self.payload(snap, options, self.tag(test=True), test=True)
-            results = [await self.send(device, payload) for device in targets]
+                results = [await self.send(device, payload) for device in targets]
             tracked = set(self.state.get("test_devices", []))
             for result in results:
                 if result["status"] == "accepted":

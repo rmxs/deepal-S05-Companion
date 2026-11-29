@@ -5,6 +5,7 @@
 (function () {
 "use strict";
 const EN = (window.__DEEPAL_COMPANION_ENERGY = window.__DEEPAL_COMPANION_ENERGY || {});
+let batteryPer100 = false; /* the per-day battery column shows kWh/100 km instead of kWh; the header switches it */
 let infoOpen = false; /* the calculation notes at the bottom of the Energy window are folded until the user asks */
 let K = null; /* shared card tools: { esc, T, ico, I18N, resolveId } — given by the card in init() */
 const fill = (s, a) => String(s).replace(/\{(\d+)\}/g, (m, i) => (a[i] ?? ""));
@@ -222,6 +223,7 @@ const PCSS = `
 .enpanel .en-tb .bu { color:rgb(var(--ds-info)); } .enpanel .en-tb > span { min-width:0; overflow-wrap:anywhere; }
 .enpanel .en-infotog { width:100%; display:flex; align-items:center; gap:8px; min-height:44px; margin-top:10px; padding:10px 12px; border-radius:14px; border:1px solid var(--ds-line); background: var(--ds-soft); color: var(--ds-fg); font:inherit; font-size:13px; font-weight:600; cursor:pointer; } .enpanel .en-infotog span { flex:1; text-align:left; } .enpanel .en-infotog .i { --is:20px; flex:none; } .enpanel .en-info[hidden] { display:none; }
 .enpanel .en-info { display:flex; align-items:flex-start; gap:8px; padding:10px 12px; border:1px solid var(--ds-line); border-radius:12px; background:rgba(128,128,128,.05); color:var(--ds-fg2); font-size:11px; line-height:1.45; } .enpanel .en-info p { margin:0; font:inherit; } .enpanel .en-info p + p { margin-top:3px; } .enpanel .en-info-icon { flex:none; font-size:14px; line-height:1.3; }
+.enpanel .en-tog { all:unset; cursor:pointer; text-align:right; font:inherit; color:inherit; text-decoration:underline dotted; text-underline-offset:3px; } .enpanel .en-unit { font-size:10px; opacity:.75; white-space:nowrap; } .enpanel .en-tog .en-unit { display:block; }
 .enpanel .en-tb.h { border-top:0; padding:0 2px 4px; font-size:11.5px; color: var(--ds-fg2); } .enpanel .en-tb > :not(:first-child) { text-align:right; } .enpanel .en-tb .z { color: var(--ds-fg2); } .enpanel .en-tb .ok { color: rgb(var(--ds-ac,var(--ds-ok,52,211,153))); }
 .enpanel .en-li { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 2px; border-top:1px solid var(--ds-line); font-size:13.5px; }
 .enpanel .en-li .a { display:flex; gap:12px; min-width:0; flex:1; align-items:center; } .enpanel .en-li .ic { flex:none; width:34px; height:34px; border-radius:50%; background: rgba(var(--ds-ac,var(--ds-ok,52,211,153)), .14); color: rgb(var(--ds-ac,var(--ds-ok,52,211,153))); display:flex; align-items:center; justify-content:center; } .enpanel .en-li .ic .i { --is:18px; }
@@ -519,7 +521,7 @@ class ChargingCosts {
       const g=this.model?.chg.find(row=>String(row.s)===button.dataset.start);if(!g)return;
       button.disabled=true;
       try{
-        const module=await import('/deepal_companion/frontend/charging-curve.js?v=2.0.1-b3&rev=20261127-01');if(!this.host.isConnected)return;
+        const module=await import('/deepal_companion/frontend/charging-curve.js?v=2.0.1-b4&rev=20261128-07');if(!this.host.isConnected)return;
         this.curveDialog?.remove();
         this.curveDialog=module.openCurveDialog(this.host.getRootNode(),this.card._hass,async()=>{
           if(g.id&&!String(g.id).startsWith('recorder_')){const data=await this.card._hass.companionRequest('session_curve',{session_id:g.id});return {...data,mode:data.mode||(typeof g.dc==='boolean'?(g.dc?'DC':'AC'):null)};}
@@ -617,8 +619,8 @@ function view(m, ctx) {
   const fu = m.fuelUsed && hasFuel, tEnd=m.now;
   h += renderEnergyGraph(m,ctx);
   /* 3. per day: days/values without data show "–", not 0 */
-  h += `<div><h4>${esc(T("Per day"))}</h4><div class="en-tb h${fu ? " f4" : ""}"><span>${esc(T("Day"))}</span><span>${esc(T("Km"))}</span><span>${esc(T("Charging"))}</span><span>${esc(T("Battery"))} ↓</span>${fu ? `<span>${esc(T("Petrol"))}</span>` : ""}</div>`;
-  m.days.filter((d) => d.t <= tEnd).reverse().forEach((d) => { h += `<div class="en-tb${fu ? " f4" : ""}"><span>${esc(lbl(d.t))}</span><span class="${d.km > 0 ? "" : "z"}">${d.km > 0 ? esc(f(d.km, d.km < 10 ? 1 : 0)) : "–"}</span><span class="${d.n ? "ok" : "z"}">${d.n ? (d.kwh > 0 ? esc(f(d.kwh, 1)) + " kWh" : "✓") : "–"}</span><span class="${d.batteryUsed > 0 ? "bu" : "z"}">${d.batteryUsed > 0 ? "−" + esc(f(d.batteryUsed, 1)) + " kWh" : "–"}</span>${fu ? `<span class="${d.fuel > 0 ? "fu" : "z"}">${d.fuel > 0 ? "−" + esc(f(d.fuel, 1)) + " L" : "–"}</span>` : ""}</div>`; });
+  h += `<div><h4>${esc(T("Per day"))}</h4><div class="en-tb h${fu ? " f4" : ""}"><span>${esc(T("Day"))}</span><span>${esc(T("Km"))}</span><span>${esc(T("Charging"))}</span><button type="button" class="en-tog" data-entoggle aria-pressed="${batteryPer100}" title="${esc(T("Tap to switch between kWh and kWh/100 km"))}">${esc(T("Battery"))} ↓${batteryPer100 ? ' <small class="en-unit">/100 km</small>' : ""}</button>${fu ? `<span>${esc(T("Petrol"))}</span>` : ""}</div>`;
+  m.days.filter((d) => d.t <= tEnd).reverse().forEach((d) => { h += `<div class="en-tb${fu ? " f4" : ""}"><span>${esc(lbl(d.t))}</span><span class="${d.km > 0 ? "" : "z"}">${d.km > 0 ? esc(f(d.km, d.km < 10 ? 1 : 0)) : "–"}</span><span class="${d.n ? "ok" : "z"}">${d.n ? (d.kwh > 0 ? esc(f(d.kwh, 1)) + " kWh" : "✓") : "–"}</span><span class="${d.batteryUsed > 0 ? "bu" : "z"}">${batteryPer100 ? (d.batteryUsed > 0 && d.km >= 1 ? esc(f(d.batteryUsed / d.km * 100, 1)) : "–") : (d.batteryUsed > 0 ? "−" + esc(f(d.batteryUsed, 1)) + " kWh" : "–")}</span>${fu ? `<span class="${d.fuel > 0 ? "fu" : "z"}">${d.fuel > 0 ? "−" + esc(f(d.fuel, 1)) + " L" : "–"}</span>` : ""}</div>`; });
   h += "</div>";
   /* 4. charges */
   h += `<div><h4>${esc(T("Charges"))}</h4>`;
@@ -904,6 +906,19 @@ m.curveRaw=raw;
 
   d.addEventListener("click", (e) => {
     if (e.target.closest("[data-cc]")) return;
+    if (e.target.closest("[data-entoggle]")) {
+      batteryPer100 = !batteryPer100;
+      if (lastChart) {
+        const {m,ctx}=lastChart;
+        // Re-rendering the body resets scroll positions; keep them where the user was.
+        const scrolls=[];for(let n=d;n;n=n.parentElement||n.getRootNode?.().host)if(n.scrollTop)scrolls.push([n,n.scrollTop]);
+        const winY=window.scrollY;
+        body().innerHTML = view(m, ctx); paintNav(ctx.lang); costs.decorate(m, ctx); bind(m, ctx);
+        for(const [n,y] of scrolls)n.scrollTop=y;window.scrollTo(0,winY);
+        d.querySelector("[data-entoggle]")?.focus({preventScroll:true});
+      }
+      return;
+    }
     const tog = e.target.closest("[data-eninfo]");
     if (tog) { infoOpen = !infoOpen; tog.setAttribute("aria-expanded", String(infoOpen)); const box = d.querySelector(".en-info"); if (box) box.hidden = !infoOpen; const ic0 = tog.querySelector(".i"); if (ic0) ic0.outerHTML = ico(infoOpen ? "chevu" : "chevd"); return; }
     const p = e.target.closest("[data-period]");

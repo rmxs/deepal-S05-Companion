@@ -66,8 +66,8 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_preconditioning_commands_need_control_permission(self):
         started = []
-        async def request_start(temperature, duration, source=None):
-            started.append(source); return {"ok": True}
+        async def request_start(temperature, duration, source=None, comfort=None):
+            started.append(source); started.append(comfort); return {"ok": True}
         async def request_stop(source=None):
             started.append("stop"); return {"ok": True}
         self.hub.vehicles["car"].preconditioning = types.SimpleNamespace(entity=lambda logical: "climate.s05_cabin_climate", request_start=request_start, request_stop=request_stop, snapshot=lambda: {})
@@ -78,9 +78,9 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         for op in ("precondition_start", "precondition_stop"):
             refused = await self.request(op, {"temperature": 21, "duration": 10}, user(False))
             self.assertTrue(refused.errors and not refused.results, op + " must be refused without control permission")
-            allowed = await self.request(op, {"temperature": 21, "duration": 10}, user(True))
+            allowed = await self.request(op, {"temperature": 21, "duration": 10, "comfort": {"steering_wheel": "on"}}, user(True))
             self.assertTrue(allowed.results and not allowed.errors, allowed.errors)
-        self.assertEqual(started, ["manual", "stop"])
+        self.assertEqual(started, ["manual", {"steering_wheel": "on"}, "stop"], "Start passes the seats and wheel on")
         async def refresh_now():
             return {"fresh": True}
         self.hub.vehicles["car"].preconditioning.refresh_now = refresh_now

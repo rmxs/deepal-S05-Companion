@@ -1,7 +1,7 @@
 """Constants for Deepal Companion."""
 DOMAIN = "deepal_companion"
-VERSION = "2.0.1-b3"
-FRONTEND_REVISION = "20261127-01"
+VERSION = "2.0.1-b4"
+FRONTEND_REVISION = "20261128-07"
 FRONTEND_VERSION = VERSION + "&rev=" + FRONTEND_REVISION
 SIGNAL = f"{DOMAIN}_updated"
 PLAN_SIGNAL = f"{DOMAIN}_plan_updated"

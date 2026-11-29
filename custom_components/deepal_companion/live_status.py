@@ -9,7 +9,7 @@ import re
 import time
 
 from .const import update_floor, vehicle_entity
-from .live_charging import local_time, number, palette_color, stamp, supported
+from .live_charging import end_live, local_time, number, palette_color, stamp, supported
 from .phone_text import tr
 
 OPEN_ITEMS = {
@@ -187,9 +187,14 @@ class LiveStatus:
             return True
         return power is not None and str(power.state).lower() not in {"off", "unknown", "unavailable", "none", ""}
 
-    def open_snapshot(self, now, options):
+    def open_snapshot(self, now, options, keep=False, held=None):
+        """`held` is what the showing notification last reported (items and unlocked). While it shows (`keep`), a reading
+        that is unavailable, unknown or old keeps its held value: only a fresh closed or locked reading ends it."""
+        held = held if keep and isinstance(held, dict) else None
         if not self.connected(now, options):
-            return None
+            # A cloud outage tells nothing about the car: a showing notification stays as it was, without an update.
+            return {"active": bool(held["items"] or held["unlocked"]), "items": list(held["items"]), "unlocked": bool(held["unlocked"]),
+                    "updated": held.get("updated", 0)} if held else None
         odo = self.get("sensor.total_odometer")
         stale_odo = bool(options["only_parked"] and odo is not None and not self.fresh(odo, now, options))
         if options["only_parked"] and self.running(options, now):
@@ -201,6 +206,8 @@ class LiveStatus:
             logical, label = OPEN_ITEMS[key]
             state = self.get(logical)
             if not self.fresh(state, now, options):
+                if held and label in held["items"]:
+                    items.append(label)  # no fresh reading: still open as far as anyone knows
                 continue
             known = True
             if state.state != "on":
@@ -208,26 +215,34 @@ class LiveStatus:
             if key.endswith("_window"):
                 opening = self.get("sensor." + logical.split(".", 1)[1].removesuffix("_open") + "_opening")
                 if opening is not None and not self.fresh(opening, now, options):
+                    if held and label in held["items"]:
+                        items.append(label)
                     continue
                 value = number(opening) if opening is not None else None
                 if value is not None and value <= 0:
                     continue
             items.append(label)
         unlocked, lock = False, self.get("lock.doors")
-        if options["include_unlocked"] and self.fresh(lock, now, options):
-            known = True
-            unlocked = lock.state == "unlocked"
+        if options["include_unlocked"]:
+            if self.fresh(lock, now, options):
+                known = True
+                unlocked = lock.state == "unlocked"
+            elif held and held["unlocked"]:
+                unlocked = True  # an unavailable, unknown or old lock reading is not "locked"
             sensor = self.get("binary_sensor.doors_lock_state")
             if unlocked and sensor is not None:
                 if self.fresh(sensor, now, options) and sensor.state in {"on", "off"}:
+                    known = True
                     unlocked = sensor.state == "on"  # a missing or stale second sensor does not hide an unlocked car
-        if not known:
+        if not known and not held:
             return None
         stamps = [stamp(self.get(OPEN_ITEMS[key][0])) for key in options["items"] if self.get(OPEN_ITEMS[key][0]) is not None]
         snap = {"active": bool(items or unlocked), "items": items, "unlocked": unlocked, "updated": max(stamps + [stamp(lock) if lock else 0])}
         # A parked car does not report its odometer, so an old report is normal. It cannot prove the car is parked, so it never
         # starts an alert, but it must not keep a running one alive once fresh reports show everything closed and locked.
-        return None if stale_odo and snap["active"] else snap
+        # `keep` is for a notification that is already showing: a stale odometer must not end it while the lock and the
+        # watched doors, windows, bonnet or trunk still report it open or unlocked. It ends on the fresh locked reading.
+        return None if stale_odo and snap["active"] and not keep else snap
 
     def end_reason(self, kind, options):
         """The plain reason a live notification ended because its condition stopped."""
@@ -252,8 +267,8 @@ class LiveStatus:
                            parking_basis=f"Odometer unchanged for {options['parked_after']} seconds means parked; otherwise moving. Without odometer, engine/power status is used.")
         return details
 
-    def snapshot(self, kind, now, options):
-        return self.climate_snapshot(now, options) if kind == "climate" else self.open_snapshot(now, options)
+    def snapshot(self, kind, now, options, keep=False, held=None):
+        return self.climate_snapshot(now, options) if kind == "climate" else self.open_snapshot(now, options, keep, held)
 
     # ---- notification content -----------------------------------------------------------------------------------
     def color(self, kind, options, snap):
@@ -343,11 +358,11 @@ class LiveStatus:
 
     # ---- engine -------------------------------------------------------------------------------------------------
     async def end_on_phone(self, device, tag, kind, now):
-        """iOS ends a Live Activity with its own command, and the silent push behind a clear can be dropped, so the clear is
-        repeated twice more (30 s and 60 s later) unless a new notification took over the tag in the meantime."""
-        if getattr(self.owner, "recipient_os", lambda _device: "")(device) == "ios":
-            await self.send(device, {"message": "end_live_activity", "data": {"tag": tag, "live_activity": True}})  # without live_activity iOS shows the text as a normal alert
+        """End the live notification without showing anything (see end_live). The push behind a clear can be dropped, so the
+        clear is repeated twice more (30 s and 60 s later) unless a new notification took over the tag in the meantime."""
+        result = await end_live(self.send, device, tag)
         self.repeats = [*getattr(self, "repeats", []), *((device, tag, kind, now + delay) for delay in (30, 60))]
+        return result
 
     async def repeat_ends(self, now):
         due = [item for item in getattr(self, "repeats", []) if item[3] <= now]
@@ -355,7 +370,7 @@ class LiveStatus:
         for device, tag, kind, _ in due:
             if self.state.get(kind, {}).get("active", {}).get(device):
                 continue  # a new notification is showing: it must stay
-            await self.send(device, {"message": "clear_notification", "data": {"tag": tag}})  # silent; end_live_activity is never repeated: when no activity is left the phone shows it as a visible notification
+            await self.send(device, {"message": "clear_notification", "data": {"tag": tag}})  # a command, so repeating it shows nothing
 
     async def tick(self, now=None):
         now = time.time() if now is None else now
@@ -376,12 +391,15 @@ class LiveStatus:
         enabled = self.owner.config["enabled"] and options["enabled"] and supported()
         state = self.state.setdefault(kind, {})
         active = state.setdefault("active", {})
-        snap = self.snapshot(kind, now, options) if enabled else None
+        snap = self.snapshot(kind, now, options, keep=bool(active), held=state.get("held")) if enabled else None
+        if kind == "open" and active and snap is not None:  # what the showing notification stands for, as last known
+            state["held"] = {"items": list(snap["items"]), "unlocked": bool(snap["unlocked"]), "updated": state.get("held", {}).get("updated", 0)}
         if enabled and snap is None:
             state.setdefault("unknown_since", now)
         else:
             state.pop("unknown_since", None)
-        lost = enabled and snap is None and now - state.get("unknown_since", now) >= options["max_age"]
+        # Missing reports never end a showing open/unlocked notification; only a fresh closed and locked reading does.
+        lost = enabled and snap is None and now - state.get("unknown_since", now) >= options["max_age"] and not (kind == "open" and active)
         wanted = bool(snap and snap["active"])
         moving = options.get("only_parked") and self.running(options, now)
         if (kind == "open" or moving) and not wanted and not active:
@@ -402,16 +420,15 @@ class LiveStatus:
         stop = ended or bool(state.get("expired"))
         for device in list(active):
             if not enabled or device not in options["devices"] or stop:
-                if now - self.last_attempt.get(device, 0) < 30:
+                if now - self.last_attempt.get((kind, device), 0) < 30:
                     continue
                 if not state.get("tag"):  # a restored block without a tag: nothing was sent under a known tag, so there is nothing to clear
                     del active[device]
                     continue
-                result = await self.send(device, {"message": "clear_notification", "data": {"tag": state["tag"]}})
-                self.last_attempt[device] = now
+                result = await self.end_on_phone(device, state["tag"], kind, now)
+                self.last_attempt[(kind, device)] = now
                 if result["status"] == "accepted":
                     del active[device]
-                    await self.end_on_phone(device, state["tag"], kind, now)
         if not active and (not enabled or stop):
             kept = {key: state[key] for key in ("test_devices", "expired") if state.get(key)}
             if state.get("logged"):
@@ -425,7 +442,7 @@ class LiveStatus:
             state["tag"] = self.tag(kind)
         for device in options["devices"]:
             previous = active.get(device, {})
-            if now - self.last_attempt.get(device, previous.get("sent", 0)) < options["min_interval"]:
+            if now - self.last_attempt.get((kind, device), previous.get("sent", 0)) < options["min_interval"]:
                 continue
             signature = self.signature(kind, snap, options)
             refreshed = now - previous.get("sent", 0) >= 600 and snap["updated"] > previous.get("updated", 0)
@@ -433,9 +450,11 @@ class LiveStatus:
                 continue
             payload = self.payload(kind, {**snap, "start_temp": state.get("start_temp")}, options, state["tag"], state.get("since"))
             result = await self.send(device, payload)
-            self.last_attempt[device] = now
+            self.last_attempt[(kind, device)] = now  # same key as the reads above, or a failed push is retried every tick
             if result["status"] == "accepted":
                 active[device] = {"sent": now, "signature": signature, "updated": snap["updated"]}
+                if kind == "open":
+                    state["held"] = {"items": list(snap["items"]), "unlocked": bool(snap["unlocked"]), "updated": snap["updated"]}
                 self.last_errors.pop((kind, device), None)
                 if not state.get("logged"):  # one Recent activity entry per live notification, not one per update
                     state["logged"] = True
@@ -476,7 +495,7 @@ class LiveStatus:
                 targets = state.get("test_devices", [])
                 if not targets:
                     return {"deliveries": [], "ended": True}
-                payload = {"message": "clear_notification", "data": {"tag": self.tag(kind, test=True)}}
+                results = [await end_live(self.send, device, self.tag(kind, test=True)) for device in targets]
             else:
                 targets = options["devices"]
                 if not targets:
@@ -484,7 +503,7 @@ class LiveStatus:
                 sample = ({"current": 18.5, "target": 22.0, "outside": 9.0, "unit": "°C", "start_temp": 12.0, "updated": time.time()} if kind == "climate"
                           else {"items": ["Front left door", "Trunk"], "unlocked": True, "updated": time.time()})
                 payload = self.payload(kind, sample, options, self.tag(kind, test=True), time.time() - 120, test=True)
-            results = [await self.send(device, payload) for device in targets]
+                results = [await self.send(device, payload) for device in targets]
             tracked = set(state.get("test_devices", []))
             for result in results:
                 if result["status"] == "accepted":

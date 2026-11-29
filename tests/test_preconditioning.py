@@ -830,3 +830,251 @@ class RobustnessTests(Base):
         self.assertTrue(again["throttled"] and not again["fresh"])
         self.assertEqual(self.car.refreshes, before + 1, "a second press right away does not ask the car again")
         self.assertNotIn("climate", [call[0] for call in self.car.calls], "refreshing never touches the climate")
+
+
+class ComfortTests(Base):
+    """Seats and steering wheel of a scheduled plan: stored with "no change" by default, sent only after the climate
+    start is confirmed, missing entities skipped, failures retried once quietly and shown in the plan's last run."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.extra = {"switch.s05_steering_wheel_heating": st("off"),
+                      "number.s05_front_left_seat_heating_level": st("0", {"max": 3}),
+                      "number.s05_front_left_seat_ventilation_level": st("2", {"max": 3}),
+                      "number.s05_front_right_seat_heating_level": st("0", {"max": 3})}
+        base_get, self.comfort_calls, self.comfort_fail = self.hass.states.get, [], []
+        self.hass.states.get = lambda entity: self.extra.get(entity) or base_get(entity)
+        car_call = self.car.call
+
+        async def call(domain, service, data):
+            if domain in ("switch", "number"):
+                self.comfort_calls.append((domain, service, data))
+                if self.comfort_fail:
+                    error = self.comfort_fail.pop(0)
+                    if error:
+                        raise error
+                entity = data.get("entity_id")  # the car keeps what was just set, like a real one
+                if entity in self.extra:
+                    if domain == "switch":
+                        self.extra[entity] = st("on" if service == "turn_on" else "off", self.extra[entity].attributes)
+                    else:
+                        self.extra[entity] = st(str(data.get("value", 0)), self.extra[entity].attributes)
+                return
+            await car_call(domain, service, data)
+        self.ctl.call = call
+
+    def plan(self, comfort=None):
+        item = {"repeat": "daily", "time": "09:05", "duration": 10, "temperature": 21, "created": 1, "updated": 1}
+        if comfort is not None:
+            item["comfort"] = comfort
+        return pc.validate_schedule(item)
+
+    async def run_plan(self, comfort):
+        plan = self.plan(comfort)
+        self.ctl.config["schedules"] = [plan]
+        due = pc.occurrences(plan, ZoneInfo("Europe/Athens"), T0, T0 + 86400)[0][0]
+        self.now = due - 30
+        await self.run_to(due + 120)
+        return plan
+
+    def test_old_plans_get_no_change(self):
+        stored = {"schedules": [{"id": "old1", "name": "", "enabled": True, "repeat": "daily", "date": "", "days": [0], "time": "07:00",
+                                 "mode": "start", "duration": 10, "temperature": 21.0, "created": 1, "updated": 1}]}
+        self.assertEqual(pc.validate(stored)["schedules"][0]["comfort"], {})
+        self.assertEqual(self.plan({"steering_wheel": "", "driver_seat": None})["comfort"], {})
+        for bad in ({"steering_wheel": "max"}, {"driver_seat": "heat4"}, {"rear_seat": "off"}, ["on"]):
+            with self.assertRaises(ValueError):
+                self.plan(bad)
+
+    async def test_saving_from_an_older_page_keeps_the_plan_settings(self):
+        plan = self.plan({"steering_wheel": "on"})
+        self.ctl.config["schedules"] = [plan]
+        older = {k: v for k, v in plan.items() if k != "comfort"}
+        await self.ctl.save({"schedules": [{**older, "enabled": False}]})
+        self.assertEqual(self.ctl.config["schedules"][0]["comfort"], {"steering_wheel": "on"})
+
+    async def test_plan_without_settings_sends_nothing_extra(self):
+        await self.run_plan(None)
+        self.assertEqual(self.comfort_calls, [])
+        self.assertNotIn("comfort_result", self.kinds())
+
+    async def test_applied_after_confirmed_start_and_missing_entities_skipped(self):
+        plan = await self.run_plan({"steering_wheel": "on", "driver_seat": "heat2", "passenger_seat": "vent1"})
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        self.assertLess(self.kinds().index("comfort_result"), self.kinds().index("start_confirmed"), "sent after the start is confirmed")
+        self.assertEqual(self.comfort_calls, [
+            ("switch", "turn_on", {"entity_id": "switch.s05_steering_wheel_heating"}),
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_ventilation_level", "value": 0}),  # was on: switched off first
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_heating_level", "value": 2}),
+        ])  # the passenger has no ventilation entity: skipped, its heating (already 0) untouched
+        result = next(h for h in self.ctl.history if h["kind"] == "comfort_result")
+        self.assertEqual(result["applied"], ["driver_seat", "steering_wheel"])
+        self.assertEqual(result["skipped"], [{"item": "passenger_seat", "reason": "missing"}])
+        self.assertEqual(self.ctl.snapshot()["upcoming"][0]["comfort"]["session_id"], self.ctl.state["session_id"])
+        self.assertEqual(plan["id"], result["schedule_id"])
+
+    async def test_failure_is_retried_quietly_and_never_blocks_the_climate(self):
+        self.comfort_fail = [RuntimeError("timeout"), RuntimeError("timeout again")]
+        sent_before = len(self.sent)
+        await self.run_plan({"steering_wheel": "on"})
+        self.assertEqual(len(self.comfort_calls), 2, "one quiet retry")
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        result = next(h for h in self.ctl.history if h["kind"] == "comfort_result")
+        self.assertEqual(result["failed"][0]["item"], "steering_wheel")
+        titles = [p["title"] for p in self.sent[sent_before:]]
+        self.assertFalse(any("Retry" in t for t in titles), "no retry message")
+
+    async def test_a_seat_retry_does_not_hold_the_next_function(self):
+        """retry_delay is the climate's; a seat retry waits a few seconds, so the next seat is not held up for it."""
+        waits, inner = [], self.ctl.sleep
+
+        async def spy(seconds):
+            waits.append(seconds)
+            await inner(seconds)
+
+        self.ctl.sleep = spy
+        self.comfort_fail = [RuntimeError("timeout"), None]
+        await self.ctl.request_start(22, 10, comfort={"driver_seat": "heat2", "passenger_seat": "heat1"})
+        await self.settle()
+        self.assertIn(5, waits, "the seat retry waits five seconds")
+        self.assertNotIn(self.ctl.config["retry_delay"], waits, "not the climate's retry delay")
+        self.assertEqual(self.comfort_calls[-1][2]["entity_id"], "number.s05_front_right_seat_heating_level",
+                         "the passenger seat was sent right after the retry")
+
+    async def test_manual_start_without_a_choice_never_touches_seats(self):
+        self.ctl.config["schedules"] = [self.plan({"steering_wheel": "on"})]
+        await self.ctl.request_start(22, 10)
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        self.assertEqual(self.comfort_calls, [])
+
+    async def test_manual_start_with_a_choice_applies_it_after_the_confirmed_start(self):
+        """One move: Start carries the seats and wheel; they are sent once the climate is confirmed on."""
+        await self.ctl.request_start(22, 10, comfort={"steering_wheel": "on", "driver_seat": "heat3"})
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        self.assertLess(self.kinds().index("comfort_result"), self.kinds().index("start_confirmed"))
+        self.assertEqual(self.comfort_calls, [
+            ("switch", "turn_on", {"entity_id": "switch.s05_steering_wheel_heating"}),
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_ventilation_level", "value": 0}),  # exclusive: off first
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_heating_level", "value": 3}),
+        ])
+        result = next(h for h in self.ctl.history if h["kind"] == "comfort_result")
+        self.assertIsNone(result["schedule_id"])
+        self.assertEqual(result["applied"], ["driver_seat", "steering_wheel"])
+        with self.assertRaises(ValueError):
+            await self.ctl.request_start(22, 10, comfort={"driver_seat": "heat9"})
+
+    async def test_last_manual_choice_is_remembered(self):
+        await self.ctl.save({"manual_comfort": {"passenger_seat": "heat1", "steering_wheel": ""}})
+        self.assertEqual(self.ctl.config["manual_comfort"], {"passenger_seat": "heat1"})
+        self.assertEqual(pc.validate({})["manual_comfort"], {}, "older saved settings get no choice")
+        with self.assertRaises(ValueError):
+            await self.ctl.save({"manual_comfort": {"steering_wheel": "max"}})
+
+    def offs(self, start):
+        return [c for c in self.comfort_calls[start:]]
+
+    async def test_stop_button_turns_off_only_what_the_session_switched_on(self):
+        await self.ctl.request_start(22, 15, comfort={"steering_wheel": "on", "driver_seat": "heat2"})
+        await self.settle()
+        before = len(self.comfort_calls)
+        await self.ctl.request_stop()
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertEqual(sorted(self.offs(before), key=str), sorted([
+            ("switch", "turn_off", {"entity_id": "switch.s05_steering_wheel_heating"}),
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_heating_level", "value": 0}),
+        ], key=str), "the ventilation it only set to 0 and the passenger it never touched stay as they are")
+        off = next(h for h in self.ctl.history if h["kind"] == "comfort_off")
+        self.assertEqual((off["reason"], off["off"], off["failed"]), ("manual", ["driver_seat", "steering_wheel"], []))
+        self.assertNotIn("comfort_set", self.ctl.state)
+
+    async def test_time_up_turns_off_a_plans_seats_with_a_quiet_retry(self):
+        plan = await self.run_plan({"passenger_seat": "heat1"})
+        before = len(self.comfort_calls)
+        self.comfort_fail = [RuntimeError("busy"), None]
+        await self.run_to(self.now + 11 * 60)  # the plan runs 10 minutes
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertEqual(self.offs(before), [("number", "set_value", {"entity_id": "number.s05_front_right_seat_heating_level", "value": 0})] * 2)
+        off = next(h for h in self.ctl.history if h["kind"] == "comfort_off")
+        self.assertEqual((off["reason"], off["off"], off["schedule_id"]), ("duration", ["passenger_seat"], plan["id"]))
+
+    async def test_car_ending_the_climate_turns_the_seats_off(self):
+        await self.ctl.request_start(22, 15, comfort={"steering_wheel": "on"})
+        await self.settle()
+        before = len(self.comfort_calls)
+        self.car.on, self.car.report = False, self.now + 400
+        await self.run_to(self.now + 420)
+        self.assertIn("auto_shutdown", self.kinds())
+        self.assertEqual(self.offs(before), [("switch", "turn_off", {"entity_id": "switch.s05_steering_wheel_heating"})])
+        self.assertEqual(next(h for h in self.ctl.history if h["kind"] == "comfort_off")["reason"], "auto_shutdown")
+
+    async def test_nothing_switched_on_means_nothing_switched_off(self):
+        self.comfort_fail = [RuntimeError("x"), RuntimeError("y")]  # the wheel never came on
+        await self.ctl.request_start(22, 15, comfort={"steering_wheel": "on"})
+        await self.settle()
+        before = len(self.comfort_calls)
+        await self.ctl.request_stop()
+        await self.settle()
+        self.assertEqual(self.offs(before), [])
+        self.assertNotIn("comfort_off", self.kinds())
+
+    async def test_a_level_already_set_before_the_session_is_left_alone(self):
+        """Only what this session switched on is switched off again: a seat or wheel already at that level is not touched."""
+        self.extra["switch.s05_steering_wheel_heating"] = st("on")
+        self.extra["number.s05_front_left_seat_heating_level"] = st("2", {"max": 3})
+        self.extra["number.s05_front_left_seat_ventilation_level"] = st("0", {"max": 3})
+        await self.ctl.request_start(22, 15, comfort={"steering_wheel": "on", "driver_seat": "heat2"})
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        self.assertEqual(self.comfort_calls, [], "nothing to send: the car already reads that")
+        before = len(self.comfort_calls)
+        await self.ctl.request_stop()
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertEqual(self.offs(before), [], "left exactly as they were")
+        self.assertNotIn("comfort_off", self.kinds())
+
+    async def test_abandoned_session_turns_the_seats_off(self):
+        """A session that could never be verified still switches off what it switched on when it is given up."""
+        await self.ctl.request_start(22, 15, comfort={"driver_seat": "heat1"})
+        await self.settle()
+        before = len(self.comfort_calls)
+        self.car.on, self.car.report = None, self.now
+        self.ctl.state["deadline"] = self.now - 3601
+        self.ctl.state["stop_at"] = None
+        await self.ctl.tick()
+        await self.settle()
+        self.assertIn("session_abandoned", self.kinds())
+        self.assertEqual(self.offs(before), [("number", "set_value", {"entity_id": "number.s05_front_left_seat_heating_level", "value": 0})])
+
+    async def test_a_seat_changed_while_the_session_runs_goes_to_the_car_at_once(self):
+        """The buttons stay usable during a session: a tap changes the car now and stays part of the session."""
+        await self.ctl.request_start(22, 15, comfort={"driver_seat": "heat1"})
+        await self.settle()
+        before = len(self.comfort_calls)
+        snapshot = await self.ctl.set_comfort("driver_seat", "vent", 2)
+        self.assertEqual(self.comfort_calls[before:], [
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_heating_level", "value": 0}),
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_ventilation_level", "value": 2}),
+        ], "the other function goes off first, then the chosen level")
+        self.assertEqual(snapshot["state"]["comfort"]["driver_seat"], "vent2")
+        self.assertEqual([e["logical"] for e in snapshot["state"]["comfort_set"]],
+                         ["number.front_left_seat_ventilation_level"], "the heat it switched off is no longer booked")
+        await self.ctl.request_stop()
+        await self.settle()
+        self.assertEqual(self.comfort_calls[before + 2:], [
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_ventilation_level", "value": 0}),
+        ], "only what the session switched on is switched off")
+        with self.assertRaises(ValueError):
+            await self.ctl.set_comfort("driver_seat", "vent", 1)
+
+    def test_editor_offers_only_existing_entities(self):
+        options = self.ctl.comfort_options()
+        self.assertEqual(options, {"steering_wheel": True, "driver_seat": {"heat": 3, "vent": 3}, "passenger_seat": {"heat": 3, "vent": 0}})
+        self.extra.clear()
+        self.assertEqual(self.ctl.comfort_options()["steering_wheel"], False)
+
+    def test_snapshot_has_no_live_levels_any_more(self):
+        self.assertNotIn("comfort_now", self.ctl.snapshot(), "the popup no longer controls the seats live")

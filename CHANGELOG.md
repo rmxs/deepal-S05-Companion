@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.0.1-b4 — Beta
+
+### New
+- **Energy: kWh/100 km in the Per day table:** tap **Battery ↓** in the Energy window's "Per day" table to switch the column between kWh (the default) and kWh/100 km. Days under 1 km show "–".
+- **Seats and steering wheel in preconditioning plans:** a plan can now set seat heating or ventilation and the steering wheel, with the same buttons as the card. Tap a seat button to go through levels 1, 2, 3 and off. A seat is never heated and ventilated at the same time. Seats you do not touch are left alone, and plans saved earlier keep their settings.
+- **Seats and steering wheel in the Start box:** the Preconditioning popup's Start box has the seat and steering wheel buttons under the duration. Pick your settings, then press **Start preconditioning**. The choice is remembered for next time. While a session runs, the buttons show the levels it set, and a tap changes that seat or the wheel on the car straight away.
+- **Seats and steering wheel switch off when preconditioning ends:** when a session ends (time is up, you press Stop, battery protection stops it, or the car turns the climate off), the seat and wheel functions that the session switched on are switched off again. Anything it did not switch on is left alone. The session history shows both steps. When the car starts moving, the seats are left as they are.
+- **Energy tile: charge limit shown while charging:** during a live charge, the charge target is a blue tick on the battery ring, with a "Limit N%" label at the bottom left of the tile. A 100% target shows neither, because the end of the ring is already 100%.
+- **Energy tile: fuel icon removed:** the fuel pump icon no longer sits inside the green fuel percentage.
+
+### Fixed
+- **Seat and steering wheel buttons in the card popup can be tapped:** an old style rule was catching every tap, so the buttons did not respond.
+- **Seat and steering wheel row layout:** the driver's buttons sit at the left edge, the passenger's at the right, and the steering wheel is centred, at phone widths too.
+- **The page no longer jumps while the charging curve updates:** the chart now updates in place, so the page stays still while you scroll.
+- **The charging curve reading no longer makes the card taller:** tapping or hovering the curve shows the reading in a small see-through popup over the chart.
+- **A paused charge is not a live charge:** when the charging current stops with the cable still in, the session is marked as held, not as charging.
+- **One charge session until the cable is removed:** a charge that stops while the cable is still plugged in counts as a pause. A solar charger that drops to 0 A no longer starts a new session.
+- **"Charging complete" alerts:** the alert now needs the cable to be removed at or above the set level, or the battery to be full, so a solar dip does not trigger it. It also works when the cable is removed late, on a car without a cable sensor, and when the car blanks its plug sensor (counted as unplugged after 30 minutes). Saved alerts are corrected even after a sensor was renamed.
+- **No alert from an old state after a restart:** an alert whose condition was already true when Home Assistant restarted (for example "Charging complete" for a car unplugged earlier) no longer sends.
+- **Car log charging time:** "Charging ended" shows the minutes the car was actually charging, even when you unplug hours later. A charge whose cable never reports out is now closed.
+- **Seat level above the car's maximum:** a plan saved with a level the car no longer offers shows that level, instead of looking untouched.
+- **Seat or wheel commands that never reached the car are reported:** the plan's last run and the session history say so, instead of failing silently.
+- **Plans switch off the old comfort function first:** a plan that changes from heat to ventilation (or the other way) turns the old one off before setting the new one.
+- **A seat retry no longer holds up the rest of the plan:** a failed seat or wheel command is retried quietly, without delaying the other functions.
+- **Live notifications end cleanly:** removing a live notification, ending a live test, or ending charging sends only one clear, so no stray message appears on the phone. A notification stays while the car is left open or unlocked, and missing sensor readings no longer end it.
+- **Live notification retries:** a failed push is no longer retried every 15 seconds.
+- **Removing a phone from an alert clears its notification** on that phone.
+- **"Why isn't it sending?" recognises older phone names:** an alert saved with an older `mobile_app_…` phone name is no longer reported as unavailable.
+- **Delivery issue after a restart is gone:** an alert that reads a car sensor before Home Assistant has loaded it no longer shows "Delivery issue".
+
+### Changed
+- **Charger limit slider goes up to 99%:** the target slider now moves in steps of 1% up to 99%.
+- Preconditioning battery pill, schedules and seat texts are translated (German, Greek, Spanish, Italian).
+- **Preconditioning schedules show when paused:** the Schedules row shows a yellow **Off** while the main switch "Scheduled preconditioning" is off and plans are saved.
+- **Preconditioning battery shown once:** the battery chip and the "Last battery reading" sentence under Start are removed. The Battery cell at the top shows the status.
+
 ## 2.0.1-b3 — Beta
 
 ### Fixed

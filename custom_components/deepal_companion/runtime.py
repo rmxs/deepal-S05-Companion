@@ -411,7 +411,9 @@ class VehicleRuntime:
                     # The outage has already lasted OFFLINE_LIMIT: let the engine close the open charge now,
                     # instead of starting its own unreachable timer again.
                     self.engine.state.setdefault("unknown_since", self._expired_since)
-                sessions = self.engine.feed(now, values.get("batt"), charging, self.capacity(), dc is not None and dc > .5, self.spike_jump())
+                plugged = {"on": True, "off": False}.get(values.get("plug"))
+                sessions = self.engine.feed(now, values.get("batt"), charging, self.capacity(), dc is not None and dc > .5,
+                                            jump=self.spike_jump(), plugged=plugged)
                 curve_entities = {key: self.entities.get(role) for key, role in (("ac", "ac"), ("dc", "dc"), ("battery", "batt"))}
                 for session in sessions:
                     session.setdefault("curve_entities", curve_entities)

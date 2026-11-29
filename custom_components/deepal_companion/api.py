@@ -304,12 +304,14 @@ async def request(hass, connection, msg):
                 raise ValueError("Companion is still starting. Try again in a moment.")
             if op == "precondition_get":
                 result = ctl.snapshot()
-            elif op in ("precondition_start", "precondition_stop", "precondition_refresh") and not connection.user.permissions.check_entity(ctl.entity("climate.cabin_climate"), POLICY_CONTROL):
+            elif op in ("precondition_start", "precondition_stop", "precondition_refresh", "precondition_comfort") and not connection.user.permissions.check_entity(ctl.entity("climate.cabin_climate"), POLICY_CONTROL):
                 raise PermissionError("You do not have permission to control this vehicle's climate")
             elif op == "precondition_refresh":
                 result = await ctl.refresh_now()
             elif op == "precondition_start":
-                result = await ctl.request_start(data.get("temperature"), data.get("duration"), source="manual")
+                result = await ctl.request_start(data.get("temperature"), data.get("duration"), source="manual", comfort=data.get("comfort"))
+            elif op == "precondition_comfort":
+                result = await ctl.set_comfort(data.get("area"), data.get("kind"), data.get("value"))
             elif op == "precondition_stop":
                 result = await ctl.request_stop(source="manual")
             elif op == "precondition_test":

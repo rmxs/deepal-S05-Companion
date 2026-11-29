@@ -5,6 +5,7 @@ import asyncio
 from copy import deepcopy
 import hashlib
 import json
+import logging
 import math
 import re
 import time
@@ -17,6 +18,7 @@ SERVICE = re.compile(r"^mobile_app_[a-z0-9_]+$")
 ENTITY = re.compile(r"^notify\.[a-z0-9_]+$")
 IDENTITY = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 DEFAULT = {"enabled": False, "rules": []}
+_LOGGER = logging.getLogger(__name__)
 
 
 PARKED_PRESETS = ("unlocked", "open", "lights", "climate", "comfort")
@@ -41,10 +43,54 @@ def migrate_parked(config, vehicle_config, has_entity, resolve=None):
         delay = options.get("delay") if type(options.get("delay")) is int else int(rule.get("delay", 0)) // 60
         wait = options.get("wait") if type(options.get("wait")) is int else 30
         seconds = max(120, (max(wait, 10) - delay) * 60)
-        fresh = (f"(is_state('{power}', 'off') or (is_state('{power}', 'on') and (now() - states.{power}.last_changed).total_seconds() >= {seconds}"
-                 f" and (now() - states.{odo}.last_changed).total_seconds() >= {seconds}))")
+        fresh = (f"(is_state('{power}', 'off') or (is_state('{power}', 'on') and (states.{power} is not none and (now() - states.{power}.last_changed).total_seconds() >= {seconds})"
+                 f" and (states.{odo} is not none and (now() - states.{odo}.last_changed).total_seconds() >= {seconds})))")
         rule["condition"] = old.sub(lambda _: fresh, condition, count=1)
         changed = True
+    return changed
+
+
+READ_ENTITY = re.compile(r"""(?:states\.|states\(\s*['"]|states\[\s*['"]|is_state\(\s*['"]|state_attr\(\s*['"])([a-z_]+\.[a-z0-9_]+)""")  # car sensors an alert reads
+UNGUARDED_AGE = re.compile(r"(?<!is not none and )\(now\(\) - states\.([a-z0-9_]+\.[a-z0-9_]+)\.last_changed\)")
+
+
+def migrate_entity_guard(config):
+    """Add the "sensor exists" check in front of saved alert conditions that read states.<entity>.last_changed. Without it a
+    sensor that is not loaded yet (None, for example just after a Home Assistant restart) makes the condition a template
+    error. Only the guard is added: texts, times and switches stay as they are. Returns True when something changed."""
+    changed = False
+    for rule in config.get("rules", []):
+        condition = rule.get("condition", "")
+        if not isinstance(condition, str) or not UNGUARDED_AGE.search(condition):
+            continue
+        rule["condition"] = UNGUARDED_AGE.sub(lambda m: f"states.{m[1]} is not none and {m[0]}", condition)
+        changed = True
+    return changed
+
+
+CABLE_TEST = re.compile(r"not\s+is_state\('([^']+)',\s*'off'\)")
+
+
+def migrate_charge_done(config, vehicle_config, has_entity, resolve=None):
+    """Correct saved "Charging complete" alerts that were written with the old test: it fired while the cable was still
+    in, so a solar dip or a charger pause below 100 % sent "Charging complete". Only the cable test in the saved
+    condition changes (still plugged -> unplugged); texts, times and switches stay as they are, and nothing has to be
+    saved again by hand. Returns True when something changed."""
+    changed = False
+    resolve = resolve or (lambda logical: vehicle_config.get("entities", {}).get(logical) or expected_entity(vehicle_config, logical))
+    plug = resolve("binary_sensor.charger_plugged")
+    if not has_entity(plug):
+        return changed
+    # The saved text may name the plug sensor under the expected id or under a renamed/mapped one, so the cable test is
+    # flipped wherever it appears instead of matching one exact string (either entity id is accepted).
+    for rule in config.get("rules", []):
+        if rule.get("preset") != "charge_done":
+            continue
+        condition = rule.get("condition", "")
+        flipped = CABLE_TEST.sub(lambda match: f"is_state('{match.group(1)}', 'off')", condition)
+        if flipped != condition:
+            rule["condition"] = flipped
+            changed = True
     return changed
 
 
@@ -212,6 +258,7 @@ class NotificationEngine:
         self.runtime, self.hass = runtime, runtime.hass
         self.config = deepcopy(DEFAULT)
         self.state, self.history = {}, []
+        self.baseline = set()  # rules whose condition has not yet been seen false since the engine started
         self.lock = asyncio.Lock()
         self.stopped = False
         self.unsub = None
@@ -221,8 +268,14 @@ class NotificationEngine:
         from homeassistant.helpers.event import async_track_time_interval
         from datetime import timedelta
         self.config = validate(await self.db("get", self.runtime.vehicle, "local_notifications", DEFAULT))
-        if migrate_parked(self.config, self.runtime.config, lambda entity: self.hass.states.get(entity) is not None,
-                          lambda logical: vehicle_entity(self.runtime, logical)):
+        corrected = migrate_parked(self.config, self.runtime.config, lambda entity: self.hass.states.get(entity) is not None,
+                                   lambda logical: vehicle_entity(self.runtime, logical))
+        if migrate_charge_done(self.config, self.runtime.config, lambda entity: self.hass.states.get(entity) is not None,
+                               lambda logical: vehicle_entity(self.runtime, logical)):
+            corrected = True
+        if migrate_entity_guard(self.config):
+            corrected = True
+        if corrected:
             await self.db("put", self.runtime.vehicle, "local_notifications", self.config)
         self.state = await self.db("get", self.runtime.vehicle, "local_notification_state", {})
         self.history = await self.db("get", self.runtime.vehicle, "local_notification_history", [])
@@ -238,7 +291,8 @@ class NotificationEngine:
         # A pending duration must be observed again after restart. Sent/dismissed latches survive.
         for state in self.state.values():
             state["since"] = None
-        self.unsub = async_track_time_interval(self.hass, self.tick, timedelta(seconds=15))
+        self.arm_baseline()
+        self.unsub =async_track_time_interval(self.hass, self.tick, timedelta(seconds=15))
         self.event_unsub = self.hass.bus.async_listen("mobile_app_notification_action", self.action)
 
     async def db(self, *args):
@@ -321,6 +375,12 @@ class NotificationEngine:
                      if self.state.get(old["id"], {}).get("count") and old.get("clear_on_resolve", True)
                      and (not config["enabled"] or old["id"] not in current or not current[old["id"]]["enabled"])]
             last_sent = {old["id"]: self.state[old["id"]].get("last", 0) for old in stale}
+            # A phone removed from an alert that is still on can no longer be reached by that alert's clear: clear it here.
+            dropped = [(old, [device for device in old["devices"] if device not in current[old["id"]]["devices"]])
+                       for old in self.config["rules"]
+                       if config["enabled"] and old["id"] in current and current[old["id"]]["enabled"]
+                       and old.get("clear_on_resolve", True) and self.state.get(old["id"], {}).get("count")]
+            dropped = [(old, gone) for old, gone in dropped if gone]
             # Editing never rearms an already-sent issue. Restart only its pending duration.
             self.state = {r["id"]: self.state.get(r["id"], {}) for r in config["rules"]}
             for old in stale:
@@ -332,6 +392,8 @@ class NotificationEngine:
             self.config = config
             for old in stale:
                 await self.clear_rule(old)
+            for old, gone in dropped:
+                await self.clear_rule(old, gone)
             if hasattr(self, "live"):
                 await self.live.tick()
             if hasattr(self, "live_status"):
@@ -339,9 +401,9 @@ class NotificationEngine:
             await self.persist()
             return merged
 
-    async def clear_rule(self, rule):
-        """Remove this rule's delivered notification from its devices."""
-        for service in rule["devices"]:
+    async def clear_rule(self, rule, devices=None):
+        """Remove this rule's delivered notification from its devices (or from `devices`, when a phone was removed)."""
+        for service in rule["devices"] if devices is None else devices:
             try:
                 async with asyncio.timeout(2):
                     await self.send_to_recipient(service, {"message": "clear_notification", "data": {"tag": notification_tag(self.runtime.vehicle, rule["id"])}})
@@ -389,13 +451,34 @@ class NotificationEngine:
             context[key] = await self.render(template, context)
         return context
 
+    def arm_baseline(self):
+        """After a start (and a Home Assistant restart, which resets every sensor's last_changed) a condition that is already true
+        is not a new event: a rule must be seen false, with its sensors loaded, before a later true can send."""
+        self.baseline = {rule["id"] for rule in self.config["rules"] if rule["enabled"]}
+
+    def sensors_ready(self, rule):
+        """False while a car sensor the alert reads is missing or has no value yet (for example just after a restart)."""
+        text = " ".join([str(rule.get("condition", "")), *map(str, rule.get("variables", {}).values())])
+        for entity in set(READ_ENTITY.findall(text)):
+            found = self.hass.states.get(entity)
+            if found is None or found.state in ("unknown", "unavailable"):
+                return False
+        return True
+
     async def preview(self, rule, index=1, samples=None):
         context = await self.context(rule, index)
         # Tests and previews: a value that is empty only because nothing is wrong right now gets an example so the message reads naturally.
         for key, example in (samples or {}).items():
             if key in context and not str(context[key]).strip():
                 context[key] = example
-        active = str(await self.render(limit_condition(rule, context["charge_target_pct"]), context)).strip().lower() == "true"
+        try:
+            active = str(await self.render(limit_condition(rule, context["charge_target_pct"]), context)).strip().lower() == "true"
+        except ValueError as error:
+            # A sensor that is not loaded (None, for example just after a Home Assistant restart) is not an error: the condition is not met.
+            if "'None'" not in str(error):
+                raise
+            _LOGGER.debug("Alert %s condition not checked, a sensor is not loaded yet: %s", rule.get("id"), error)
+            active = False
         # Also for alerts saved before the guard existed (their condition has no limit_stopped): no second message for a stop the Charger limit already reported.
         if active and rule.get("preset") in LIMIT_GUARDED and context["limit_stopped"]:
             active = False
@@ -665,9 +748,11 @@ class NotificationEngine:
             step("quiet", "wait", "Quiet hours", "Quiet hours are on (" + rule["quiet"]["from"] + "-" + rule["quiet"]["to"] + "). The alert is held until they end.")
             return verdict("waiting", "Held until quiet hours end.")
         step("quiet", "pass", "Quiet hours", "Delivered silently during quiet hours." if quiet else "Not in quiet hours." if rule["quiet"]["enabled"] else "Not used.")
-        reachable = {r["svc"] for r in self.recipients()}
+        rows = self.recipients()
+        reachable = {row["svc"] for row in rows}
+        saved = {row["legacy_service"] for row in rows if row.get("legacy_service")}
         devices = rule["devices"]
-        usable = [d for d in devices if d in reachable or not reachable]
+        usable = [d for d in devices if d in reachable or d in saved or not reachable]
         if not devices:
             step("devices", "block", "Devices", "No device is chosen for this alert.")
             return verdict("no_recipient", "No device is chosen.")
@@ -711,9 +796,14 @@ class NotificationEngine:
                     preview = await self.preview(rule, state.get("count", 0) + 1)
                     state.pop("error", None)
                     if not preview["active"]:
+                        if rule["id"] in self.baseline and self.sensors_ready(rule):
+                            self.baseline.discard(rule["id"])
                         if state.get("count") and rule.get("clear_on_resolve", True):
                             await self.clear_rule(rule)
                         self.state[rule["id"]] = {"last": state.get("last", 0)}
+                        continue
+                    if rule["id"] in self.baseline:
+                        # Already true when the engine started (or before its sensors loaded): not a new event.
                         continue
                     if state.get("since") is None:
                         state["since"] = now

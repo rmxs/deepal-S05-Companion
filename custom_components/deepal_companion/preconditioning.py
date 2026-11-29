@@ -51,9 +51,18 @@ DEFAULT = {
     "battery": {"enabled": False, "min_soc": 20, "block_start": True, "auto_stop": True, "while_charging": True, "max_age": 1800},
     "notify": {"enabled": False, "devices": [], "live": True, "events": dict(EVENTS)},
     "schedules": [],
+    "manual_comfort": {},  # the seats and steering wheel last chosen for a manual Start (remembered like the temperature)
 }
 RANGES = {"default_duration": (1, MAX_SESSION_MIN), "max_attempts": (1, 3), "retry_delay": (10, 120), "verify_timeout": (30, 180)}
 HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+# Seats and steering wheel a schedule may set after its climate start is confirmed. A missing key means "no change",
+# so plans saved before this option behave exactly as before. Same entities and services as the card's seat chips.
+COMFORT_WHEEL = "switch.steering_wheel_heating"
+COMFORT_SEATS = {"driver_seat": ("number.front_left_seat_heating_level", "number.front_left_seat_ventilation_level"),
+                 "passenger_seat": ("number.front_right_seat_heating_level", "number.front_right_seat_ventilation_level")}
+COMFORT_SEAT_VALUE = re.compile(r"off|(heat|vent)[1-3]")
+COMFORT_ATTEMPTS = 2
+COMFORT_RETRY = 5  # seconds a seat or wheel retry waits: retry_delay is the climate's, and a seat must not hold the plan
 DEVICE = re.compile(r"(?:notify\.[a-z0-9_]+|mobile_app_[a-z0-9_]+)")
 ACTION_STOP = "DEEPAL_COMPANION_PRECONDITION_STOP"
 # Events that also appear in Notifications → Recent activity: (title, severity, icon)
@@ -115,16 +124,35 @@ def _temp(value, field="temperature"):
     return float(value)
 
 
+def validate_comfort(value):
+    """{"steering_wheel": "on"|"off", "driver_seat"/"passenger_seat": "off"|"heat1-3"|"vent1-3"}; absent = no change."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or set(value) - {"steering_wheel", *COMFORT_SEATS}:
+        raise ValueError("Invalid seat and steering wheel setting")
+    out = {}
+    for key, want in value.items():
+        if want in (None, ""):
+            continue  # no change
+        if key == "steering_wheel" and want not in ("on", "off"):
+            raise ValueError("Invalid steering wheel heating setting")
+        if key != "steering_wheel" and (not isinstance(want, str) or not COMFORT_SEAT_VALUE.fullmatch(want)):
+            raise ValueError("Invalid seat setting")
+        out[key] = want
+    return out
+
+
 def validate_schedule(item):
     if not isinstance(item, dict):
         raise ValueError("Invalid schedule")
-    allowed = {"id", "name", "enabled", "repeat", "date", "days", "time", "mode", "duration", "temperature", "created", "updated"}
+    allowed = {"id", "name", "enabled", "repeat", "date", "days", "time", "mode", "duration", "temperature", "comfort", "created", "updated"}
     if set(item) - allowed:
         raise ValueError("Unknown schedule field")
     out = {"id": item.get("id") or uuid.uuid4().hex[:12], "name": str(item.get("name", ""))[:60],
            "enabled": item.get("enabled", True), "repeat": item.get("repeat", "once"), "date": item.get("date", ""),
            "days": item.get("days", []), "time": item.get("time", ""), "mode": item.get("mode", "start"),
            "duration": item.get("duration", MAX_SESSION_MIN), "temperature": _temp(item.get("temperature", 22.0)),
+           "comfort": validate_comfort(item.get("comfort")),
            "created": item.get("created") or time.time(), "updated": item.get("updated") or time.time()}
     if not isinstance(out["id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", out["id"]):
         raise ValueError("Invalid schedule id")
@@ -165,6 +193,7 @@ def validate(value):
     if type(result["scheduling_enabled"]) is not bool:
         raise ValueError("Invalid scheduling switch")
     result["default_temperature"] = _temp(result["default_temperature"], "default temperature")
+    result["manual_comfort"] = validate_comfort(result["manual_comfort"])
     for key, (low, high) in RANGES.items():
         if type(result[key]) is not int or not low <= result[key] <= high:
             raise ValueError(f"Invalid {key.replace('_', ' ')}")
@@ -315,6 +344,7 @@ class Preconditioning:
         for item in value.get("schedules", []) if isinstance(value, dict) else []:
             if isinstance(item, dict) and item.get("id") in old:
                 item.setdefault("created", old[item["id"]]["created"])
+                item.setdefault("comfort", old[item["id"]].get("comfort", {}))  # a page without this option keeps it
                 if {k: v for k, v in item.items() if k != "updated"} != {k: v for k, v in old[item["id"]].items() if k != "updated"}:
                     item["updated"] = self.clock()  # edited: runs before this moment are never reported missed
         merged = validate({**self.config, **value})
@@ -458,8 +488,9 @@ class Preconditioning:
         return None
 
     # -- public commands (UI, schedules, notification actions all land here)
-    async def request_start(self, temperature=None, duration=None, *, source="manual", schedule_id=None, run_key=None):
+    async def request_start(self, temperature=None, duration=None, *, source="manual", schedule_id=None, run_key=None, comfort=None):
         temperature = _temp(self.config["default_temperature"] if temperature is None else temperature)
+        comfort = validate_comfort(comfort)  # seats and steering wheel, sent after the climate start is confirmed
         duration = self.config["default_duration"] if duration is None else duration
         if type(duration) is not int or not 1 <= duration <= MAX_SESSION_MIN:
             raise ValueError("Duration must be 1–15 minutes")
@@ -489,8 +520,9 @@ class Preconditioning:
         op = uuid.uuid4().hex[:12]
         self.state.update(status="START_REQUESTED", requested="on", op_id=op, op_kind="start", attempts=0, last_error=None,
                           schedule_id=schedule_id, run_key=run_key, temperature=temperature, battery_block=None,
-                          pending_duration=duration, source=source)
-        self.log("start_requested", op_id=op, source=source, temperature=temperature, duration=duration, schedule_id=schedule_id)
+                          pending_duration=duration, source=source, comfort=comfort or None)
+        self.log("start_requested", op_id=op, source=source, temperature=temperature, duration=duration, schedule_id=schedule_id,
+                 comfort=comfort or None)  # what the page sent with Start, so a missing seat command can be traced
         await self.notify("start_requested", "Starting preconditioning", "Target {0} °C", f"{temperature:g}", ongoing=True)
         await self.persist()
         self.task = self.hass.async_create_task(self._run_start(self.gen, op, temperature, duration))
@@ -708,6 +740,182 @@ class Preconditioning:
         if self.state.get("schedule_id"):
             await self.notify("schedule_result", "Scheduled preconditioning started", "", key="schedule")
         await self.persist()
+        comfort = self.state.get("comfort")  # chosen with the manual Start or stored in the plan
+        if comfort:
+            self.state["comfort_set"] = []
+            self._spawn(self._apply_comfort(self.state.get("schedule_id"), dict(comfort), self.state["session_id"]))
+
+    # -- seats and steering wheel of a scheduled run (after the climate start is confirmed; never blocks the climate)
+    def _level_of(self, logical):
+        state = self.get(logical)
+        try:
+            return float(state.state)
+        except (AttributeError, TypeError, ValueError):
+            return None
+
+    def _comfort_top(self, state):
+        """The highest level one seat function offers (1-3), from the entity's own max."""
+        try:
+            return max(1, min(3, int(float((state.attributes or {}).get("max", 3)))))
+        except (TypeError, ValueError):
+            return 3
+
+    def comfort_options(self):
+        """What the plan editor may offer: only entities this car has. Seat values are the highest level (0 = none)."""
+        def top(logical):
+            state = self.get(logical)
+            return 0 if state is None else self._comfort_top(state)
+        return {"steering_wheel": self.get(COMFORT_WHEEL) is not None,
+                **{seat: {"heat": top(heat), "vent": top(vent)} for seat, (heat, vent) in COMFORT_SEATS.items()}}
+
+    def comfort_commands(self, comfort):
+        """[(item, logical, domain, service, data)] for one plan's settings. A missing entity has domain None."""
+        out, options = [], self.comfort_options()
+        if comfort.get("steering_wheel"):
+            missing = not options["steering_wheel"]
+            out.append(("steering_wheel", COMFORT_WHEEL, None if missing else "switch", "turn_" + comfort["steering_wheel"], {}))
+        for seat, (heat, vent) in COMFORT_SEATS.items():
+            want = comfort.get(seat)
+            if not want:
+                continue
+            kind, level = ("off", 0) if want == "off" else (want[:4], int(want[4:]))
+            wanted, other = [], []
+            for which, logical in (("heat", heat), ("vent", vent)):
+                if not options[seat][which]:
+                    if which == kind:
+                        out.append((seat, logical, None, None, None))
+                    continue
+                if kind not in ("off", which) and not (self._level_of(logical) or 0) > 0:
+                    continue  # the other function of this seat is already off: nothing to send
+                entry = (seat, logical, "number", "set_value", {"value": min(level, options[seat][which]) if which == kind else 0})
+                (wanted if which == kind else other).append(entry)
+            out.extend(other + wanted)  # the old function off first: a car with one combined comfort mode cannot undo the wanted one
+        return out
+
+    def _comfort_already(self, service, logical, data):
+        """True when the entity already reads what the plan asks for, so there is nothing to send and nothing to undo."""
+        state = self.get(logical)
+        if service in ("turn_on", "turn_off"):
+            return getattr(state, "state", None) == ("on" if service == "turn_on" else "off")
+        want = (data or {}).get("value")
+        level = self._level_of(logical)
+        return want is not None and level is not None and int(level) == want
+
+    async def _comfort_call(self, domain, service, logical, data):
+        """One seat or wheel command with one silent retry. Returns the error text, or None when it worked."""
+        error = None
+        for attempt in range(1, COMFORT_ATTEMPTS + 1):
+            try:
+                await asyncio.wait_for(self.call(domain, service, {"entity_id": self.entity(logical), **data}), 75)
+                return None
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:  # noqa: BLE001 - a seat command never affects the climate
+                error = (str(err) or type(err).__name__)[:200]
+                if attempt < COMFORT_ATTEMPTS:
+                    await self.sleep(min(COMFORT_RETRY, self.config["retry_delay"]))
+        return error
+
+    async def _apply_comfort(self, schedule_id, comfort, session_id):
+        """Send each seat and wheel command, retry a failure once without any message, and record one result that the
+        plan's last run shows. Every function switched on is remembered in the session (comfort_set), so the end of the
+        session turns exactly those off again. A failure here never touches the climate session."""
+        applied, failed, skipped, late = [], [], [], []
+        for item, logical, domain, service, data in self.comfort_commands(comfort):
+            if domain is None:
+                skipped.append({"item": item, "reason": "missing"})
+                continue
+            if self.stopped or self.state.get("session_id") != session_id:
+                skipped.append({"item": item, "reason": "session_ended"})
+                continue
+            if self._comfort_already(service, logical, data):
+                # already like this before the session: this session did not switch it on, so its end leaves it alone
+                applied.append(item)
+                continue
+            error = await self._comfort_call(domain, service, logical, data)
+            if error is None:
+                applied.append(item)
+                if service == "turn_on" or (data or {}).get("value", 0) > 0:
+                    entry = {"item": item, "logical": logical, "domain": domain}
+                    if self.state.get("session_id") == session_id:
+                        self.state.setdefault("comfort_set", []).append(entry)
+                    else:
+                        late.append(entry)  # the session ended while this was being sent: switched off again below
+            else:
+                _LOGGER.warning("Preconditioning %s: %s %s failed: %s", schedule_id or "manual start", self.entity(logical), service, error)
+                failed.append({"item": item, "error": error})
+        self.log("comfort_result", schedule_id=schedule_id, session_id=session_id, applied=sorted(set(applied)),
+                 failed=failed, skipped=skipped)
+        if late:
+            await self._comfort_off(session_id, schedule_id, late, "session_ended")
+        await self.persist()
+
+    def _end_comfort(self, reason):
+        """The session ends: switch off every seat and wheel function this session switched on, and nothing else."""
+        items = self.state.pop("comfort_set", None)
+        if items:
+            self._spawn(self._comfort_off(self.state.get("session_id"), self.state.get("schedule_id"), list(items), reason))
+
+    async def _comfort_off(self, session_id, schedule_id, items, reason):
+        off, failed = [], []
+        for entry in {e["logical"]: e for e in items}.values():
+            switch = entry["domain"] == "switch"
+            error = await self._comfort_call(entry["domain"], "turn_off" if switch else "set_value", entry["logical"], {} if switch else {"value": 0})
+            if error is None:
+                off.append(entry["item"])
+            else:
+                _LOGGER.warning("Preconditioning %s: turning off %s failed: %s", schedule_id or "manual start", self.entity(entry["logical"]), error)
+                failed.append({"item": entry["item"], "error": error})
+        self.log("comfort_off", schedule_id=schedule_id, session_id=session_id, reason=reason, off=sorted(set(off)), failed=failed)
+        await self.persist()
+
+    async def set_comfort(self, area, kind, value):
+        """Change one seat or steering wheel function of the running session from the card popup's buttons.
+
+        The command goes to the car at once and is booked on the session, so its end switches off only what is still on.
+        area: a seat key or "steering_wheel"; kind: heat/vent for a seat; value: 0-3, or 0/1 for the wheel.
+        """
+        if self.state.get("owner") != "companion" or not self.state.get("session_id"):
+            raise ValueError("Start preconditioning before changing the seats")
+        options = self.comfort_options()
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            raise ValueError("Invalid seat level") from None
+        commands, choice = [], {}
+        if area == "steering_wheel":
+            if kind not in (None, "") or not options["steering_wheel"]:
+                raise ValueError("Invalid steering wheel setting")
+            commands.append(("steering_wheel", COMFORT_WHEEL, "switch", "turn_on" if value else "turn_off", {}))
+            choice["steering_wheel"] = "on" if value else "off"
+        else:
+            if area not in COMFORT_SEATS or kind not in ("heat", "vent") or not options[area][kind]:
+                raise ValueError("Invalid seat setting")
+            level = max(0, min(value, options[area][kind]))
+            heat, vent = COMFORT_SEATS[area]
+            logical, other = (heat, vent) if kind == "heat" else (vent, heat)
+            other_kind = "vent" if kind == "heat" else "heat"
+            if level and options[area][other_kind] and (self._level_of(other) or 0) > 0:
+                commands.append((area, other, "number", "set_value", {"value": 0}))  # the other function first: one comfort per seat
+            commands.append((area, logical, "number", "set_value", {"value": level}))
+            choice[area] = f"{kind}{level}" if level else "off"
+        errors = []
+        for item, logical, domain, service, data in commands:
+            if self._comfort_already(service, logical, data):
+                continue  # already like that: nothing to send and nothing changes on the session
+            error = await self._comfort_call(domain, service, logical, data)
+            if error:
+                errors.append(error)
+                continue
+            held = [e for e in self.state.setdefault("comfort_set", []) if e.get("logical") != logical]
+            if service == "turn_on" or (data or {}).get("value", 0) > 0:
+                held.append({"item": item, "logical": logical, "domain": domain})
+            self.state["comfort_set"] = held
+        if errors:
+            raise ValueError(errors[0])
+        self.state["comfort"] = {**(self.state.get("comfort") or {}), **choice}
+        await self.persist()
+        return self.snapshot()
 
     async def _run_stop(self, gen, op):
         async with self.lock:
@@ -767,6 +975,7 @@ class Preconditioning:
         now = self.clock()
         reason = self.state.get("stop_reason")
         self.log("stop_confirmed", op_id=op, session_id=self.state.get("session_id"), attempts=attempt, command_sent=sent, reason=reason)
+        self._end_comfort(reason or "stopped")
         self.end_session("INACTIVE", now)
         self.state.update(last_stop_ok=now, last_retries=attempt - 1)
         self._refresh_later()
@@ -785,6 +994,9 @@ class Preconditioning:
 
     def end_session(self, status, now):
         self.state.pop("session_odometer", None)
+        # A driver who took over keeps the seats as they are; the normal ends switch them off first (_end_comfort).
+        self.state.pop("comfort", None)
+        self.state.pop("comfort_set", None)
         self.state.update(status=status, confirmed="off", requested=None, op_kind=None, session_start=None, deadline=None, stop_at=None,
                           owner=None, recheck_at=None, session_id=None, schedule_id=None, missed_stop=False, stop_reason=None)
 
@@ -836,6 +1048,7 @@ class Preconditioning:
             if fresh_off:  # vehicle switched off on its own (15-minute limit or earlier)
                 self.log("auto_shutdown", session_id=self.state.get("session_id"), observed=reading["report"], before_deadline=reading["report"] < self.state["deadline"])
                 await self.notify("session_ended", "Preconditioning ended", "The vehicle turned the climate off.", end=True)
+                self._end_comfort("auto_shutdown")
                 self.end_session("INACTIVE", now)
                 await self.persist()
                 return
@@ -875,6 +1088,7 @@ class Preconditioning:
                     changed = True
                 if limit and now - self.state["deadline"] > 3600:  # give up holding a session nobody can verify
                     self.log("session_abandoned", session_id=self.state.get("session_id"))
+                    self._end_comfort("session_abandoned")  # its seats and wheel are switched off like any other end
                     self.end_session("UNKNOWN", now)
                     changed = True
         else:
@@ -920,7 +1134,8 @@ class Preconditioning:
                     await self.notify("battery", "Scheduled preconditioning skipped", self.reason_text(blocked), key="battery_block")
                     continue
                 remaining = max(1, min(schedule["duration"], int((begin + schedule["duration"] * 60 - now) // 60) or 1))
-                await self.request_start(schedule["temperature"], remaining, source="schedule", schedule_id=schedule["id"], run_key=key)
+                await self.request_start(schedule["temperature"], remaining, source="schedule", schedule_id=schedule["id"], run_key=key,
+                                         comfort=schedule.get("comfort"))
             if schedule["repeat"] == "once" and any(k.startswith(schedule["id"] + "@") for k in fired):
                 schedule["enabled"] = False
                 await self.db("put", self.runtime.vehicle, "precondition_config", self.config)
@@ -1053,7 +1268,10 @@ class Preconditioning:
             nxt = next_run(schedule, tz, now) if self.config["scheduling_enabled"] else None
             last = next((h for h in self.history if h.get("schedule_id") == schedule["id"] and h["kind"] in
                          ("start_confirmed", "start_failed", "start_unknown", "schedule_missed", "schedule_skipped", "start_blocked")), None)
-            upcoming.append({"id": schedule["id"], "next_start": nxt and nxt[0], "next_stop": nxt and nxt[1], "last": last})
+            comfort = None
+            if last and last["kind"] == "start_confirmed" and last.get("session_id"):
+                comfort = next((h for h in self.history if h.get("kind") == "comfort_result" and h.get("session_id") == last["session_id"]), None)
+            upcoming.append({"id": schedule["id"], "next_start": nxt and nxt[0], "next_stop": nxt and nxt[1], "last": last, "comfort": comfort})
         reading = self.climate()
         state = {k: v for k, v in self.state.items() if k != "fired"}
         remaining = None
@@ -1064,4 +1282,4 @@ class Preconditioning:
         config["notify"]["devices"] = self.devices()
         live = getattr(getattr(self.runtime, "notifications", None), "config", {}).get("live_climate", {})
         return {"config": config, "live_climate": bool(live.get("enabled")), "global_notifications": bool(getattr(getattr(self.runtime, "notifications", None), "config", {}).get("enabled", True)), "state": state, "climate": reading, "battery": {**self.battery(), "blocked": self.battery_blocks()},
-                "upcoming": upcoming, "history": self.history[:HISTORY_LIMIT], "estimated_remaining": remaining, "max_minutes": MAX_SESSION_MIN, "now": now}
+                "upcoming": upcoming, "comfort_options": self.comfort_options(), "history": self.history[:HISTORY_LIMIT], "estimated_remaining": remaining, "max_minutes": MAX_SESSION_MIN, "now": now}

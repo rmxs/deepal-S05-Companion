@@ -18,16 +18,30 @@ const backend={history:Array.from({length:40},(_,i)=>({id:String(i),time:now()-6
   notify:{enabled:false,devices:[],live:true,events:{start_requested:false,start_confirmed:true,stop_requested:false,stop_confirmed:true,retry:false,failure:true,unknown:true,schedule_result:true,session_ended:true,battery:true}},schedules:[]},
   state:{status:'IDLE',owner:null},soc:52,calls:[]};
 window.backend=backend;
+window.fakeHass={locale:{language:'en'}};
+/* Seats and steering wheel block: measured against the content box of the box it sits in (Start box or plan editor).
+   Edges and centres in px; hit = a tap in the middle of every button reaches that button. */
+window.comfortGeometry=sel=>{const pcs=document.querySelector(sel);pcs.scrollIntoView({block:'center'});const host=pcs.parentElement,cs=getComputedStyle(host),hr=host.getBoundingClientRect();
+  const left=hr.left+parseFloat(cs.borderLeftWidth)+parseFloat(cs.paddingLeft),right=hr.right-parseFloat(cs.borderRightWidth)-parseFloat(cs.paddingRight);
+  const btns=g=>[...pcs.querySelectorAll('.pcs-g.'+g+' button')].map(b=>b.getBoundingClientRect()),lab=g=>pcs.querySelector('.pcs-g.'+g+' .pcs-l').getBoundingClientRect();
+  const mid=g=>{const b=btns(g);return (b[0].left+b.at(-1).right)/2;},labMid=g=>{const l=lab(g);return (l.left+l.right)/2;};
+  const d=btns('d'),p=btns('p'),own=getComputedStyle(pcs);
+  return {left:d[0].left-left,right:right-p.at(-1).right,wheel:mid('w')-(left+right)/2,labels:['d','w','p'].map(g=>labMid(g)-mid(g)),
+    gaps:[d[1].left-d[0].right,...(p[1]?[p[1].left-p[0].right]:[]),d[0].top-lab('d').bottom,parseFloat(own.columnGap)],
+    box:[own.paddingTop,own.paddingLeft,own.marginTop,own.marginBottom,own.borderTopWidth].join(' '),
+    hit:[...pcs.querySelectorAll('button')].every(b=>{const r=b.getBoundingClientRect();return b.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2));})};};
 function snap(){const blocked=backend.config.battery.enabled&&backend.soc<=backend.config.battery.min_soc?'battery_low':null;
   return structuredClone({global_notifications:!backend.globalOff,config:backend.config,state:backend.state,climate:{on:backend.state.status==='ACTIVE',report:now()-30,current:12.5,target:22,available:true},
-  battery:{soc:backend.soc,report:now()-30,fresh:true,charging:false,threshold:backend.config.battery.min_soc,blocked},
-  upcoming:backend.config.schedules.map(s=>({id:s.id,next_start:now()+3600,next_stop:now()+3600+s.duration*60,last:null})),
+  battery:{soc:backend.soc,report:now()-30,fresh:true,charging:false,threshold:backend.config.battery.min_soc,blocked,...(backend.bat||{})},
+  upcoming:backend.config.schedules.map(s=>({id:s.id,next_start:now()+3600,next_stop:now()+3600+s.duration*60,last:null,comfort:backend.comfortResult||null})),
+  ...(backend.comfort===undefined?{comfort_options:{steering_wheel:true,driver_seat:{heat:3,vent:3},passenger_seat:{heat:3,vent:0}}}:backend.comfort?{comfort_options:backend.comfort}:{}),
   history:backend.history,estimated_remaining:backend.state.status==='ACTIVE'?600:null,max_minutes:15,now:now(),
   recipients:[{svc:'notify.mobile_app_phone',name:'Phone'}]});}
 async function request(op,data={}){backend.calls.push(op);await new Promise(r=>setTimeout(r,20));
   if(op==='precondition_get')return snap();
-  if(op==='precondition_set'){const v=structuredClone(data.value);if(v.notify_devices){backend.config.notify.devices=v.notify_devices;delete v.notify_devices;}if(v.notify)v.notify.devices=backend.config.notify.devices;for(const s of v.schedules||[])s.id ||= Math.random().toString(36).slice(2,10);Object.assign(backend.config,v);const r=snap();delete r.recipients;return r;} /* like older backends: the save answer may omit phones */
-  if(op==='precondition_start'){if(snap().battery.blocked)return {accepted:false,reason:'battery_low',...snap()};backend.state={status:'ACTIVE',owner:'companion',session_start:now(),deadline:now()+900};return {accepted:true,...snap()};}
+  if(op==='precondition_set'){const v=structuredClone(data.value);if(v.schedules)backend.lastSaved=structuredClone(v.schedules);if(v.notify_devices){backend.config.notify.devices=v.notify_devices;delete v.notify_devices;}if(v.notify)v.notify.devices=backend.config.notify.devices;for(const s of v.schedules||[])s.id ||= Math.random().toString(36).slice(2,10);Object.assign(backend.config,v);const r=snap();delete r.recipients;return r;} /* like older backends: the save answer may omit phones */
+  if(op==='precondition_start'){backend.lastStart=structuredClone(data);if(snap().battery.blocked)return {accepted:false,reason:'battery_low',...snap()};backend.state={status:'ACTIVE',owner:'companion',session_start:now(),deadline:now()+900,comfort:structuredClone(data.comfort||{})};return {accepted:true,...snap()};}
+  if(op==='precondition_comfort'){(backend.comfortCalls??=[]).push(structuredClone(data));const c={...(backend.state.comfort||{})},v=Number(data.value);if(data.area==='steering_wheel')c.steering_wheel=v?'on':'off';else if(v)c[data.area]=(data.kind==='heat'?'heat':'vent')+v;else delete c[data.area];backend.state={...backend.state,comfort:c};return snap();}
   if(op==='precondition_clear_history'){backend.history=[];return snap();}
   if(op==='precondition_stop'){backend.state={status:'INACTIVE',owner:null};return {accepted:true,...snap()};}
   throw Error('Unknown Companion operation');}
@@ -38,7 +52,7 @@ for(const [id,locale] of [['f24',{language:'en',time_format:'24'}],['f12',{langu
 window.toasts=[];
 window.views={};
 window.moreClicks=0;window.moreArgs=[];
-for(const mode of ['card','settings','notifications','quick'])window.views[mode]=mountPrecondition(document.getElementById(mode),{request,mode,onMore:mode==='quick'?section=>{window.moreClicks++;window.moreArgs.push(section||null);}:null,notify:(m,e)=>toasts.push([m,!!e]),getHass:()=>({locale:{language:'en'}})});
+for(const mode of ['card','settings','notifications','quick'])window.views[mode]=mountPrecondition(document.getElementById(mode),{request,mode,onMore:mode==='quick'?section=>{window.moreClicks++;window.moreArgs.push(section||null);}:null,notify:(m,e)=>toasts.push([m,!!e]),getHass:()=>window.fakeHass});
 window.ready=true;
 </script>`;
 
@@ -46,8 +60,7 @@ window.ready=true;
   const server=http.createServer((req,res)=>{const url=decodeURIComponent(req.url.split('?')[0]);if(url==='/'){res.setHeader('content-type','text/html');return res.end(PAGE);}
     const file=path.join(ROOT,url);if(!file.startsWith(ROOT)||!fs.existsSync(file)){res.statusCode=404;return res.end();}res.setHeader('content-type','text/javascript');res.end(fs.readFileSync(file));});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
-  const edge='C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
-  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME||undefined,executablePath:process.env.CHROME||undefined,...(fs.existsSync(edge)?{executablePath:edge}:{})});
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME||undefined,executablePath:process.env.CHROME||undefined});
   const page=await browser.newPage({viewport:{width:1280,height:900}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   try{
@@ -99,6 +112,55 @@ window.ready=true;
       await quick.locator('[data-qset="duration:10"]').click();
       await page.waitForFunction(()=>backend.config.default_duration===10);
       assert.equal(await quick.locator('[data-qset="duration:10"]').getAttribute('aria-pressed'),'true');
+      // seats and steering wheel are chosen in the Start box and sent with Start (one move); not a live control any more
+      {await page.addStyleTag({content:'.cmf{position:relative;z-index:2}.cmf::before{content:"";position:absolute;inset:-8px}.ct{display:flex}.cc{width:54px;height:54px}.sbtn{position:absolute}'});  /* the card's own rules for these old class names, which share the popup's shadow root: they hid every button under a layer */
+        await page.evaluate(()=>{backend.comfort={steering_wheel:true,driver_seat:{heat:3,vent:3},passenger_seat:{heat:3,vent:3}};return views.quick.refresh();});
+        const box=quick.locator('section [data-comfort-start]');
+        await box.locator('[data-cm="passenger_seat:vent"]').waitFor();
+        assert.equal(await quick.locator('[data-comfort-now],[data-cn]').count(),0,'no separate live box');
+        assert.equal(await box.evaluate(n=>!!n.closest('section').querySelector('[data-cmd=precondition_start]')),true,'inside the Start box, with the Start button');
+        assert.doesNotMatch(await box.textContent(),/Seats & steering wheel/,'no title');
+        assert.deepEqual(await box.locator('.pcs-l').allTextContents(),['Driver','Steering wheel heating','Passenger']);
+        assert.equal(await box.locator('[data-cm]').count(),5);
+        const level=k=>box.locator('[data-cm="'+k+'"] .lvl i.f').count();
+        await box.locator('[data-cm="driver_seat:heat"]').click();
+        assert.equal(await level('driver_seat:heat'),1,'one tap is level 1');
+        assert.equal(await box.locator('[data-cm="driver_seat:heat"]').getAttribute('aria-pressed'),'true');
+        await box.locator('[data-cm="driver_seat:heat"]').click();
+        assert.equal(await level('driver_seat:heat'),2,'two taps are level 2');
+        await box.locator('[data-cm="driver_seat:vent"]').click();
+        assert.deepEqual([await level('driver_seat:heat'),await level('driver_seat:vent')],[0,1],'heat and ventilation replace each other');
+        for(const k of ['driver_seat:heat','driver_seat:heat','steering_wheel','passenger_seat:heat'])await box.locator('[data-cm="'+k+'"]').click();
+        assert.equal(await box.locator('[data-cm=steering_wheel]').getAttribute('aria-pressed'),'true');
+        const choice={driver_seat:'heat2',steering_wheel:'on',passenger_seat:'heat1'};
+        await page.waitForFunction(c=>JSON.stringify(backend.config.manual_comfort)===JSON.stringify(c),choice);  // remembered for next time
+        for(const width of [320,390]){
+          await page.setViewportSize({width,height:900});await page.evaluate(w=>{document.getElementById('quick').style.width=w+'px';},width);
+          const g=await page.evaluate(()=>comfortGeometry('#quick [data-comfort-start]'));
+          for(const [k,v] of [['left',g.left],['right',g.right],['wheel',g.wheel],...g.labels.map((v,i)=>['label '+i,v])])assert(Math.abs(v)<=1,width+' px: '+k+' off by '+v.toFixed(2)+' px '+JSON.stringify(g));
+          assert(g.gaps.every(x=>Math.abs(x-g.gaps[0])<=0.5),width+' px: one spacing value '+JSON.stringify(g.gaps));
+          assert.equal(g.box,'0px 0px 0px 0px 0px',width+' px: no own padding, margin or border');
+          assert.equal(g.hit,true,width+' px: every button takes the tap');
+          if(width===390&&process.env.PC_SHOT)await quick.locator('section:has([data-comfort-start])').screenshot({path:process.env.PC_SHOT+'-start-390.png'});}
+        await page.setViewportSize({width:1280,height:900});await page.evaluate(()=>{document.getElementById('quick').style.width='440px';});
+        await page.evaluate(()=>{backend.lastStart=null;backend.comfortCalls=[];});
+        await quick.locator('[data-cmd=precondition_start]').click();
+        await page.waitForFunction(()=>backend.lastStart);
+        assert.deepEqual(await page.evaluate(()=>backend.lastStart),{temperature:21,duration:10,comfort:choice},'Start sends the seats and wheel');
+        await quick.locator('.q-live').waitFor();
+        // the buttons stay while the session runs: they show what it set and change it on the car at once
+        const running=quick.locator('[data-comfort-start]');
+        assert.equal(await running.count(),1,'still shown while the session runs');
+        assert.deepEqual([await running.locator('[data-cm="driver_seat:heat"] .lvl i.f').count(),await running.locator('[data-cm="passenger_seat:heat"] .lvl i.f').count()],[2,1],'shows the levels the session set');
+        await running.locator('[data-cm="driver_seat:vent"]').click();
+        await page.waitForFunction(()=>window.backend.comfortCalls.length===1);
+        {const call=await page.evaluate(()=>window.backend.comfortCalls[0]);
+         assert.deepEqual(call,{area:'driver_seat',kind:'vent',value:1},'a tap while it runs changes the car now');
+         await quick.locator('[data-cm="driver_seat:vent"].lv').waitFor();
+         assert.deepEqual([await running.locator('[data-cm="driver_seat:heat"] .lvl i.f').count(),await running.locator('[data-cm="driver_seat:vent"] .lvl i.f').count()],[0,1],'heat is replaced by ventilation');}
+        await quick.locator('[data-cmd=precondition_stop]').click();
+        await quick.locator('.q-go').waitFor();
+        await page.evaluate(()=>{backend.comfort=undefined;return views.quick.refresh();});}
       await quick.locator('[data-cmd=precondition_start]').click();
       await page.waitForFunction(()=>/^\d\d:\d\d$/.test(document.querySelector('#quick .q-live [data-clock]')?.textContent||''));
       assert.equal(await quick.locator('.q-go').count(),0,'The start button is replaced by the countdown');
@@ -114,6 +176,48 @@ window.ready=true;
       assert.equal(await quick.locator('input[data-k="notify.enabled"]').count(),1,'the switch itself stays a switch');
       assert.equal(await quick.locator('input[data-k="notify.enabled"]').count(),1);
       assert.equal(await page.evaluate(()=>document.getElementById('quick').scrollWidth<=document.getElementById('quick').clientWidth+1),true,'No horizontal overflow');
+      // battery cell: one status pill (age, Low or No data) instead of the date line and the note under Start; a tap shows why
+      {const pill=async(want)=>{await page.evaluate(()=>views.quick.refresh());
+          await page.waitForFunction(w=>{const p=document.querySelector('#quick .q-bpill');return p&&p.classList.contains(w[0])&&p.textContent.trim()===w[1];},want,{timeout:3000}).catch(()=>{});
+          return page.evaluate(()=>{const p=document.querySelector('#quick .q-bpill');return p?[['ok','warn','bad'].find(c=>p.classList.contains(c)),p.textContent.trim()]:null;});};
+        const saved=await page.evaluate(()=>JSON.stringify({battery:backend.config.battery,soc:backend.soc}));
+        await page.evaluate(()=>{backend.config.battery.enabled=true;backend.soc=52;backend.bat={report:Date.now()/1000-12*60,fresh:true};});
+        assert.deepEqual(await pill(['ok','12 min']),['ok','12 min'],'fresh reading above the start level: green age');
+        await page.evaluate(()=>{backend.bat={report:Date.now()/1000-83*60,fresh:false};});
+        {const got=await pill(['warn','83 min']);assert.deepEqual(got,['warn','83 min'],'older than the validity time: yellow age '+JSON.stringify(got));}
+        assert.equal(await quick.locator('.q-go').isDisabled(),false,'an old reading does not block Start (it is refreshed first)');
+        assert.doesNotMatch(await quick.textContent(),/Last battery reading/,'no battery note under Start');
+        assert.equal(await quick.locator('.q-tele [data-act=reload]').count(),1,'the refresh button stays');
+        await quick.locator('.q-bpill').click();
+        assert.match(await quick.locator('.q-btip').textContent(),/Last battery reading is 83 min old\..*Older than 30 min/,'the tap explains the colour');
+        await quick.locator('.q-bpill').click();assert.equal(await quick.locator('.q-btip').count(),0,'a second tap closes it');
+        await page.evaluate(()=>{backend.bat={report:Date.now()/1000-3*3600-60,fresh:false};});
+        assert.deepEqual(await pill(['warn','3 h']),['warn','3 h'],'hours');
+        await page.evaluate(()=>{backend.bat={report:Date.now()/1000-2*86400-60,fresh:false};});
+        assert.deepEqual(await pill(['warn','2 d']),['warn','2 d'],'days');
+        await page.evaluate(()=>{backend.soc=15;backend.bat={report:Date.now()/1000-120,fresh:true};});
+        assert.deepEqual(await pill(['bad','Low']),['bad','Low'],'below the minimum start level: red Low');
+        assert.equal(await quick.locator('.q-go').isDisabled(),true,'a fresh low reading blocks Start');
+        await page.evaluate(()=>{backend.soc=null;backend.bat={report:null,fresh:false};});
+        assert.deepEqual(await pill(['bad','No data']),['bad','No data'],'no reading: red No data');
+        await page.evaluate(s=>{const o=JSON.parse(s);backend.config.battery=o.battery;backend.soc=o.soc;backend.bat=null;},saved);await page.evaluate(()=>views.quick.refresh());}
+      // schedules: the main switch heads the drawer; while it is off the row shows a yellow Off and every plan is greyed and Paused
+      {await page.evaluate(()=>{backend.config.schedules=[{id:'pz',name:'Work',enabled:false,repeat:'daily',days:[],time:'07:30',duration:10,temperature:21,mode:'start'}];backend.config.scheduling_enabled=false;return views.quick.refresh();});
+        if(!(await quick.locator('.q-drawer').count()))await quick.locator('[data-act=sched-toggle]').click();
+        await page.waitForFunction(()=>document.querySelector('#quick .q-drawer .row.paused'));
+        assert.equal((await quick.locator('.q-badge2').textContent()).trim(),'Off');
+        assert.equal(await quick.locator('.q-badge2.warn').count(),1,'main switch off: the Off badge is yellow');
+        assert.equal(await quick.locator('.q-drawer .q-shead input[data-k=scheduling_enabled]').isChecked(),false,'the main switch sits in the drawer header');
+        assert.equal(await quick.locator('.q-drawer .row.paused .q-ptag').count(),1,'each plan is marked Paused');
+        assert.match(await quick.locator('.q-pnote').textContent(),/Schedules are off · Turn on/);
+        await quick.locator('.q-drawer input[data-k="sched:pz"]').click({force:true});
+        await page.waitForFunction(()=>backend.config.schedules[0].enabled===true);
+        assert.equal(await page.evaluate(()=>backend.config.scheduling_enabled),false,'a plan switch works while paused and leaves the main switch alone');
+        await page.waitForFunction(()=>document.querySelector('#quick [data-act=sched-on]'));
+        await quick.locator('[data-act=sched-on]').click();
+        await page.waitForFunction(()=>backend.config.scheduling_enabled===true);
+        await page.waitForFunction(()=>!document.querySelector('#quick .paused')&&!document.querySelector('#quick .q-pnote')&&document.querySelector('#quick .q-badge2.on'));
+        await page.evaluate(()=>{backend.config.schedules=[];backend.config.scheduling_enabled=true;return views.quick.refresh();});}
       await page.evaluate(()=>{backend.config.default_temperature=22;backend.config.default_duration=15;});
       await page.evaluate(()=>Promise.all(Object.values(window.views).map(v=>v.refresh())));
     }
@@ -178,6 +282,68 @@ window.ready=true;
     await page.waitForSelector('#settings dialog.pc-confirm [data-yes]');
     await page.evaluate(()=>document.querySelector('#settings dialog.pc-confirm [data-yes]').click());
     await page.waitForFunction(()=>backend.config.schedules.length===0);
+    // seats and steering wheel of a plan: always shown in the form (no box, no toggle), only for entities the car has, empty = no change
+    {await settings.locator('[data-act=new]').click();
+      const group=settings.locator('[data-editor] [data-comfort]');
+      assert.equal(await group.count(),1,'the plan editor has the seats and steering wheel');
+      assert.equal(await settings.locator('[data-editor] details').count(),0,'no open/close box');
+      assert.doesNotMatch(await group.textContent(),/Seats & steering wheel/,'no title');
+      assert.equal(await group.evaluate(n=>getComputedStyle(n).borderTopWidth),'0px','no extra bordered container');
+      await group.locator('[data-cb="driver_seat:heat"]').waitFor();
+      assert.equal(await group.locator('[data-cb="driver_seat:vent"]').count(),1,'the driver has both seat functions');
+      assert.equal(await group.locator('[data-cb="passenger_seat:vent"]').count(),0,'no ventilation button without its entity');
+      assert.equal(await group.locator('[data-cb="passenger_seat:heat"]').count(),1,'the passenger keeps heating');
+      assert.equal(await group.locator('[data-cb] svg.ci').count(),4,'the card\'s own icons: wheel, driver heat and vent, passenger heat');
+      assert.equal(await group.locator('[data-cb] .lvl').count(),3,'a level bar under each seat button, none under the wheel');
+      await page.setViewportSize({width:320,height:900});
+      const over=await page.evaluate(()=>[...document.querySelectorAll('#settings [data-editor] [data-comfort] *')].filter(n=>n.getBoundingClientRect().right>innerWidth+1).length);
+      assert.equal(over,0,'the group fits 320 px');
+      {const g=await page.evaluate(()=>comfortGeometry('#settings [data-editor] [data-comfort]'));  // the passenger has heating only here: still flush right
+        for(const [k,v] of [['left',g.left],['right',g.right],['wheel',g.wheel],...g.labels.map((v,i)=>['label '+i,v])])assert(Math.abs(v)<=1,'plan editor 320 px: '+k+' off by '+v.toFixed(2)+' px');
+        assert.equal(g.box,'0px 0px 0px 0px 0px');assert.equal(g.hit,true,'every plan button takes the tap');}
+      if(process.env.PC_SHOT)await settings.locator('[data-editor]').screenshot({path:process.env.PC_SHOT+'-comfort-320.png'});
+      await page.setViewportSize({width:1280,height:900});
+      const driverHeat=settings.locator('[data-cb="driver_seat:heat"]');
+      await group.locator('[data-cb=steering_wheel]').click();
+      await driverHeat.click();
+      assert.equal(await group.locator('[data-cb="driver_seat:heat"] .lvl i.f').count(),1,'one tap is level 1');
+      await driverHeat.click();
+      assert.equal(await group.locator('[data-cb="driver_seat:heat"] .lvl i.f').count(),2,'two taps are level 2');
+      await group.locator('[data-cb="driver_seat:vent"]').click();
+      assert.equal(await group.locator('[data-cb="driver_seat:heat"] .lvl i.f').count(),0,'heat goes off when ventilation is chosen');
+      assert.equal(await group.locator('[data-cb="driver_seat:vent"] .lvl i.f').count(),1,'ventilation starts at level 1');
+      await group.locator('[data-cb="driver_seat:heat"]').click();
+      await group.locator('[data-cb="driver_seat:heat"]').click();
+      await settings.locator('[data-act=save-sched]').click();
+      await page.waitForFunction(()=>backend.config.schedules.length===1);
+      assert.deepEqual(await page.evaluate(()=>backend.config.schedules[0].comfort),{steering_wheel:'on',driver_seat:'heat2'});
+      await page.evaluate(()=>{backend.comfortResult={applied:['steering_wheel'],failed:[{item:'driver_seat',error:'timeout'}],skipped:[]};return views.settings.refresh();});
+      await page.waitForFunction(()=>/Seats & steering wheel: Failed: Driver/.test(document.querySelector('#settings .sched').textContent));
+      await page.evaluate(()=>{backend.comfortResult={applied:[],failed:[],skipped:[{item:'driver_seat',reason:'missing'}]};return views.settings.refresh();});
+      await page.waitForFunction(()=>/Skipped: Driver \(Not found\)/.test(document.querySelector('#settings .sched').textContent),null,{message:'a seat the car never got is not reported as clean'}).catch(async e=>{throw new Error(e.message+' :: '+await settings.locator('.sched').innerText());});
+      await settings.locator('[data-edit]').click();
+      assert.equal(await settings.locator('[data-editor] [data-comfort]').count(),1,'a saved plan shows its settings');
+      await settings.locator('[data-cb=steering_wheel]').click();
+      await settings.locator('[data-cb="driver_seat:heat"]').click();   // 2 -> 3
+      await settings.locator('[data-cb="driver_seat:heat"]').click();   // 3 -> off
+      await settings.locator('[data-act=save-sched]').click();
+      await page.waitForFunction(()=>JSON.stringify(backend.config.schedules[0].comfort)==='{}');
+      // a saved level above the car's current max shows at the max instead of looking untouched
+      await page.evaluate(()=>{backend.config.schedules[0].comfort={driver_seat:'heat4'};return views.settings.refresh();});
+      await settings.locator('[data-edit]').click();
+      {const t=settings.locator('[data-editor] [data-cb="driver_seat:heat"]');
+       assert.equal(await t.locator('.lvl i.f').count(),3,'heat4 on a car with max 3 shows three levels');
+       assert.equal(await t.evaluate(el=>el.classList.contains('lv')),true,'and is highlighted, not "untouched"');
+       assert.equal(await t.getAttribute('aria-label'),'Driver seat heating · 3','the label says the level the car will use');}
+      await settings.locator('[data-act=cancel]').click();
+      await page.evaluate(()=>{backend.config.schedules[0].comfort={};return views.settings.refresh();});
+      // a car without these entities (or an older backend) shows no group and sends no new field
+      await page.evaluate(()=>{backend.comfort=null;backend.comfortResult=null;return views.settings.refresh();});
+      await settings.locator('[data-edit]').click();
+      assert.equal(await settings.locator('[data-comfort]').count(),0,'no group without entities');
+      await settings.locator('[data-act=save-sched]').click();
+      await page.waitForFunction(()=>backend.calls.filter(c=>c==='precondition_set').length&&!('comfort' in backend.lastSaved[0]));
+      await page.evaluate(()=>{backend.comfort=undefined;backend.config.schedules=[];return Promise.all(Object.values(window.views).map(v=>v.refresh()));});}
     // using a bar never moves the page
     await page.setViewportSize({width:390,height:700});
     await page.evaluate(()=>{const r=document.querySelector('#settings input[data-bat=min_soc]');r.scrollIntoView({block:'center'});});

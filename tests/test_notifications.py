@@ -180,6 +180,20 @@ class Notifications(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls[-1][2]["message"], "clear_notification")
         self.assertEqual(len(self.calls), 4)
 
+    async def test_a_phone_removed_from_a_running_alert_is_cleared_there(self):
+        await self.enable(delay=0, devices=["mobile_app_phone"])
+        await self.engine.tick()
+        self.assertEqual(len(self.calls), 1)
+        await self.engine.save({"enabled": True, "rules": [rule(delay=0, devices=["mobile_app_new"])]}, expected=self.engine.config)
+        self.assertEqual(self.calls[-1][1], "mobile_app_phone", "the phone that no longer receives the alert is cleared")
+        self.assertEqual(self.calls[-1][2]["message"], "clear_notification")
+        self.assertEqual(self.calls[-1][2]["data"]["tag"], mod.notification_tag("car", "battery"))
+
+    async def test_explain_accepts_a_saved_older_phone_name(self):
+        self.engine.recipients = lambda: [{"svc": "notify.phone", "name": "Phone", "tracker": "", "legacy_service": "mobile_app_phone"}]
+        await self.enable(delay=0)
+        self.assertNotEqual((await self.engine.explain("battery"))["verdict"], "no_recipient")
+
     async def test_clear_on_resolve_false_keeps_notification_when_disabled(self):
         await self.enable(delay=0, clear_on_resolve=False)
         await self.engine.tick()
@@ -407,6 +421,79 @@ class Notifications(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.engine.history), 1)
         self.assertEqual(self.engine.history[0]["status"], "error")
 
+    async def test_a_sensor_not_loaded_yet_is_not_a_delivery_error(self):
+        await self.enable()
+        async def render(text, variables):
+            if "last_changed" in text:
+                raise ValueError("Notification template: 'None' has no attribute 'last_changed'")
+            return text
+        self.engine.render = render
+        self.engine.config["rules"][0]["condition"] = "states.sensor.s05_total_odometer.last_changed"
+        await self.engine.tick()
+        self.assertEqual(self.engine.history, [], "not an error in Recent activity")
+        self.assertEqual(self.calls, [])
+
+    CHARGE = "states.sensor.s05_charge_ac_current.last_changed"
+
+    def charge_alert(self, entities):
+        """Alert reads one car sensor: true while self.done and the sensor is loaded. A restart is a new engine on the same data."""
+        self.entities, self.done = entities, False
+        self.runtime.hass.states = types.SimpleNamespace(get=lambda entity: self.entities.get(entity))
+        async def render(text, variables):
+            if text == self.CHARGE:
+                return "true" if self.done and "sensor.s05_charge_ac_current" in self.entities else "false"
+            return text
+        self.engine.render = render
+
+    def restart(self):
+        engine = mod.NotificationEngine(self.runtime)
+        engine.recipients = lambda: []
+        engine.render = self.engine.render
+        engine.config, engine.state = deepcopy(self.engine.config), deepcopy(self.engine.state)
+        engine.arm_baseline()
+        self.engine = engine
+
+    async def test_restart_with_condition_already_true_does_not_send(self):
+        self.charge_alert({"sensor.s05_charge_ac_current": types.SimpleNamespace(state="0")})
+        await self.enable(condition=self.CHARGE, delay=0)
+        await self.engine.tick()
+        self.restart()
+        self.done = True
+        await self.engine.tick()
+        self.time.return_value += 60
+        await self.engine.tick()
+        self.assertEqual(self.calls, [], "a restart does not make an old true condition a new event")
+
+    async def test_false_then_true_after_restart_sends(self):
+        self.charge_alert({"sensor.s05_charge_ac_current": types.SimpleNamespace(state="0")})
+        await self.enable(condition=self.CHARGE, delay=0)
+        await self.engine.tick()
+        self.restart()
+        self.done = True
+        await self.engine.tick()
+        self.assertEqual(self.calls, [])
+        self.done = False
+        await self.engine.tick()
+        self.done = True
+        await self.engine.tick()
+        self.assertEqual(len(self.calls), 1, "a later false to true change still sends")
+
+    async def test_sensor_loaded_late_after_restart_does_not_send(self):
+        self.charge_alert({})
+        self.done = True
+        await self.enable(condition=self.CHARGE, delay=0)
+        self.restart()
+        await self.engine.tick()
+        self.assertEqual(self.calls, [], "sensor not loaded yet: nothing is known")
+        self.entities["sensor.s05_charge_ac_current"] = types.SimpleNamespace(state="0")
+        await self.engine.tick()
+        self.assertEqual(self.calls, [], "sensor loads and the condition is already true: baseline, no send")
+        self.done = False
+        await self.engine.tick()
+        self.done = True
+        await self.engine.tick()
+        self.assertEqual(len(self.calls), 1)
+
     async def test_lock_button_requires_current_token_enabled_rule_and_explicit_opt_in(self):
         await self.enable(delay=0, buttons=["lock"])
         await self.engine.tick()
@@ -594,9 +681,85 @@ class Notifications(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((data["push"], data["channel"], data["tag"]), ({"interruption-level": "passive", "sound": "none"}, "Deepal Companion Silent", "x"))
 
 
+class EntityGuardMigration(unittest.TestCase):
+    def test_saved_age_checks_get_the_missing_sensor_guard_once(self):
+        unsafe = "(is_state('sensor.p', 'on') and (now() - states.sensor.p.last_changed).total_seconds() >= 900 and (now() - states.sensor.o.last_changed).total_seconds() >= 900)"
+        config = {"enabled": True, "rules": [rule(condition=unsafe), rule(id="other", condition="is_state('sensor.p', 'on')")]}
+        self.assertTrue(mod.migrate_entity_guard(config))
+        fixed = config["rules"][0]["condition"]
+        self.assertIn("states.sensor.p is not none and (now() - states.sensor.p.last_changed)", fixed)
+        self.assertIn("states.sensor.o is not none and (now() - states.sensor.o.last_changed)", fixed)
+        self.assertEqual(config["rules"][1]["condition"], "is_state('sensor.p', 'on')")
+        before = deepcopy(config)
+        self.assertFalse(mod.migrate_entity_guard(config), "nothing to do again")
+        self.assertEqual(config, before)
+
+    def test_parked_migration_writes_the_guarded_form(self):
+        old = "(is_state('sensor.s05_power_status', 'off') and (now() - states.sensor.s05_power_status.last_changed).total_seconds() >= 900)"
+        config = {"enabled": True, "rules": [rule(preset="unlocked", condition=old)]}
+        self.assertTrue(mod.migrate_parked(config, {"prefix": "s05"}, lambda entity: True))
+        self.assertIn("states.sensor.s05_power_status is not none and (now() - states.sensor.s05_power_status.last_changed)", config["rules"][0]["condition"])
+        self.assertFalse(mod.migrate_entity_guard(config), "already guarded")
+
+
 class SavedDelayIsKept(unittest.TestCase):
     def test_startup_migration_does_not_change_the_saved_wait_before_showing(self):
         for value in (0, 60, 120, 300):
             config = {"live_open": {"start_delay": value}, "rules": []}
             self.assertFalse(mod.migrate_parked(config, {"prefix": "s05"}, lambda entity: False))
             self.assertEqual(config["live_open"]["start_delay"], value)
+
+
+class ChargeDoneMigration(unittest.TestCase):
+    plug = "binary_sensor.s05_charger_plugged"
+
+    def old_condition(self):
+        return ("{{ (states('sensor.s05_ac_charge_current') | float(99) < 0.5) and "
+                "(states('sensor.s05_battery_level') | float(0) >= 100 or (states('sensor.s05_battery_level') | float(0) >= 80 "
+                f"and not is_state('{self.plug}', 'off'))) }}")
+
+    def test_a_saved_complete_alert_waits_for_the_cable_to_be_removed(self):
+        config = {"enabled": True, "rules": [rule(preset="charge_done", condition=self.old_condition()),
+                                              rule(id="other", condition=self.old_condition())]}
+        self.assertTrue(mod.migrate_charge_done(config, {"prefix": "s05"}, lambda entity: True))
+        fixed = config["rules"][0]["condition"]
+        self.assertIn(f"is_state('{self.plug}', 'off')", fixed)
+        self.assertNotIn("not is_state", fixed)
+        self.assertEqual(config["rules"][1]["condition"], self.old_condition(), "only the complete alert is corrected")
+        before = deepcopy(config)
+        self.assertFalse(mod.migrate_charge_done(config, {"prefix": "s05"}, lambda entity: True), "nothing to do again")
+        self.assertEqual(config, before)
+
+    def test_rules_are_left_alone_without_a_plug_sensor(self):
+        config = {"enabled": True, "rules": [rule(preset="charge_done", condition=self.old_condition())]}
+        self.assertFalse(mod.migrate_charge_done(config, {"prefix": "s05"}, lambda entity: False))
+        self.assertEqual(config["rules"][0]["condition"], self.old_condition())
+
+    def test_a_renamed_plug_sensor_is_corrected_too(self):
+        """Both entity ids are accepted: the rule may name the expected id while the car now uses a mapped/renamed one."""
+        config = {"enabled": True, "rules": [rule(preset="charge_done", condition=self.old_condition())]}
+        renamed = "binary_sensor.my_cable"
+
+        def resolve(logical):
+            return "" if logical != "binary_sensor.charger_plugged" else renamed
+        self.assertTrue(mod.migrate_charge_done(config, {"prefix": "s05"}, lambda entity: True, resolve))
+        fixed = config["rules"][0]["condition"]
+        self.assertIn(f"is_state('{self.plug}', 'off')", fixed, "the id the rule itself names is kept")
+        self.assertNotIn("not is_state", fixed)
+
+    def test_a_rule_that_names_the_mapped_sensor_is_corrected(self):
+        renamed = "binary_sensor.my_cable"
+        condition = ("{{ (states('sensor.s05_ac_charge_current') | float(99) < 0.5) and "
+                     "(states('sensor.s05_battery_level') | float(0) >= 80 and "
+                     f"not is_state('{renamed}', 'off')) }}")
+        config = {"enabled": True, "rules": [rule(preset="charge_done", condition=condition)]}
+        self.assertTrue(mod.migrate_charge_done(config, {"prefix": "s05"}, lambda entity: True,
+                                                lambda logical: renamed if logical == "binary_sensor.charger_plugged" else ""))
+        self.assertIn(f"is_state('{renamed}', 'off')", config["rules"][0]["condition"])
+        self.assertNotIn("not is_state", config["rules"][0]["condition"])
+
+    def test_a_rule_written_with_the_current_test_is_left_alone(self):
+        kept = f"{{{{ states('sensor.s05_battery_level') | float(0) >= 80 and is_state('{self.plug}', 'off') }}}}"
+        config = {"enabled": True, "rules": [rule(preset="charge_done", condition=kept)]}
+        self.assertFalse(mod.migrate_charge_done(config, {"prefix": "s05"}, lambda entity: True))
+        self.assertEqual(config["rules"][0]["condition"], kept)

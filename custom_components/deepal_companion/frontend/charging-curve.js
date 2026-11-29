@@ -96,12 +96,12 @@ export function missingIntervals(points,thresholdMs,batteryReadings=[]){
   }
   return gaps;
 }
-const css=`.charging-curve-block{box-sizing:border-box;min-width:0;padding:14px;border:1px solid var(--ds-line);border-radius:18px;background:var(--ds-soft);color:var(--ds-fg);grid-column:1/-1}.charging-curve-block[hidden]{display:none!important}.curve-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.curve-heading h3{font-family:inherit;font-size:14px;font-weight:600;margin:0}.curve-heading strong{color:rgb(var(--ds-ac,52,211,153));font-size:16px;font-variant-numeric:tabular-nums}.curve-note{font-size:11px;color:var(--ds-fg2);line-height:1.5;margin:6px 0 0}.curve-chart{width:100%;display:block;overflow:visible;margin-top:12px}.curve-chart text{fill:var(--ds-fg2);font-family:inherit;font-size:12px}.curve-chart .curve-line{fill:none;stroke:light-dark(#087f5b,#34e5a4);stroke-width:3.25;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}.curve-dot{fill:light-dark(#087f5b,#34e5a4);stroke:var(--ds-card);stroke-width:1.5;outline:none}.curve-dot:focus{stroke:var(--ds-fg);stroke-width:3}.curve-message{font-size:12px;color:var(--ds-fg2);padding:18px 0}.curve-retry{font:inherit;font-size:12px;color:rgb(var(--ds-ac,52,211,153));border:1px solid var(--ds-line);border-radius:9px;padding:8px;background:transparent}.curve-chart .curve-grid{stroke:var(--ds-line);stroke-dasharray:3 5;stroke-width:1}.curve-chart .curve-area{fill:rgba(var(--ds-ac,52,211,153),.07)}
+const css=`.charging-curve-block{box-sizing:border-box;min-width:0;padding:14px;border:1px solid var(--ds-line);border-radius:18px;background:var(--ds-soft);color:var(--ds-fg);grid-column:1/-1;overflow-anchor:none}/* the chart redraws while a charge runs: never let the browser re-anchor the page on it */.charging-curve-block[hidden]{display:none!important}.curve-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.curve-heading h3{font-family:inherit;font-size:14px;font-weight:600;margin:0}.curve-heading strong{color:rgb(var(--ds-ac,52,211,153));font-size:16px;font-variant-numeric:tabular-nums}.curve-note{font-size:11px;color:var(--ds-fg2);line-height:1.5;margin:6px 0 0}.curve-chart{width:100%;display:block;overflow:visible;margin-top:12px}.curve-chart text{fill:var(--ds-fg2);font-family:inherit;font-size:12px}.curve-chart .curve-line{fill:none;stroke:light-dark(#087f5b,#34e5a4);stroke-width:3.25;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}.curve-dot{fill:light-dark(#087f5b,#34e5a4);stroke:var(--ds-card);stroke-width:1.5;outline:none}.curve-dot:focus{stroke:var(--ds-fg);stroke-width:3}.curve-message{font-size:12px;color:var(--ds-fg2);padding:18px 0}.curve-retry{font:inherit;font-size:12px;color:rgb(var(--ds-ac,52,211,153));border:1px solid var(--ds-line);border-radius:9px;padding:8px;background:transparent}.curve-chart .curve-grid{stroke:var(--ds-line);stroke-dasharray:3 5;stroke-width:1}.curve-chart .curve-area{fill:rgba(var(--ds-ac,52,211,153),.07)}
 ha-card[data-companion-design=energy]>.charging-curve-block{order:6!important}`;
 
-const detailCss=`.curve-missing{fill:none;stroke:light-dark(#8b949e,#7d8590);stroke-width:3.25;stroke-linecap:round;opacity:.5;vector-effect:non-scaling-stroke}.curve-missing-area{fill:rgba(139,148,158,.07)}.curve-missing-hit{fill:transparent;pointer-events:all;cursor:help}.charging-curve-block,.charging-curve-block *{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.curve-plot{position:relative}.curve-plot .curve-reading{position:absolute;z-index:3;display:grid;gap:3px;min-height:0;max-width:calc(100% - 16px);box-sizing:border-box;margin:0;padding:10px 12px;border-radius:12px;background:var(--curve-card);box-shadow:0 5px 20px #0003;pointer-events:none}.curve-plot .curve-reading[hidden]{display:none}.curve-plot .curve-reading small{white-space:normal;line-height:1.5}.charging-curve-block{--curve-fg:var(--ds-fg,var(--primary-text-color,#eee));--curve-muted:var(--ds-fg2,var(--secondary-text-color,#aaa));--curve-card:var(--ds-card,var(--card-background-color,#202020));--curve-border:var(--ds-line,var(--divider-color,#444));color:var(--curve-fg);border-color:var(--curve-border);background:var(--ds-soft,var(--card-background-color,#202020))}.curve-heading{flex-wrap:wrap}.curve-range{display:flex;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--curve-muted)}.curve-range>span{border-radius:8px;padding:5px 8px;background:rgba(var(--ds-ac,52,211,153),.07);border:1px solid rgba(var(--ds-ac,52,211,153),.16)}.curve-range b{font-weight:600;font-size:13px;color:rgb(var(--ds-ac,52,211,153));font-variant-numeric:tabular-nums}.curve-chart{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.curve-chart text{fill:var(--curve-muted)}.curve-chart .curve-grid{stroke:var(--curve-border)}.curve-note,.curve-message{color:var(--curve-muted)}.curve-dot{stroke:var(--curve-card)}.curve-dot.is-selected{stroke:var(--curve-fg);stroke-width:2}.curve-cursor{stroke:rgb(var(--ds-ac,52,211,153));stroke-width:1;stroke-dasharray:3 4;pointer-events:none}.curve-reading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 10px;min-height:44px;padding:8px 10px;margin-top:4px;border:1px solid var(--curve-border);border-radius:10px;background:var(--curve-card);font-size:11px;color:var(--curve-muted)}.curve-reading b{color:var(--curve-fg);font-weight:600;font-size:13px}.curve-reading small{font-size:11px;font-variant-numeric:tabular-nums}.curve-chart:focus-visible{outline:2px solid rgb(var(--ds-ac,52,211,153));outline-offset:3px;border-radius:8px}@media(max-width:420px){.charging-curve-block{padding:12px}.curve-reading{align-items:flex-start;flex-direction:column;justify-content:center}.curve-range{gap:6px}}`;
+const detailCss=`.curve-missing{fill:none;stroke:light-dark(#8b949e,#7d8590);stroke-width:3.25;stroke-linecap:round;opacity:.5;vector-effect:non-scaling-stroke}.curve-missing-area{fill:rgba(139,148,158,.07)}.curve-missing-hit{fill:transparent;pointer-events:all;cursor:help}.charging-curve-block,.charging-curve-block *{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.curve-plot{position:relative}/* The reading is a small popup laid over the chart, never a line under it: a line of its own made the card grow every time the graph was touched, so the page jumped. */.curve-reading{position:absolute;z-index:4;top:4px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:2px;box-sizing:border-box;max-width:calc(100% - 12px);padding:6px 10px;margin:0;border:1px solid var(--curve-border);border-radius:10px;background:color-mix(in srgb,var(--curve-card) 88%,transparent);box-shadow:0 4px 14px #0002;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font-size:11px;line-height:1.35;color:var(--curve-muted);pointer-events:none}.curve-reading[hidden]{display:none}.curve-reading[data-gap]{align-items:flex-start;max-height:calc(100% - 8px);overflow:hidden}.charging-curve-block{--curve-fg:var(--ds-fg,var(--primary-text-color,#eee));--curve-muted:var(--ds-fg2,var(--secondary-text-color,#aaa));--curve-card:var(--ds-card,var(--card-background-color,#202020));--curve-border:var(--ds-line,var(--divider-color,#444));color:var(--curve-fg);border-color:var(--curve-border);background:var(--ds-soft,var(--card-background-color,#202020))}.curve-heading{flex-wrap:wrap}.curve-range{display:flex;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--curve-muted)}.curve-range>span{border-radius:8px;padding:5px 8px;background:rgba(var(--ds-ac,52,211,153),.07);border:1px solid rgba(var(--ds-ac,52,211,153),.16)}.curve-range b{font-weight:600;font-size:13px;color:rgb(var(--ds-ac,52,211,153));font-variant-numeric:tabular-nums}.curve-chart{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.curve-chart text{fill:var(--curve-muted)}.curve-chart .curve-grid{stroke:var(--curve-border)}.curve-note,.curve-message{color:var(--curve-muted)}.curve-dot{stroke:var(--curve-card)}.curve-dot.is-selected{stroke:var(--curve-fg);stroke-width:2}.curve-cursor{stroke:rgb(var(--ds-ac,52,211,153));stroke-width:1;stroke-dasharray:3 4;pointer-events:none}.curve-reading b{color:var(--curve-fg);font-weight:600;font-size:13px}.curve-reading small{font-size:11px;line-height:1.5;white-space:normal;font-variant-numeric:tabular-nums}.curve-chart:focus-visible{outline:2px solid rgb(var(--ds-ac,52,211,153));outline-offset:3px;border-radius:8px}@media(max-width:420px){.charging-curve-block{padding:12px}.curve-range{gap:6px}}`;
 export function mountCurve(card,history=null,container=null){
-  let dead=false,busy=false,again=false,signature='',points=[],owner='',lastMarkup='',selectedTime=null,batteryReadings=[],tail=null,liveKey='',fullDomain=null,zoomRange=null,zoomControls=null;const clipId='dc-curve-'+(++curveSequence);
+  let dead=false,busy=false,again=false,signature='',points=[],owner='',selectedTime=null,batteryReadings=[],tail=null,liveKey='',fullDomain=null,zoomRange=null,zoomControls=null;const clipId='dc-curve-'+(++curveSequence);
   // While charging, the line runs on from the last current change to now and the current battery level. Dots stay at current changes only.
   const setTail=()=>{tail={t:Date.now(),battery:card._n('sensor.battery_level')};};
   const refreshMinutes=()=>{const value=Number(card._c.charge_curve_refresh);return value>=1&&value<=60?value:5;};
@@ -115,26 +115,107 @@ export function mountCurve(card,history=null,container=null){
   const attach=()=>{if(!host.isConnected){if(container)container.append(host);else{const foot=card._el.card.querySelector(':scope>.foot');if(foot)foot.before(host);else card._el.card.append(host);}}host.style.order=String(card._c.order.indexOf('curve'));};attach();
   const plot=host.querySelector('.curve-plot'),readout=host.querySelector('.curve-reading');
   host.addEventListener('selectstart',event=>event.preventDefault());host.addEventListener('contextmenu',event=>event.preventDefault());
+  /* The chart is updated in place and its nodes are never removed: every new reading used to build a new <svg> and swap it in,
+     and while the page was scrolled the browser lost the element it was anchoring on and moved the page. Now the same nodes
+     keep their place and only their attributes change; nodes that are not needed are hidden and used again later. */
+  const ns='http://www.w3.org/2000/svg',LAYERS=['grid','axis','data','missing','dots','cursor'];
+  let svg=null,clipRect=null,layers={},pools={},view=null,dragging=false;
+  const clearChart=()=>{svg=null;clipRect=null;layers={};pools={};view=null;};
+  const message=text=>{clearChart();plot.replaceChildren();const node=document.createElement('p');node.className='curve-message';node.textContent=text;plot.append(node,readout);};
+  const nearest=time=>{if(!view)return 0;const points=view.points;let lo=0,hi=points.length;while(lo<hi){const mid=(lo+hi)>>>1;if(points[mid].t<time)lo=mid+1;else hi=mid;}return !lo?0:lo===points.length?points.length-1:time-points[lo-1].t<=points[lo].t-time?lo-1:lo;};
+  function show(next){
+    if(!view)return;
+    const {points,dots,x,cursor,format,number}=view;
+    if(view.index>=0){dots[view.index]?.classList.remove('is-selected');dots[view.index]?.setAttribute('r','3');}
+    view.index=next;const point=points[next];if(!point)return;selectedTime=point.t;
+    dots[next]?.classList.add('is-selected');dots[next]?.setAttribute('r','5');
+    cursor.setAttribute('x1',String(x(point.t)));cursor.setAttribute('x2',String(x(point.t)));cursor.setAttribute('visibility','visible');
+    const value=document.createElement('b'),details=document.createElement('small');
+    value.textContent=(point.a<=.5?'Charging stopped':point.mode)+' · '+number.format(point.a)+' A';
+    details.textContent=format.date(point.t)+' · '+format.hm(point.t,true)+(point.battery!==null?' · Battery '+number.format(point.battery)+'%':'');
+    delete readout.dataset.gap;readout.replaceChildren(value,details);
+    readout.dataset.time=String(point.t);readout.dataset.amps=String(point.a);readout.hidden=false;
+  }
+  // Tooltip for a missing interval: its explanation, start, end and duration. No measurement values are shown for it.
+  function showGap(gap){
+    if(!view)return;
+    const {dots,cursor,format}=view;
+    if(view.index>=0){dots[view.index]?.classList.remove('is-selected');dots[view.index]?.setAttribute('r','3');}
+    view.index=-1;selectedTime=null;cursor.setAttribute('visibility','hidden');
+    const minutes=Math.max(1,Math.round(gap.duration/60000)),span=minutes>=60?`${Math.floor(minutes/60)} h ${minutes%60} min`:`${minutes} min`;
+    const line=(text,tag)=>{const node=document.createElement(tag||'small');node.textContent=text;return node;};
+    const row=(label,value)=>{const node=document.createElement('small'),name=document.createElement('span'),amount=document.createElement('span');name.textContent=label;amount.textContent=value;node.append(name,' ',amount);return node;};
+    // The card's strip is short: a gap gets the three lines that fit over it. The tall archive popup also explains why.
+    if(compact)readout.replaceChildren(line('Missing car data','b'),line(format.date(gap.start)+' '+format.hm(gap.start,true)+' – '+format.hm(gap.end,true)),row('Duration',span));
+    else{
+      const causes=['Connection briefly lost','Car going to sleep','Car data arrived late','Integration briefly unavailable'].map(text=>line(text));
+      readout.replaceChildren(line('Missing car data','b'),line('No updates were received during this interval.'),line('Possible causes:'),...causes,line('These are possibilities, not confirmed diagnoses.'),row('Start',format.date(gap.start)+' '+format.hm(gap.start,true)),row('End',format.date(gap.end)+' '+format.hm(gap.end,true)),row('Duration',span));
+    }
+    delete readout.dataset.time;delete readout.dataset.amps;readout.dataset.gap=String(gap.index);readout.hidden=false;
+  }
+  const inspect=event=>{
+    if(!view)return;
+    const {svg,gaps,first,end,W,L,R}=view,rect=svg.getBoundingClientRect(),px=(event.clientX-rect.left)/Math.max(1,rect.width)*W,time=first+Math.max(0,Math.min(1,(px-L)/(W-L-R)))*(end-first);
+    const gap=gaps.find(g=>time>=g.start&&time<=g.end);if(gap){showGap(gap);return;}show(nearest(time));
+  };
+  // Bound once per chart element: the listeners outlive every redraw.
+  const bindChart=node=>{
+    node.addEventListener('pointerdown',event=>{if(event.pointerType==='mouse'&&event.button!==0)return;dragging=true;inspect(event);try{node.setPointerCapture(event.pointerId);}catch(_){}});
+    node.addEventListener('pointermove',event=>{if(dragging||event.pointerType==='mouse')inspect(event);});
+    node.addEventListener('pointerleave',event=>{if(event.pointerType==='mouse'&&!dragging){readout.hidden=true;selectedTime=null;view&&view.cursor.setAttribute('visibility','hidden');}});
+    const release=event=>{dragging=false;try{node.releasePointerCapture(event.pointerId);}catch(_){}};
+    node.addEventListener('pointerup',release);node.addEventListener('pointercancel',release);
+    node.addEventListener('keydown',event=>{if(!view||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const count=view.points.length;show(event.key==='Home'?0:event.key==='End'?count-1:Math.max(0,Math.min(count-1,(view.index<0?0:view.index)+(event.key==='ArrowLeft'?-1:1))));});
+  };
+  const ensureChart=()=>{
+    if(svg)return svg;
+    svg=document.createElementNS(ns,'svg');svg.classList.add('curve-chart');svg.setAttribute('role','img');svg.setAttribute('tabindex','0');
+    const defs=document.createElementNS(ns,'defs'),clipPath=document.createElementNS(ns,'clipPath');clipPath.setAttribute('id',clipId);
+    clipRect=document.createElementNS(ns,'rect');clipPath.append(clipRect);defs.append(clipPath);svg.append(defs);
+    layers={};pools={};
+    for(const name of LAYERS){const group=document.createElementNS(ns,'g');group.setAttribute('data-curve-layer',name);svg.append(group);layers[name]=group;pools[name]=[];}
+    bindChart(svg);plot.replaceChildren(svg,readout);
+    return svg;
+  };
+  // Draw the wanted shapes with the nodes already in the chart: same tag keeps its node, extra nodes are hidden, missing ones are added.
+  const reconcile=(name,spec)=>{
+    const group=layers[name],pool=pools[name];
+    spec.forEach((item,i)=>{
+      let node=pool[i];
+      if(node&&node.tagName!==item.tag){node.remove();node=null;}
+      if(!node){node=document.createElementNS(ns,item.tag);pool[i]=node;group.append(node);}
+      for(const attribute of node.getAttributeNames())if(!(attribute in item.attrs))node.removeAttribute(attribute);
+      for(const [key,value]of Object.entries(item.attrs))node.setAttribute(key,String(value));
+      if(item.title!==undefined){const title=node.firstElementChild;if(title&&title.tagName==='title')title.textContent=item.title;else{const created=document.createElementNS(ns,'title');created.textContent=item.title;node.prepend(created);}}
+      if(item.text!==undefined)node.textContent=item.text;
+    });
+    for(let i=spec.length;i<pool.length;i++)pool[i].setAttribute('display','none');
+    return pool;
+  };
   function draw(){
     if(dead)return;attach();
     const lang=card._hass.locale?.language||'en',number=new Intl.NumberFormat(lang,{maximumFractionDigits:2}),range=curveRange(points);
     host.querySelector('[data-curve-low]').textContent=range?number.format(range.low):'—';host.querySelector('[data-curve-high]').textContent=range?number.format(range.high):'—';
-    if(!points.length){plot.innerHTML='<p class="curve-message">'+(history?'No archived charging readings are available for this charge.':'Waiting for a charging reading…')+'</p>';readout.hidden=true;return;}
+    if(!points.length){message(history?'No archived charging readings are available for this charge.':'Waiting for a charging reading…');readout.hidden=true;return;}
     readout.hidden=selectedTime===null;
     const live=!history&&tail&&points.at(-1).a>.5&&tail.t>points.at(-1).t?tail:null,liveBattery=live&&live.battery!==null&&live.battery>=0&&live.battery<=100;
     const axisBattery=[...(batteryReadings.length?batteryReadings:points),...(liveBattery?[{t:live.t,battery:live.battery}]:[])],hasBattery=axisBattery.some(row=>row.battery!==null&&row.battery>=0&&row.battery<=100);
     const W=560,H=compact?(hasBattery?200:176):(hasBattery?320:298),L=36,R=12,T=12,B=hasBattery?54:32,max=Math.max(1,...points.map(p=>p.a))*1.15;
     fullDomain={start:points[0].t,end:Math.max(points[0].t+1000,points.at(-1).t,live?live.t:0)};
-    if(!zoomControls)zoomControls=window.__DEEPAL_COMPANION_UI.mountChartZoom(plot,()=>fullDomain,range=>{zoomRange=range;lastMarkup='';draw();});
+    if(!zoomControls)zoomControls=window.__DEEPAL_COMPANION_UI.mountChartZoom(plot,()=>fullDomain,range=>{zoomRange=range;draw();});
     const first=zoomRange?.start??fullDomain.start,end=zoomRange?.end??fullDomain.end,short=end-first<120000,x=t=>L+(t-first)/(end-first)*(W-L-R),y=a=>T+(1-a/max)*(H-T-B),format=window.__DEEPAL_COMPANION_UI.format(card._hass);
-    const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.classList.add('curve-chart');svg.setAttribute('role','img');svg.setAttribute('tabindex','0');svg.setAttribute('data-start',String(first));svg.setAttribute('data-end',String(end));if(live)svg.setAttribute('data-live-end',String(live.t));svg.setAttribute('aria-label',`Recorded charging current in amps, ${points.length} readings. Tap, drag or use arrow keys to inspect.`);
-    const defs=document.createElementNS(ns,'defs');defs.innerHTML='<clipPath id="'+clipId+'"><rect x="'+L+'" y="'+T+'" width="'+(W-L-R)+'" height="'+(H-T-B)+'"/></clipPath>';svg.append(defs);
-    const element=(name,attrs)=>{const n=document.createElementNS(ns,name);if(/curve-(line|area|dot|cursor|missing)/.test(attrs.class||''))n.setAttribute('clip-path','url(#'+clipId+')');for(const [k,v]of Object.entries(attrs))n.setAttribute(k,String(v));svg.append(n);return n;};
-    for(let i=0;i<3;i++){const a=max*i/2;element('line',{x1:L,x2:W-R,y1:y(a),y2:y(a),class:'curve-grid'});element('text',{x:L-6,y:y(a)+4,'text-anchor':'end'}).textContent=number.format(a);}
-    for(const [t,anchor]of [[first,'start'],[(first+end)/2,'middle'],[end,'end']]){element('text',{x:x(t),y:hasBattery?H-25:H-6,'text-anchor':anchor,class:'curve-time'}).textContent=format.hm(t,short);const battery=batteryAt(axisBattery,t);if(hasBattery&&battery!==null)element('text',{x:x(t),y:H-7,'text-anchor':anchor,class:'curve-battery','data-battery':battery}).textContent=number.format(battery)+'%';}
+    ensureChart();
+    svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('data-start',String(first));svg.setAttribute('data-end',String(end));
+    if(live)svg.setAttribute('data-live-end',String(live.t));else svg.removeAttribute('data-live-end');
+    svg.setAttribute('aria-label',`Recorded charging current in amps, ${points.length} readings. Tap, drag or use arrow keys to inspect.`);
+    clipRect.setAttribute('x',String(L));clipRect.setAttribute('y',String(T));clipRect.setAttribute('width',String(W-L-R));clipRect.setAttribute('height',String(H-T-B));
+    const grid=[],axis=[],data=[],missing=[],dotSpec=[],cursorSpec=[];
+    const shape=(list,name,attrs,extra)=>{list.push({tag:name,attrs:/curve-(line|area|dot|cursor|missing)/.test(attrs.class||'')?{'clip-path':'url(#'+clipId+')',...attrs}:attrs,...(extra||{})});};
+    for(let i=0;i<3;i++){const a=max*i/2;shape(grid,'line',{x1:L,x2:W-R,y1:y(a),y2:y(a),class:'curve-grid'});shape(grid,'text',{x:L-6,y:y(a)+4,'text-anchor':'end'},{text:number.format(a)});}
+    for(const [t,anchor]of [[first,'start'],[(first+end)/2,'middle'],[end,'end']]){shape(axis,'text',{x:x(t),y:hasBattery?H-25:H-6,'text-anchor':anchor,class:'curve-time'},{text:format.hm(t,short)});const battery=batteryAt(axisBattery,t);if(hasBattery&&battery!==null)shape(axis,'text',{x:x(t),y:H-7,'text-anchor':anchor,class:'curve-battery','data-battery':battery},{text:number.format(battery)+'%'});}
     const shownFlag=displayFlags(points);
     const highlight=card._c.charge_curve_missing!==false,drawn=points.filter((_,i)=>shownFlag[i]),gaps=highlight?missingIntervals(drawn,gapMinutes()*60000,batteryReadings):[];
-    let group=[];const paint=()=>{if(!group.length)return;const path=stepPath(group.map(p=>[x(p.t),y(p.a)]));if(group.length>1)element('path',{d:path+`L${x(group.at(-1).t)},${H-B}L${x(group[0].t)},${H-B}Z`,class:'curve-area'});element('path',{d:path,class:'curve-line'});group=[];};
+    let group=[];const paint=()=>{if(!group.length)return;const path=stepPath(group.map(p=>[x(p.t),y(p.a)]));if(group.length>1)shape(data,'path',{d:path+`L${x(group.at(-1).t)},${H-B}L${x(group[0].t)},${H-B}Z`,class:'curve-area'});shape(data,'path',{d:path,class:'curve-line'});group=[];};
     // A missing interval is bridged by a lighter line between the two real readings at its ends; no point is invented inside it.
     // A genuine 0 A reading stays in the line as a drop to zero. With Highlight Missing Data off, the line is one continuous path.
     const gapAt=new Map(gaps.map(g=>[g.index,g]));
@@ -142,36 +223,19 @@ export function mountCurve(card,history=null,container=null){
       group.push(p);
       const gap=gapAt.get(i);if(!gap)return;
       paint();
-      const x1=x(gap.from.t),y1=y(gap.from.a),x2=x(gap.to.t),y2=y(gap.to.a),base=H-B,shape=`M${x1},${y1}L${x2},${y2}L${x2},${base}L${x1},${base}Z`;
-      element('path',{d:shape,class:'curve-missing-area'});
-      element('line',{x1,y1,x2,y2,class:'curve-missing'});
-      element('path',{d:shape,class:'curve-missing-hit','data-gap':String(gap.index)});
+      const x1=x(gap.from.t),y1=y(gap.from.a),x2=x(gap.to.t),y2=y(gap.to.a),base=H-B,area=`M${x1},${y1}L${x2},${y2}L${x2},${base}L${x1},${base}Z`;
+      shape(missing,'path',{d:area,class:'curve-missing-area'});
+      shape(missing,'line',{x1,y1,x2,y2,class:'curve-missing'});
+      shape(missing,'path',{d:area,class:'curve-missing-hit','data-gap':String(gap.index)});
     });
     if(live&&group.length)group.push({t:live.t,a:group.at(-1).a});paint();
-    const dots=[];
-    points.forEach((p,i)=>{if(!shownFlag[i]){dots.push(null);return;}const label=`${format.date(p.t)} ${format.hm(p.t,true)} · ${p.mode} ${number.format(p.a)} A${p.battery!==null?' · Battery '+number.format(p.battery)+'%':''}`,dot=element('circle',{cx:x(p.t),cy:y(p.a),r:3,class:'curve-dot','aria-label':label});const title=document.createElementNS(ns,'title');title.textContent=label;dot.append(title);dots.push(dot);});
-    const cursor=element('line',{x1:L,x2:L,y1:T,y2:H-B,class:'curve-cursor',visibility:'hidden'});let index=-1,dragging=false;
-    function nearest(time){let lo=0,hi=points.length;while(lo<hi){const mid=(lo+hi)>>>1;if(points[mid].t<time)lo=mid+1;else hi=mid;}return !lo?0:lo===points.length?points.length-1:time-points[lo-1].t<=points[lo].t-time?lo-1:lo;}
-    function show(next){if(index>=0){dots[index]?.classList.remove('is-selected');dots[index]?.setAttribute('r','3');}index=next;const point=points[index];selectedTime=point.t;dots[index]?.classList.add('is-selected');dots[index]?.setAttribute('r','5');cursor.setAttribute('x1',String(x(point.t)));cursor.setAttribute('x2',String(x(point.t)));cursor.setAttribute('visibility','visible');const value=document.createElement('b'),details=document.createElement('small');value.textContent=(point.a<=.5?'Charging stopped':point.mode)+' · '+number.format(point.a)+' A';details.textContent=format.date(point.t)+' · '+format.hm(point.t,true)+(point.battery!==null?' · Battery '+number.format(point.battery)+'%':'');readout.replaceChildren(value,details);readout.dataset.time=String(point.t);readout.dataset.amps=String(point.a);readout.hidden=false;const rect=svg.getBoundingClientRect(),width=Math.min(260,rect.width-16);readout.style.width=width+"px";readout.style.left=Math.max(8,Math.min(rect.width-width-8,x(point.t)/W*rect.width-width/2))+"px";readout.style.maxHeight=Math.max(40,rect.height-16)+"px";readout.style.overflowY="hidden";readout.style.top=Math.max(8,Math.min(y(point.a)/H*rect.height-readout.offsetHeight-14,rect.height-readout.offsetHeight-8))+"px";}
-    // Tooltip for a missing interval: its explanation, start, end and duration. No measurement values are shown for it.
-    function showGap(gap,rect){
-      if(index>=0){dots[index]?.classList.remove('is-selected');dots[index]?.setAttribute('r','3');}index=-1;selectedTime=null;cursor.setAttribute('visibility','hidden');
-      const minutes=Math.max(1,Math.round(gap.duration/60000)),span=minutes>=60?`${Math.floor(minutes/60)} h ${minutes%60} min`:`${minutes} min`;
-      const line=(text,tag)=>{const node=document.createElement(tag||'small');node.textContent=text;return node;};
-      const row=(label,value)=>{const node=document.createElement('small'),name=document.createElement('span'),amount=document.createElement('span');name.textContent=label;amount.textContent=value;node.append(name,' ',amount);return node;};
-      const causes=['Connection briefly lost','Car going to sleep','Car data arrived late','Integration briefly unavailable'].map(text=>line(text));
-      readout.replaceChildren(line('Missing car data','b'),line('No updates were received during this interval.'),line('Possible causes:'),...causes,line('These are possibilities, not confirmed diagnoses.'),row('Start',format.date(gap.start)+' '+format.hm(gap.start,true)),row('End',format.date(gap.end)+' '+format.hm(gap.end,true)),row('Duration',span));
-      readout.dataset.gap=String(gap.index);readout.hidden=false;
-      const width=Math.min(260,rect.width-16);readout.style.width=width+"px";
-      readout.style.left=Math.max(8,Math.min(rect.width-width-8,(x(gap.from.t)+x(gap.to.t))/2/W*rect.width-width/2))+"px";
-      readout.style.maxHeight=Math.max(40,rect.height-16)+"px";readout.style.overflowY="hidden";readout.style.top=Math.max(8,Math.min(Math.min(y(gap.from.a),y(gap.to.a))/H*rect.height-readout.offsetHeight-14,rect.height-readout.offsetHeight-8))+"px";
-    }
-    const inspect=event=>{const rect=svg.getBoundingClientRect(),px=(event.clientX-rect.left)/Math.max(1,rect.width)*W,time=first+Math.max(0,Math.min(1,(px-L)/(W-L-R)))*(end-first);const gap=gaps.find(g=>time>=g.start&&time<=g.end);if(gap){showGap(gap,rect);return;}show(nearest(time));};
-    svg.addEventListener('pointerdown',event=>{if(event.pointerType==='mouse'&&event.button!==0)return;dragging=true;inspect(event);try{svg.setPointerCapture(event.pointerId);}catch(_){};});
-    svg.addEventListener('pointermove',event=>{if(dragging||event.pointerType==='mouse')inspect(event);});svg.addEventListener('pointerleave',event=>{if(event.pointerType==='mouse'&&!dragging){readout.hidden=true;cursor.setAttribute('visibility','hidden');}});
-    const release=event=>{dragging=false;try{svg.releasePointerCapture(event.pointerId);}catch(_){};};svg.addEventListener('pointerup',release);svg.addEventListener('pointercancel',release);
-    svg.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();show(event.key==='Home'?0:event.key==='End'?points.length-1:Math.max(0,Math.min(points.length-1,(index<0?0:index)+(event.key==='ArrowLeft'?-1:1))));});
-    const markup=svg.outerHTML;if(markup!==lastMarkup){const focused=plot.contains(plot.getRootNode().activeElement);plot.replaceChildren(svg,readout);lastMarkup=markup;if(selectedTime!==null)show(nearest(selectedTime));if(focused)svg.focus({preventScroll:true});}
+    const dotSlots=[];
+    points.forEach((p,i)=>{if(!shownFlag[i]){dotSlots.push(null);return;}const label=`${format.date(p.t)} ${format.hm(p.t,true)} · ${p.mode} ${number.format(p.a)} A${p.battery!==null?' · Battery '+number.format(p.battery)+'%':''}`;dotSlots.push(dotSpec.length);shape(dotSpec,'circle',{cx:x(p.t),cy:y(p.a),r:3,class:'curve-dot','aria-label':label},{title:label});});
+    shape(cursorSpec,'line',{x1:L,x2:L,y1:T,y2:H-B,class:'curve-cursor',visibility:'hidden'});
+    reconcile('grid',grid);reconcile('axis',axis);reconcile('data',data);reconcile('missing',missing);
+    const dotNodes=reconcile('dots',dotSpec),cursorNodes=reconcile('cursor',cursorSpec);
+    view={svg,points,gaps,first,end,W,L,R,x,dots:dotSlots.map(index=>index===null?null:dotNodes[index]),cursor:cursorNodes[0],format,number,index:-1};
+    if(selectedTime!==null)show(nearest(selectedTime));
   }
   async function update(){
     if(dead)return;attach();
@@ -179,7 +243,7 @@ export function mountCurve(card,history=null,container=null){
     const ac=card._id(card._n('sensor.ac_charge_current')!==null?'sensor.ac_charge_current':'sensor.charge_current'),dc=card._id('sensor.dc_charge_current'),battery=card._id('sensor.battery_level');
     const reportedMode=String(card._s?.('sensor.charging_type')||'').toUpperCase().match(/\b(AC|DC)\b/)?.[1]||null;
     const key=JSON.stringify([card._companion,ac,dc,reportedMode]),states=card._hass.states,change=JSON.stringify([key,states[ac]?.state,states[dc]?.state,card._previewMode]);
-    if(owner!==key){owner=key;points=[];batteryReadings=[];signature='';lastMarkup='';}
+    if(owner!==key){owner=key;points=[];batteryReadings=[];signature='';}
     const liveNow=JSON.stringify([states[battery]?.state,states[card._id('sensor.last_updated')]?.state]);
     if(signature===change){if(liveNow!==liveKey&&!busy&&points.length&&tail){liveKey=liveNow;setTail();draw();}return;}
     if(busy){again=true;return;}signature=change;busy=true;
@@ -187,10 +251,10 @@ export function mountCurve(card,history=null,container=null){
       if(card._previewSourceHass&&card._previewMode!=='live'){
         points=[{t:Date.now(),a:Math.max(card._n('sensor.ac_charge_current')||0,card._n('sensor.dc_charge_current')||0),battery:card._n('sensor.battery_level'),segment:0,mode:card._n('sensor.dc_charge_current')>.5?'DC':'AC'}];batteryReadings=points;tail=null;draw();return;
       }
-      if(!points.length)plot.innerHTML='<p class="curve-message">Loading charging readings…</p>';
+      if(!points.length)message('Loading charging readings…');
       const readHass=card._previewSourceHass?window.__DEEPAL_COMPANION_UI.context(card._previewSourceHass,card._companion,card._c)._hass:card._hass;
       let start=Date.now()-24*3600000,activeMode=reportedMode,activeStart=null;
-      try{const summary=await readHass.companionRequest('summary');if(summary.active?.s){activeStart=summary.active.s;if(!activeMode&&typeof summary.active.dc==='boolean')activeMode=summary.active.dc?'DC':'AC';}}catch(_){}
+      try{const summary=await readHass.companionRequest('summary');const live=summary.active||summary.held;if(live?.s){activeStart=live.s;if(!activeMode&&typeof live.dc==='boolean')activeMode=live.dc?'DC':'AC';}}catch(_){}
       if(dead)return;
       const rows=await readHass.callWS({type:'history/history_during_period',start_time:new Date(start).toISOString(),end_time:new Date().toISOString(),entity_ids:[ac,dc,battery],include_start_time_state:true,significant_changes_only:false,minimal_response:true,no_attributes:true});
       if(dead||owner!==key)return;
@@ -204,10 +268,10 @@ export function mountCurve(card,history=null,container=null){
       const latest=useDC?states[dc]:states[ac],reported=Date.parse(latest?.last_changed||latest?.last_updated),t=Number.isFinite(reported)?reported:Date.now(),a=activeMode?(card._n(useDC?'sensor.dc_charge_current':'sensor.ac_charge_current')??(useDC?0:card._n('sensor.charge_current'))??0):Math.max(card._n('sensor.ac_charge_current')||0,falseDC?0:card._n('sensor.dc_charge_current')||0);
       if(!loaded.length||loaded.at(-1).a!==a){if(loaded.at(-1)?.t===t)loaded.pop();loaded.push({t,a,battery:card._n('sensor.battery_level'),segment:loaded.at(-1)?.segment||0,mode:useDC?'DC':'AC'});}
       points=chargingWindow(loaded);liveKey=liveNow;setTail();draw();
-    }catch(_){if(!dead){signature='';if(!points.length){plot.innerHTML='<p class="curve-message">Charging readings could not be loaded.</p><button class="curve-retry">Try again</button>';plot.querySelector('button').onclick=()=>update();}}}
+    }catch(_){if(!dead){signature='';if(!points.length){message('Charging readings could not be loaded.');const again=document.createElement('button');again.className='curve-retry';again.textContent='Try again';again.onclick=()=>update();plot.append(again);}}}
     finally{busy=false;if(again&&!dead){again=false;update();}}
   }
-  return {update,destroy(){dead=true;clearInterval(timer);zoomControls?.destroy();host.remove();}};
+  return {update,destroy(){dead=true;clearInterval(timer);zoomControls?.destroy();clearChart();host.remove();}};
 }
 export function mountArchivedCurve(container,hass,data,config){const chart=mountCurve({_hass:hass,_c:{order:['curve'],...(config||{})},_el:{card:container}},data,container);chart.update();return chart;}
 

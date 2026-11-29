@@ -1,0 +1,1318 @@
+#!/usr/bin/env python3
+"""Deepal Companion validation runner: picks and runs the tests a change needs, or a whole suite.
+
+The test list lives in scripts/test-registry.json. Dependencies are read from the source on every run (Python imports,
+the browser harness routes in tests/test_browser.cjs, and which test files name which frontend files). Nothing is cached:
+every run executes its tests again. Tests run one after another. Reports and task snapshots are written outside the
+repository (see --output-dir). Python 3.12, standard library only.
+
+Examples
+  python scripts/validate.py --plan --affected                    plan for all outstanding changes (working tree vs HEAD)
+  python scripts/validate.py --affected --files PATH [PATH ...]    validate the files a task changed
+  python scripts/validate.py --snapshot-create TASK                record the tree at task start
+  python scripts/validate.py --affected --since-snapshot TASK      validate what changed since that snapshot
+  python scripts/validate.py --affected --base REF                 validate everything changed since REF
+  python scripts/validate.py --full | --release                    whole local suite (release adds CI-only checks as PENDING_CI)
+  python scripts/validate.py --failed                              rerun what failed in the latest report
+
+Every run that builds or tests holds validate.lock in the working tree's default output folder (whatever --output-dir says): a second run exits 2 (STATUS: BLOCKED) while a live run holds
+it; a lock left by a dead process is reclaimed. Each run prints RUN_ID and writes runs/<run_id>/report.json (--run-id names it).
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import collections
+import datetime as _dt
+import fnmatch
+import gzip
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+REGISTRY_REL = "scripts/test-registry.json"
+FRONT_REL = "custom_components/deepal_companion/frontend"
+BACKEND_REL = "custom_components/deepal_companion"
+KINDS = {"internal", "python_suite", "python_module", "node", "browser_standalone", "browser_harness", "browser_mode", "build", "ci_only"}
+STATUSES = ("PASSED", "FAILED", "BLOCKED", "SKIPPED", "NOT_EXECUTED", "UNVERIFIED", "PENDING_CI")
+RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
+REQUIRED_FIELDS = ("id", "name", "kind", "category", "order", "mandatory", "ci", "scope", "requires_build", "timeout_s", "contract")
+
+
+class UsageError(Exception):
+    """A request the runner refuses (bad path, bad ref, conflicting options)."""
+
+
+# ----------------------------------------------------------------------------------------------- registry and repository
+def load_registry(repo: pathlib.Path) -> dict:
+    return json.loads((repo / REGISTRY_REL).read_text(encoding="utf-8"))
+
+
+def by_id(registry: dict) -> dict:
+    return {t["id"]: t for t in registry["tests"]}
+
+
+def read(repo: pathlib.Path, rel: str) -> str:
+    return (repo / rel).read_text(encoding="utf-8")
+
+
+def harness_scan(repo: pathlib.Path, registry: dict) -> tuple[set, dict]:
+    """Modes (*_ONLY) the harness reads, and for each referenced test file its routes (mode names or DEFAULT)."""
+    text = read(repo, registry["harness"])
+    modes = set(re.findall(r"process\.env\.([A-Z_]+_ONLY)", text))
+    ref = re.compile(r"(?:require\(['\"]\./|runModule\(page,\s*['\"]|runStandalone\(['\"])([\w.-]+\.cjs)")
+    routes: dict[str, set] = {}
+    for line in text.splitlines():
+        mode = re.search(r"if\s*\(\s*process\.env\.([A-Z_]+_ONLY)\s*\)", line)
+        for match in ref.finditer(line):
+            routes.setdefault(match.group(1), set()).add(mode.group(1) if mode else "DEFAULT")
+    # Modules required by other modules inherit their parents' routes (e.g. seg_parity, test_supplied_notifications).
+    tests_dir = repo / "tests"
+    changed = True
+    while changed:
+        changed = False
+        for parent in list(routes):
+            path = tests_dir / parent
+            if not path.exists():
+                continue
+            for child in re.findall(r"require\(['\"]\./([\w.-]+\.cjs)['\"]\)", path.read_text(encoding="utf-8")):
+                before = len(routes.get(child, set()))
+                routes.setdefault(child, set()).update(routes[parent])
+                changed |= len(routes[child]) != before
+    return modes, routes
+
+
+def backend_graph(repo: pathlib.Path) -> tuple[dict, dict, set]:
+    """Backend module -> modules it imports; module -> every module that imports it (directly or not); unreadable modules."""
+    pkg = repo / BACKEND_REL
+    mods = {p.stem: p for p in pkg.glob("*.py")}
+    graph, unreadable = {}, set()
+    for name, path in mods.items():
+        found = set()
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError, ValueError):
+            unreadable.add(name)
+            graph[name] = set()
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if node.level >= 1:
+                    found |= {module.split(".")[0]} if module else {a.name for a in node.names}
+                elif module.startswith("custom_components.deepal_companion"):
+                    rest = module.split(".")[2:]
+                    found |= {rest[0]} if rest else {a.name for a in node.names}
+            elif isinstance(node, ast.Import):
+                found |= {a.name.split(".")[2] for a in node.names if a.name.startswith("custom_components.deepal_companion.")}
+        graph[name] = {m for m in found if m in mods and m != name}
+    importers = {name: set() for name in mods}
+    for name in mods:
+        stack = [name]
+        while stack:
+            current = stack.pop()
+            for other, deps in graph.items():
+                if current in deps and other not in importers[name] and other != name:
+                    importers[name].add(other)
+                    stack.append(other)
+    return graph, importers, unreadable
+
+
+def python_test_loads(repo: pathlib.Path, skip: tuple = ()) -> dict:
+    """tests/test_*.py -> backend modules it loads (import_module aliases, file loads, and tests it imports)."""
+    mods = {p.stem for p in (repo / BACKEND_REL).glob("*.py")}
+    direct, siblings = {}, {}
+    for path in (repo / "tests").glob("test_*.py"):
+        if "tests/" + path.name in skip:
+            continue
+        text = path.read_text(encoding="utf-8")
+        loaded = {m.group(2) or "__init__" for m in re.finditer(r"import_module\(\s*['\"]([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?['\"]", text)}
+        loaded |= set(re.findall(r"deepal_companion[/\\\"', ]+\s*['\"]?([A-Za-z_]+)\.py", text))
+        direct[path.stem] = loaded & mods
+        siblings[path.stem] = set(re.findall(r"^\s*from (test_\w+) import", text, re.M)) | set(re.findall(r"^\s*import (test_\w+)", text, re.M))
+    result = {}
+    for name in direct:
+        seen, stack, loads = set(), [name], set()
+        while stack:
+            current = stack.pop()
+            if current in seen or current not in direct:
+                continue
+            seen.add(current)
+            loads |= direct[current]
+            stack.extend(siblings[current])
+        result[name] = loads
+    return result, siblings
+
+
+def test_file_texts(repo: pathlib.Path, skip: tuple = ()) -> dict:
+    out = {}
+    for path in (repo / "tests").iterdir():
+        if path.is_file() and path.suffix in (".py", ".cjs", ".js") and "tests/" + path.name not in skip:
+            out["tests/" + path.name] = path.read_text(encoding="utf-8", errors="replace")
+    return out
+
+
+# --------------------------------------------------------------------------------------------------- registry check
+def check_registry(repo: pathlib.Path, registry: dict) -> list[str]:
+    """Every problem that would let a test go unrun or a command run wrongly. Empty list = complete."""
+    problems = []
+    tests = registry.get("tests", [])
+    ids = [t.get("id") for t in tests]
+    for dup in sorted({i for i in ids if ids.count(i) > 1}):
+        problems.append(f"duplicate test id: {dup}")
+    known = by_id(registry)
+    for t in tests:
+        missing = [f for f in REQUIRED_FIELDS if f not in t]
+        if missing:
+            problems.append(f"{t.get('id')}: missing fields {missing}")
+            continue
+        if t["kind"] not in KINDS:
+            problems.append(f"{t['id']}: unknown kind {t['kind']}")
+        if t["kind"] not in ("internal", "ci_only") and not t.get("cmd"):
+            problems.append(f"{t['id']}: no command")
+        for arg in t.get("cmd") or []:
+            if re.match(r"^tests/|^scripts/", arg) and not (repo / arg).exists():
+                problems.append(f"{t['id']}: command file missing: {arg}")
+        if t.get("covered_by") and t["covered_by"] not in known:
+            problems.append(f"{t['id']}: covered_by names unknown test {t['covered_by']}")
+    for name, members in registry.get("groups", {}).items():
+        for member in members:
+            if member not in known:
+                problems.append(f"group {name}: unknown test {member}")
+    # Python test files, both ways.
+    for t in tests:
+        if t.get("kind") == "python_module" and not (repo / "tests" / (t["id"].removeprefix("py:") + ".py")).exists():
+            problems.append(f"{t['id']}: its test file is missing")
+    for path in sorted((repo / "tests").glob("test_*.py")):
+        if "py:" + path.stem not in known:
+            problems.append(f"unregistered Python test file: tests/{path.name}")
+    # JavaScript test files: every one is a command, a harness module, a helper or a fixture.
+    commands = {arg for t in tests for arg in (t.get("cmd") or []) if arg.startswith("tests/")}
+    modes, routes = harness_scan(repo, registry)
+    helpers, fixtures = set(registry.get("helpers", {})), set(registry.get("fixtures", {}))
+    for path in sorted((repo / "tests").iterdir()):
+        rel = "tests/" + path.name
+        if path.suffix not in (".cjs", ".js", ".json") or not path.is_file():
+            continue
+        if rel in commands or rel in helpers or rel in fixtures:
+            continue
+        if path.name in routes:
+            continue
+        problems.append(f"unregistered test file (not a command, harness module, helper or fixture): {rel}")
+    for rel in registry.get("reference_scan_exclude", []):
+        if not (repo / rel).exists():
+            problems.append(f"reference_scan_exclude names a missing file: {rel}")
+    for rel in helpers | fixtures:
+        if not (repo / rel).exists():
+            problems.append(f"registered helper or fixture is missing: {rel}")
+        if rel in commands:
+            problems.append(f"helper or fixture registered as a command: {rel}")
+    # Browser modes.
+    registered_modes = {t.get("mode") for t in tests if t["kind"] == "browser_mode"}
+    for mode in sorted(modes - registered_modes):
+        problems.append(f"browser mode not in registry: {mode}")
+    for mode in sorted(registered_modes - modes):
+        problems.append(f"registry mode not in harness: {mode}")
+    run_modes = {t.get("mode") for t in tests if t["kind"] == "browser_mode" and t["mandatory"]}
+    for module, where in sorted(routes.items()):
+        if "DEFAULT" not in where and not (where & run_modes) and module not in commands:
+            problems.append(f"harness module only reachable through modes that no mandatory entry runs: {module} {sorted(where)}")
+    for t in tests:
+        if t["kind"] == "browser_mode" and t.get("covered_by") == "browser_default":
+            mode_only = [m for m, where in routes.items() if t["mode"] in where and "DEFAULT" not in where]
+            if mode_only:
+                problems.append(f"{t['id']} claims default coverage but these modules run only in modes: {mode_only}")
+    # CI workflow and package.json.
+    problems += check_ci(repo, registry)
+    pkg = json.loads(read(repo, "package.json")).get("scripts", {})
+    registered_npm = {t["npm_script"] for t in tests if t.get("npm_script")}
+    for script in sorted(pkg):
+        if (script.startswith("test:") or script == "build") and script not in registered_npm:
+            problems.append(f"package.json script not in registry: {script}")
+    return problems
+
+
+def ci_steps(text: str) -> list[dict]:
+    """Workflow steps: {"name", "block", "commands"}. A step starts at a '- name:', '- run:' or '- uses:' line.
+    Every command line of a `run:` is listed; a heredoc (python - <<'X') counts as one command 'inline: ...'."""
+    steps, current = [], None
+    for line in text.splitlines():
+        if re.match(r"^\s*-\s+(name|run|uses):", line):
+            current = {"lines": []}
+            steps.append(current)
+        if current is not None:
+            current["lines"].append(line)
+    out = []
+    for step in steps:
+        lines, name, commands, i = step["lines"], "", [], 0
+        while i < len(lines):
+            line = lines[i]
+            named = re.match(r"^\s*-?\s*name:\s*(.+?)\s*$", line)
+            if named:
+                name = named.group(1)
+            run = re.match(r"^(\s*)(?:-\s+)?run:\s*(.*)$", line)
+            if run:
+                indent, value = len(run.group(1)), run.group(2).strip()
+                body = []
+                if value in ("|", ">", "|-", ">-"):
+                    i += 1
+                    while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) > indent):
+                        body.append(lines[i].strip())
+                        i += 1
+                    i -= 1
+                else:
+                    body = [value]
+                heredoc = None
+                for cmd in body:
+                    if heredoc:
+                        heredoc = None if cmd == heredoc else heredoc
+                        continue
+                    if not cmd or cmd.startswith("#"):
+                        continue
+                    doc = re.search(r"<<\s*'?(\w+)'?", cmd)
+                    commands.append("inline: " + cmd if doc else cmd)
+                    heredoc = doc.group(1) if doc else None
+            i += 1
+        out.append({"name": name, "block": "\n".join(lines), "commands": commands})
+    return out
+
+
+def check_ci(repo: pathlib.Path, registry: dict) -> list[str]:
+    path = repo / registry["workflow"]
+    if not path.exists():
+        return [f"workflow missing: {registry['workflow']}"]
+    text = path.read_text(encoding="utf-8")
+    tests = registry["tests"]
+    pkg = json.loads(read(repo, "package.json")).get("scripts", {})
+    setup = [re.compile(p) for p in registry.get("ci_setup_steps", [])]
+    inline = registry.get("ci_inline_steps", {})
+    ci_ids, problems = set(), []
+
+    def by_command(cmd: str) -> set:
+        """Registry ids whose command is this `node <file>` / `python ...` line."""
+        words = cmd.split()
+        return {t["id"] for t in tests if t.get("cmd") and t.get("ci") and [w for w in t["cmd"][1:]] == words[1:]
+                and words[0] in ("node", "python", "python3")}
+
+    for step_info in ci_steps(text):
+        step = step_info["name"]
+        for cmd in step_info["commands"]:
+            if cmd.startswith("inline: "):
+                if step in inline:
+                    ci_ids.add(inline[step])
+                else:
+                    problems.append(f"CI step '{step}' runs inline code that no registry entry covers")
+                continue
+            if any(rx.search(cmd) for rx in setup):
+                continue
+            npm = re.fullmatch(r"npm run ([\w:-]+)", cmd)
+            if npm:
+                script = npm.group(1)
+                if script not in pkg:
+                    problems.append(f"CI runs npm script {script}, which package.json does not define")
+                    continue
+                if script == "test:browser":
+                    mode = re.search(r"([A-Z_]+_ONLY):", step_info["block"])
+                    ci_ids.add("browser_" + mode.group(1) if mode else "browser_default")
+                    continue
+                for part in [p.strip() for p in pkg[script].split("&&")]:
+                    found = by_command(part) or {t["id"] for t in tests if t.get("ci") and t.get("npm_script") == script and t["kind"] == "build"}
+                    if not found:
+                        problems.append(f"CI step 'npm run {script}' runs '{part}', which no CI registry entry covers")
+                    ci_ids |= found
+                continue
+            if cmd.startswith("git diff --exit-code"):
+                ci_ids.add("ci_generated_git_diff")
+                ci_ids.add("generated_unchanged")
+                continue
+            found = by_command(cmd) or ({"py_unittest"} if cmd == "python -m unittest discover -s tests -v" else set())
+            if not found:
+                problems.append(f"CI command with no registry entry: {cmd}")
+            ci_ids |= found
+    for action, tid in (("home-assistant/actions/hassfest", "ci_hassfest"), ("hacs/action", "ci_hacs")):
+        if action in text:
+            ci_ids.add(tid)
+    for used in re.findall(r"uses:\s*([\w./-]+)@", text):
+        if used not in ("actions/checkout", "actions/setup-python", "actions/setup-node", "home-assistant/actions/hassfest", "hacs/action"):
+            problems.append(f"CI uses an action the registry does not know: {used}")
+    registry_ci = {t["id"] for t in tests if t.get("ci")}
+    for tid in sorted(ci_ids - registry_ci):
+        problems.append(f"CI step maps to {tid}, which is not marked ci in the registry")
+    for tid in sorted(registry_ci - ci_ids):
+        problems.append(f"registry marks {tid} as CI, but the workflow does not run it")
+    for tid in sorted(ci_ids):
+        t = by_id(registry).get(tid)
+        if t and t.get("scope") == "local" and not t.get("mandatory"):
+            problems.append(f"CI check {tid} is not mandatory locally")
+    return problems
+
+
+def normalise(repo: pathlib.Path, raw: str) -> str:
+    if not raw or not raw.strip():
+        raise UsageError("empty path")
+    text = raw.strip().replace("\\", "/")
+    if os.name == "nt" and re.match(r"^/[A-Za-z]/", text):
+        text = text[1] + ":" + text[2:]          # Git Bash form /c/Users/... -> c:/Users/...
+    path = pathlib.Path(text)
+    if path.is_absolute() or re.match(r"^[A-Za-z]:", text):
+        try:
+            rel = pathlib.Path(os.path.realpath(path)).relative_to(pathlib.Path(os.path.realpath(repo)))
+        except ValueError:
+            raise UsageError(f"path is outside the repository: {raw}") from None
+        text = rel.as_posix()
+    parts = [p for p in text.split("/") if p not in ("", ".")]
+    if not parts or ".." in parts:
+        raise UsageError(f"path leaves the repository: {raw}")
+    return "/".join(parts)
+
+
+def git(repo: pathlib.Path, *args: str) -> bytes:
+    try:
+        done = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo, capture_output=True, timeout=120)
+    except FileNotFoundError:
+        raise UsageError("git is not available") from None
+    if done.returncode != 0:
+        raise UsageError(f"git {' '.join(args[:2])} failed: {done.stderr.decode('utf-8', 'replace').strip()[:300]}")
+    return done.stdout
+
+
+def parse_name_status(data: bytes, source: str) -> list[dict]:
+    fields = data.decode("utf-8", "surrogateescape").split("\0")
+    out, i = [], 0
+    while i < len(fields) and fields[i]:
+        status = fields[i]
+        if status[0] in "RC":
+            out.append({"path": fields[i + 2], "change": "renamed" if status[0] == "R" else "copied", "from": fields[i + 1], "source": source})
+            if status[0] == "R":
+                out.append({"path": fields[i + 1], "change": "deleted (renamed away)", "source": source})
+            i += 3
+        else:
+            out.append({"path": fields[i + 1], "change": {"A": "added", "D": "deleted", "M": "modified", "T": "type changed"}.get(status[0], status), "source": source})
+            i += 2
+    return out
+
+
+def git_changes(repo: pathlib.Path, registry: dict, base: str | None) -> list[dict]:
+    git(repo, "rev-parse", "--is-inside-work-tree")
+    has_head = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], cwd=repo, capture_output=True).returncode == 0
+    changes = []
+    if base:
+        try:
+            git(repo, "rev-parse", "--verify", "--quiet", base + "^{commit}")
+        except UsageError:
+            raise UsageError(f"unknown git base: {base}") from None
+        if has_head:
+            changes += parse_name_status(git(repo, "diff", "-z", "--name-status", "-M", base, "HEAD"), "committed")
+    changes += parse_name_status(git(repo, "diff", "-z", "--cached", "--name-status", "-M", *(["HEAD"] if has_head else [])), "staged")
+    changes += parse_name_status(git(repo, "diff", "-z", "--name-status", "-M"), "unstaged")
+    for path in git(repo, "ls-files", "-z", "--others", "--exclude-standard").decode("utf-8", "surrogateescape").split("\0"):
+        if path:
+            changes.append({"path": path, "change": "added (untracked)", "source": "untracked"})
+    # Git-ignored tooling the registry tracks: git cannot tell whether it changed, so it is listed for review.
+    ignored = git(repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", *registry.get("ignored_tooling", []))
+    for path in ignored.decode("utf-8", "surrogateescape").split("\0"):
+        if path:
+            changes.append({"path": path, "change": "ignored by git (state unknown; use a task snapshot to detect changes)", "source": "ignored"})
+    return changes
+
+
+def scanned_files(repo: pathlib.Path, registry: dict) -> dict:
+    skip = tuple(registry.get("not_scanned", []))
+    out = {}
+    for root, dirs, files in os.walk(repo):
+        rel_root = pathlib.Path(root).relative_to(repo).as_posix()
+        rel_root = "" if rel_root == "." else rel_root + "/"
+        dirs[:] = [d for d in dirs if not any((rel_root + d + "/").startswith(s) or (d + "/") == s for s in skip)]
+        for name in files:
+            rel = rel_root + name
+            if name.endswith(".pyc"):
+                continue
+            digest = hashlib.sha256()
+            with open(os.path.join(root, name), "rb") as handle:
+                for chunk in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(chunk)
+            out[rel] = digest.hexdigest()
+    return out
+
+
+def snapshot_path(output: pathlib.Path, name: str) -> pathlib.Path:
+    if not re.fullmatch(r"[\w.-]{1,80}", name):
+        raise UsageError("snapshot names use letters, digits, '.', '_' and '-' only")
+    return output / "snapshots" / (name + ".json")
+
+
+def snapshot_create(repo: pathlib.Path, registry: dict, output: pathlib.Path, name: str) -> dict:
+    path = snapshot_path(output, name)
+    files = scanned_files(repo, registry)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"created": _dt.datetime.now().isoformat(timespec="seconds"), "repo": str(repo), "files": files}
+    # Baseline text of the few files that may get a reduced VISUAL selection: without it no change is ever called visual.
+    texts = {}
+    for rel in (registry.get("visual_classification") or {}).get("files", {}):
+        try:
+            texts[rel] = (repo / rel).read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            pass
+    if texts:
+        data["texts"] = texts
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return {"path": str(path), "files": len(files)}
+
+
+def snapshot_changes(repo: pathlib.Path, registry: dict, output: pathlib.Path, name: str) -> list[dict]:
+    path = snapshot_path(output, name)
+    if not path.exists():
+        raise UsageError(f"no snapshot named {name} in {path.parent}")
+    snap = json.loads(path.read_text(encoding="utf-8"))
+    old = snap["files"]
+    new = scanned_files(repo, registry)
+    changes = _snapshot_changes(old, new)
+    for change in changes:
+        visual = visual_change(repo, registry, snap, old, new, change)
+        if visual:
+            change["classification"] = visual
+    return changes
+
+
+def visual_change(repo: pathlib.Path, registry: dict, snap: dict, old: dict, new: dict, change: dict) -> str | None:
+    """'VISUAL: ...' when a modified file is proven to differ from its snapshot baseline only inside static style template
+    literals (registry visual_classification), else None. Proof, not a label: the baseline text must match the snapshot
+    hash, each named literal must be found exactly once in both versions with no other backtick inside it, everything
+    outside the literals must be byte-identical, and no changed line may contain '${', a backtick or a tag."""
+    cfg = ((registry.get("visual_classification") or {}).get("files") or {}).get(change["path"])
+    text_old = (snap.get("texts") or {}).get(change["path"])
+    if not cfg or change.get("change") != "modified" or text_old is None:
+        return None
+    try:
+        raw_new = (repo / change["path"]).read_bytes()
+        text_new = raw_new.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if (hashlib.sha256(text_old.encode("utf-8")).hexdigest() != old.get(change["path"])
+            or hashlib.sha256(raw_new).hexdigest() != new.get(change["path"])):
+        return None  # baseline or file changed under us: unknown
+
+    def split(text):
+        """[outside, literal, outside, literal, ..., outside] or None when a literal is not found exactly once."""
+        spans = []
+        for name in cfg["literals"]:
+            starts = [m.end() for m in re.finditer(r"(?m)^const " + re.escape(name) + r" = `", text)]
+            if len(starts) != 1:
+                return None
+            end = text.find("`", starts[0])
+            if end < 0 or not re.match(r"`;[ \t]*\r?$", text[end:].split("\n", 1)[0]):
+                return None  # the next backtick must close the literal: a nested template makes it unprovable
+            spans.append((starts[0], end))
+        spans.sort()
+        parts, pos = [], 0
+        for start, end in spans:
+            if start < pos:
+                return None
+            parts += [text[pos:start], text[start:end]]
+            pos = end
+        return parts + [text[pos:]]
+
+    a, b = split(text_old), split(text_new)
+    if a is None or b is None or a[0::2] != b[0::2]:
+        return None
+    changed = []
+    for x, y in zip(a[1::2], b[1::2]):
+        xs, ys = collections.Counter(x.splitlines()), collections.Counter(y.splitlines())
+        changed += list(((xs - ys) + (ys - xs)).elements())  # multiset: a duplicated '${...}' line counts as changed
+    if not changed and a == b:
+        return None
+    if any("${" in line or "`" in line or "<" in line for line in changed):
+        return None
+    return f"VISUAL: only static style text in {', '.join(cfg['literals'])} changed"
+
+
+def _snapshot_changes(old: dict, new: dict) -> list[dict]:
+    added = {p for p in new if p not in old}
+    deleted = {p for p in old if p not in new}
+    changes = [{"path": p, "change": "modified", "source": "snapshot"} for p in sorted(new) if p in old and old[p] != new[p]]
+    by_hash = {}
+    for p in sorted(deleted):
+        by_hash.setdefault(old[p], []).append(p)
+    for p in sorted(added):
+        origin = by_hash.get(new[p])
+        if origin:
+            changes.append({"path": p, "change": "renamed", "from": origin[0], "source": "snapshot"})
+            changes.append({"path": origin.pop(0), "change": "deleted (renamed away)", "source": "snapshot"})
+            if not origin:
+                del by_hash[new[p]]
+        else:
+            changes.append({"path": p, "change": "added", "source": "snapshot"})
+    renamed_away = {c["path"] for c in changes if c["change"].startswith("deleted")}
+    changes += [{"path": p, "change": "deleted", "source": "snapshot"} for p in sorted(deleted - renamed_away)]
+    return changes
+
+
+# --------------------------------------------------------------------------------------------------- selection
+class Plan:
+    def __init__(self, mode: str):
+        self.mode, self.ids, self.reasons, self.risk = mode, set(), {}, "low"
+        self.changes, self.areas, self.fallback, self.notes, self.build_required = [], [], None, [], False
+
+    def add(self, tid: str, reason: str):
+        self.ids.add(tid)
+        self.reasons.setdefault(tid, []).append(reason)
+
+    def raise_risk(self, risk: str):
+        if RISK_ORDER[risk] > RISK_ORDER[self.risk]:
+            self.risk = risk
+
+
+def full_ids(registry: dict) -> list[str]:
+    return [t["id"] for t in registry["tests"] if t["mandatory"] and t["scope"] == "local"]
+
+
+def ci_only_ids(registry: dict) -> list[str]:
+    return [t["id"] for t in registry["tests"] if t["scope"] == "ci-only"]
+
+
+def resolve_test_file(rel: str, registry: dict, routes: dict) -> list[str]:
+    """Test ids that execute a tests/ file: its own command, its harness routes, or (Python) its module entry."""
+    name = rel.split("/")[-1]
+    ids = [t["id"] for t in registry["tests"] if t.get("cmd") and rel in t["cmd"] and not t.get("covered_by")]
+    if rel.endswith(".py") and name.startswith("test_"):
+        ids.append("py:" + pathlib.Path(name).stem)
+    for route in sorted(routes.get(name, set())):
+        ids.append("browser_default" if route == "DEFAULT" else "browser_" + route)
+    if not ids:
+        ids = [t["id"] for t in registry["tests"] if t.get("cmd") and rel in t["cmd"]]
+    return ids
+
+
+def frontend_importers(repo: pathlib.Path) -> dict:
+    """Frontend file (path from the repository root) -> every frontend file that imports it, directly or not.
+    Reads static imports and dynamic import("./x.js?...") calls between files in the frontend folder."""
+    root = repo / FRONT_REL
+    direct: dict[str, set] = {}
+    rx = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'`](\.{1,2}/[^"'`?$]+?\.js)""")
+    for path in root.rglob("*.js"):
+        src = path.relative_to(repo).as_posix()
+        for target in rx.findall(path.read_text(encoding="utf-8", errors="replace")):
+            dep = (path.parent / target).resolve()
+            try:
+                rel = dep.relative_to(repo.resolve()).as_posix()
+            except ValueError:
+                continue
+            direct.setdefault(rel, set()).add(src)
+    closed = {}
+    for start in direct:
+        seen, stack = set(), [start]
+        while stack:
+            for importer in direct.get(stack.pop(), ()):
+                if importer not in seen:
+                    seen.add(importer)
+                    stack.append(importer)
+        closed[start] = seen
+    return closed
+
+
+def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) -> Plan:
+    tests = by_id(registry)
+    areas = [(re.compile(a["pattern"]), a) for a in registry["areas"]]
+    modes, routes = harness_scan(repo, registry)
+    graph, importers, unreadable = backend_graph(repo)
+    # Files that name project paths only as test data (the runner's own tests) are not read as dependencies.
+    skip = tuple(registry.get("reference_scan_exclude", []))
+    loads, siblings = python_test_loads(repo, skip)
+    texts = test_file_texts(repo, skip)
+    fe_importers = frontend_importers(repo)
+    groups = registry.get("groups", {})
+    high_backend = registry.get("high_risk_backend", [])
+    plan.changes = changes
+
+    def backend(module: str, rel: str, record: dict) -> str:
+        """Select Python tests for one changed backend module; returns the risk."""
+        affected = {module} | importers.get(module, set())
+        direct = sorted(m for m, deps in graph.items() if module in deps)
+        shared = len(direct) >= registry.get("shared_backend_threshold", 3)
+        if module in high_backend or shared or unreadable:
+            why = (f"high-risk or shared backend module {module} (imported directly by {len(direct)})" if module in high_backend or shared
+                   else "backend files that could not be parsed: " + ", ".join(sorted(unreadable)))
+            record["escalated"] = why
+            plan.add("py_unittest", f"{rel}: {why}")
+            return "high"
+        chosen = [n for n, mods in loads.items() if mods & affected]
+        unknown = [n for n, mods in loads.items() if not mods and not any(f in texts.get("tests/" + n + ".py", "") for f in (".js", ".json"))]
+        if not chosen:
+            record["escalated"] = f"no Python test loads {module}"
+            plan.add("py_unittest", f"no Python test loads {module}; running all Python tests")
+            return "high"
+        for n in chosen:
+            plan.add("py:" + n, f"loads {sorted(loads[n] & affected)} (affected by {rel})")
+        for n in unknown:
+            plan.add("py:" + n, "its backend dependencies could not be read from the source")
+        return "medium"
+
+    def name_pattern(name: str):
+        # A file name counts only as a whole name ("lang/el.js" names el.js; "companion-panel.js" does not).
+        return re.compile(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])" if not name.endswith(".js") else r"(?<![\w-])" + re.escape(name))
+
+    for change in changes:
+        rel = change["path"]
+        area = next((a for rx, a in areas if rx.search(rel)), None)
+        if area is None:
+            plan.fallback = (plan.fallback or "") + f"unmapped path {rel}; "
+            plan.raise_risk("high")
+            plan.areas.append({"path": rel, "area": "unknown", "risk": "high"})
+            for tid in full_ids(registry):
+                plan.add(tid, f"fallback: {rel} is not mapped to any test area")
+            continue
+        risk = area["risk"]
+        record = {"path": rel, "area": area["area"], "risk": risk}
+        if rel in registry.get("shared_frontend", []):
+            risk = "high"
+            record["escalated"] = "shared frontend file"
+            for tid in groups.get("frontend_all", []):
+                plan.add(tid, f"{rel} is shared frontend infrastructure")
+        directives = area["select"]
+        visual = (registry.get("visual_classification") or {}).get("files", {}).get(rel)
+        if visual and str(change.get("classification", "")).startswith("VISUAL"):
+            # Proven style-only change (snapshot_changes): drop only the directives the registry names as unaffected
+            # (the backend reads defaults/setting keys built from this file, never its style text). Build, shared-frontend
+            # escalation, browser and referencing tests stay.
+            directives = [d for d in directives if d not in visual["drop_when_visual"]]
+            record["classification"] = change["classification"]
+            plan.notes.append(f"{rel}: {change['classification']}; not selected: {', '.join(visual['drop_when_visual'])}")
+        else:
+            record["classification"] = "FULL_AFFECTED"
+        for directive in directives:
+            if directive == "full":
+                for tid in full_ids(registry):
+                    plan.add(tid, f"{rel} ({area['area']}) affects every check")
+            elif directive == "ci_only":
+                for tid in ci_only_ids(registry):
+                    plan.add(tid, f"{rel} is checked by CI ({area['area']})")
+            elif directive.startswith("group:"):
+                for tid in groups.get(directive[6:], []):
+                    plan.add(tid, f"{rel} ({area['area']}) -> group {directive[6:]}")
+            elif directive in tests:
+                plan.add(directive, f"{rel} ({area['area']}) loads in this suite")
+            elif directive == "backend_module":
+                if backend(pathlib.Path(rel).stem, rel, record) == "high":
+                    risk = "high"
+            elif directive == "backend_readers":
+                # A data file (translations, phone texts, generated defaults): select as if every backend module that
+                # names it, or its folder, had changed.
+                names = {rel.split("/")[-1]} | ({rel.split("/")[-2]} if rel.count("/") > 2 else set())
+                readers = sorted(p.stem for p in (repo / BACKEND_REL).glob("*.py")
+                                 if any(name_pattern(n).search(p.read_text(encoding="utf-8", errors="replace")) for n in names))
+                record["read_by"] = readers
+                if not readers:
+                    record["escalated"] = "no backend module names this file"
+                    plan.add("py_unittest", f"{rel}: no backend module names it; running all Python tests")
+                    risk = "high"
+                for module in readers:
+                    if backend(module, rel + " (read by " + module + ".py)", record) == "high":
+                        risk = "high"
+            elif directive == "test_file":
+                ids = resolve_test_file(rel, registry, routes)
+                if rel.endswith(".py"):
+                    # Every test that imports this file, directly or through other tests.
+                    stem, seen, stack = pathlib.Path(rel).stem, set(), [pathlib.Path(rel).stem]
+                    while stack:
+                        current = stack.pop()
+                        for n, deps in siblings.items():
+                            if current in deps and n not in seen and n != stem:
+                                seen.add(n)
+                                stack.append(n)
+                    ids += ["py:" + n for n in sorted(seen)]
+                if not ids:
+                    risk = "high"
+                    record["escalated"] = "test file with no known route"
+                    ids = list(full_ids(registry))
+                for tid in ids:
+                    plan.add(tid, f"{rel} is part of this test")
+            elif directive == "referencing_tests":
+                names = {rel.split("/")[-1].removesuffix(".gz")}
+                if rel.startswith("source/"):
+                    names |= {"companion-card.js", "energy.js"}
+                    if rel.endswith("cost-design.html"):
+                        names = {"cost-design.js"}
+                    if rel.endswith("notification-design.html"):
+                        names = {"notification-design.js"}
+                # Frontend files that import the changed file (statically or with import()) count as changed too.
+                targets = {rel.removesuffix(".gz")} if rel.startswith(FRONT_REL) else {FRONT_REL + "/" + ("energy/" if n == "energy.js" else "") + n for n in names}
+                for target in list(targets):
+                    for importer in fe_importers.get(target, ()):
+                        names.add(importer.split("/")[-1])
+                record["names"] = sorted(names)
+                patterns = {n: name_pattern(n) for n in names}
+                for test_rel, text in texts.items():
+                    hits = sorted(n for n, rx in patterns.items() if rx.search(text))
+                    if hits:
+                        for tid in resolve_test_file(test_rel, registry, routes):
+                            plan.add(tid, f"{test_rel} names {hits[:4]}")
+            else:
+                raise ValueError(f"unknown selection directive {directive} in area {area['area']}")
+        if area.get("requires_build"):
+            plan.build_required = True
+        record["risk"] = risk
+        plan.raise_risk(risk)
+        plan.areas.append(record)
+    return plan
+
+
+def finalise(registry: dict, plan: Plan) -> list[dict]:
+    """Ordered test entries for a plan: adds the build pipeline when needed and drops entries a selected suite covers."""
+    tests = by_id(registry)
+    for tid in list(plan.ids):
+        if tid not in tests:
+            raise UsageError(f"unknown test id: {tid}")
+    if plan.ids and "registry_check" in tests and any(tests[t]["kind"] != "ci_only" for t in plan.ids) and "registry_check" not in plan.ids:
+        plan.add("registry_check", "every run first checks that the registry still covers all tests")
+    if plan.build_required or any(tests[t]["requires_build"] for t in plan.ids):
+        plan.build_required = True
+        for tid in registry.get("groups", {}).get("build_pipeline", []):
+            plan.add(tid, "selected tests need the frontend build")
+    for tid in list(plan.ids):
+        cover = tests[tid].get("covered_by")
+        if cover and cover in plan.ids:
+            plan.ids.discard(tid)
+            plan.notes.append(f"{tid} not run separately: {cover} runs it")
+    return sorted((tests[t] for t in plan.ids), key=lambda t: (t["order"], t["id"]))
+
+
+# --------------------------------------------------------------------------------------------------- execution
+def python_command(repo: pathlib.Path, registry: dict) -> str:
+    for rel in registry.get("python_candidates", []):
+        if (repo / rel).exists():
+            return str(repo / rel)
+    return sys.executable
+
+
+def expand(value: str, ctx: dict) -> str:
+    for key, val in ctx.items():
+        value = value.replace("{" + key + "}", val)
+    return value
+
+
+def default_output(repo: pathlib.Path) -> pathlib.Path:
+    key = hashlib.sha1(str(repo.resolve()).lower().encode()).hexdigest()[:12]
+    base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".cache")
+    return pathlib.Path(base) / "deepal-companion-validation" / key
+
+
+def pid_alive(pid) -> bool:
+    """Is this process still running? Never signals it: on Windows os.kill(pid, 0) would terminate the process."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: the process exists but belongs to someone else
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+LOCK_NAME = "validate.lock"
+
+
+def lock_dir(repo: pathlib.Path) -> pathlib.Path:
+    """Where the run lock lives: one folder per working tree (its resolved, case-folded path), never the report folder, so
+    runs with different --output-dir values still exclude each other."""
+    return default_output(repo)
+
+
+def acquire_lock(output: pathlib.Path, run_id: str, argv: list, alive=pid_alive, name: str = LOCK_NAME) -> str | None:
+    """One build-and-test run at a time per working tree (task.py, direct and release runs alike); main() passes lock_dir().
+    Returns a note when a stale lock was reclaimed; raises UsageError while a live run holds it.
+    Simultaneous starts: O_EXCL lets exactly one create the file. A stale lock is reclaimed by renaming it to a private
+    name and checking that the renamed file is the stale one read; if a new holder's lock was moved instead, it is put back
+    and this caller gives up. PID reuse: a recycled pid looks alive, so the lock is kept (never reclaimed on a guess); the
+    message names the file for the owner to remove."""
+    output.mkdir(parents=True, exist_ok=True)
+    path = output / name
+    note = None
+    for _attempt in range(3):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                raw = path.read_text(encoding="utf-8")
+                holder = json.loads(raw)
+            except (OSError, ValueError):
+                raw, holder = None, {}
+                try:  # half-written by a starting run: give it a moment before calling it stale
+                    if time.time() - path.stat().st_mtime < 30:
+                        raise UsageError(f"another validation run is starting ({path}); wait and read its result")
+                except FileNotFoundError:
+                    continue
+            if holder and alive(holder.get("pid")):
+                raise UsageError(f"another validation run is in progress: run_id {holder.get('run_id')} (pid {holder.get('pid')}, "
+                                 f"started {holder.get('started')}). Wait for it; read its result instead of starting another. "
+                                 f"If that process is not a validation run (reused pid), remove {path}")
+            tomb = path.with_name(f"{name}.stale.{os.getpid()}.{run_id}")
+            try:
+                os.replace(path, tomb)
+            except FileNotFoundError:
+                continue  # another caller reclaimed it first; compete again for a fresh lock
+            try:
+                moved = tomb.read_text(encoding="utf-8")
+            except OSError:
+                moved = None
+            if raw is not None and moved != raw:  # we moved a lock created after our read: give it back, do not run
+                try:
+                    os.link(tomb, path)
+                except OSError:
+                    pass
+                tomb.unlink(missing_ok=True)
+                raise UsageError(f"another validation run took the lock {path} at the same moment; read its result")
+            tomb.unlink(missing_ok=True)
+            note = f"reclaimed a stale validation lock from run_id {holder.get('run_id', 'unknown')} (pid {holder.get('pid', '?')} is gone)"
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"pid": os.getpid(), "run_id": run_id, "started": _dt.datetime.now().isoformat(timespec="seconds"),
+                       "argv": [str(a) for a in argv]}, f)
+        return note
+    raise UsageError(f"could not take the validation lock {path}")
+
+
+def release_lock(output: pathlib.Path, run_id: str, name: str = LOCK_NAME):
+    path = output / name
+    try:
+        holder = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if holder.get("run_id") == run_id and holder.get("pid") == os.getpid():
+        path.unlink(missing_ok=True)
+
+
+def kill_tree(proc: subprocess.Popen):
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        try:
+            os.killpg(proc.pid, 9)
+        except (ProcessLookupError, PermissionError):
+            proc.kill()
+
+
+def subprocess_runner(args: list, cwd: pathlib.Path, env: dict, timeout: int, log: pathlib.Path) -> dict:
+    """Runs one command; never raises for test failures. Returns rc (None on timeout or launch failure) and output.
+    On timeout the whole process tree is stopped, so child processes cannot keep the run waiting."""
+    start = time.perf_counter()
+    try:
+        proc = subprocess.Popen(args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                start_new_session=os.name != "nt",
+                                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
+    except (FileNotFoundError, PermissionError, OSError) as error:
+        log.write_text("", encoding="utf-8")
+        return {"rc": None, "output": "", "error": f"could not start: {error}", "launch_failed": True,
+                "ms": round((time.perf_counter() - start) * 1000)}
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        result = {"rc": proc.returncode, "error": None}
+    except subprocess.TimeoutExpired:
+        kill_tree(proc)
+        try:
+            out, err = proc.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            out, err = b"", b"(output not collected: processes still held the output after the timeout)"
+        result = {"rc": None, "error": f"timed out after {timeout} s (process tree stopped)"}
+    result["output"] = (out or b"").decode("utf-8", "replace") + (err or b"").decode("utf-8", "replace")
+    result["ms"] = round((time.perf_counter() - start) * 1000)
+    log.write_text(result["output"], encoding="utf-8", errors="replace")
+    return result
+
+
+def gz_mismatches(repo: pathlib.Path) -> list[str]:
+    root = repo / FRONT_REL
+    bad = []
+    for js in sorted(root.rglob("*.js")):
+        gz = js.with_suffix(".js.gz")
+        if not gz.exists():
+            bad.append(f"{js.relative_to(repo).as_posix()}: no .gz next to it")
+        else:
+            try:
+                if gzip.decompress(gz.read_bytes()) != js.read_bytes():
+                    bad.append(f"{js.relative_to(repo).as_posix()}: .gz differs from the .js")
+            except (OSError, EOFError) as error:
+                bad.append(f"{gz.relative_to(repo).as_posix()}: unreadable gzip ({error})")
+    for gz in sorted(root.rglob("*.js.gz")):
+        if not gz.with_suffix("").exists():
+            bad.append(f"{gz.relative_to(repo).as_posix()}: no .js next to it")
+    return bad
+
+
+def revision_mismatches(repo: pathlib.Path) -> list[str]:
+    root = repo / BACKEND_REL
+    revision = re.search(r'FRONTEND_REVISION = "([^"]+)"', (root / "const.py").read_text(encoding="utf-8")).group(1)
+    files = [*(root / "frontend").rglob("*.js"), *(root / "frontend").rglob("*.css")]
+    return sorted({f"{p.name}: {found}" for p in files for found in re.findall(r"rev=(\d{8}-\d+)", p.read_text(encoding="utf-8")) if found != revision})
+
+
+def generated_hashes(repo: pathlib.Path) -> dict:
+    root = repo / BACKEND_REL
+    return {p.relative_to(repo).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(root.rglob("*")) if p.is_file() and p.suffix not in (".gz", ".pyc") and "__pycache__" not in p.parts}
+
+
+def judge(test: dict, run: dict) -> tuple[str, str | None, int | None]:
+    count = None
+    if test.get("count_regex"):
+        match = re.findall(test["count_regex"], run["output"])
+        count = int(match[-1]) if match else None
+    if run.get("launch_failed"):
+        return "BLOCKED", run["error"], count
+    if run["rc"] is None:
+        return "FAILED", run["error"], count
+    if run["rc"] != 0:
+        return "FAILED", f"exit code {run['rc']}", count
+    if test["contract"] == "evidence" and test.get("evidence") and not re.search(test["evidence"], run["output"]):
+        return "UNVERIFIED", "exit code 0 but the expected success output is missing", count
+    return "PASSED", None, count
+
+
+def excerpt(output: str, lines: int = 12) -> str:
+    rows = [r for r in output.splitlines() if r.strip()]
+    key = [r for r in rows if re.search(r"Error|FAIL|assert|Traceback|failed|not ok", r)]
+    picked = (key[:lines] if key else rows[-lines:])
+    return "\n".join(r[:300] for r in picked)
+
+
+def execute(repo: pathlib.Path, registry: dict, entries: list[dict], run_dir: pathlib.Path, runner=subprocess_runner) -> list[dict]:
+    ctx = {"python": python_command(repo, registry), "node": shutil.which("node") or "node", "output": str(run_dir), "repo": str(repo)}
+    results, build_failed, before_build = [], False, None
+    for test in entries:
+        tid, start = test["id"], time.perf_counter()
+        log = run_dir / (re.sub(r"[^\w.-]", "_", tid) + ".log")
+        rec = {"id": tid, "name": test["name"], "kind": test["kind"], "command": None, "exit_code": None, "duration_ms": 0,
+               "status": None, "count": None, "detail": None, "log": None}
+        if test["scope"] == "ci-only":
+            rec.update(status="PENDING_CI", detail="runs only in GitHub Actions; not executed locally")
+            results.append(rec)
+            continue
+        if test["requires_build"] and build_failed:
+            rec.update(status="BLOCKED", detail="the frontend build failed, so this test did not run")
+            results.append(rec)
+            continue
+        if test["kind"] == "internal":
+            problems = []
+            if test["internal"] == "registry":
+                problems = check_registry(repo, registry)
+            elif test["internal"] == "gz_match":
+                problems = gz_mismatches(repo)
+            elif test["internal"] == "revision":
+                problems = revision_mismatches(repo)
+            elif test["internal"] == "generated_unchanged":
+                if before_build is None:
+                    rec.update(status="NOT_EXECUTED", detail="the build did not run in this batch")
+                    results.append(rec)
+                    continue
+                after = generated_hashes(repo)
+                problems = [f"{p}: changed by the build (generated files were out of date)" for p in sorted(set(before_build) | set(after))
+                            if before_build.get(p) != after.get(p)]
+            log.write_text("\n".join(problems) + ("\n" if problems else "OK\n"), encoding="utf-8")
+            rec.update(status="FAILED" if problems else "PASSED", detail=excerpt("\n".join(problems)) if problems else None,
+                       count=len(problems), log=str(log), duration_ms=round((time.perf_counter() - start) * 1000))
+            results.append(rec)
+            continue
+        args = [expand(a, ctx) for a in test["cmd"]]
+        env = dict(os.environ)
+        env.update({k: expand(v, ctx) for k, v in test.get("env", {}).items()})
+        if test["kind"] == "build":
+            before_build = generated_hashes(repo)
+        if args[0] == "node" and not shutil.which("node"):
+            rec.update(command=args, status="BLOCKED", detail="node is not on PATH")
+            build_failed |= test["kind"] == "build"
+            results.append(rec)
+            continue
+        run = runner(args, repo / test.get("cwd", "."), env, int(test["timeout_s"]), log)
+        status, detail, count = judge(test, run)
+        rec.update(command=args, exit_code=run["rc"], duration_ms=run["ms"], status=status, count=count, log=str(log),
+                   detail=(detail + ("\n" + excerpt(run["output"]) if status != "PASSED" and run["output"] else "")) if detail else None)
+        if test["kind"] == "build" and status != "PASSED":
+            build_failed = True
+        results.append(rec)
+    return results
+
+
+# --------------------------------------------------------------------------------------------------- reports
+def summarise(plan: Plan, entries: list[dict], results: list[dict] | None, report_path: str | None, started: float, label: str) -> dict:
+    counts = {s: 0 for s in STATUSES}
+    for r in results or []:
+        counts[r["status"]] += 1
+    if results is None:
+        status = "PLAN"
+    elif not entries:
+        status = ("NO_TESTS_NEEDED" if plan.changes else "NO_CHANGES") if plan.mode == "affected" else "NOTHING_SELECTED"
+    elif counts["FAILED"] or counts["BLOCKED"]:
+        status = "FAIL"
+    elif counts["UNVERIFIED"] or counts["NOT_EXECUTED"]:
+        status = "UNVERIFIED"
+    elif counts["PENDING_CI"] and counts["PASSED"] == 0:
+        status = "PENDING_CI_ONLY"
+    else:
+        status = "PASS"
+    estimate = sum((15000 if e.get("measured_ms") is None else e["measured_ms"]) for e in entries if e["scope"] == "local")
+    return {
+        "STATUS": status + (" (LOCAL VALIDATION ONLY; CI-only checks pending)" if counts["PENDING_CI"] and status == "PASS" else ""),
+        "MODE": plan.mode, "CHANGE_SCOPE": describe_scope(plan), "RISK": plan.risk.upper(),
+        "SELECTION_REASON": "; ".join(sorted({a["area"] for a in plan.areas})) or plan.mode,
+        "FALLBACK_REASON": plan.fallback or "none",
+        "BUILD_REQUIRED": "yes" if any(e["id"] == "build" for e in entries) else "no",
+        "BUILD_RESULT": next((r["status"] for r in results or [] if r["id"] == "build"), "not run"),
+        "TESTS_SELECTED": len(entries), "TESTS_EXECUTED": sum(1 for r in results or [] if r["status"] in ("PASSED", "FAILED", "UNVERIFIED")),
+        **{k: counts[k] for k in ("PASSED", "FAILED", "BLOCKED", "SKIPPED", "UNVERIFIED", "PENDING_CI")},
+        "NOT_EXECUTED": counts["NOT_EXECUTED"],
+        "TOTAL_DURATION": f"{time.perf_counter() - started:.1f} s" if results is not None else f"estimate {estimate / 1000:.0f} s (historical timings)",
+        "REPORT_PATH": report_path or "none (plan only)",
+    }
+
+
+def describe_scope(plan: Plan) -> str:
+    if not plan.changes:
+        return "none" if plan.mode == "affected" else "not used (" + plan.mode + ")"
+    sources = sorted({c["source"] for c in plan.changes})
+    return f"{len(plan.changes)} change(s) from {', '.join(sources)}"
+
+
+def print_summary(summary: dict, plan: Plan, entries: list[dict], results: list[dict] | None):
+    for key, value in summary.items():
+        print(f"{key}: {value}")
+    if results is None:
+        for e in entries:
+            reasons = "; ".join(plan.reasons.get(e["id"], [])[:2])
+            print(f"  - {e['id']}  [{e['kind']}{', needs build' if e['requires_build'] else ''}]  {reasons}")
+        for note in plan.notes:
+            print(f"  note: {note}")
+    else:
+        for r in results:
+            if r["status"] not in ("PASSED",):
+                print(f"  {r['status']}: {r['id']}" + (f"\n    {r['detail'].replace(chr(10), chr(10) + '    ')}" if r.get("detail") else ""))
+
+
+def write_report(output: pathlib.Path, run_dir: pathlib.Path, report: dict) -> pathlib.Path:
+    path = run_dir / "report.json"
+    tmp = run_dir / "report.json.tmp"
+    tmp.write_text(json.dumps(report, indent=1), encoding="utf-8")
+    os.replace(tmp, path)  # readers (task.py result) never see half a report
+    latest = output / f"latest.json.{os.getpid()}.tmp"
+    latest.write_text(json.dumps({"report": str(path)}), encoding="utf-8")
+    os.replace(latest, output / "latest.json")
+    return path
+
+
+# --------------------------------------------------------------------------------------------------- CLI
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="validate.py", description=__doc__.split("\n\n")[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split("\n\n", 2)[2])
+    m = p.add_mutually_exclusive_group(required=True)
+    m.add_argument("--affected", action="store_true", help="select tests for changed files (--files, --base, --since-snapshot or the working tree)")
+    m.add_argument("--backend", action="store_true", help="all Python tests")
+    m.add_argument("--frontend", action="store_true", help="build checks and all JavaScript and browser tests")
+    m.add_argument("--translations", action="store_true", help="language and translation checks")
+    m.add_argument("--build", action="store_true", help="build pipeline checks and the build regression test")
+    m.add_argument("--full", action="store_true", help="every mandatory local check")
+    m.add_argument("--release", action="store_true", help="--full plus CI-only checks reported as PENDING_CI (local validation only)")
+    m.add_argument("--failed", action="store_true", help="rerun tests that failed, were blocked or unverified in the latest report")
+    m.add_argument("--tests", nargs="+", metavar="ID", help="run these registry ids")
+    m.add_argument("--benchmark", action="store_true", help="show test counts and estimated durations per mode (no execution)")
+    m.add_argument("--check-registry", action="store_true", help="check that the registry covers every test, mode and CI step")
+    m.add_argument("--list", action="store_true", help="list registry ids")
+    m.add_argument("--snapshot-create", metavar="NAME", help="record file hashes at task start")
+    scope = p.add_mutually_exclusive_group()
+    scope.add_argument("--files", nargs="+", metavar="PATH", help="the files the task changed (with --affected)")
+    scope.add_argument("--base", metavar="REF", help="git commit to compare with (with --affected)")
+    scope.add_argument("--since-snapshot", metavar="NAME", help="compare with a task snapshot (with --affected)")
+    p.add_argument("--plan", action="store_true", help="show the plan only; runs no build and no test")
+    p.add_argument("--report", metavar="PATH", help="report to rerun from (with --failed); default: latest")
+    p.add_argument("--output-dir", metavar="DIR", help="where reports, logs and snapshots go (default: outside the repository)")
+    p.add_argument("--json", action="store_true", help="print the machine-readable report")
+    p.add_argument("--run-id", metavar="ID", help="name of this run and of its folder under runs/ (default: time stamp and mode)")
+    p.add_argument("--repo", metavar="DIR", help=argparse.SUPPRESS)
+    return p
+
+
+def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if (args.files or args.base or args.since_snapshot) and not args.affected:
+        parser.error("--files, --base and --since-snapshot need --affected")
+    if args.report and not args.failed:
+        parser.error("--report needs --failed")
+    if args.plan and (args.list or args.check_registry or args.benchmark or args.snapshot_create):
+        parser.error("--plan only applies to modes that run tests")
+    repo = pathlib.Path(args.repo).resolve() if args.repo else pathlib.Path(__file__).resolve().parents[1]
+    output = pathlib.Path(args.output_dir).resolve() if args.output_dir else default_output(repo)
+    started = time.perf_counter()
+    try:
+        registry = load_registry(repo)
+        tests = by_id(registry)
+        if args.list:
+            for t in sorted(registry["tests"], key=lambda t: (t["order"], t["id"])):
+                print(f"{t['id']:34} {t['kind']:18} {'mandatory' if t['mandatory'] else t.get('covered_by') and 'covered by ' + t['covered_by'] or 'optional'}")
+            return 0
+        if args.check_registry:
+            problems = check_registry(repo, registry)
+            print("REGISTRY: " + ("COMPLETE" if not problems else f"{len(problems)} problem(s)"))
+            for problem in problems:
+                print("  - " + problem)
+            return 0 if not problems else 1
+        if args.snapshot_create:
+            made = snapshot_create(repo, registry, output, args.snapshot_create)
+            print(f"SNAPSHOT: {made['files']} files recorded in {made['path']}")
+            return 0
+        if args.benchmark:
+            print("Estimated durations from historical measurements (no test was run):")
+            for label in ("backend", "frontend", "translations", "build", "full", "release"):
+                plan = Plan(label)
+                plan.ids |= set(mode_ids(registry, label))
+                entries = finalise(registry, plan)
+                local = [e for e in entries if e["scope"] == "local"]
+                unmeasured = sum(1 for e in local if e.get("measured_ms") is None)
+                print(f"  {label:13} {len(local):3} local checks  ~{sum(15000 if e.get('measured_ms') is None else e['measured_ms'] for e in local) / 1000:6.0f} s"
+                      + (f"  ({unmeasured} unmeasured, counted as 15 s)" if unmeasured else ""))
+            return 0
+        if args.failed:
+            plan = Plan("failed")
+            latest = pathlib.Path(args.report) if args.report else None
+            if latest is None:
+                pointer = output / "latest.json"
+                if not pointer.exists():
+                    raise UsageError(f"no previous report in {output}")
+                latest = pathlib.Path(json.loads(pointer.read_text(encoding="utf-8"))["report"])
+            previous = json.loads(latest.read_text(encoding="utf-8"))
+            wanted = [r["id"] for r in previous["results"] if r["status"] in ("FAILED", "BLOCKED", "UNVERIFIED", "NOT_EXECUTED")]
+            missing = [t for t in wanted if t not in tests]
+            if missing:
+                raise UsageError(f"tests from the previous report no longer exist: {missing}")
+            for tid in wanted:
+                plan.add(tid, f"{previous['summary']['STATUS']} run {latest.parent.name}: was {next(r['status'] for r in previous['results'] if r['id'] == tid)}")
+            plan.notes.append(f"previous run: {previous['summary']['STATUS']} with {previous['summary']['TESTS_SELECTED']} tests; "
+                              f"this rerun covers only {len(wanted)} of them")
+            prior = {"report": str(latest), "summary": previous["summary"],
+                     "not_rerun": [r["id"] for r in previous["results"] if r["id"] not in wanted]}
+        else:
+            prior = None
+            if args.affected:
+                plan = Plan("affected")
+                if args.files:
+                    changes = [{"path": normalise(repo, f), "change": "named by the task", "source": "task files"} for f in args.files]
+                    for c in changes:
+                        if not (repo / c["path"]).exists():
+                            c["change"] = "named by the task (missing on disk: treated as deleted)"
+                    try:
+                        outstanding = {c["path"] for c in git_changes(repo, registry, None) if c["source"] != "ignored"}
+                        other = sorted(outstanding - {c["path"] for c in changes})
+                        if other:
+                            plan.notes.append(f"{len(other)} other outstanding change(s) in the working tree are not part of this task "
+                                              "and were not validated (task-file selection is not proof that they are safe)")
+                    except UsageError as error:
+                        plan.notes.append(f"working tree could not be compared with git: {error}")
+                elif args.since_snapshot:
+                    changes = snapshot_changes(repo, registry, output, args.since_snapshot)
+                else:
+                    changes = git_changes(repo, registry, args.base)
+                    if not args.base:
+                        plan.notes.append("no task scope given: using every outstanding change in the working tree")
+                select(repo, registry, changes, plan)
+            else:
+                label = next(k for k in ("backend", "frontend", "translations", "build", "full", "release") if getattr(args, k)) if not args.tests else "tests"
+                plan = Plan(label)
+                if args.tests:
+                    for tid in args.tests:
+                        if tid not in tests:
+                            raise UsageError(f"unknown test id: {tid}")
+                        plan.add(tid, "named on the command line")
+                else:
+                    for tid in mode_ids(registry, label):
+                        plan.add(tid, f"part of --{label}")
+                    plan.risk = "high" if label in ("full", "release") else "medium"
+        entries = finalise(registry, plan)
+        label = plan.mode
+        if args.plan:
+            summary = summarise(plan, entries, None, None, started, label)
+            print_summary(summary, plan, entries, None)
+            if args.json:
+                print(json.dumps({"summary": summary, "plan": [e["id"] for e in entries], "reasons": plan.reasons, "areas": plan.areas,
+                                  "changes": plan.changes, "notes": plan.notes}, indent=1))
+            return 0
+        run_id = args.run_id or (_dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f") + "-" + label)
+        if not re.fullmatch(r"[\w.-]{1,160}", run_id):
+            raise UsageError("--run-id uses letters, digits, '.', '_' and '-' only")
+        run_dir = output / "runs" / run_id
+        if args.run_id and run_dir.exists():
+            raise UsageError(f"run {run_id} already exists in {run_dir.parent}; choose a new --run-id")
+        reclaimed = acquire_lock(lock_dir(repo), run_id, sys.argv if argv is None else ["validate.py", *argv])
+        try:
+            if reclaimed:
+                print(f"note: {reclaimed}")
+            print(f"RUN_ID: {run_id}", flush=True)
+            run_dir.mkdir(parents=True, exist_ok=True)
+            results = execute(repo, registry, entries, run_dir, runner)
+            report_path = run_dir / "report.json"
+            summary = summarise(plan, entries, results, str(report_path), started, label)
+            report = {"run_id": run_id, "summary": summary, "results": results, "reasons": plan.reasons, "areas": plan.areas,
+                      "changes": plan.changes, "notes": plan.notes, "previous": prior, "python": python_command(repo, registry),
+                      "node": shutil.which("node"), "created": _dt.datetime.now().isoformat(timespec="seconds")}
+            write_report(output, run_dir, report)
+            print_summary(summary, plan, entries, results)
+            for note in plan.notes:
+                print(f"note: {note}")
+            if args.json:
+                print(json.dumps(report, indent=1))
+        finally:
+            release_lock(lock_dir(repo), run_id)
+        if summary["STATUS"] == "PENDING_CI_ONLY":
+            return 3
+        return 0 if summary["STATUS"].startswith(("PASS ", "NO_CHANGES", "NO_TESTS_NEEDED")) or summary["STATUS"] == "PASS" else 1
+    except UsageError as error:
+        print(f"STATUS: BLOCKED\nREASON: {error}", file=sys.stderr)
+        return 2
+
+
+def mode_ids(registry: dict, label: str) -> list[str]:
+    groups = registry.get("groups", {})
+    if label == "backend":
+        return list(groups.get("python_all", []))
+    if label == "frontend":
+        return list(groups.get("frontend_all", []))
+    if label == "translations":
+        return list(groups.get("translations", []))
+    if label == "build":
+        return list(groups.get("build_pipeline", [])) + list(groups.get("build_tooling", []))
+    if label == "full":
+        return full_ids(registry)
+    if label == "release":
+        return full_ids(registry) + ci_only_ids(registry)
+    raise UsageError(f"unknown mode {label}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
