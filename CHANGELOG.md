@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.1-b4 — Beta
+## 2.0.1-b5 — Beta
 
 ### New
 - **Energy: kWh/100 km in the Per day table:** tap **Battery ↓** in the Energy window's "Per day" table to switch the column between kWh (the default) and kWh/100 km. Days under 1 km show "–".
