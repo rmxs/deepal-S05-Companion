@@ -82,6 +82,7 @@ jobs:
           node tests/test_charge_plan_full.cjs
           node tests/test_notification_colours.cjs
           node tests/test_pending_button.cjs
+          node tests/test_vehicle_view.cjs
       - name: Open settings sections (SECTIONS_ONLY)
         run: npm run test:browser
         env:

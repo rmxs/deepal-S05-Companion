@@ -96,6 +96,7 @@ DeepalS05Card.prototype.setConfig = function(config) {
   this._compUnsubscribe?.();this._compUnsubscribe=null;
   this._compGeneration=(this._compGeneration||0)+1;
   this._compChargePrompt=null;this.shadowRoot.querySelector('.charge-assignment-prompt')?.remove();
+  this._compRefuelPrompt=null;this.shadowRoot.querySelector('.fuel-strip')?.remove();
   this._compFetching=false;this._compAgain=false;this._compSaving=false;this._compDirty=false;
   this._local={};this._remoteErr=false;this._compLastLoaded=false;this._hview=null;
   this._companion = { vehicle_id: config.vehicle_id, view_id: config.view_id };
@@ -128,7 +129,8 @@ DeepalS05Card.prototype._loadRemote = async function() {
     this._companion={vehicle_id:owner.vehicle_id,view_id:response.view_id};
     this._compViewName=response.view_name;
     this._compChargePrompt=response.charge_prompt||null;this._renderChargePrompt?.();
-    const signature = JSON.stringify({...response,charge_prompt:undefined});
+    this._compRefuelPrompt=response.refuel_prompt||null;this._renderRefuelPrompt?.();
+    const signature = JSON.stringify({...response,charge_prompt:undefined,refuel_prompt:undefined});
     // Local unsaved edits are never replaced by a subscription response.
     if (!this._compSaving && !this._compDirty && signature !== this._compConfigSignature) {
       this._compConfigSignature = signature;
@@ -187,7 +189,7 @@ DeepalS05Card.prototype._doSaveYaml = async function() {
     this._compDirty = Object.keys(this._local).length > 0;
     this._yaml = {...response.config,type:"custom:deepal-companion-card",...this._companion};
     this._c = mergeConfig(this._yaml, this._local);
-    this._compConfigSignature = JSON.stringify({...response,charge_prompt:undefined});
+    this._compConfigSignature = JSON.stringify({...response,charge_prompt:undefined,refuel_prompt:undefined});
     this._remoteErr = false;
   } catch (error) {
     if(generation!==this._compGeneration)return;

@@ -165,8 +165,8 @@ export async function mountCharger(panel,stage,options={}){
     q('label[for=cl-device]').textContent=T('Charger');q('label[for=cl-control]').textContent=T('Stop control');
     q('label[for=cl-power]').textContent=T('Power sensor (optional)');q('label[for=cl-energy]').textContent=T('Energy sensor (optional)');
     const locked=!admin||saving;
-    q('.cl-ring-label').textContent=T('Stop charging at');q('.cl-tv').textContent=goal>0?goal+'%':T('Off');
-    const rng=q('#cl-target');rng.value=goal>0?goal:50;rng.disabled=locked;rng.setAttribute('aria-label',T('Stop charging at'));
+    q('.cl-ring-label').textContent=T('Charge limit');q('.cl-tv').textContent=goal>0?goal+'%':T('Off');
+    const rng=q('#cl-target');rng.value=goal>0?goal:50;rng.disabled=locked;rng.setAttribute('aria-label',T('Charge limit'));
     paintRing(goal);
     seg(q('.cl-pre'),[[0,T('Off')],[70,'70%'],[80,'80%'],[90,'90%']],goal,locked);
     const devSel=q('#cl-device');fill(devSel,(data.devices||[]).map(d=>[d.id,d.name]),cfg.device_id,T('Choose your charger'));devSel.disabled=locked;

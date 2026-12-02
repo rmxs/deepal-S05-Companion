@@ -1,0 +1,60 @@
+/* Temperature / battery tiles */
+.stats { display:grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.t2 { position:relative; overflow:hidden; min-height:118px; padding: 10px 14px 12px; border-radius: var(--ds-tr); background: var(--ds-soft); border:1px solid var(--ds-line); text-align:left; color: var(--ds-fg); }
+.t2[data-open] { cursor:pointer; -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring); } .t2[data-open] { --cp-press:.985; }
+.t2 .tt { position:relative; z-index:1; font-size: 14.5px; font-weight: 600; letter-spacing:-.01em; }
+.t2 .ts { margin-top: 2px; font-size: 12.5px; color: var(--ds-fg2); line-height:1.35; }
+.t2 .ts b { font-weight:600; color: var(--ds-fg); font-size: 13px; }
+.cmf { --hc:251,146,60; position:relative; z-index:2; display:flex; flex-wrap:wrap; gap:4px; width:max-content; max-width:calc(100% - 79px); min-width:20px; margin:8px 0 0; padding:0; border:0; background:none; font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:transparent; } .cmf::before { content:""; position:absolute; inset:-8px; }
+.cmf .it { position:relative; width:20px; height:20px; border-radius:50%; display:grid; place-items:center; box-sizing:border-box; --c:var(--hc); color:rgb(var(--c)); --w:currentColor; background:rgba(var(--c), .14); border:1px solid rgba(var(--c), .5); } .cmf .it.v { --c:var(--ds-info); } .cmf .it .i { --is:13px; } .cmf .it.m .i { transform:scaleX(-1); }
+.cmf .dt { position:absolute; top:-1px; right:-1px; width:6px; height:6px; border-radius:50%; background:rgb(var(--c)); box-shadow:0 0 0 1.5px var(--ds-soft); } .cmf .dt::after { content:""; position:absolute; inset:0; border-radius:50%; background:rgb(var(--c)); animation:dcCmf 1.8s ease-out infinite; }
+@keyframes dcCmf { 0% { transform:scale(1); opacity:.65; } 100% { transform:scale(3); opacity:0; } } @media (prefers-reduced-motion: reduce) { .cmf .dt::after { animation:none; } }
+.t2.tempc { container-type: inline-size; } /* the tile's own width decides the chip place, so a narrow card still keeps them clear of the knob */
+/* On a wide tile the comfort chips sit at the bottom, not under the temperature text; 14 px and 12 px are the tile's
+   own left and bottom padding. On a narrow one the round knob covers that corner, so they stay under the text. */
+@container (min-width: 150px) { .t2.tempc .cmf { position:absolute; left:14px; bottom:12px; margin:0; } } /* a size container is measured on its content box: 155 px at a 390 px card, 120 px at 320 px */
+.t2.tempc .ts b { font-size: 24px; line-height: 1.05; } /* inside temperature value only */
+/* The title is a .tt, the same class as the 30 px icons, which gave the title a 30 px box: 14 px of empty space under the word. The title now sizes to its text, and the first line sits 6 px below it. */
+.t2.tempc .tt, .t2.batt .tt { width:auto; height:auto; } .t2.tempc .ts, .t2.batt .ts { margin-top: 6px; }
+.t2w:has(> .cpb) > .t2.batt .tt, .t2w:has(> .cpb) > .t2.batt .lg { margin-right:28px; } /* the plan button sits in the top-right corner: keep the title and range rows out of its column */
+.t2.batt .lg:not(.hv) { margin-top:7px; gap:.4px; } .t2.batt .lg span { line-height:1; } /* the two range rows share the Temperature tile's lines: 7 px puts "115" on the "Inside" line (both tops at the same y), and the .4 px gap puts "492" on the 22 °C line, so the two rows are as far apart as Inside and 22 °C (measured at 390 px: 14.9 px both sides) */
+.t2 .ts.chg, .t2 .ts.chg b { color: rgb(var(--ds-ac)); } .t2.batt .ts { max-width: 58%; } .t2 .ts .sub { font-size: 12px; color: var(--ds-fg2); }
+/* "Charging now" ↔ time remaining: fast upward scroll with blur (6 s cycle, ~2.5 s rest). --d keeps the phase the same when the tile is rebuilt. */
+.t2 .ts.chg .cw { display:grid; overflow:hidden; white-space:nowrap; line-height:1.5; }
+.t2 .ts.chg .cf { grid-area:1/1; animation-duration:6s; animation-timing-function:cubic-bezier(.5,0,.1,1); animation-iteration-count:infinite; animation-fill-mode:both; animation-delay:var(--d,0s); }
+.t2 .ts.chg .cf1 { animation-name:ds-chgo; } .t2 .ts.chg .cf2 { animation-name:ds-chgi; }
+@keyframes ds-chgo { 0%,40% { transform:translateY(0); opacity:1; filter:blur(0); } 44% { filter:blur(3px); } 48% { transform:translateY(-120%); opacity:0; filter:blur(5px); } 48.1%,90% { transform:translateY(120%); opacity:0; filter:blur(5px); } 96% { filter:blur(3px); } 100% { transform:translateY(0); opacity:1; filter:blur(0); } }
+@keyframes ds-chgi { 0%,40% { transform:translateY(120%); opacity:0; filter:blur(5px); } 44% { filter:blur(3px); } 48%,90% { transform:translateY(0); opacity:1; filter:blur(0); } 94% { filter:blur(3px); } 98%,100% { transform:translateY(-120%); opacity:0; filter:blur(5px); } }
+@media (prefers-reduced-motion: reduce) { .t2 .ts.chg .cf { animation:none; } .t2 .ts.chg .cf2 { display:none; } }
+.row.tgnum { display:flex; align-items:center; justify-content:space-between; gap:12px; cursor:default; }
+.row.tgnum > span { min-width:0; }
+.row.tgnum input { width:88px; flex:none; text-align:right; }
+.ts.chg .cw3 { display:block; overflow:hidden; height:1.5em; line-height:1.5; }
+.ts.chg .rl3 { display:flex; flex-direction:column; animation: ds-roll4 12s cubic-bezier(.5,0,.1,1) infinite; }
+.ts.chg .rl3 > b { display:block; flex:none; height:1.5em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+@keyframes ds-roll4 { 0%,22% { transform:translateY(0); } 25%,47% { transform:translateY(-25%); } 50%,72% { transform:translateY(-50%); } 75%,100% { transform:translateY(-75%); } }
+@media (prefers-reduced-motion: reduce) { .ts.chg .rl3 { animation:none; } }
+.gauge .fg { stroke: rgb(var(--ds-ev)); opacity:.28; }
+.gauge .fp { stroke: rgb(var(--ds-ev)); filter: drop-shadow(0 0 3px rgba(var(--ds-ev), .9)); animation: ds-chgflow 2.4s cubic-bezier(.45,.05,.55,.95) infinite, ds-chgfade 2.4s linear infinite; }
+@keyframes ds-chgflow { from { stroke-dashoffset: var(--fs); } to { stroke-dashoffset: var(--fe); } }
+@keyframes ds-chgfade { 0% { opacity: 0; } 15% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
+.t2 .lg { margin-top: 6px; display:flex; flex-direction:column; gap:2px; font-size:12.5px; }
+.t2 .lg span { display:flex; align-items:center; gap:4px; } .t2 .lg .i { --is: 14px; } .t2 .lg b { color: var(--ds-fg); font-weight:600; font-size:14.5px; }
+.t2 .lg small { color: var(--ds-fg2); font-size: 12.5px; }
+/* Climate tile: temperature inside, target with ± and an on/off button */
+.t2.temp { display:grid; grid-template-columns: 1fr auto; grid-template-rows: auto 1fr auto; align-items:start; min-height:132px; }
+.t2.temp .tt { grid-column:1; grid-row:1; align-self:start; } /* same title height as the Energy tile (it used to sit 2px lower because of the button) */
+.tpw { --kc: var(--ds-info); grid-column:2; grid-row:1; position:relative; width:40px; height:40px; margin:-6px -8px 0 0; border-radius:50%; border:1px solid var(--ds-line); background: var(--ds-soft); display:grid; place-items:center; padding:0; cursor:pointer; color: var(--ds-fg2); -webkit-tap-highlight-color: transparent; transition: background .25s ease, color .25s ease, scale .32s var(--cp-spring), box-shadow .25s ease; }
+.tpw .i { --is:18px; } .tpw { --cp-press:.92; } .tpw[disabled] { opacity:.4; cursor:not-allowed; }
+.tpw.on { background: rgb(var(--kc)); border-color: transparent; color:#fff; box-shadow: 0 4px 14px rgba(var(--kc), .4); }
+.tpw:focus-visible, .cs:focus-visible { outline: 2px solid rgb(var(--ds-info)); outline-offset: 2px; }
+.tpw .ring { position:absolute; inset:-3px; width: calc(100% + 6px); height: calc(100% + 6px); pointer-events:none; overflow:visible; }
+.tpw .ring rect { fill:none; stroke: rgb(var(--kc)); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 20 80; animation: ds-dash 1.2s linear infinite; }
+.t2.temp .ct { grid-column:1 / -1; grid-row:2; align-self:center; display:flex; align-items:baseline; gap:8px; padding-top:2px; }
+.t2.temp .cur { font-size:38px; font-weight:300; letter-spacing:-.03em; line-height:1; color: var(--ds-fg); }
+.t2.temp .lbl { font-size:12px; color: var(--ds-fg2); }
+.cstep { grid-column:1 / -1; grid-row:3; display:flex; align-items:center; justify-content:space-between; gap:6px; margin-top:6px; padding:3px; border-radius:999px; background: rgba(0,0,0,.22); border:1px solid var(--ds-line); }
+.cstep.idle .cv b { color: var(--ds-fg2); }
+.cs { width:34px; height:34px; flex:none; border-radius:50%; border:0; display:grid; place-items:center; padding:0; cursor:pointer; background: var(--ds-soft); color: var(--ds-fg); -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring), background .2s ease; }
+.cs .i { --is:16px; } .cs { --cp-press:.9; } .cs:active { background: rgba(var(--ds-info), .25); } .cs[disabled] { opacity:.4; }
+.cv { display:flex; flex-direction:column; align-items:center; line-height:1.1; min-width:0; } .cv small { font-size:11px; color: var(--ds-fg2); } .cv b { font-size:15px; font-weight:600; color: rgb(var(--ds-info)); }

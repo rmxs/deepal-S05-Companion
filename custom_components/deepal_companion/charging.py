@@ -47,9 +47,16 @@ class ChargingEngine:
             session = {
                 "id": uuid4().hex, "s": now * 1000, "e": now * 1000,
                 "from": level, "to": level, "kwh": None, "capacity": capacity,
-                "live": True, "dc": bool(dc), "gap": False,
+                "live": True, "dc": bool(dc), "gap": False, "active_ms": 0,
             }
             state["session"] = session
+        elif session is not None and state.get("last") is not None and state.get("last_charging") is True and charging is not None:
+            # Time while charging only (not a hold or pause): the interval since the previous reading counts when that reading was charging.
+            session["active_ms"] = int(session.get("active_ms") or 0) + max(0, int((now - state["last"]) * 1000))
+        if session is None:
+            state["last_charging"] = None
+        else:
+            state["last_charging"] = charging
         if session:
             if charging is None:
                 session["gap"] = True

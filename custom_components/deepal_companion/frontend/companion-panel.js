@@ -1,6 +1,6 @@
-import {bindProfileField,syncProfileDesign} from './profile-field.js?v=2.0.1-b5&rev=20261128-07';
-import {costFrame,costCardContent,applyCostDesign,updateCostHeader,renderSessionList,energyChartMarkup,bindEnergyChartZoom} from './companion-cost-design.js?v=2.0.1-b5&rev=20261128-07';
-import "/deepal_companion/frontend/companion-card.js?v=2.0.1-b5&rev=20261128-07";
+import {bindProfileField,syncProfileDesign} from './profile-field.js?v=2.0.1-b6&rev=20261201-01';
+import {costFrame,costCardContent,applyCostDesign,updateCostHeader,renderSessionList,energyChartMarkup,bindEnergyChartZoom} from './companion-cost-design.js?v=2.0.1-b6&rev=20261201-01';
+import "/deepal_companion/frontend/companion-card.js?v=2.0.1-b6&rev=20261201-01";
 
 const PRECOND_SVG='<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path style="fill:currentColor;stroke:none" transform="translate(1 3.273) scale(0.03051)" fill-rule="evenodd" d="M46 548 L46 557 L48 562 L51 566 L61 571 L618 571 L627 567 L631 562 L633 557 L633 548 L630 542 L625 537 L617 534 L292 534 L291 535 L280 535 L279 534 L62 534 L54 537 L48 543 Z M506 0 L498 4 L492 12 L491 17 L491 65 L490 66 L470 55 L453 43 L442 39 L430 42 L425 47 L422 54 L423 65 L429 73 L478 104 L483 106 L491 112 L491 140 L492 141 L492 151 L491 152 L491 214 L489 215 L479 210 L474 206 L457 197 L389 156 L380 155 L371 159 L365 167 L364 177 L366 183 L372 190 L402 207 L410 213 L419 217 L447 235 L469 247 L470 249 L373 303 L367 309 L365 313 L364 323 L366 329 L373 336 L377 338 L388 338 L413 325 L452 302 L478 289 L489 282 L491 283 L491 366 L485 371 L470 379 L428 405 L424 410 L422 416 L422 424 L425 431 L429 435 L435 438 L446 438 L457 432 L465 426 L489 413 L490 414 L490 469 L491 473 L497 481 L503 484 L511 485 L520 481 L524 477 L527 471 L527 457 L528 456 L527 453 L527 434 L528 433 L528 415 L529 414 L544 422 L567 438 L574 441 L583 441 L589 438 L594 433 L597 423 L596 416 L594 412 L589 407 L540 376 L528 367 L528 283 L529 282 L538 286 L548 293 L559 298 L612 329 L616 383 L620 392 L623 395 L632 399 L641 398 L646 395 L652 387 L653 384 L652 362 L651 361 L651 351 L652 350 L697 375 L709 374 L713 372 L718 366 L720 362 L720 351 L718 347 L709 339 L686 327 L670 317 L672 315 L706 299 L711 294 L714 287 L714 280 L712 274 L708 269 L700 265 L691 265 L656 282 L654 282 L632 294 L628 294 L612 284 L601 279 L594 274 L566 259 L559 254 L552 251 L550 248 L629 205 L688 237 L699 238 L705 236 L709 233 L714 224 L714 216 L712 210 L705 203 L672 186 L670 183 L711 161 L716 156 L718 152 L719 142 L717 137 L712 131 L704 128 L698 128 L680 136 L655 150 L654 149 L654 143 L655 142 L658 117 L659 116 L658 105 L656 101 L649 95 L641 93 L635 94 L627 99 L622 109 L622 115 L620 122 L620 128 L619 129 L619 135 L618 136 L618 142 L617 143 L613 171 L610 174 L529 217 L528 216 L528 113 L538 105 L543 103 L592 72 L597 64 L598 55 L595 47 L590 42 L586 40 L578 39 L567 43 L529 67 L528 66 L528 14 L527 11 L520 3 L513 0 Z M243 0 L236 2 L228 10 L208 47 L199 61 L194 72 L181 93 L177 101 L176 111 L179 118 L183 122 L189 125 L222 125 L224 127 L225 146 L230 168 L236 183 L258 224 L264 241 L266 251 L266 265 L262 284 L254 301 L230 337 L218 359 L213 371 L208 394 L208 421 L212 440 L218 456 L229 476 L238 487 L247 491 L256 491 L265 487 L271 480 L273 475 L273 463 L271 458 L262 445 L254 426 L252 417 L253 395 L256 384 L263 368 L289 327 L299 307 L306 287 L307 277 L308 276 L308 268 L309 267 L308 242 L303 220 L297 205 L288 187 L283 180 L273 159 L268 144 L267 127 L269 125 L302 125 L305 124 L313 117 L315 111 L315 104 L310 93 L294 67 L290 58 L285 51 L262 9 L256 3 L252 1 Z M67 0 L56 5 L51 12 L46 23 L42 28 L20 69 L7 90 L1 102 L1 107 L0 108 L2 116 L10 124 L13 125 L46 125 L49 127 L50 144 L55 165 L64 186 L84 221 L90 237 L92 247 L92 266 L87 285 L74 309 L57 332 L47 348 L39 364 L32 391 L32 417 L33 418 L34 428 L37 439 L47 461 L56 475 L65 486 L75 491 L85 491 L93 487 L98 482 L101 475 L101 462 L98 456 L84 437 L78 423 L76 415 L76 393 L80 381 L88 365 L113 329 L126 305 L134 280 L135 264 L136 263 L135 241 L130 219 L114 185 L99 159 L93 141 L92 127 L96 125 L127 125 L131 123 L138 115 L139 103 L86 8 L81 3 L77 1 Z"/></svg>';
 const escape = value => String(value ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -34,7 +34,7 @@ class DeepalCompanionPanel extends HTMLElement {
       if(e.target.name==="companion_design")this.patch({companion_design:e.target.value,companion_width:0});
       if(e.target.name==="companion_width"){
         const width=Number(e.target.value);
-        e.target.setCustomValidity(Number.isFinite(width)&&(width===0||width>=280&&width<=1600)?'':'Use 0 for automatic, or 280–1600 pixels.');
+        e.target.setCustomValidity(Number.isFinite(width)&&(width===0||width>=280&&width<=1600)?'':this.t('Use 0 for automatic, or 280–1600 pixels.'));
         if(e.target.reportValidity())this.patch({companion_width:width});
       }
       if(e.target.name==="preview_mode")this.updatePreviewNote();
@@ -48,12 +48,21 @@ class DeepalCompanionPanel extends HTMLElement {
     await this.flushAutosave();
     if(this.pending||this.localBoard?.busy||this.localBoard?.dirty||this.costs?.dirty){this.status(this.t('Save or cancel your changes first.'),'warning');if(fromHistory)this.syncModeHash(true);return;}
     if(!fromHistory){const previous=this.mode;this.mode=mode;this.syncModeHash();this.mode=previous;}
-    const request=this.navigationVersion=(this.navigationVersion||0)+1;this.mode=mode;this.render();this.scrollTop=0;
+    this.mode=mode;this.render();this.scrollTop=0;await this.loadStage();
+  }
+  /* Mounts the open page behind the shared loader. A page that has not answered after 45 s is given up and shows the error box with Try again, so the loader can never stay forever. */
+  async loadStage(){
+    const request=this.navigationVersion=(this.navigationVersion||0)+1;
     const stage=this.shadowRoot.querySelector('.stage');stage.classList.add('is-loading');stage.setAttribute('aria-busy','true');
     const ensureLoader=()=>{if(!stage.querySelector(':scope>.stage-loader')){const loader=document.createElement('div');loader.className='stage-loader';loader.innerHTML=window.__DEEPAL_COMPANION_UI.loaderHtml('trunk');stage.append(loader);}};
     const observer=new MutationObserver(ensureLoader);observer.observe(stage,{childList:true});ensureLoader();
-    try{await Promise.all([this.mount(),new Promise(resolve=>setTimeout(resolve,1000))]);}
-    finally{observer.disconnect();stage.querySelectorAll(':scope>.stage-loader').forEach(loader=>loader.remove());if(request===this.navigationVersion){const active=this.shadowRoot.querySelector('.stage');active?.classList.remove('is-loading');active?.removeAttribute('aria-busy');}}
+    let giveUp;
+    try{
+      const slow=new Promise(resolve=>{giveUp=setTimeout(()=>resolve('slow'),45000);});
+      const result=await Promise.race([Promise.all([this.mount(),new Promise(resolve=>setTimeout(resolve,1000))]),slow]);
+      if(result==='slow'&&request===this.navigationVersion){this.mountRevision=(this.mountRevision||0)+1;const head=stage.querySelector(':scope>.page-head');stage.innerHTML='<section class="box"><p role="alert">'+escape(this.t('This page is taking too long to load. Check the connection to Home Assistant, then try again.'))+'</p><button data-action="retry-page">'+this.t('Try again')+'</button></section>';if(head)stage.prepend(head);}
+    }
+    finally{clearTimeout(giveUp);observer.disconnect();stage.querySelectorAll(':scope>.stage-loader').forEach(loader=>loader.remove());if(request===this.navigationVersion){const active=this.shadowRoot.querySelector('.stage');active?.classList.remove('is-loading');active?.removeAttribute('aria-busy');}}
   }
   async renameProfile(field){
     const name=field.value.trim(),owner={...this.selected},current=this.vehicles.find(v=>v.id===owner.vehicle_id)?.views.find(v=>v.id===owner.view_id);
@@ -76,7 +85,7 @@ class DeepalCompanionPanel extends HTMLElement {
   disconnectedCallback(){if(window.__DEEPAL_COMPANION_UI.confirm===this._sharedConfirm)window.__DEEPAL_COMPANION_UI.confirm=null;clearInterval(this.healthBadgeTimer);clearTimeout(this.retryTimer);window.removeEventListener('hashchange',this.hashListener);this._unwatchConnection?.();this._unwatchConnection=null;this.sessionDialog?.remove();this.localBoard?.destroy();this._dashboardDialog?.remove();this._dashboardDialog=null;clearTimeout(this.statusTimer);this.context?._compEnergyHost?.energyCleanup?.();this.mountRevision=(this.mountRevision||0)+1;this.unsubscribe?.();this.unsubscribe=null;this.previewObserver?.disconnect();window.removeEventListener("resize",this.previewWindowResize);this.previewWindowResize=null;window.__DEEPAL_COMPANION_UI.pruneLanguage?.();}
   takeFocusSection(){const s=this.focusSection;this.focusSection=null;return s;}
   async mountPreconditionSection(stage,mode,revision){
-    const module=await import("./companion-precondition.js?v=2.0.1-b5&rev=20261128-07");if(revision!==this.mountRevision)return null;
+    const module=await import("./companion-precondition.js?v=2.0.1-b6&rev=20261201-01");if(revision!==this.mountRevision)return null;
     const UI=window.__DEEPAL_COMPANION_UI,owner={...this.selected},box=document.createElement("section");box.className="box precondition-box";box.dataset.preconditioning=mode;if(!this.placePreconditionBox(stage,box,mode))stage.append(box);
     /* the Preconditioning page links to Notifications: same steps as a tab click (save check, then the tab's navigation, so Back and Forward work) */
     const openTab=async to=>{await this.flushAutosave();if(this.pending||this.localBoard?.busy||this.localBoard?.dirty||this.costs?.dirty){this.status(this.t("Save or cancel your changes first."));return;}await this.navigateMode(to);};
@@ -188,7 +197,7 @@ class DeepalCompanionPanel extends HTMLElement {
     const nav=[
       ["settings",this.t("Card Settings"),"mdi:card-account-details-outline"],
       ["notifications",this.t("Notifications"),"mdi:bell-outline"],
-      ["history",this.t("Sessions"),"mdi:history"],
+      ["history",this.t("Charging sessions"),"mdi:history"],
       ["chargers",this.t("Charging"),"mdi:ev-station"],
       ["preconditioning",this.t("Preconditioning"),"custom:preconditioning"],
       ["logs",this.t("Car logs"),"mdi:timeline-text-outline"],["health",this.t("Health"),"mdi:heart-pulse"]
@@ -197,21 +206,21 @@ class DeepalCompanionPanel extends HTMLElement {
     const selector='<label class="profile-selector">'+escape(this.t("Card profile"))+'<select name="view">'+(car?.views||[]).map(v=>'<option value="'+escape(v.id)+'"'+(v.id===view?.id?' selected':'')+'>'+escape(v.name)+'</option>').join("")+'</select></label>';
     const actions=[["duplicate","mdi:content-copy",this.t("Duplicate")],["create","mdi:plus",this.t("New profile")],["delete","mdi:trash-can-outline",this.t("Delete")]];
     const management=admin&&view?'<div class="profile-controls">'+selector+'<label class="profile-name">'+escape(this.t("Card profile"))+'<div class="profile-editable"><input name="profile_name" aria-label="'+escape(this.t("Card profile name"))+'" value="'+escape(view.name)+'" maxlength="100" autocomplete="off"><button type="button" data-profile-choose aria-label="'+escape(this.t("Choose card profile"))+'" aria-haspopup="listbox"><ha-icon icon="mdi:chevron-down"></ha-icon></button></div></label><div class="actions">'+actions.map(([action,icon,label])=>'<button data-action="'+action+'"><ha-icon icon="'+icon+'"></ha-icon>'+escape(label)+'</button>').join("")+'</div></div>':selector;
-    const profileDesign='<section class="profile-design"><div class="ps-head ps-sub"><span class="ps-icon"><ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon></span><div class="ps-title"><h3>'+escape(this.t("Card design"))+'</h3><p>'+escape(this.t("Look and colours"))+'</p></div></div><label><span>'+escape(this.t("Design style"))+'</span><select name="companion_design">'+[['',escape(this.t("Card profile default"))],['mobile',escape(this.t("Mobile"))],['tablet',escape(this.t("Tablet"))],['energy',escape(this.t("Energy"))],['minimal',escape(this.t("Minimal"))],['cockpit',escape(this.t("Modern Cockpit"))],['ultra',escape(this.t("Ultra minimal"))]].map(([value,label])=>'<option value="'+value+'"'+((this.config?.companion_design||'')===value?' selected':'')+'>'+label+'</option>').join('')+'</select></label><label><span>'+escape(this.t("Max width"))+'<small>0 = '+escape(this.t("auto"))+'</small></span><div class="ps-unit"><input name="companion_width" type="number" min="0" max="1600" step="1" placeholder="0" title="0 = automatic, otherwise 280–1600 px" value="'+(this.config?.companion_width||'')+'"><em>px</em></div></label></section>';
+    const profileDesign='<section class="profile-design"><div class="ps-head ps-sub"><span class="ps-icon"><ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon></span><div class="ps-title"><h3>'+escape(this.t("Card design"))+'</h3><p>'+escape(this.t("Look and colours"))+'</p></div></div><label><span>'+escape(this.t("Design style"))+'</span><select name="companion_design">'+[['',escape(this.t("Use profile design"))],['mobile',escape(this.t("Mobile"))],['tablet',escape(this.t("Tablet"))],['energy',escape(this.t("Energy"))],['minimal',escape(this.t("Minimal"))],['cockpit',escape(this.t("Modern Cockpit"))],['ultra',escape(this.t("Ultra minimal"))]].map(([value,label])=>'<option value="'+value+'"'+((this.config?.companion_design||'')===value?' selected':'')+'>'+label+'</option>').join('')+'</select></label><label><span>'+escape(this.t("Max width"))+'<small>0 = '+escape(this.t("auto"))+'</small></span><div class="ps-unit"><input name="companion_width" type="number" min="0" max="1600" step="1" placeholder="0" title="'+escape(this.t("0 = automatic, otherwise 280–1600 px"))+'" value="'+(this.config?.companion_width||'')+'"><em>px</em></div></label></section>';
     const profileField=isSettings?management+profileDesign:"";
     let setup;
     if(isSettings){setup='<section class="box profile-setup'+(this.profileOpen?'':' ps-closed')+'"><div class="ps-head"><span class="ps-icon"><ha-icon icon="mdi:account-cog-outline" aria-hidden="true"></ha-icon></span><div class="ps-title"><h2>'+escape(this.t("Card profile"))+'</h2><p>'+escape(this.t("Looks for different dashboards"))+'</p></div>'+this.apiBadge()+'<button type="button" class="ps-toggle" data-profile-toggle aria-expanded="'+(this.profileOpen?'true':'false')+'" aria-label="'+escape(this.t("Show or hide card profile settings"))+'"><ha-icon icon="mdi:chevron-up" aria-hidden="true"></ha-icon></button></div><div class="ps-body"><div class="ps-inner">'+(this.vehicles.length>1?vehicleField:"")+profileField+'</div></div></section>';}else setup=this.vehicles.length>1?'<section class="box profile-setup">'+vehicleField+'</section>':"";
-    const coffee='<div class="companion-support"><a href="https://buymeacoffee.com/leftk" target="_blank" rel="noopener noreferrer" aria-label="Support Lefteris on Buy Me a Coffee (opens in a new tab)"><img src="/deepal_companion/frontend/support/buy-me-a-coffee.png" alt="Buy me a coffee" width="157" height="44" loading="lazy" decoding="async"></a></div>';
+    const coffee='<div class="companion-support"><a href="https://buymeacoffee.com/leftk" target="_blank" rel="noopener noreferrer" aria-label="'+escape(this.t('Support Lefteris on Buy Me a Coffee (opens in a new tab)'))+'"><img src="/deepal_companion/frontend/support/buy-me-a-coffee.png" alt="Buy me a coffee" width="157" height="44" loading="lazy" decoding="async"></a></div>';
     const previewLabel=this.t(this.previewOpen?"Hide preview":"Show preview");
-    const preview=isSettings&&car?'<section class="box live-preview'+(this.previewOpen?'':' pv-closed')+'"><div class="preview-heading"><h2><ha-icon icon="mdi:eye-outline" aria-hidden="true"></ha-icon>'+escape(this.t("Live preview"))+'</h2><label class="preview-click-toggle"><ha-icon icon="mdi:cursor-default-click-outline"></ha-icon><span>'+escape(this.t("Allow clicks"))+'</span><input type="checkbox" name="preview_clicks"'+(this.previewClicks?' checked':'')+'></label><button type="button" class="pv-toggle" data-preview-toggle aria-expanded="'+(this.previewOpen?'true':'false')+'" aria-label="'+escape(previewLabel)+'" title="'+escape(previewLabel)+'"><ha-icon icon="mdi:chevron-up" aria-hidden="true"></ha-icon></button></div><div class="pv-body"><div class="pv-inner"><label class="preview-scenario">'+escape(this.t("Preview state"))+'<select name="preview_mode">'+[['live','Live'],['parked','Parked'],['plugged','Plugged in'],['ac','AC charging'],['dc','DC charging'],['complete','Charge complete'],['limit-wait','Charger limit: waiting'],['limit-stop','Charger limit: stopped'],['charge-detected','Charging detected'],['alerts','Alerts'],['doors','Doors or trunk open'],['climate','Climate on'],['signals','Turn signals demo'],['lights','Light show demo']].map(([value,label])=>'<option value="'+value+'"'+(value===(this.previewMode||'live')?' selected':'')+'>'+escape(this.t(label))+'</option>').join('')+'</select></label><p class="preview-mode-note note">'+escape(this.previewMode&&this.previewMode!=='live'?this.t("Simulated preview · the real vehicle is unchanged."):this.t("Showing live vehicle data."))+'</p><div class="preview-window" role="img" aria-label="'+escape(this.t("Card appearance preview"))+'"></div><p class="note preview-support-note">'+escape(this.t("Colours and buttons update immediately."))+'</p><div class="preview-support">'+coffee+'</div></div></div></section>':"";
+    const preview=isSettings&&car?'<section class="box live-preview'+(this.previewOpen?'':' pv-closed')+'"><div class="preview-heading"><h2><ha-icon icon="mdi:eye-outline" aria-hidden="true"></ha-icon>'+escape(this.t("Live preview"))+'</h2><label class="preview-click-toggle"><ha-icon icon="mdi:cursor-default-click-outline"></ha-icon><span>'+escape(this.t("Allow clicks"))+'</span><input type="checkbox" name="preview_clicks"'+(this.previewClicks?' checked':'')+'></label><button type="button" class="pv-toggle" data-preview-toggle aria-expanded="'+(this.previewOpen?'true':'false')+'" aria-label="'+escape(previewLabel)+'" title="'+escape(previewLabel)+'"><ha-icon icon="mdi:chevron-up" aria-hidden="true"></ha-icon></button></div><div class="pv-body"><div class="pv-inner"><label class="preview-scenario">'+escape(this.t("Preview state"))+'<select name="preview_mode">'+[['live','Live'],['parked','Parked'],['plugged','Plugged in'],['ac','AC charging'],['dc','DC charging'],['complete','Charge complete'],['limit-wait','Charger limit: waiting'],['limit-stop','Charger limit: stopped'],['charge-detected','Charging detected'],['alerts','Alerts'],['doors','Doors, bonnet and trunk open'],['climate','Climate on'],['signals','Turn signals demo'],['lights','Light show demo']].map(([value,label])=>'<option value="'+value+'"'+(value===(this.previewMode||'live')?' selected':'')+'>'+escape(this.t(label))+'</option>').join('')+'</select></label><p class="preview-mode-note note">'+escape(this.previewMode&&this.previewMode!=='live'?this.t("Simulated preview · the real vehicle is unchanged."):this.t("Showing live vehicle data."))+'</p><div class="preview-window" role="img" aria-label="'+escape(this.t("Card appearance preview"))+'"></div><p class="note preview-support-note">'+escape(this.t("Colours and buttons update immediately."))+'</p><div class="preview-support">'+coffee+'</div></div></div></section>':"";
     const hintHtml=this.startHint===true&&isSettings&&car&&view?this.startHintHtml(admin):"";
-    if(!this.shadowRoot.querySelector('link[rel=stylesheet]')){const link=document.createElement('link');link.rel='stylesheet';link.href='/deepal_companion/frontend/companion-panel.css?v=2.0.1-b5&rev=20261128-07';link.addEventListener('load',()=>{this.stylesReady=true;window.__DEEPAL_COMPANION_UI.enhanceChoices(this.shadowRoot,this._hass);this.shadowRoot.querySelector('.companion-surface')?.removeAttribute('hidden');this.shadowRoot.querySelector('.companion-boot').hidden=true;this.previewWindowResize?.();});link.addEventListener('error',()=>{const boot=this.shadowRoot.querySelector('.companion-boot');boot.replaceChildren();const message=document.createElement('p'),retry=document.createElement('button');message.textContent=this.t('Dashboard styles could not be loaded.');retry.textContent=this.t('Try again');retry.onclick=()=>{link.remove();boot.innerHTML=window.__DEEPAL_COMPANION_UI.loaderHtml('trunk');this.render();this.mount();};boot.append(message,retry);});this.shadowRoot.append(link);}
+    if(!this.shadowRoot.querySelector('link[rel=stylesheet]')){const link=document.createElement('link');link.rel='stylesheet';link.href='/deepal_companion/frontend/companion-panel.css?v=2.0.1-b6&rev=20261201-01';link.addEventListener('load',()=>{this.stylesReady=true;window.__DEEPAL_COMPANION_UI.enhanceChoices(this.shadowRoot,this._hass);this.shadowRoot.querySelector('.companion-surface')?.removeAttribute('hidden');this.shadowRoot.querySelector('.companion-boot').hidden=true;this.previewWindowResize?.();});link.addEventListener('error',()=>{const boot=this.shadowRoot.querySelector('.companion-boot');boot.replaceChildren();const message=document.createElement('p'),retry=document.createElement('button');message.textContent=this.t('Dashboard styles could not be loaded.');retry.textContent=this.t('Try again');retry.onclick=()=>{link.remove();boot.innerHTML=window.__DEEPAL_COMPANION_UI.loaderHtml('trunk');this.render();this.mount();};boot.append(message,retry);});this.shadowRoot.append(link);}
     let surface=this.shadowRoot.querySelector('.companion-surface');if(!surface){surface=document.createElement('div');surface.className='companion-surface';this.shadowRoot.append(surface);}
     surface.hidden=!this.stylesReady;
     const navScroll=surface.querySelector('nav')?.scrollLeft||0;
     surface.innerHTML='<header><button class="menu" data-action="menu" aria-label="'+escape(window.__DEEPAL_COMPANION_UI.t("Menu"))+'">☰</button><h1><span class="app-title">Deepal Companion</span><span class="vehicle-title">'+escape(car?.name||"")+'</span></h1><ha-icon icon="mdi:car-electric"></ha-icon></header>'+(car&&view?'<nav>'+nav.map(([mode,label,icon])=>'<button data-mode="'+mode+'" title="'+escape(label)+'" aria-pressed="'+String(this.mode===mode)+'">'+(icon==="custom:preconditioning"?PRECOND_SVG:'<ha-icon icon="'+icon+'" aria-hidden="true"></ha-icon>')+'<span>'+escape(label)+'</span></button>').join("")+'</nav>':'')+'<p class="status" role="status">'+escape(this.message)+'</p>'+hintHtml+'<main class="'+(!car||!view?"setup-layout":isSettings?"settings-layout":"single-layout")+'">'+(car&&view?setup+preview+'<section class="stage"><p class="note">'+escape(car?this.t("Loading…"):this.t("Add a Deepal vehicle to begin."))+'</p></section>'+(isSettings?'<div class="mobile-support">'+coffee+'</div>':''):this.setupInstructions(admin))+'</main>';
     const credit=document.createElement('div');credit.className='app-credit';credit.textContent='v'+window.__DEEPAL_COMPANION_UI.version+' · '+window.__DEEPAL_COMPANION_UI.credit;surface.querySelector('header').insertBefore(credit,surface.querySelector('header>ha-icon'));
-    if(isSettings&&admin&&view){const add=document.createElement('button');add.className='header-add-dashboard';add.dataset.action='add-dashboard';add.title='Add to dashboard';add.innerHTML='<ha-icon icon="mdi:plus"></ha-icon><span>Add to dashboard</span>';surface.querySelector('header>ha-icon').replaceWith(add);}
+    if(isSettings&&admin&&view){const add=document.createElement('button');add.className='header-add-dashboard';add.dataset.action='add-dashboard';add.title=this.t('Add to dashboard');add.innerHTML='<ha-icon icon="mdi:plus"></ha-icon><span>'+this.t('Add to dashboard')+'</span>';surface.querySelector('header>ha-icon').replaceWith(add);}
     {const navEl=surface.querySelector('nav');if(navEl){navEl.scrollLeft=navScroll;const on=navEl.querySelector('[aria-current="page"],.active,button[data-mode="'+this.mode+'"]');if(on){const a=on.offsetLeft,b=a+on.offsetWidth;if(a<navEl.scrollLeft)navEl.scrollLeft=a-8;else if(b>navEl.scrollLeft+navEl.clientWidth)navEl.scrollLeft=b-navEl.clientWidth+8;}}} /* the menu keeps its scroll position when a page opens; it only scrolls if the chosen page is out of view */
     window.__DEEPAL_COMPANION_UI.enhanceChoices(this.shadowRoot,this._hass);bindProfileField(this);this.bindProfileToggle();this.bindPreviewToggle();this.bindStartHint();this.loadStartHint();
   }
@@ -311,14 +320,14 @@ class DeepalCompanionPanel extends HTMLElement {
         widget.onPatch=patch=>this.patch(patch,widgetOwner);
         this.settings=widget;window.__DEEPAL_COMPANION_UI.mountAppSettings(this,stage,widget,response.view_name);this.setupPreview();syncProfileDesign(this);window.__DEEPAL_COMPANION_UI.updateAppSettings(this);
       }else if(this.mode==="notifications"){
-        const module=await import("./companion-notifications.js?v=2.0.1-b5&rev=20261128-07");if(revision!==this.mountRevision)return;const board=await module.mountNotifications(this,stage);if(revision!==this.mountRevision){board?.destroy();return;}this.localBoard=board;
+        const module=await import("./companion-notifications.js?v=2.0.1-b6&rev=20261201-01");if(revision!==this.mountRevision)return;const board=await module.mountNotifications(this,stage);if(revision!==this.mountRevision){board?.destroy();return;}this.localBoard=board;
         if(board){const pre=await this.mountPreconditionSection(stage,"notifications",revision);if(revision===this.mountRevision)await this.mountLanguageBox(stage,revision);if(pre){const destroy=board.destroy.bind(board);board.destroy=()=>{pre.destroy();destroy();};}}
       }else if(this.mode==="preconditioning"){
         const page=await this.mountPreconditionSection(stage,"settings",revision);if(page)this.localBoard=page;
       }else if(this.mode==="logs"){
-        const module=await import("./companion-car-log.js?v=2.0.1-b5&rev=20261128-07");if(revision!==this.mountRevision)return;const page=await module.mountCarLog(this,stage);if(revision!==this.mountRevision){page?.destroy();return;}this.localBoard=page;
+        const module=await import("./companion-car-log.js?v=2.0.1-b6&rev=20261201-01");if(revision!==this.mountRevision)return;const page=await module.mountCarLog(this,stage);if(revision!==this.mountRevision){page?.destroy();return;}this.localBoard=page;
       } else if(this.mode==="health"){
-        const module=await import("./companion-health.js?v=2.0.1-b5&rev=20261128-07");if(revision!==this.mountRevision)return;const page=await module.mountHealth(this,stage);if(revision!==this.mountRevision){page?.destroy();return;}this.localBoard=page;
+        const module=await import("./companion-health.js?v=2.0.1-b6&rev=20261201-01");if(revision!==this.mountRevision)return;const page=await module.mountHealth(this,stage);if(revision!==this.mountRevision){page?.destroy();return;}this.localBoard=page;
       }else if(this.mode==="chargers"){
         await window.__DEEPAL_COMPANION_UI.loadEnergy();
         if(revision!==this.mountRevision)return;
@@ -335,9 +344,9 @@ class DeepalCompanionPanel extends HTMLElement {
         manager.history=async()=>{};manager.decorate=()=>manager.renderEditor();
         manager.renderEditor();
         /* the charger limit sits under the profiles: one small block, no page of its own */
-        try{const limit=await import("./companion-charger.js?v=2.0.1-b5&rev=20261128-07").then(m=>m.mountCharger(this,stage,{embedded:true}));if(revision!==this.mountRevision){limit?.destroy();return;}this.localBoard=limit;}catch(error){console.warn("Charger limit could not load",error);}
+        try{const limit=await import("./companion-charger.js?v=2.0.1-b6&rev=20261201-01").then(m=>m.mountCharger(this,stage,{embedded:true}));if(revision!==this.mountRevision){limit?.destroy();return;}this.localBoard=limit;}catch(error){console.warn("Charger limit could not load",error);}
       }else {await window.__DEEPAL_COMPANION_UI.loadEnergy();if(revision!==this.mountRevision)return;await this.showHistory(stage,revision);if(revision===this.mountRevision)this.attachHistoryEditor(stage);}
-    }catch(error){if(revision!==this.mountRevision)return;this.status(error.message||String(error),'error');const stage=this.shadowRoot.querySelector('.stage');if(stage){const head=stage.querySelector(':scope>.page-head');stage.innerHTML='<section class="box"><p role="alert">'+escape(/Unknown Companion operation/i.test(error.message||String(error))?'Restart Home Assistant to load the updated Companion backend, then try again.':window.__DEEPAL_COMPANION_UI.tError(error.message)||String(error))+'</p><button data-action="retry-page">Try again</button></section>';if(head)stage.prepend(head);}}
+    }catch(error){if(revision!==this.mountRevision)return;this.status(error.message||String(error),'error');const stage=this.shadowRoot.querySelector('.stage');if(stage){const head=stage.querySelector(':scope>.page-head');stage.innerHTML='<section class="box"><p role="alert">'+escape(/Unknown Companion operation/i.test(error.message||String(error))?'Restart Home Assistant to load the updated Companion backend, then try again.':window.__DEEPAL_COMPANION_UI.tError(error.message)||String(error))+'</p><button data-action="retry-page">'+this.t('Try again')+'</button></section>';if(head)stage.prepend(head);}}
   }
   async loadConfig(){
     const owner={...this.selected},response=await this.request("config_get");
@@ -413,9 +422,10 @@ class DeepalCompanionPanel extends HTMLElement {
     return this.queue;
   }
   async showHistory(stage,revision){
-    const [page,summary]=await Promise.all([this.request('sessions_page',{limit:SESSION_PAGE_SIZE,location:this.sessionLocation||'',sort:this.sessionSort||'newest'}),this.request('charging_dashboard')]);if(revision!==this.mountRevision)return;
+    const [page,summary,fuel]=await Promise.all([this.request('sessions_page',{limit:SESSION_PAGE_SIZE,location:this.sessionLocation||'',sort:this.sessionSort||'newest'}),this.request('charging_dashboard'),this.request('refuel_list',{}).catch(()=>null)]);if(revision!==this.mountRevision)return;
+    this.refuelRows=fuel?.available?fuel.rows:[]; /* plug-in hybrid: refuellings are shown between the charges, never counted in them */
     this.archiveRows=page.rows;this.sessionCursor=page.next_before;this.dashboardSummary=summary;this.sessionListGeneration=(this.sessionListGeneration||0)+1;this.sessionFiltering=false;
-    const actions='<div class="actions"><button data-action="export">'+this.t('Export JSON')+'</button>'+(this._hass.user?.is_admin?'<button data-action="backup">'+this.t('Database backup')+'</button><button data-action="sync-recorder">'+this.t('Import older Recorder charges')+'</button><button data-action="deleted-charges">Deleted charges</button>':'')+'</div>';
+    const actions='<div class="actions"><button data-action="export">'+this.t('Export JSON')+'</button>'+(this._hass.user?.is_admin?'<button data-action="backup">'+this.t('Database backup')+'</button><button data-action="sync-recorder">'+this.t('Import older Recorder charges')+'</button><button data-action="deleted-charges">'+this.t('Deleted charges')+'</button>':'')+'</div>';
     stage.innerHTML=costFrame(this,page,actions);applyCostDesign(this);renderSessionList(this);
     window.__DEEPAL_COMPANION_UI.enhanceChoices(stage,this._hass);
     if(this._hass.user?.is_admin&&(!page.curves_synced||!page.recorder_synced||Date.now()/1000-page.recorder_synced>86400))this.recoverRecorderSessions(stage,revision);
@@ -425,8 +435,10 @@ class DeepalCompanionPanel extends HTMLElement {
     const note=document.createElement('p');note.className='cc-info recorder-recovery';note.setAttribute('role','status');note.textContent=this.t('Recovering available charging history…');stage.querySelector('.cost-design-filters')?.before(note);
     try{await window.__DEEPAL_COMPANION_UI.loadEnergy();await window.__DEEPAL_COMPANION_ENERGY.syncRecorderCharges(context);
       if(revision!==this.mountRevision||this.selected.vehicle_id!==owner.vehicle_id)return;
-      const summary=await this.request('charging_dashboard',{},owner);if(revision!==this.mountRevision)return;this.dashboardSummary=summary;this.updateCostSummary();
-      if(this.costGraph)this.paintCostCharts(summary);
+      /* the answer is for the period selected now; one that arrives after a newer period was chosen is dropped (the newer request owns the chart) */
+      const period=this.costChartPeriod,generation=this.costChartGeneration||0,range=Number.isFinite(period?.start)&&Number.isFinite(period?.end)?{start_time:new Date(period.start).toISOString(),end_time:new Date(period.end).toISOString()}:{};
+      const summary=await this.request('charging_dashboard',range,owner);if(revision!==this.mountRevision)return;
+      if(generation===(this.costChartGeneration||0)){this.dashboardSummary=summary;this.updateCostSummary();if(this.costGraph)this.paintCostCharts(summary);}
       await this.filterSessions(this.sessionLocation||'');note.remove();
     }catch(error){if(note.isConnected){note.setAttribute('role','alert');note.textContent=this.t('Couldn’t recover charging history. Retry with Data options → Import older Recorder charges.')+' '+(error.message||String(error));}}
     finally{this.recorderRecovery=false;}
@@ -457,7 +469,7 @@ class DeepalCompanionPanel extends HTMLElement {
     if(this._sessionFormat?.key!==key)this._sessionFormat={key,lang,number:new Intl.NumberFormat(lang,{maximumFractionDigits:2}),money:new Intl.NumberFormat(lang,{style:'currency',currency}),date:{format:ha.date},time:{format:ha.hm}};
     return this._sessionFormat;
   }
-  sessionState(row){return !Number.isFinite(row.pricing?.cost)?'unpriced':row.pricing.cost===0?'free':'paid';}
+  sessionState(row){return !Number.isFinite(row.pricing?.cost)?'unpriced':row.pricing.free===true?'free':'paid';} /* free only for an explicitly free profile; a price of 0 is not free */
   sessionCard(row){return '<article class="charge-session" data-session-start="'+escape(row.s)+'" data-cost-state="'+this.sessionState(row)+'"><div class="charge-session-body">'+this.sessionCardContent(row)+'</div></article>';}
   sessionCardContent(row){return costCardContent(this,row);}
 
@@ -534,7 +546,7 @@ class DeepalCompanionPanel extends HTMLElement {
     await this.flushAutosave();
     if(this.costs?.dirty){this.status(this.t('Save or cancel your changes first.'),'warning');return;}
     const revision=this.mountRevision,owner=this.selected.vehicle_id;
-    const module=await import('./charging-curve.js?v=2.0.1-b5&rev=20261128-07');
+    const module=await import('./charging-curve.js?v=2.0.1-b6&rev=20261201-01');
     if(revision!==this.mountRevision||owner!==this.selected.vehicle_id||!this.isConnected)return;
     const record=this.archiveRows?.find(row=>row.id===ident),tools=this._hass.user?.is_admin&&record&&!record.live?{sessionId:ident,mode:typeof record.dc==='boolean'?(record.dc?'DC':'AC'):null,request:(op,data)=>this.request(op,data),onChanged:kind=>{this.status(kind==='deleted'?this.t('Charge deleted. Restore it from "Deleted charges" within 30 days.'):kind==='mode'?this.t('Charge type changed.'):this.t('Readings removed from the curve.'),'success');this.mount();}}:null;
     this.sessionDialog?.remove();this.sessionDialog=module.openCurveDialog(this.shadowRoot,this._hass,async()=>{const data=await this.request('session_curve',{session_id:ident}),record=this.archiveRows?.find(row=>row.id===ident);return {...data,mode:data.mode||(typeof record?.dc==='boolean'?(record.dc?'DC':'AC'):null)};},this.config,tools);
@@ -563,6 +575,7 @@ class DeepalCompanionPanel extends HTMLElement {
     manager.onCanceled=()=>{close();this.status(this.t("Changes canceled"),"success");};
     manager.editor=String(record.s);manager.editorNode=host.querySelector(".cc-editor");
     manager.model={chg:[record],days:[],t0:record.s,now:record.e};
+    manager.isLive=()=>this.isConnected&&revision===this.mountRevision; /* the dialog closes on save; the redraw goes to this panel's list and chart */
     manager.ctx={cap:this.context._battKwh(),fmt:window.__DEEPAL_COMPANION_UI.format(this._hass)};
     manager.decorate=()=>{
       manager.renderEditor();const result=manager.result(record),assignment=manager.record(record);
@@ -585,13 +598,13 @@ class DeepalCompanionPanel extends HTMLElement {
       }
       const action=button.dataset.action;
       if(action==="retry-setup"){await this.refresh();return;}
-      if(action==="retry-page"){await this.mount();return;}
+      if(action==="retry-page"){await this.loadStage();return;}
       if(action==='session-view-grid'||action==='session-view-table'){this.sessionView=action==='session-view-table'?'table':'grid';renderSessionList(this);for(const button of this.shadowRoot.querySelectorAll('[data-action^="session-view-"]'))button.setAttribute('aria-pressed',String(button.dataset.action==='session-view-'+this.sessionView));return;}
       if(action==='load-sessions'){await this.loadMoreSessions(button);return;}
       if(action==='sync-recorder'){button.disabled=true;try{await window.__DEEPAL_COMPANION_ENERGY.syncRecorderCharges(this.context);await this.mount();}finally{button.disabled=false;}return;}
       if(action==="vehicle-settings"){this.settings?._setTab("vehicle");this.settings?.scrollIntoView({block:"start",behavior:"smooth"});return;}
       if(action==="dashboard-guide"){const guide=this.shadowRoot.querySelector(".dashboard-guide");if(guide){guide.open=true;guide.scrollIntoView({block:"nearest",behavior:"smooth"});}return;}
-      if(action==="add-dashboard"){const module=await import("./companion-dashboard.js?v=2.0.1-b5&rev=20261128-07");await module.showDashboardAdd(this);return;}
+      if(action==="add-dashboard"){const module=await import("./companion-dashboard.js?v=2.0.1-b6&rev=20261201-01");await module.showDashboardAdd(this);return;}
       if(action==="edit-session"){await this.editSession(button.dataset.start);return;}
       if(action==='view-curve'){await this.showSessionCurve(button.dataset.sessionId);return;}
       if(action==='delete-session'){await this.deleteSession(button.dataset.sessionId,button);return;}
@@ -601,7 +614,8 @@ class DeepalCompanionPanel extends HTMLElement {
         await this.flushAutosave();
         if(this.pending||this.localBoard?.busy||this.localBoard?.dirty||this.costs?.dirty){this.status(this.t("Save or cancel your changes first."));return;}
         if(action==="delete"&&!await this.confirmDialog(this.t("Delete card profile"),this.t("Delete this card profile? Vehicle history is kept."),this.t("Delete")))return;
-        const name=this.shadowRoot.querySelector('[name=profile_name]').value.trim()||"New profile";
+        const typed=this.shadowRoot.querySelector('[name=profile_name]').value.trim();
+        const name=action==="create"?this.t("New profile"):(typed||"New profile");
         const result=await this.request("view",{action:action==="duplicate"?"create":action,name:action==="duplicate"?name+" (copy)":name,source:action==="duplicate"?this.selected.view_id:null});
         if(action==="create"||action==="duplicate")this.selected.view_id=result.view_id;
         this.listSignature=null;await this.refresh();return;

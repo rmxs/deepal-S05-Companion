@@ -57,11 +57,11 @@ module.exports=async page=>{
   await panel.locator('[data-mode="logs"]').click();
   await page.waitForFunction(()=>{const r=document.querySelector('deepal-companion-panel');return r.mode==='logs'&&!!r.shadowRoot.querySelector('.tl-item')&&!r.shadowRoot.querySelector('.stage').classList.contains('is-loading');});
   const logs=await panel.evaluate(root=>{
-    const stage=root.shadowRoot.querySelector('.stage'),items=[...stage.querySelectorAll('.tl-item')];
+    const stage=root.shadowRoot.querySelector('.stage'),items=[...stage.querySelectorAll('.carlog-dgb.open .tl-item')];
     return {dropdown:stage.querySelectorAll('.carlog-normal').length,items:items.length,visible:items.filter(n=>n.checkVisibility({checkVisibilityCSS:true,contentVisibilityAuto:true})).length,warn:stage.querySelectorAll('.tl-item.important,.tl-item.critical').length};
   });
   assert.equal(logs.dropdown,0,'car log: no normal-events dropdown');
-  assert(logs.items>=3&&logs.visible===logs.items,'car log: every event is visible');
+  assert(logs.items>=3&&logs.visible===logs.items,'car log: every event of an open day is visible');
   assert(logs.warn>=1,'car log: warnings are listed');
   /* Charging sessions: the title uses the shared page head above the card, not inside it. */
   await panel.locator('[data-mode="history"]').click();

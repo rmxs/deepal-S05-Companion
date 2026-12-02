@@ -11,7 +11,7 @@ module.exports=async page=>{
     const now=new Date().toISOString(),states=window.testHass.states,put=(id,value)=>{states[id]={...states[id],state:String(value),last_changed:now,last_updated:now};};
     put('sensor.s05_ac_charge_current',on?16:0);put('sensor.s05_charge_current',on?16:0);put('binary_sensor.s05_charging',on?'on':'off');put('binary_sensor.s05_charger_plugged',on?'on':'off');
     if(pct!=null)put('sensor.s05_battery_level',pct);
-    if(!on)document.getElementById('mobile')._ccSeen=0;
+    if(!on){const m=document.getElementById('mobile');if(m._chargeCost)m._chargeCost.seen=0;}
     document.getElementById('mobile').hass=window.testHass;
   },[on,pct]);
   const choose=async value=>{await block.locator('select').evaluate((select,v)=>select._compPicker.dispatchEvent(new CustomEvent('value-changed',{detail:{value:v},bubbles:true})),value);};
@@ -156,7 +156,7 @@ module.exports=async page=>{
       for(const [key,value] of [['hidden',o.hidden],['charge_cost_selector',o.selector]]){if(value===undefined)delete window.views.mobile[key];else window.views.mobile[key]=value;}
       const states=window.testHass.states,now=new Date().toISOString();
       for(const [id,value] of [['sensor.s05_ac_charge_current',0],['sensor.s05_charge_current',0],['binary_sensor.s05_charging','off'],['binary_sensor.s05_charger_plugged','off'],['sensor.s05_battery_level',o.battery]])if(states[id])states[id]={...states[id],state:String(value),last_changed:now,last_updated:now};
-      const mobile=document.getElementById('mobile');if(mobile){mobile._ccSeen=0;mobile.hass=window.testHass;}
+      const mobile=document.getElementById('mobile');if(mobile){if(mobile._chargeCost)mobile._chargeCost.seen=0;mobile.hass=window.testHass;}
       document.querySelector('#cards').style.display='none';scrollTo(0,0);
       window.subscribers.forEach(fn=>fn({vehicle_id:'car'}));
     },original);

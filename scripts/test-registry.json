@@ -75,11 +75,42 @@
    "artifacts": [],
    "parallel_safe_future": true,
    "timeout_s": 900,
-   "measured_ms": 116110,
+   "measured_ms": 459768,
    "groups": [
     "python_all"
    ],
    "id": "py_unittest",
+   "kind": "python_suite",
+   "category": "python",
+   "order": 10
+  },
+  {
+   "name": "Python unittest suite without the local tooling tests (python_tooling_tests)",
+   "cmd": [
+    "{python}",
+    "scripts/run_python_tests.py",
+    "--skip-tooling"
+   ],
+   "env": {},
+   "cwd": ".",
+   "requires_build": false,
+   "mandatory": false,
+   "ci": false,
+   "scope": "local",
+   "covered_by": "py_unittest",
+   "npm_script": null,
+   "evidence": "(?m)^OK\\b",
+   "contract": "evidence",
+   "count_regex": "Ran (\\d+) tests?",
+   "risk": "high",
+   "artifacts": [],
+   "parallel_safe_future": true,
+   "timeout_s": 900,
+   "measured_ms": 139853,
+   "groups": [
+    "python_backend"
+   ],
+   "id": "py_backend",
    "kind": "python_suite",
    "category": "python",
    "order": 10
@@ -1383,6 +1414,38 @@
    "level": "optional"
   },
   {
+   "name": "test_browser.cjs PROFILE_CREATE_ONLY",
+   "cmd": [
+    "{node}",
+    "tests/test_browser.cjs"
+   ],
+   "env": {
+    "PROFILE_CREATE_ONLY": "1"
+   },
+   "cwd": ".",
+   "requires_build": true,
+   "mandatory": false,
+   "ci": false,
+   "scope": "local",
+   "covered_by": "browser_default",
+   "npm_script": "test:browser",
+   "evidence": null,
+   "contract": "harness_exit_code",
+   "count_regex": null,
+   "risk": "medium",
+   "artifacts": [],
+   "parallel_safe_future": false,
+   "timeout_s": 900,
+   "measured_ms": null,
+   "groups": [],
+   "id": "browser_PROFILE_CREATE_ONLY",
+   "kind": "browser_mode",
+   "mode": "PROFILE_CREATE_ONLY",
+   "category": "browser",
+   "order": 204,
+   "level": "optional"
+  },
+  {
    "name": "test_browser.cjs PRECOND_HERO_ONLY",
    "cmd": [
     "{node}",
@@ -2103,6 +2166,34 @@
    "order": 123
   },
   {
+   "name": "test_card_components.cjs",
+   "cmd": [
+    "{node}",
+    "tests/test_card_components.cjs"
+   ],
+   "env": {},
+   "cwd": ".",
+   "requires_build": true,
+   "mandatory": true,
+   "ci": false,
+   "scope": "local",
+   "covered_by": null,
+   "npm_script": null,
+   "evidence": "PASS: card component contract",
+   "contract": "evidence",
+   "count_regex": "((d+) checks)",
+   "risk": "high",
+   "artifacts": [],
+   "parallel_safe_future": true,
+   "timeout_s": 120,
+   "measured_ms": 200,
+   "groups": [],
+   "id": "card_components",
+   "kind": "node",
+   "category": "node",
+   "order": 202
+  },
+  {
    "name": "test_build_incremental.cjs",
    "cmd": [
     "{node}",
@@ -2400,6 +2491,40 @@
    "measured_ms": null,
    "groups": [],
    "id": "py:test_health",
+   "kind": "python_module",
+   "category": "python",
+   "order": 11
+  },
+  {
+   "name": "Python test_health_dismiss.py",
+   "cmd": [
+    "{python}",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-p",
+    "test_health_dismiss.py"
+   ],
+   "env": {},
+   "cwd": ".",
+   "requires_build": false,
+   "mandatory": false,
+   "ci": false,
+   "scope": "local",
+   "covered_by": "py_unittest",
+   "npm_script": null,
+   "evidence": "(?m)^OK\\b",
+   "contract": "evidence",
+   "count_regex": "Ran (\\d+) tests?",
+   "risk": "medium",
+   "artifacts": [],
+   "parallel_safe_future": true,
+   "timeout_s": 600,
+   "measured_ms": null,
+   "groups": [],
+   "id": "py:test_health_dismiss",
    "kind": "python_module",
    "category": "python",
    "order": 11
@@ -3111,7 +3236,7 @@
    "artifacts": [],
    "parallel_safe_future": true,
    "timeout_s": 600,
-   "measured_ms": null,
+   "measured_ms": 76938,
    "groups": [
     "validation_tooling"
    ],
@@ -3180,8 +3305,8 @@
    "risk": "low",
    "artifacts": [],
    "parallel_safe_future": true,
-   "timeout_s": 300,
-   "measured_ms": null,
+   "timeout_s": 600,
+   "measured_ms": 143799,
    "groups": [],
    "id": "py:test_task_workflow",
    "kind": "python_module",
@@ -3215,7 +3340,7 @@
    "artifacts": [],
    "parallel_safe_future": true,
    "timeout_s": 300,
-   "measured_ms": 95000,
+   "measured_ms": 72771,
    "groups": [],
    "id": "py:test_release_engine",
    "kind": "python_module",
@@ -3296,8 +3421,546 @@
    "kind": "ci_only",
    "category": "ci_only",
    "order": 200
+  },
+  {
+   "name": "Python test_refuelling.py",
+   "cmd": [
+    "{python}",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-p",
+    "test_refuelling.py"
+   ],
+   "env": {},
+   "cwd": ".",
+   "requires_build": false,
+   "mandatory": false,
+   "ci": false,
+   "scope": "local",
+   "covered_by": "py_unittest",
+   "npm_script": null,
+   "evidence": "(?m)^OK\\b",
+   "contract": "evidence",
+   "count_regex": "Ran (\\d+) tests?",
+   "risk": "medium",
+   "artifacts": [],
+   "parallel_safe_future": true,
+   "timeout_s": 600,
+   "measured_ms": null,
+   "groups": [],
+   "id": "py:test_refuelling",
+   "kind": "python_module",
+   "category": "python",
+   "order": 11
+  },
+  {
+   "name": "Python test_costs_reprice.py",
+   "cmd": [
+    "{python}",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-p",
+    "test_costs_reprice.py"
+   ],
+   "env": {},
+   "cwd": ".",
+   "requires_build": false,
+   "mandatory": false,
+   "ci": false,
+   "scope": "local",
+   "covered_by": "py_unittest",
+   "npm_script": null,
+   "evidence": "(?m)^OK\\b",
+   "contract": "evidence",
+   "count_regex": "Ran (\\d+) tests?",
+   "risk": "medium",
+   "artifacts": [],
+   "parallel_safe_future": true,
+   "timeout_s": 600,
+   "measured_ms": null,
+   "groups": [],
+   "id": "py:test_costs_reprice",
+   "kind": "python_module",
+   "category": "python",
+   "order": 11
+  },
+  {
+   "name": "Python test_day_totals.py",
+   "cmd": [
+    "{python}",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-p",
+    "test_day_totals.py"
+   ],
+   "env": {},
+   "cwd": ".",
+   "requires_build": false,
+   "mandatory": false,
+   "ci": false,
+   "scope": "local",
+   "covered_by": "py_unittest",
+   "npm_script": null,
+   "evidence": "(?m)^OK\\b",
+   "contract": "evidence",
+   "count_regex": "Ran (\\d+) tests?",
+   "risk": "medium",
+   "artifacts": [],
+   "parallel_safe_future": true,
+   "timeout_s": 600,
+   "measured_ms": null,
+   "groups": [],
+   "id": "py:test_day_totals",
+   "kind": "python_module",
+   "category": "python",
+   "order": 11
+  },
+  {
+   "name": "Python test_currency_symbol.py",
+   "cmd": [
+    "{python}",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-p",
+    "test_currency_symbol.py"
+   ],
+   "env": {},
+   "cwd": ".",
+   "requires_build": false,
+   "mandatory": false,
+   "ci": false,
+   "scope": "local",
+   "covered_by": "py_unittest",
+   "npm_script": null,
+   "evidence": "(?m)^OK\\b",
+   "contract": "evidence",
+   "count_regex": "Ran (\\d+) tests?",
+   "risk": "medium",
+   "artifacts": [],
+   "parallel_safe_future": true,
+   "timeout_s": 600,
+   "measured_ms": null,
+   "groups": [],
+   "id": "py:test_currency_symbol",
+   "kind": "python_module",
+   "category": "python",
+   "order": 11
+  },
+  {
+   "name": "test_browser.cjs REFUEL_ONLY",
+   "cmd": [
+    "{node}",
+    "tests/test_browser.cjs"
+   ],
+   "env": {
+    "REFUEL_ONLY": "1"
+   },
+   "cwd": ".",
+   "requires_build": true,
+   "mandatory": false,
+   "ci": false,
+   "scope": "local",
+   "covered_by": "browser_default",
+   "npm_script": "test:browser",
+   "evidence": null,
+   "contract": "harness_exit_code",
+   "count_regex": null,
+   "risk": "medium",
+   "artifacts": [],
+   "parallel_safe_future": false,
+   "timeout_s": 900,
+   "measured_ms": null,
+   "groups": [],
+   "id": "browser_REFUEL_ONLY",
+   "kind": "browser_mode",
+   "mode": "REFUEL_ONLY",
+   "category": "browser",
+   "order": 201,
+   "level": "optional"
+  },
+  {
+   "name": "test_vehicle_view.cjs",
+   "cmd": [
+    "{node}",
+    "tests/test_vehicle_view.cjs"
+   ],
+   "env": {},
+   "cwd": ".",
+   "requires_build": true,
+   "mandatory": true,
+   "ci": true,
+   "scope": "local",
+   "covered_by": null,
+   "npm_script": null,
+   "evidence": "PASS: vehicle view",
+   "contract": "evidence",
+   "count_regex": null,
+   "risk": "high",
+   "artifacts": [],
+   "parallel_safe_future": false,
+   "timeout_s": 600,
+   "measured_ms": 60000,
+   "groups": [
+    "frontend_all"
+   ],
+   "id": "vehicle_view",
+   "kind": "browser_standalone",
+   "category": "node",
+   "order": 203
   }
  ],
+ "components": {
+  "statistics": {
+   "sources": [
+    "source/companion-stats.js",
+    "source/styles/statistics.css"
+   ],
+   "generated": [
+    "custom_components/deepal_companion/frontend/companion-card.js"
+   ],
+   "tests": [
+    "browser_STAT_ONLY",
+    "test_range",
+    "card_components"
+   ],
+   "integration": [
+    "test_language"
+   ],
+   "shared": [
+    "source/card.js",
+    "scripts/build.cjs"
+   ],
+   "backend": [],
+   "requires_build": true,
+   "broaden_when": "any change outside the sources, a generated bundle not proven to come from these sources, an invalid map, or --full/--release",
+   "note": "CompanionStats: sheet, requests, history fallback, chart, periods, cache. browser_STAT_ONLY = history fallback; test_range = range window and stats cache adapters; card_components = contract; test_language = T() strings it adds. source/styles/statistics.css holds the Statistics/Range sheet rules (.st*, .rg*), classes used only by companion-stats.js; the sheet frame (.sheet/.box) stays in the shared card-dialogs.css."
+  },
+  "charging-controls": {
+   "sources": [
+    "source/companion-charging-controls.js"
+   ],
+   "generated": [
+    "custom_components/deepal_companion/frontend/companion-card.js"
+   ],
+   "tests": [
+    "test_charge_plan",
+    "charge_plan_full",
+    "browser_CHARGER_CARD_ONLY",
+    "browser_CHARGE_TARGET_ONLY",
+    "card_components"
+   ],
+   "integration": [
+    "test_health_plan",
+    "test_language"
+   ],
+   "shared": [
+    "source/card.js",
+    "source/companion-design.js",
+    "scripts/build.cjs"
+   ],
+   "backend": [
+    "custom_components/deepal_companion/charger_limit.py"
+   ],
+   "requires_build": true,
+   "broaden_when": "any change outside the source, an unproven generated bundle, the card adapters or design module, the charger_limit backend, an invalid map, or --full/--release",
+   "note": "CompanionCharging: charge plan sheet, draft, validation, set_charge_schedule call; charger limit fetch (15 s / 300 s when off), row, tile, Charge anyway. test_charge_plan(+_full) = plan sheet and payloads; CHARGER_CARD_ONLY = limit row/tile/throttle/resume; CHARGE_TARGET_ONLY = Energy tile limit marker via clCurrent; test_health_plan = plan health integration."
+  },
+  "energy-tile": {
+   "sources": [
+    "source/companion-energy-tile.js"
+   ],
+   "generated": [
+    "custom_components/deepal_companion/frontend/companion-card.js"
+   ],
+   "tests": [
+    "browser_CHARGE_TARGET_ONLY",
+    "test_charge_plan",
+    "test_ensheet",
+    "card_components"
+   ],
+   "integration": [
+    "test_tokens",
+    "test_language"
+   ],
+   "shared": [
+    "source/card.js",
+    "source/companion-charging-controls.js",
+    "source/companion-design.js",
+    "scripts/build.cjs"
+   ],
+   "backend": [],
+   "requires_build": true,
+   "broaden_when": "any change outside the source (card values, Charging Controls limit/plan button, design layers), an unproven generated bundle, an invalid map, or --full/--release",
+   "note": "Energy tile markup, ring/half gauge, charge-limit tick and Limit pill, charging roll, its exclusive CSS (energyTileCss) and the animation-keeping stats write. CHARGE_TARGET_ONLY = tick geometry, pill and roll; test_charge_plan = plan button inside the tile and Enter on the tile; test_ensheet = the tile opens the Energy sheet; test_tokens = colours in the moved CSS."
+  },
+  "refuelling": {
+   "sources": [
+    "source/companion-refuel.js"
+   ],
+   "generated": [
+    "custom_components/deepal_companion/frontend/companion-card.js"
+   ],
+   "tests": [
+    "browser_REFUEL_ONLY",
+    "browser_ENERGY_COST_ONLY",
+    "browser_CHARGE_TARGET_ONLY",
+    "card_components",
+    "py:test_refuelling"
+   ],
+   "integration": [
+    "test_tokens",
+    "test_language"
+   ],
+   "shared": [
+    "source/card.js",
+    "source/companion-bridge.js",
+    "source/companion-design.js",
+    "scripts/build.cjs",
+    "source/energy.js"
+   ],
+   "backend": [
+    "custom_components/deepal_companion/refuel.py"
+   ],
+   "requires_build": true,
+   "broaden_when": "any change outside the source (card dependency builder _refuelPart, bridge prompt delivery, Energy sheet), refuel.py, an unproven generated bundle, an invalid map, or --full/--release",
+   "note": "CompanionRefuel: pending-refuel strip, inline litres/total editor, refuel_save/refuel_remove, fold timer; FUEL service and fuel history in the costs tab (ENERGY_COST_ONLY). REFUEL_ONLY = strip, editor, failures, single save, electric car; CHARGE_TARGET_ONLY = per-card instance isolation; py:test_refuelling = backend contract."
+  },
+  "charge-prompt": {
+   "sources": [
+    "source/companion-charge-prompt.js"
+   ],
+   "generated": [
+    "custom_components/deepal_companion/frontend/companion-card.js"
+   ],
+   "tests": [
+    "browser_CHARGING_BLOCKS_ONLY",
+    "browser_CHARGE_TARGET_ONLY",
+    "card_components",
+    "py:test_charge_prompt"
+   ],
+   "integration": [
+    "test_language"
+   ],
+   "shared": [
+    "source/card.js",
+    "source/companion-bridge.js",
+    "source/companion-design.js",
+    "scripts/build.cjs"
+   ],
+   "backend": [],
+   "requires_build": true,
+   "broaden_when": "any change outside the source (card dependency builder _chargePromptPart, bridge prompt delivery, preview UI), an unproven generated bundle, an invalid map, or --full/--release",
+   "note": "CompanionChargePrompt: end-of-charge assignment strip, profile select, charge_profile_assign / charge_prompt_dismiss, single request in flight. CHARGING_BLOCKS_ONLY runs test_charging_blocks + test_charge_reminder; py:test_charge_prompt = backend contract."
+  },
+  "charging-costs": {
+   "sources": [
+    "source/companion-charge-cost.js"
+   ],
+   "generated": [
+    "custom_components/deepal_companion/frontend/companion-card.js"
+   ],
+   "tests": [
+    "browser_CHARGE_COST_ONLY",
+    "browser_CHARGING_BLOCKS_ONLY",
+    "browser_CHARGE_TARGET_ONLY",
+    "card_components"
+   ],
+   "integration": [
+    "test_tokens",
+    "test_language"
+   ],
+   "shared": [
+    "source/card.js",
+    "source/companion-bridge.js",
+    "source/companion-design.js",
+    "scripts/build.cjs"
+   ],
+   "backend": [],
+   "requires_build": true,
+   "broaden_when": "any change outside the source (card dependency builder _chargeCostPart, charging block chip slot, curve slot), an unproven generated bundle, an invalid map, or --full/--release",
+   "note": "CompanionChargeCost: live cost of the running charge, sessions_page + costs_get (60 s or battery change, single flight, generation guard), location picker, costs_set receipt-safe change, detached-card guard. CHARGE_TARGET_ONLY asserts no requests from a detached card."
+  },
+  "information-tiles": {
+   "sources": [
+    "source/companion-info-tiles.js",
+    "source/styles/info-tiles.css"
+   ],
+   "generated": [
+    "custom_components/deepal_companion/frontend/companion-card.js"
+   ],
+   "tests": [
+    "browser_TILE_ONLY",
+    "browser_STALE_ONLY",
+    "browser_STAT_ONLY",
+    "browser_CHARGER_CARD_ONLY",
+    "test_charge_plan",
+    "card_components"
+   ],
+   "integration": [
+    "test_tokens",
+    "test_language",
+    "charge_plan_full"
+   ],
+   "shared": [
+    "source/card.js",
+    "source/companion-design.js",
+    "scripts/build.cjs"
+   ],
+   "backend": [],
+   "requires_build": true,
+   "broaden_when": "any change outside the sources (the call site and lookups in card.js _renderBase, INFO_ITEMS in source/core/entity-definitions.js, the .info strip, focus and press rules that stay in card.js or shared style fragments, tap handlers), an unproven generated bundle, an invalid map, or --full/--release",
+   "note": "infoTilesMarkup/infoTilesPaint: Info section tiles in the configured order and visibility, custom tiles, charge plan tile (test_charge_plan) and charger limit tile (CHARGER_CARD_ONLY). TILE_ONLY = tile settings, STALE_ONLY = stale values, STAT_ONLY = statistics opened from a tile. source/styles/info-tiles.css holds only the .tile box, icon and value rules (card shadow root: info, charge plan and charger limit tiles; the Cockpit design resizes .info .tile, so charge_plan_full (Compact/Ultra) runs as integration)."
+  },
+  "notification-card": {
+   "sources": [
+    "source/companion-notification-card.js"
+   ],
+   "generated": [
+    "custom_components/deepal_companion/frontend/companion-card.js"
+   ],
+   "tests": [
+    "browser_NOTIFY_FEATURES_ONLY",
+    "test_nfpopup",
+    "card_components",
+    "py:test_notifications"
+   ],
+   "integration": [
+    "test_language"
+   ],
+   "shared": [
+    "source/card.js",
+    "source/companion-design.js",
+    "scripts/build.cjs"
+   ],
+   "backend": [],
+   "requires_build": true,
+   "broaden_when": "any change outside the source (the card builder _notificationPart, the bell click, the popup and its served modules), an unproven generated bundle, an invalid map, or --full/--release",
+   "note": "CompanionNotificationCard: bell badge, unread count (notifications_unread, 60 s while visible, never in preview or with the list open), mark seen, timer owned per card. NOTIFY_FEATURES_ONLY = badge, mark seen, preview and the timer lifecycle; test_nfpopup = the popup list and its unread markers (mapped in Part 8A)."
+  },
+  "climate": {
+   "sources": [
+    "source/companion-climate.js"
+   ],
+   "generated": [
+    "custom_components/deepal_companion/frontend/companion-card.js"
+   ],
+   "tests": [
+    "climate_running_line",
+    "preconditioning_ui",
+    "browser_PRECOND_UI_ONLY",
+    "browser_PRECOND_HERO_ONLY",
+    "browser_CLIMATE_LINE_ONLY",
+    "browser_SEATS_ONLY",
+    "pending_button",
+    "browser_NAV_ONLY",
+    "card_components",
+    "py:test_preconditioning"
+   ],
+   "integration": [
+    "test_language"
+   ],
+   "shared": [
+    "source/card.js",
+    "source/companion-design.js",
+    "scripts/build.cjs"
+   ],
+   "backend": [],
+   "requires_build": true,
+   "broaden_when": "any change outside the source: the card adapters (_climate, _climateDeps, _tpend, _tgt, _tempStep, _pcFetch, _pqSync), the confirm sheet, _pending/power button, _climateIsOn, seats (_opt/_spot), the precondition panel (frontend/companion-precondition.js), an unproven generated bundle, an invalid map, or --full/--release",
+   "note": "CompanionClimate: target-temperature draft, temperature wheel (listeners, rAF, timers), quick preconditioning line and precondition_get polling (60/15/5 s, 2.5 s x13 after Start/Stop), detached-card and late-answer guards; climateServiceCall builds the unchanged power payload. climate_running_line = wheel, set_temperature payload, power payload, detach/late answer/reconnect/two cards; preconditioning tests = quick line and backend contract; SEATS/pending_button/NAV = seats, pending ring, preview controls."
+  },
+  "settings": {
+   "sources": [
+    "source/companion-settings.js",
+    "source/styles/settings.css"
+   ],
+   "generated": [
+    "custom_components/deepal_companion/frontend/companion-card.js"
+   ],
+   "tests": [
+    "browser_SETTINGS_ONLY",
+    "browser_NAV_ONLY",
+    "card_components",
+    "py:test_settings_scope"
+   ],
+   "integration": [
+    "test_language"
+   ],
+   "shared": [
+    "source/card.js",
+    "source/companion-editor-bridge.js",
+    "source/companion-entities.js",
+    "source/companion-app-forms.js",
+    "source/companion-design.js",
+    "scripts/build.cjs"
+   ],
+   "backend": [],
+   "requires_build": true,
+   "broaden_when": "any change outside the source: SECTIONS/DEFAULTS and setting keys in card.js, the bridge modules that extend the Settings prototype (editor-bridge, entities, app-forms, design), the build, an unproven generated bundle, an invalid map, or --full/--release",
+   "note": "DeepalS05Settings and DeepalS05CardEditor moved verbatim from card.js (Part 8B); browser_NAV_ONLY runs test_preview_controls (Settings preview modes). source/styles/settings.css is the static body of SETTINGS_CSS (settings shadow root only; K.settingsCss has no other reader); VARS, BASE_CSS and SHARED_CSS interpolations stay in card.js."
+  },
+  "security": {
+   "sources": [
+    "source/companion-security.js"
+   ],
+   "generated": [
+    "custom_components/deepal_companion/frontend/companion-card.js"
+   ],
+   "tests": [
+    "pending_button",
+    "card_components"
+   ],
+   "integration": [
+    "test_language"
+   ],
+   "shared": [
+    "source/card.js",
+    "scripts/build.cjs"
+   ],
+   "backend": [],
+   "requires_build": true,
+   "broaden_when": "any change outside the source: _lockPick/_lockAsk/_confirmTimer, _pending, _run/_actions (shared command dispatcher), CONFIRM_TEXT, the sheet routing in card.js, an unproven generated bundle, an invalid map, or --full/--release",
+   "note": "Stateless lockSheetMarkup (Part 8B); test_pending_button.cjs asserts each lock state, ask/cancel and the exact mocked lock.unlock call."
+  },
+  "vehicle-view": {
+   "sources": [
+    "source/companion-vehicle-view.js"
+   ],
+   "generated": [
+    "custom_components/deepal_companion/frontend/companion-card.js"
+   ],
+   "tests": [
+    "vehicle_view",
+    "test_ensheet",
+    "test_turn",
+    "test_neon",
+    "browser_FIRST_RUN_ONLY"
+   ],
+   "integration": [
+    "test_language"
+   ],
+   "shared": [
+    "source/card.js",
+    "scripts/build.cjs"
+   ],
+   "backend": [],
+   "requires_build": true,
+   "broaden_when": "any change outside the source: the card adapters (_winPct/_winRaw/_winPush/_winKick/_winFrac/_winClip/_cvGate, _winS/_winRaf), layer lists (_isoLayers/_topLayers), _heroCv/_lazyOn/_watchLayerImage, mirroring, lights, connected/disconnected callbacks, an unproven generated bundle, an invalid map, or --full/--release",
+   "note": "Pure Vehicle Visualization helpers (Part 8C): WIN_SPEED, WIN_REAR_TRAVEL, WIN_ISO, vehicleWinClip, vehicleWinQueue, vehicleWinAdvance, vehicleCvGate. vehicle_view = deterministic layer/visibility/clip/geometry baseline (tests/vehicle_view_baseline.json), glide, rapid changes, unrelated update, disconnect/reconnect, rebuild, reveal gate, top view, two cards, no service calls; test_ensheet = window glide; test_turn = turn/DRL with windows; test_neon = Car View scene; FIRST_RUN = image loading."
+  }
+ },
  "harness_modules": "every tests/*.cjs that exports a module and is required by tests/test_browser.cjs or by another harness module",
  "helpers": {
   "tests/layout_validation.cjs": "harness validator (default and NAV_ONLY)",
@@ -3308,7 +3971,8 @@
  "fixtures": {
   "tests/ha_selector_double.js": "fake Home Assistant loaded by the harness and standalone browser tests",
   "tests/page_mocks.js": "page mocks for LANG_ONLY",
-  "tests/language_known_missing.json": "data file read and rewritten by test_language_keys.cjs"
+  "tests/language_known_missing.json": "data file read and rewritten by test_language_keys.cjs",
+  "tests/vehicle_view_baseline.json": "deterministic Vehicle Visualization baseline read by test_vehicle_view.cjs (rewritten only with --record)"
  },
  "groups": {
   "build_pipeline": [
@@ -3319,7 +3983,8 @@
   ],
   "validation_tooling": [
    "registry_check",
-   "py:test_validation_runner"
+   "py:test_validation_runner",
+   "py:test_task_workflow"
   ],
   "python_all": [
    "py_unittest"
@@ -3359,11 +4024,28 @@
   ],
   "build_tooling": [
    "build_incremental"
+  ],
+  "python_backend": [
+   "py_backend"
   ]
  },
  "reference_scan_exclude": [
   "tests/test_validation_runner.py",
-  "tests/test_task_workflow.py"
+  "tests/test_task_workflow.py",
+  "tests/test_release_engine.py",
+  "tests/test_deploy_sync.py"
+ ],
+ "python_tooling_tests": [
+  "test_deploy_sync",
+  "test_release_engine",
+  "test_task_workflow",
+  "test_validation_runner"
+ ],
+ "python_tooling_note": "Development-tool tests (task helper, release engine, validation runner, deployment script). --affected runs the Python suite as py_backend (scripts/run_python_tests.py --skip-tooling, without these) and selects each of them only through its own files (areas validation_tooling, workflow_tooling, release_tooling, deployment_tooling, test_python). --full, --release, --backend and CI keep py_unittest (every module).",
+ "affected_python_suite": "py_backend",
+ "generated_config": [
+  "custom_components/deepal_companion/defaults.json",
+  "custom_components/deepal_companion/setting_keys.json"
  ],
  "high_risk_backend": [
   "__init__",
@@ -3384,6 +4066,27 @@
  "shared_backend_threshold": 3,
  "shared_frontend": [
   "source/card.js",
+  "source/core/defaults.js",
+  "source/core/entity-definitions.js",
+  "source/core/vehicle-geometry.js",
+  "source/core/vehicle-layout.js",
+  "source/ui/formatters.js",
+  "source/ui/gestures.js",
+  "source/ui/icon-badges.js",
+  "source/ui/icons.js",
+  "source/ui/ui-tools.js",
+  "source/ui/utilities.js",
+  "source/styles/card-action-rows.css",
+  "source/styles/card-actions.css",
+  "source/styles/card-base.css",
+  "source/styles/card-dialog-content.css",
+  "source/styles/card-dialogs.css",
+  "source/styles/card-sheet-controls.css",
+  "source/styles/card-status.css",
+  "source/styles/card-tile-details.css",
+  "source/styles/card-tiles.css",
+  "source/styles/card-vehicle-sheet.css",
+  "source/styles/card-vehicle.css",
   "source/companion-ui.js",
   "source/companion-bridge.js",
   "source/companion-editor-bridge.js",
@@ -3434,7 +4137,7 @@
      "SETTINGS_CSS"
     ],
     "drop_when_visual": [
-     "group:python_all"
+     "generated_config"
     ]
    }
   }
@@ -3459,7 +4162,7 @@
    "select": []
   },
   {
-   "pattern": "^scripts/(validate\\.py|test-registry\\.json)$|^tests/test_validation_runner\\.py$",
+   "pattern": "^scripts/(validate\\.py|test-registry\\.json|run_python_tests\\.py)$|^tests/test_validation_runner\\.py$",
    "area": "validation_tooling",
    "risk": "high",
    "select": [
@@ -3618,7 +4321,8 @@
    "risk": "medium",
    "select": [
     "browser_default",
-    "referencing_tests"
+    "referencing_tests",
+    "py:test_currency_symbol"
    ],
    "requires_build": true
   },
@@ -3628,21 +4332,35 @@
    "risk": "medium",
    "select": [
     "browser_default",
-    "referencing_tests"
+    "referencing_tests",
+    "py:test_currency_symbol"
    ],
    "requires_build": true
   },
   {
-   "pattern": "^source/card\\.js$",
+   "pattern": "^source/(card\\.js|core/[^/]+\\.js|ui/[^/]+\\.js)$",
    "area": "card_source_and_defaults",
    "risk": "high",
    "select": [
     "browser_default",
     "referencing_tests",
-    "group:python_all"
+    "generated_config",
+    "py:test_currency_symbol"
    ],
    "requires_build": true,
-   "note": "defaults.json and setting_keys.json are generated from source/card.js and read by the backend"
+   "note": "source/card.js reaches the backend only through defaults.json and setting_keys.json, which scripts/build.cjs generates from it. Directive generated_config: when those files are unchanged (not in the change list; for --files runs also unchanged against git HEAD) no backend test is selected, because the build in the same run plus generated_unchanged fail if the build would change them; when they changed, their backend readers are selected as for the files themselves. source/core/*.js and source/ui/*.js are card.js fragments (defaults, entity definitions, geometry, icons, formatters, utilities) that scripts/build.cjs puts back verbatim, so they select exactly like card.js. py:test_currency_symbol scans source/*.js by glob, so no file name points to it."
+  },
+  {
+   "pattern": "^source/styles/[^/]+\\.css$",
+   "area": "card_styles",
+   "risk": "medium",
+   "select": [
+    "browser_default",
+    "referencing_tests",
+    "group:frontend_all"
+   ],
+   "requires_build": true,
+   "note": "static CSS fragments of the card stylesheet, put back verbatim by scripts/build.cjs (no backtick, ${ or backslash, so never defaults or Python). Every fragment selects frontend_all; shared ones are also in shared_frontend (risk high); the component-owned ones (statistics.css, info-tiles.css, settings.css) narrow only through the components map with a proven bundle"
   },
   {
    "pattern": "^source/",
@@ -3650,7 +4368,8 @@
    "risk": "medium",
    "select": [
     "browser_default",
-    "referencing_tests"
+    "referencing_tests",
+    "py:test_currency_symbol"
    ],
    "requires_build": true
   },
@@ -3677,6 +4396,15 @@
     "py:test_task_workflow"
    ],
    "note": "task lifecycle helper and hook (skips in CI: .claude/ is git-ignored)"
+  },
+  {
+   "pattern": "^\\.claude/release\\.py$|^tests/test_release_engine\\.py$",
+   "area": "release_tooling",
+   "risk": "low",
+   "select": [
+    "py:test_release_engine"
+   ],
+   "note": "release engine and its regression test (skips in CI: .claude/ is git-ignored)"
   },
   {
    "pattern": "(^|/)[^/]+\\.md$|^docs/|^\\.claude/|^agent/|^\\.agents/|^skills-lock\\.json(\\.lock)?$|^\\.claudeignore$|^\\.gitignore$|^\\.gitattributes$",

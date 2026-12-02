@@ -23,7 +23,7 @@ Every settings section starts closed. Tap a section title to open or close it, o
 
 | Setting | Available choices |
 | --- | --- |
-| Sections | Show/hide and reorder Vehicle image, Status (on the image), Control buttons, Status, Charging, Temperature & battery, Info and Charging costs. Charging curve and Charging reminder are in **Advanced → Charging records** |
+| Sections | Show/hide and reorder Vehicle image, Status (on the image), Control buttons, Status, Charging, Temperature & battery, Info, Charging costs and Refuelling (plug-in hybrids only; the strip appears only when a refuelling is waiting). Charging curve and Charging reminder are in **Advanced → Charging records** |
 | On the image | Show/hide Name, Plate, Total range, Cloud connection, Last update (the age badge on the refresh button) and the Settings button (the gear at the bottom right of the image) |
 | Top-right buttons | Show/hide and reorder Notifications, View, Diagnostics and Refresh |
 | Control buttons | Show/hide and reorder Lock, Windows, Trunk, Climate, Preconditioning, Tyres, Cabin, Flash, Sound signal and Locate |
@@ -112,6 +112,10 @@ The image’s charging details remain visible when the separate Charging section
 - **On:** a tap on the Energy or Battery tile opens the Energy sheet with battery, charging and driving history. A long press opens the battery sensor’s more-info window.
 - **Off:** a tap opens the battery sensor’s more-info window instead. The Energy sheet is not available from the tile.
 
+### Refuelling (plug-in hybrid)
+
+Shown only for plug-in hybrids. **Refuelling detection** (on by default) detects petrol refuelling from the fuel-volume sensor (default), or from the fuel level (%) times the Fuel tank capacity when Measure refuelling with is set to Fuel level, and asks for the litres and the amount paid on the card. Switch it off to stop detection and hide the card strip; saved refuellings stay. Electric cars do not show this setting.
+
 Charging reminder, charge detection and charging curve settings are in **Advanced → Charging records**.
 
 ## Card Settings → Vehicle
@@ -150,7 +154,7 @@ Advanced holds the settings most people set once. It has four categories: **App*
 
 | Setting | What you can change |
 | --- | --- |
-| Full-tank fuel range | Automatic 940 km for hybrids, or a positive override. For hybrid range, 0 selects the automatic value. Fuel litres are read from the fuel-volume sensor; there is no tank-capacity setting |
+| Full-tank fuel range | Automatic 940 km for hybrids, or a positive override. For hybrid range, 0 selects the automatic value. This row does not change refuelling detection, which uses the separate Fuel tank capacity (20–120 L, default 51) and Measure refuelling with settings |
 | Hero photos folder | Automatic image folder or a custom folder |
 | State-specific photos | Replace individual available vehicle-state images and check their previews |
 | Climate on-mode | HVAC mode used when turning climate on |
@@ -257,13 +261,13 @@ Preconditioning notifications (the switch, phones, events and test) are set only
 
 ## Charging page → Charger limit
 
-The **Charger limit** block, under the charging profiles on the **Charging** page, stops charging at the **charging target**, which you set here with **Stop charging at** (Off, 70, 80, 90 % or a slider from 50 to 95 %). A limit of 100 % does nothing, and the block says so. The card's ring, estimate and notices use the same target. Companion needs no charger brand: you only pick your charger and it finds the rest. Settings need Home Assistant administrator rights; everyone can see the status. The same status also shows as the **Charger limit** tile in the card's info row, which you can hide or move under Card Settings → Layout → Info.
+The **Charger limit** block, under the charging profiles on the **Charging** page, stops charging at the **charging target**, which you set here with **Charge limit** (Off, 70, 80, 90 % or a slider from 50 to 95 %). A limit of 100 % does nothing, and the block says so. The card's ring, estimate and notices use the same target. Companion needs no charger brand: you only pick your charger and it finds the rest. Settings need Home Assistant administrator rights; everyone can see the status. The same status also shows as the **Charger limit** tile in the card's info row, which you can hide or move under Card Settings → Layout → Info.
 
 | Setting | Available choices |
 | --- | --- |
-| Stop charging at | The charging target: **Off**, **70%**, **80%**, **90%** or the slider (50–95 %). Shared by every display profile of the car and shown on the card |
+| Charge limit | The charging target: **Off**, **70%**, **80%**, **90%** or the slider (50–95 %). Shared by every display profile of the car and shown on the card |
 | Charger | The device of your wallbox. Choosing it fills in the stop control, the power and energy sensors, and which way it stops, from the device's own lock or switch. Changing it resets only the stop control and its direction; the power and energy sensors you chose are kept |
-| Charger type | **Auto (switch or lock)** (default) works as before. **Feyree (Tuya Local)** is for a wallbox that takes Start and Stop commands. Companion picks the charger's Start/Stop charging command (a dropdown or buttons), its power sensor and its status sensor. A line shows which command stops and which restarts the charge. Two small pickers appear only if the commands cannot be found. The stop is confirmed by the power and status sensors |
+| Charger type | **Auto (switch or lock)** (default) works as before. **Feyree (Tuya Local)** is for a wallbox that takes Start and Stop commands. Companion picks the charger's Start/Stop charging command (a dropdown or buttons), its power sensor and its status sensor. A line shows which command stops and which restarts the charge. Two small pickers appear only if the commands cannot be found. The stop is confirmed by the power and status sensors. For a Tuya cloud integration EV charger, choose **Auto (switch or lock)** (not yet tested on hardware): its on/off switch is the stop control, and Companion uses its status sensor (such as charger_charging, charger_pause or charger_end), its power sensor (kW) and its session energy sensor, not the total energy counter |
 | Stop control | The lock or switch that stops the charging, from any device (for a Feyree (Tuya Local) charger, the charger's Start/Stop charging command). Filled in automatically from the charger, and you can change it. **Choose another…** (last in the list) lists every lock and switch except the car's own door lock |
 | Power sensor (optional) | A power sensor from any device. Filled in automatically from the charger when it has one, and you can change it. **None / not used** clears it. kW is converted automatically. Its current value shows beside its name |
 | Energy sensor (optional) | An energy sensor from any device. Filled in automatically from the charger, preferring a "this charge" counter over a lifetime total, and you can change it. Wh is converted automatically. Its current value shows beside its name. The card shows the energy after the limit has stopped the charger |
@@ -319,6 +323,7 @@ See [Notifications](NOTIFICATIONS.md) for each alert, its purpose and full setup
 - Optional automatic day/night background.
 - Charging animations, time-left text and current curve while charging.
 - Charging-session recording with dashboards closed.
+- Refuelling detection on plug-in hybrids: a rise of at least 5 L in the chosen fuel source (litres), confirmed by the next reading, is offered on the card. Rises within 45 minutes count as one refuelling and short glitches are ignored. The car is never asked for data or woken up. Only one fuel source is used: by default the fuel-volume sensor, or the fuel level (%) times the Fuel tank capacity (20–120 L, default 51) when Fuel level is chosen. Manual entry always works.
 - Charging cost estimates from the selected energy source, with an estimate label when applicable.
 - Import of available Recorder charging sessions/readings on the Sessions page.
 - Saved tariff/payment assignments and saved charging curves in the archive.

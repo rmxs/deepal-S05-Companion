@@ -129,6 +129,73 @@ class Base(unittest.IsolatedAsyncioTestCase):
         await self.tick(cl.HOLD + 1)
 
 
+class RenamedEntityTests(Base):
+    async def test_a_renamed_charger_entity_is_followed_saved_and_exact(self):
+        self.cl.config["power"] = "sensor.charger_power"
+        self.assertTrue(await self.cl.rename_entity("sensor.charger_power", "sensor.wallbox_power"))
+        self.assertEqual(self.cl.config["power"], "sensor.wallbox_power")
+        self.assertEqual(self.store["charger_limit_config"]["power"], "sensor.wallbox_power")
+        self.assertEqual(self.cl.config["control"], self.world.entity)
+
+    async def test_a_rename_is_idempotent_and_ignores_unrelated_entities(self):
+        self.assertFalse(await self.cl.rename_entity("sensor.charger_power_2", "sensor.x"))
+        self.assertTrue(await self.cl.rename_entity("sensor.charger_power", "sensor.wallbox_power"))
+        saved = deepcopy(self.store)
+        self.assertFalse(await self.cl.rename_entity("sensor.charger_power", "sensor.wallbox_power"))
+        self.assertEqual(self.store, saved)
+
+    async def test_a_rename_after_unload_changes_nothing(self):
+        await self.cl.stop()
+        saved = deepcopy(self.store)
+        self.cl._listen = lambda: self.fail("no listener after unload")
+        self.assertFalse(await self.cl.rename_entity("sensor.charger_power", "sensor.wallbox_power"))
+        self.assertEqual(self.cl.config["power"], "sensor.charger_power")
+        self.assertEqual(self.store, saved)
+
+
+class RestoreRenamedTests(Base):
+    """A charger entity renamed while Home Assistant was off: found again from the saved charger device."""
+
+    def found(self, **values):
+        base = {"control": self.world.entity, "on_stops": True, "sure": True, "power": None, "energy": None}
+        base.update(values)
+        return mock.patch.object(cl, "discover", lambda hass, device_id, exclude_entities=(): {**base, "device_id": device_id})
+
+    async def test_a_charger_renamed_while_off_is_found_again_from_its_device(self):
+        self.cl.config.update(device_id="dev-a", control="lock.old_charger_lock", on_stops=False, power="sensor.old_power")
+        with self.found(power="sensor.new_power"):
+            await self.cl.restore_renamed()
+        self.assertEqual(self.cl.config["control"], self.world.entity)
+        self.assertTrue(self.cl.config["on_stops"], "the direction comes from the same discovery")
+        self.assertEqual(self.cl.config["power"], "sensor.new_power")
+        self.assertEqual(self.store["charger_limit_config"]["control"], self.world.entity, "saved")
+
+    async def test_an_unsure_control_is_left_for_the_owner(self):
+        self.cl.config.update(device_id="dev-a", control="lock.old_charger_lock")
+        with self.found(sure=False):
+            await self.cl.restore_renamed()
+        self.assertEqual(self.cl.config["control"], "lock.old_charger_lock")
+
+    async def test_an_entity_that_still_exists_is_not_changed(self):
+        self.cl.config.update(device_id="dev-a", control=self.world.entity, power=None)
+        with self.found(control="lock.other", power="sensor.other"):
+            await self.cl.restore_renamed()
+        self.assertEqual(self.cl.config["control"], self.world.entity)
+        self.assertIsNone(self.cl.config["power"], "an empty slot is the owner's to fill, not restored from discovery")
+
+    async def test_a_registered_entity_without_a_state_yet_is_not_replaced(self):
+        # at startup the charger's integration may not have loaded: a registry entry without a state is not a rename
+        registry = {"lock.slow_charger_lock", "sensor.slow_power", "sensor.slow_energy"}
+        self.runtime.known_entity = lambda entity: entity in registry or self.world.get(entity) is not None
+        self.cl.config.update(device_id="dev-a", control="lock.slow_charger_lock", on_stops=False,
+                              power="sensor.slow_power", energy="sensor.slow_energy")
+        before = deepcopy(self.cl.config)
+        with self.found(power="sensor.new_power", energy="sensor.new_energy"):
+            await self.cl.restore_renamed()
+        self.assertEqual(self.cl.config, before)
+        self.assertNotIn("charger_limit_config", self.store, "nothing saved")
+
+
 class DiscoveryTests(unittest.TestCase):
     def test_lock_wins_and_polarity_is_known(self):
         found = cl.classify([
@@ -359,7 +426,7 @@ class SlowStopTests(Base):
         self.assertIsNone(self.cl.state["failed"])
         self.assertEqual(self.world.control, "locked")
         self.assertEqual([c[1] for c in self.world.calls], ["lock"] * cl.MAX_ATTEMPTS, "no command is sent while watching")
-        self.assertEqual(self.engine.records[-1][2]["title"], "Charging reached target · 80%")
+        self.assertEqual(self.engine.records[-1][2]["title"], "Charge limit reached · 80%")
         self.assertEqual(self.cl.state["last_attempt"]["result"], "stopped_after_wait")
 
     async def test_a_power_drop_after_the_extra_watch_fails_with_the_power_reason(self):
@@ -446,7 +513,7 @@ class AlertFlagTests(Base):
     """What the alerts read from the limit: stopped on purpose, about to stop, and whether it will tell the phones itself."""
 
     def test_the_title_reads_as_the_reached_target_message(self):
-        self.assertEqual(cl.ACTIVITY["stopped"][0], "Charging reached target · {0}%")
+        self.assertEqual(cl.ACTIVITY["stopped"][0], "Charge limit reached · {0}%")
 
     async def test_nothing_is_held_before_the_target(self):
         await self.tick(0)
@@ -526,6 +593,20 @@ class HealthTests(Base):
         health = importlib.import_module("dcpkg.health")
         self.assertEqual(health.charger_limit_checks(self.cl)[0]["status"], "ok")
         self.world.control = "unavailable"
+        self.assertEqual(health.charger_limit_checks(self.cl)[0]["status"], "warning")
+
+    def test_portable_charger_away_is_not_a_warning(self):
+        health = importlib.import_module("dcpkg.health")
+        self.world.control = "unavailable"
+        for plugged in (False, None):  # unplugged, or the plug sensor unknown
+            self.world.plugged = plugged
+            check = health.charger_limit_checks(self.cl)[0]
+            self.assertEqual(check["status"], "ok")
+            self.assertIn("offline", str(check.get("detail") or check))
+        self.world.plugged = True
+        self.assertEqual(health.charger_limit_checks(self.cl)[0]["status"], "warning")
+        self.world.plugged = False
+        self.cl.state["engaged"] = True  # a stop is held: the control must be reachable
         self.assertEqual(health.charger_limit_checks(self.cl)[0]["status"], "warning")
 
 
@@ -1093,6 +1174,22 @@ class RecipientTests(Base):
         self.assertEqual(len(sent), cl.MAX_RECIPIENTS)
         self.assertEqual(sent, devices[:cl.MAX_RECIPIENTS])
         self.assertNotIn("", sent)
+
+
+class DeviceWordsTests(unittest.TestCase):
+    def test_a_child_device_without_maker_or_model_does_not_break_matching(self):
+        class Child:  # like Home Assistant's ChildDeviceEntry: no manufacturer or model attribute at all
+            name_by_user, name, via_device_id = None, "Garage charger", "parent"
+        parent = SimpleNamespace(manufacturer="Feyree", model="EV charger")
+        self.assertEqual(cl.device_words(Child(), {"parent": parent}.get), [None, "Garage charger", "Feyree", "EV charger"])
+        self.assertEqual(cl.device_words(Child(), lambda ident: None), [None, "Garage charger", None, None])
+        self.assertEqual(cl.device_words(Child()), [None, "Garage charger", None, None])
+        plain = SimpleNamespace(name_by_user="Wallbox", name="wb", manufacturer="Acme", model="X1", via_device_id="parent")
+        self.assertEqual(cl.device_words(plain, {"parent": parent}.get), ["Wallbox", "wb", "Acme", "X1"])  # unchanged for plain devices
+        self.assertEqual(cl.device_words(None), [])
+        # a normal device with a parent but no maker of its own keeps exactly its own words
+        empty = SimpleNamespace(name_by_user=None, name="hub child", manufacturer=None, model=None, via_device_id="parent")
+        self.assertEqual(cl.device_words(empty, {"parent": parent}.get), [None, "hub child", None, None])
 
 
 if __name__ == "__main__":

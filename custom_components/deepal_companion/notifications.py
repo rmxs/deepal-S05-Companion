@@ -68,6 +68,93 @@ def migrate_entity_guard(config):
     return changed
 
 
+def rename_entity_text(text, old, new):
+    """The text with the entity id `old` replaced by `new`, only where it is a whole entity id (binary_sensor.cable is
+    not found inside binary_sensor.cable_2 or my_binary_sensor.cable)."""
+    if not isinstance(text, str) or not old or old == new or old not in text:
+        return text
+    return re.sub(r"(?<![a-z0-9_])" + re.escape(old) + r"(?![a-z0-9_])", lambda _: new, text)
+
+
+def _rule_texts(rule):
+    """Every saved text of an alert rule that can name an entity: the condition, each string variable, each check's
+    test and show, and the builder's entity. Yields (holder, key) pairs."""
+    yield rule, "condition"
+    variables = rule.get("variables")
+    if isinstance(variables, dict):
+        for key, value in variables.items():
+            if isinstance(value, str):
+                yield variables, key
+    for check in rule.get("checks") or []:
+        if isinstance(check, dict):
+            yield check, "test"
+            yield check, "show"
+    builder = rule.get("builder")
+    if isinstance(builder, dict):
+        yield builder, "entity"
+
+
+def _rewrite_rule(rule, fix):
+    """Apply fix(text) to every entity-bearing text of the rule. Returns True when something changed."""
+    changed = False
+    for holder, key in list(_rule_texts(rule)):
+        text = holder.get(key)
+        if not isinstance(text, str):
+            continue
+        fixed = fix(text)
+        if fixed != text:
+            holder[key] = fixed
+            changed = True
+    return changed
+
+
+def rename_entity_in_rules(config, old, new):
+    """Follow a renamed entity in the saved alerts (condition, variables, checks, builder). Returns True when something
+    changed."""
+    changed = False
+    for rule in config.get("rules", []):
+        if isinstance(rule, dict) and _rewrite_rule(rule, lambda text: rename_entity_text(text, old, new)):
+            changed = True
+    return changed
+
+
+def migrate_renamed(config, vehicle_config, known, resolve):
+    """A car sensor renamed while Home Assistant was off: a saved alert still names the old id, which Home Assistant
+    does not know any more, while the car's entity for that role now resolves to another known id. The condition,
+    variables, checks and builder follow it. Returns True when something changed."""
+    changed = False
+    prefix = "." + (vehicle_config or {}).get("prefix", "s05") + "_"
+    saved = {value: logical for logical, value in ((vehicle_config or {}).get("entities") or {}).items() if value}
+    for rule in config.get("rules", []):
+        if not isinstance(rule, dict):
+            continue
+        names = []
+        for holder, key in _rule_texts(rule):
+            text = holder.get(key)
+            if not isinstance(text, str):
+                continue
+            if holder is rule.get("builder") and key == "entity":
+                names.append(text.strip())
+            else:
+                names.extend(READ_ENTITY.findall(text))
+        renames = {}
+        for entity in dict.fromkeys(n for n in names if n):
+            if known(entity):
+                continue
+            logical = saved.get(entity) or (entity.replace(prefix, ".", 1) if prefix in entity else None)
+            current = resolve(logical) if logical else ""
+            if current and current != entity and known(current):
+                renames[entity] = current
+
+        def fix(text, renames=renames):
+            for entity, current in renames.items():
+                text = rename_entity_text(text, entity, current)
+            return text
+        if renames and _rewrite_rule(rule, fix):
+            changed = True
+    return changed
+
+
 CABLE_TEST = re.compile(r"not\s+is_state\('([^']+)',\s*'off'\)")
 
 
@@ -244,7 +331,7 @@ _OWN_NUMBER = re.compile(r"(\| float\(0\) >= )(\d+)(?![\d.])\)")  # the battery 
 
 
 def limit_condition(rule, goal):
-    """The saved "Charging reached target" condition with the alert's own number replaced by the charging target (1-99 %).
+    """The saved "Charge limit reached" condition with the alert's own number replaced by the charging target (1-99 %).
     Rules saved before the alert followed the target carry the number as text, so it is swapped when the rule is evaluated:
     nothing has to be saved again. A condition that already follows the target (or has no number) is returned unchanged."""
     condition = rule.get("condition", "")
@@ -275,6 +362,9 @@ class NotificationEngine:
             corrected = True
         if migrate_entity_guard(self.config):
             corrected = True
+        known = lambda entity: self.runtime.known_entity(entity) if hasattr(self.runtime, "known_entity") else self.hass.states.get(entity) is not None  # noqa: E731
+        if migrate_renamed(self.config, self.runtime.config, known, lambda logical: vehicle_entity(self.runtime, logical)):
+            corrected = True
         if corrected:
             await self.db("put", self.runtime.vehicle, "local_notifications", self.config)
         self.state = await self.db("get", self.runtime.vehicle, "local_notification_state", {})
@@ -297,6 +387,15 @@ class NotificationEngine:
 
     async def db(self, *args):
         return await self.runtime.hub.db(*args)
+
+    async def rename_entity(self, old, new):
+        """Home Assistant renamed an entity: the saved alert conditions follow it, and the change is saved. Returns True
+        when a rule changed."""
+        async with self.lock:
+            if not rename_entity_in_rules(self.config, old, new):
+                return False
+            await self.db("put", self.runtime.vehicle, "local_notifications", self.config)
+            return True
 
     def recipients(self):
         """Discover enabled Mobile App notify entities without exposing push credentials."""

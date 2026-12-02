@@ -32,6 +32,20 @@ module.exports=async page=>{
     assert.ok(tabs.every(t=>t.fit),'labels fit at '+w+' '+JSON.stringify(tabs));
     assert.ok(tabs.filter(t=>!t.on).every(t=>t.w>=min),'tabs are at least '+min+'px wide at '+w+' '+JSON.stringify(tabs));
   }
+  // Layout: every bottom-navigation tab and the header controls stay inside the viewport, and the page scrolls fully above the fixed nav (portrait, and a phone held sideways between 681 and 760 px).
+  for(const [w,h] of [[320,640],[360,740],[390,844],[430,932],[720,360]]){
+    await q(w,h);
+    const lay=await panel.evaluate(root=>{const r=root.shadowRoot,R=e=>e.getBoundingClientRect(),vw=innerWidth,inside=e=>{const b=R(e);return b.left>=-0.5&&b.right<=vw+0.5&&b.width>0;};
+      const tabs=[...r.querySelectorAll('nav>button')],head=[...r.querySelectorAll('header>button,header>ha-icon')].filter(e=>R(e).width>0);
+      root.scrollTop=1e7;const nav=R(r.querySelector('nav')),main=R(r.querySelector('main'));
+      return {tabs:tabs.length,tabsIn:tabs.every(inside),headIn:head.every(inside),credit:(()=>{const c=r.querySelector('header .app-credit');return c.scrollWidth<=c.clientWidth+1;})(),fixed:getComputedStyle(r.querySelector('nav')).position==='fixed',gap:Math.round(nav.top-main.bottom),count:r.querySelectorAll('[data-mode]').length};});
+    assert.ok(lay.tabs>=7&&lay.tabsIn&&lay.headIn,'tabs and header controls are inside the viewport at '+w+' '+JSON.stringify(lay));
+    assert.ok(!lay.fixed||lay.gap>=0,'content ends above the bottom nav at '+w+'x'+h+' '+JSON.stringify(lay));
+  }
+  // The status toast sits at the bottom edge, above the nav on phones, not over the top of the page.
+  await q(390,844);
+  const toast=await panel.evaluate(root=>{root.status('Saved','success');const b=root.shadowRoot.querySelector('.status').getBoundingClientRect(),n=root.shadowRoot.querySelector('nav').getBoundingClientRect();root.status('');return {top:Math.round(b.top),bottom:Math.round(b.bottom),navTop:Math.round(n.top)};});
+  assert.ok(toast.top>422&&toast.bottom<=toast.navTop,'the toast sits above the nav '+JSON.stringify(toast));
   // Start hint: shown until the user dismisses it, and the dismissal is sent to the server.
   await q(390,844);
   await page.evaluate(()=>{window.hintDismissed=false;window.hintCalls=[];});

@@ -22,6 +22,8 @@ const styles=`
 .health-row ha-icon{--mdc-icon-size:22px;color:rgb(var(--health-color))}
 .health-row strong{display:block;font-size:13px}.health-row p{margin:3px 0 0;font-size:12px;line-height:1.5;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .health-row .health-fix{color:var(--primary-text-color)}
+.health-dismiss{margin-top:8px;min-height:36px;padding:0 14px;border-radius:12px;border:1px solid var(--cp-off-line);background:transparent;color:var(--primary-text-color);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.health-dismiss:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}.health-dismiss:disabled{opacity:.6;cursor:default}
 .health-click{cursor:pointer;grid-template-columns:32px minmax(0,1fr) 24px}
 .health-click:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
 .health-click .health-chev{--mdc-icon-size:20px;color:var(--secondary-text-color);transition:transform .15s}
@@ -59,8 +61,29 @@ const styles=`
 .health-okcard-list[hidden]{display:none}
 .health-okcard-list .health-row.health-compact{padding:6px 0;border:0;border-radius:0;background:none}
 @media(max-width:760px){.health-list{grid-template-columns:minmax(0,1fr)}}
+.health-seg{display:flex;padding:3px;border-radius:14px;border:1px solid var(--cp-off-line);background:var(--cp-off-bg)}
+.health-seg button{flex:1;min-width:0;min-height:44px;border:0;border-radius:11px;background:none;color:var(--secondary-text-color);font:inherit;font-weight:600;cursor:pointer}
+.health-seg button[aria-selected=true]{background:rgba(var(--ds-ac,52,211,153),.16);color:var(--primary-text-color)}
+.health-seg button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
+.health-view{display:grid;gap:12px;min-width:0}.health-view[hidden]{display:none}
+.health-off{--health-color:var(--ds-muted,148,163,184)}
+.health-sum{display:flex;gap:6px;flex-wrap:wrap}.health-sum .health-okchip{font-size:12px;padding:3px 10px}
+.health-sens{display:grid;gap:6px;min-width:0}
+.health-srow{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 10px;align-items:center;min-width:0;padding:9px 12px;border:1px solid var(--cp-off-line);border-radius:var(--cp-item-r);background:var(--cp-off-bg);border-left:3px solid rgb(var(--health-color))}
+.health-srow ha-icon{--mdc-icon-size:20px;color:rgb(var(--health-color));grid-row:span 2}
+.health-srow .health-sname{display:flex;align-items:center;gap:6px;min-width:0}
+.health-srow strong{font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.health-used{flex:none;padding:0 6px;border-radius:6px;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--secondary-text-color);border:1px solid var(--cp-off-line)}
+.health-srow code{grid-column:2;min-width:0;font:11px var(--code-font-family,monospace);color:var(--secondary-text-color);overflow-wrap:anywhere}
+.health-srow .health-sval{max-width:min(40vw,220px);overflow:hidden;text-overflow:ellipsis;font-size:13px;font-weight:600;text-align:right;white-space:nowrap}
+.health-srow .health-sval.bad{color:rgb(var(--health-color))}
+.health-srow time{grid-column:3;font-size:11px;color:var(--secondary-text-color);text-align:right;white-space:nowrap}
+@media(min-width:761px){.health-sens{grid-template-columns:repeat(2,minmax(0,1fr))}}
 `;
 const ICON={ok:'mdi:check-circle-outline',warning:'mdi:alert-outline',error:'mdi:alert-circle-outline'};
+/* Sensors view: status -> colour class and icon. */
+const SENSOR={ok:['health-ok',ICON.ok],unavailable:['health-warning',ICON.warning],missing:['health-error',ICON.error],disabled:['health-off','mdi:minus-circle-outline'],not_used:['health-off','mdi:minus-circle-outline']};
+let healthView='checks'; /* the chosen view is kept while the dashboard stays open */
 const TITLES={
   sensor_batt:'Battery level',sensor_ac:'AC charge current',
   sensor_dc:'DC charge current',sensor_odo:'Odometer',
@@ -87,14 +110,57 @@ function describe(row){
 export async function mountHealth(panel,stage){
   const t=(...args)=>panel.t(...args);
   const host=document.createElement('div');host.className='health';
-  host.innerHTML='<style>'+styles+'</style><div class="health-verdict"><div><span class="health-chip"></span><p class="health-meta" role="status"></p></div></div><div class="health-tiles"></div><div class="health-list"></div><div class="health-actions"><button type="button" class="health-copy"></button></div>';
+  host.innerHTML='<style>'+styles+'</style><div class="health-seg" role="tablist"><button type="button" role="tab" id="health-tab-checks" aria-controls="health-view-checks" data-view="checks"></button><button type="button" role="tab" id="health-tab-sensors" aria-controls="health-view-sensors" data-view="sensors"></button></div>'
+    +'<div class="health-view health-checks" id="health-view-checks" role="tabpanel" aria-labelledby="health-tab-checks"><div class="health-verdict"><div><span class="health-chip"></span><p class="health-meta" role="status"></p></div></div><div class="health-tiles"></div><div class="health-list"></div><div class="health-actions"><button type="button" class="health-copy"></button></div></div>'
+    +'<div class="health-view health-sensors" id="health-view-sensors" role="tabpanel" aria-labelledby="health-tab-sensors"><div class="health-sum"></div><div class="health-sens"></div></div>';
   stage.append(host);
   const q=selector=>host.querySelector(selector);
   let dead=false,busy=false,again=false,timer=null,soon=null,unsub=null,owner={...panel.selected};
   let planOpen=false,passOpen=false,planView=null,planBusy=false,planNote='',copied=false,copyTimer=null;
-  let lastResult=null;
+  let lastResult=null,dismissBusy=false;
+  /* Checks | Sensors switch: one tab stop, arrow keys move between the two views. */
+  const tabs=[...host.querySelectorAll('.health-seg [role=tab]')];
+  tabs[0].textContent=t('Checks');tabs[1].textContent=t('Sensors');host.querySelector('.health-seg').setAttribute('aria-label',t('Health'));
+  function showView(view,focus){
+    healthView=view;
+    for(const tab of tabs){const on=tab.dataset.view===view;tab.setAttribute('aria-selected',on?'true':'false');tab.tabIndex=on?0:-1;q('#'+tab.getAttribute('aria-controls')).hidden=!on;if(on&&focus)tab.focus();}
+  }
+  for(const tab of tabs){
+    tab.onclick=()=>showView(tab.dataset.view);
+    tab.onkeydown=e=>{const i=tabs.indexOf(tab),next={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:tabs.length-1}[e.key];if(next===undefined)return;e.preventDefault();showView(tabs[(next+tabs.length)%tabs.length].dataset.view,true);};
+  }
+  showView(healthView);
+  const ago=sec=>{const m=Math.floor(Math.max(0,Date.now()/1000-sec)/60);return m<1?t('just now'):m<60?t('{0} min ago',m):m<1440?t('{0} h ago',Math.floor(m/60)):t('{0} d ago',Math.floor(m/1440));};
+  function drawSensors(inv){
+    const sum=q('.health-sum'),list=q('.health-sens');sum.replaceChildren();list.replaceChildren();
+    if(!inv){const p=document.createElement('p');p.className='health-meta';p.textContent=inv===undefined?t('Restart Home Assistant to load the updated Companion backend.'):t('The sensor list could not be loaded.');list.append(p);return;}
+    const c=inv.counts||{};
+    for(const [status,cls,label] of [['ok','health-ok','{0} found'],['unavailable','health-warning','{0} unavailable'],['missing','health-error','{0} missing'],['disabled','health-off','{0} disabled'],['not_used','health-off','{0} not used']]){
+      if(!c[status]&&status!=='ok')continue;
+      const chip=document.createElement('span');chip.className='health-okchip '+cls;chip.dataset.status=status;chip.textContent=t(label,c[status]||0);sum.append(chip);
+    }
+    for(const row of inv.rows||[])list.append(sensorRow(row));
+    if(!(inv.rows||[]).length){const p=document.createElement('p');p.className='health-meta';p.textContent=t('No sensors found for this car.');list.append(p);}
+  }
+  function sensorRow(row){
+    const [cls,iconName]=SENSOR[row.status]||SENSOR.unavailable;
+    const el=document.createElement('article');el.className='health-srow '+cls;el.dataset.status=row.status;
+    const icon=document.createElement('ha-icon');icon.setAttribute('icon',iconName);icon.setAttribute('aria-hidden','true');
+    const name=document.createElement('div');name.className='health-sname';
+    const title=document.createElement('strong'),role=row.role&&TITLES['sensor_'+row.role];title.textContent=row.name||(role?t(role):row.label||row.entity);name.append(title);
+    if(row.role){const used=document.createElement('span');used.className='health-used';used.textContent=t('used');used.title=t('Used by Companion');name.append(used);}
+    const value=document.createElement('span');value.className='health-sval'+(row.status==='ok'?'':' bad');
+    const word={missing:t('Missing'),disabled:t('Disabled'),not_used:t('Not used on this car')}[row.status];
+    /* Words such as on, off, locked or unavailable go through t() (it returns the word itself when no translation exists); numbers stay as they are. */
+    const raw=row.state==null?'unavailable':String(row.state),shown=/^[-+]?[\d.,\s]+$/.test(raw)?raw:t(raw);
+    value.textContent=word||shown+(row.unit&&row.state!=null&&!['unavailable','unknown'].includes(raw)?' '+row.unit:'');value.title=value.textContent;
+    const code=document.createElement('code');code.textContent=row.entity;
+    const when=document.createElement('time');when.textContent=row.last_updated?ago(row.last_updated):row.status==='missing'?t('Not found'):'—';
+    if(row.last_updated)when.dateTime=new Date(row.last_updated*1000).toISOString();
+    el.append(icon,name,value,code,when);return el;
+  }
   function draw(result){
-    lastResult=result;panel.setHealthResult?.(result);
+    lastResult=result;panel.setHealthResult?.(result);drawSensors(result.sensors);
     const focused=host.getRootNode().activeElement,focusClass=['health-click','health-okcard-btn'].find(c=>focused?.classList?.contains(c)&&host.contains(focused));
     const word={ok:t('All good'),warning:t('Needs attention'),error:t('Problem found')};
     const chip=q('.health-chip');chip.className='health-chip health-'+result.status;chip.innerHTML='<ha-icon icon="'+ICON[result.status]+'" aria-hidden="true"></ha-icon>'+escape(word[result.status]);
@@ -132,8 +198,10 @@ export async function mountHealth(panel,stage){
     const names=TITLES[check.id];title.textContent=names?t(names):check.title;body.append(title);
     if(check.detail){const p=document.createElement('p');p.textContent=check.detail_key?t(check.detail_key,...(check.args||[]).map(a=>a==='unavailable'||a==='unknown'?t(a):a)):t(check.detail);body.append(p);}
     if(check.fix&&check.status!=='ok'){const p=document.createElement('p');p.className='health-fix';p.textContent=t(check.fix);body.append(p);}
+    /* A past event (dismiss_key) may be hidden by an administrator until a new one happens; the backend decides and confirms. */
+    if(check.dismiss_key&&check.status!=='ok'&&lastResult?.can_dismiss){const b=document.createElement('button');b.type='button';b.className='health-dismiss';b.textContent=t('Dismiss');b.disabled=dismissBusy;b.onclick=e=>{e.stopPropagation();dismiss(check);};body.append(b);}
     row.append(icon,body);
-    if(check.status==='ok'){const okc=document.createElement('span');okc.className='health-okchip';okc.textContent=t('OK');row.append(okc);}
+    if(check.status==='ok'){const okc=document.createElement('span');okc.className='health-okchip';okc.textContent=check.dismissed?t('Dismissed'):t('OK');row.append(okc);}
     return row;
   }
   /* One closed dropdown for every passing check: "N checks passed", chevron, compact rows when open. */
@@ -208,6 +276,14 @@ export async function mountHealth(panel,stage){
       planView=await panel.request('plan_debug_get',{},owner);planNote='';
     }catch(error){if(!dead)planNote=/Unknown Companion operation/i.test(error.message||'')?t('Restart Home Assistant to load the updated Companion backend.'):(window.__DEEPAL_COMPANION_UI.tError(error.message)||String(error));}
     finally{planBusy=false;if(!dead&&lastResult)draw(lastResult);}
+  }
+  async function dismiss(check){
+    if(dead||dismissBusy)return;dismissBusy=true;if(lastResult)draw(lastResult);
+    try{
+      const result=await panel.request('health_dismiss',{id:check.id,key:check.dismiss_key},owner);
+      if(!dead){draw(result);panel.status?.(t('Alert dismissed.'),'success');}
+    }catch(error){if(!dead){panel.status?.(/Unknown Companion operation/i.test(error.message||'')?t('Restart Home Assistant to load the updated Companion backend.'):(window.__DEEPAL_COMPANION_UI.tError(error.message)||String(error)),'error');schedule();}}
+    finally{dismissBusy=false;if(!dead&&lastResult)draw(lastResult);}
   }
   async function load(){
     if(dead)return;if(busy){again=true;return;}busy=true;

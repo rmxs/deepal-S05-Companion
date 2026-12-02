@@ -22,7 +22,9 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
    r("5",300,"charging","charging_end","Charging ended",{session:"c1",icon:"mdi:ev-station",detail:{start_level:40,level:82,minutes:105,kwh:18.4}}),
    r("6",6300,"charging","charging_start","Charging started",{session:"c1",detail:{level:40}}),
    r("7",400,"security","left_unlocked","Left unlocked",{sev:"important",origin:"derived",detail:{since:now-2200}}),
-   r("8",500,"others","problem","Tyre pressure warning",{sev:"important",late:true})];
+   r("8",500,"others","problem","Tyre pressure warning",{sev:"important",late:true}),
+   r("9",86400*2+60,"security","unlocked","Doors unlocked",{icon:"mdi:lock-open-variant-outline"}),
+   r("10",86400*2+120,"others","precondition_x","Key battery low",{sev:"critical"})];
   window.view={ready:true,retention_days:30,now,since:now-86400*5,active:[{key:"w_tpms",title:"Tyre pressure warning",sev:"important",since:now-600,origin:"direct"}],rows:window.baseRows};
   window.carStatus={locked:true,doors_total:4,doors_open:0,windows_total:4,windows_open:0,trunk_open:false,hood_open:false,battery:82,range:340,range_unit:"km",charging:false};
   const panel={selected:{vehicle_id:"v1"},_hass:{locale:{language:"en"},config:{time_zone:"UTC"},connection:{async subscribeMessage(cb,msg){window.push=cb;window.subMsg=msg;return()=>{window.unsubbed=true}}}},
@@ -47,13 +49,24 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
  ok("derived and late notes, polled marker",await q(()=>document.body.textContent.includes("Worked out by Companion")&&document.body.textContent.includes("Noticed after the connection returned")&&document.body.textContent.includes("≈ ")));
  ok("timeline nodes are tinted by group",await q(()=>{const n=[...document.querySelectorAll(".tl-node")].map(x=>x.style.getPropertyValue("--tone"));return n.includes("var(--ds-info)")&&n.includes("var(--ds-ok)")&&n.includes("var(--ds-warn)")}));
  ok("steps are hidden while closed",await q(()=>[...document.querySelectorAll(".tl-steps")].every(u=>getComputedStyle(u).display==="none")));
- ok("a tap hint is shown once",await q(()=>document.querySelectorAll(".carlog-day em").length===1));
- ok("routine events are listed in their day, with no dropdown",await q(()=>!document.querySelector(".carlog-normal-btn")&&!document.querySelector(".carlog-normal-list")&&document.querySelectorAll(".carlog-body>.tl-list>.tl-item.info").length>0));
+ ok("routine events are listed in their day, with no dropdown",await q(()=>!document.querySelector(".carlog-normal-btn")&&!document.querySelector(".carlog-normal-list")&&document.querySelectorAll(".carlog-dg .tl-list>.tl-item.info").length>0));
+ ok("one compact header per day: Today first with its date and event count, older days with the full date",await q(()=>{const h=[...document.querySelectorAll(".carlog-day")];return h.length===2&&/^Today · \S+, /.test(h[0].querySelector("span").textContent)&&h[0].querySelector("small").textContent==="8 events"&&h[1].querySelector("small").textContent==="2 events"&&!/Today|Yesterday/.test(h[1].textContent)&&h[0].classList.contains("today")}));
+ ok("the newest day is open, older days are collapsed",await q(()=>{const h=[...document.querySelectorAll(".carlog-day")],b=[...document.querySelectorAll(".carlog-dgb")];return h[0].getAttribute("aria-expanded")==="true"&&h[1].getAttribute("aria-expanded")==="false"&&getComputedStyle(b[0]).visibility==="visible"&&getComputedStyle(b[1]).visibility==="hidden"&&b[1].inert&&h[1].getAttribute("aria-controls")===b[1].id}));
+ ok("warnings stay marked inside a day",await q(()=>!!document.querySelector(".carlog-dg:nth-of-type(2) .tl-item.critical")&&!!document.querySelector(".tl-item.important")));
+ await q(()=>{window.c0=window.calls.length;});
+ await page.focus(".carlog-dg:nth-of-type(2) .carlog-day");await page.keyboard.press("Enter");
+ ok("Enter opens an older day locally, with no request",await q(()=>document.querySelectorAll(".carlog-day")[1].getAttribute("aria-expanded")==="true"&&!document.querySelectorAll(".carlog-dgb")[1].inert&&window.calls.length===window.c0));
+ await q(()=>window.push({}));await page.waitForTimeout(500);
+ ok("a refresh keeps the days the user opened",await q(()=>[...document.querySelectorAll(".carlog-day")].map(h=>h.getAttribute("aria-expanded")).join()==="true,true"));
+ await page.click(".carlog-dg:nth-of-type(2) .carlog-day");
+ ok("a tap collapses it again",await q(()=>document.querySelectorAll(".carlog-day")[1].getAttribute("aria-expanded")==="false"&&window.calls.length===window.c0+1));
+ ok("compact timeline: small nodes, time beside the title",await q(()=>{const n=document.querySelector(".tl-node").getBoundingClientRect(),top=document.querySelector("article.tl-card .tl-top");return n.width<=30&&top.querySelector("strong")&&top.querySelector("time")}));
  await page.click("button.tl-card");
  ok("opening shows the steps with seconds",await q(()=>{const c=document.querySelector("button.tl-card");const u=c.querySelector(".tl-steps");return c.getAttribute("aria-expanded")==="true"&&getComputedStyle(u).display!=="none"&&u.querySelectorAll("li").length>=2&&/\d\d:\d\d:\d\d/.test(u.textContent)}));
  ok("no horizontal overflow on mobile",await q(()=>document.documentElement.scrollWidth<=window.innerWidth));
  await page.click(".carlog-tile:nth-child(3)");await page.waitForTimeout(400);
  ok("charging filter asks the server and shows a note with the summary",await q(()=>window.params.cat==="charging"&&document.querySelector(".carlog-note").textContent.includes("4 charges · 31.5 kWh")&&document.querySelector(".carlog-tile[aria-pressed=true] span").textContent==="Charging"));
+ ok("counts follow the filter and empty days are hidden",await q(()=>{const h=[...document.querySelectorAll(".carlog-day")];return h.length===1&&h[0].querySelector("small").textContent==="2 events"}));
  await page.click(".carlog-tile:nth-child(2)");await page.waitForTimeout(400);
  ok("security note shows the lock state",await q(()=>document.querySelector(".carlog-note").textContent.includes("Doors locked now")));
  await page.click(".carlog-tile:nth-child(1)");await page.waitForTimeout(400);
@@ -79,6 +92,11 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
  ok("a burst of pushes is merged into one reload",(await q(()=>window.calls.length))-n0===1);
  ok("status card follows the live state",await q(()=>{const s=document.querySelector(".carlog-status").textContent;return s.includes("Not secured")&&s.includes("Unlocked")&&s.includes("3/4 windows closed")}));
  ok("the open card stays open after a reload",await q(()=>document.querySelector("button.tl-card").getAttribute("aria-expanded")==="true"));
+ await q(()=>{window.view.rows=[...window.baseRows,{id:"11",time:window.view.now-30,cat:"others",kind:"refuel",title:"Refuelled",sev:"info",icon:"mdi:gas-station",origin:"direct",detail:{litres:20,total:31.5,currency:"XX1"}}];window.push({});});await page.waitForTimeout(600);
+ ok("an amount in a currency the browser does not know still names its code",await q(()=>document.body.textContent.includes("31.50 XX1")));
+ await q(async()=>{const s=document.createElement("div");s.id="stage2";document.body.append(s);const {mountCarLog}=await import("/deepal_companion/frontend/companion-car-log.js");const push=window.push;window.handle2=await mountCarLog(window.panel,s);window.push2=window.push;window.push=push;});await page.waitForTimeout(400);
+ ok("two mounted car logs never share an element id",await q(()=>{const ids=[...document.querySelectorAll("[id]")].map(n=>n.id).filter(id=>id.startsWith("carlog"));return ids.length>=2&&new Set(ids).size===ids.length&&[...document.querySelectorAll(".carlog-day")].every(h=>document.getElementById(h.getAttribute("aria-controls"))?.closest(".carlog-dg")===h.closest(".carlog-dg"))}));
+ await q(()=>{window.handle2.destroy();document.getElementById("stage2").remove();window.unsubbed=false;}); /* the first view keeps its own subscription */
  await q(()=>{window.view.rows=[];window.view.active=[];window.push({});});await page.waitForTimeout(600);
  ok("empty state and no warning box",await q(()=>!!document.querySelector(".cp-empty")&&!document.querySelector(".carlog-alert")));
  await q(()=>window.handle.destroy());

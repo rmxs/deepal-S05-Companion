@@ -13,18 +13,12 @@ EN.importChargeRows=async(hass,rows,checkpoint=false)=>{
 };
 EN.syncRecorderCharges=async(card)=>{
   const hass=card._hass,now=Date.now(),cap=card._battKwh?card._battKwh():Number(card._c.battery_kwh)||DEF_KWH;
-  const saved=await hass.companionRequest('costs_get',{}),assignments=saved?.value?.sessions||{};
   const ids={batt:K.resolveId(hass,card._c,ENT.batt),ac:K.resolveId(hass,card._c,ENT.ac),dc:K.resolveId(hass,card._c,ENT.dc)};
-  const meters=Object.values(assignments).map(r=>r.profile).filter(p=>p?.source!=='battery'&&p?.entity).map(p=>p.entity);
-  const entities=[...new Set([...Object.values(ids),...meters])];
+  const entities=[...new Set(Object.values(ids))];
   const history=await hass.companionRecorderHistory({type:'history/history_during_period',start_time:new Date(0).toISOString(),end_time:new Date(now).toISOString(),entity_ids:entities,include_start_time_state:false,significant_changes_only:false,minimal_response:true,no_attributes:true});
   const raw={batt:rowsOf(history?.[ids.batt]),ac:rowsOf(history?.[ids.ac]),dc:rowsOf(history?.[ids.dc]),odo:[],pow:[],fuel:[]};
-  const rows=model(raw,now,cap,now,0,true).chg.filter(g=>!g.live&&!g.gap&&g.to>g.from).map(g=>{
-    const assignment=assignments[String(Math.round(g.s/1000))]||null,entity=assignment?.profile?.entity;
-    const pricing=chargingCost(g,assignment,numSeries(rowsOf(history?.[entity])),hass.states?.[entity]?.attributes?.unit_of_measurement||'');
-    if(!assignment)pricing.energy=g.kwh;
-    return {...g,capacity:cap,origin:'recorder',assignment,pricing,curve:EN.captureChargingCurve(raw,g)};
-  });
+  /* no price is sent: the backend prices every archived charge itself (pricing.calculate) */
+  const rows=model(raw,now,cap,now,0,true).chg.filter(g=>!g.live&&!g.gap&&g.to>g.from).map(g=>({...g,capacity:cap,origin:'recorder',curve:EN.captureChargingCurve(raw,g)}));
   const imported=await EN.importChargeRows(hass,rows,true);
   return {imported};
 };
@@ -34,8 +28,7 @@ EN.loadChargingSessions=async(card)=>{
   const archived=await hass.companionRequest("sessions",{});
   const saved=await hass.companionRequest("costs_get",{}),settings=saved?.value||{},assignments=settings.sessions||{};
   const ids={batt:K.resolveId(hass,card._c,ENT.batt),ac:K.resolveId(hass,card._c,ENT.ac),dc:K.resolveId(hass,card._c,ENT.dc)};
-  const meters=Object.values(assignments).map(r=>r.profile).filter(p=>p?.source!=="battery"&&p?.entity).map(p=>p.entity);
-  const entities=[...new Set([...Object.values(ids),...meters].filter(Boolean))];
+  const entities=[...new Set(Object.values(ids).filter(Boolean))];
   const key=JSON.stringify([card._companion?.vehicle_id,entities,cap]);
   let history,warning="";
   try{
@@ -46,16 +39,16 @@ EN.loadChargingSessions=async(card)=>{
     }
   }catch(_){history={};warning=T("HA Recorder history could not be loaded. Only the Companion archive is shown.");}
   const raw={batt:rowsOf(history?.[ids.batt]),ac:rowsOf(history?.[ids.ac]),dc:rowsOf(history?.[ids.dc]),odo:[],pow:[],fuel:[]};
+  /* a charge only the Recorder knows has no backend price yet: it is shown "Not priced" until it is archived (never priced here) */
   const recovered=model(raw,now,cap,now,0,true).chg.filter(g=>!archived.some(a=>a.s<=g.e&&a.e>=g.s)).map(g=>{
-    const assignment=assignments[String(Math.round(g.s/1000))]||null,entity=assignment?.profile?.entity;
-    const pricing=chargingCost(g,assignment,numSeries(rowsOf(history?.[entity])),hass.states?.[entity]?.attributes?.unit_of_measurement||"");
-    if(!assignment)pricing.energy=g.kwh;
-    return {...g,id:"recorder_"+Math.round(g.s/1000),capacity:cap,origin:"recorder",assignment,pricing,curve:EN.captureChargingCurve(raw,g)};
+    const assignment=assignments[String(Math.round(g.s/1000))]||null;
+    return {...g,id:"recorder_"+Math.round(g.s/1000),capacity:cap,origin:"recorder",assignment,curve:EN.captureChargingCurve(raw,g)};
   });
+  const archiveRow=({assignment:_assignment,...row})=>row; /* the archive takes the charge, not the browser's assignment copy */
   const completed=recovered.filter(row=>!row.live&&!row.gap&&row.to>row.from);
   if(completed.length&&hass.user?.is_admin){
     try{
-      await EN.importChargeRows(hass,completed);
+      await EN.importChargeRows(hass,completed.map(archiveRow));
       const persisted=await hass.companionRequest('sessions',{});
       return {rows:[...recovered.filter(row=>!persisted.some(a=>a.s<=row.e&&a.e>=row.s)),...persisted].sort((a,b)=>a.s-b.s),warning};
     }catch(error){warning=T("Recovered charges couldn’t be archived and still depend on Recorder history: ")+tError(error.message||String(error));}

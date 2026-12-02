@@ -53,6 +53,8 @@ class LiveCharging(unittest.IsolatedAsyncioTestCase):
         config = {"enabled": True, "rules": [], "live_charging": {**live.DEFAULT, "min_interval": 120, "enabled": True, "devices": ["notify.current_phone"]}}
         self.owner = SimpleNamespace(config=config, lock=asyncio.Lock(), db=db, send_to_recipient=send, record=record, persist=persist,
                                      runtime=SimpleNamespace(vehicle="a" * 80, entities={"batt": "battery", "ac": "ac", "dc": "dc", "charging": "charging", "plug": "plug"}, config={"prefix": "s05", "name": "My car", "lvl_green": "#11aa22"}), hass=SimpleNamespace(states=self.states))
+        self.owner.runtime.known_entity = lambda entity: entity in self.states
+        self.owner.runtime.resolve_entity = lambda logical: logical.replace(".", ".s05_", 1)  # English id, as the real resolver falls back to
         self.activity = live.LiveCharging(self.owner)
         self.support = patch.object(live, "supported", return_value=True)
         self.supported = self.support.start()
@@ -260,6 +262,16 @@ class LiveCharging(unittest.IsolatedAsyncioTestCase):
         for change in ({"min_interval": 0}, {"min_interval": True}, {"battery_step": 50}, {"enabled": "yes"}, {"devices": ["notify.bad-name"]}, {"extra": 1}, {"devices": []}, {"icon": "hass:flash"}, {"icon": 5}):
             with self.assertRaises(ValueError):
                 live.validate_live({**self.activity.options(), **change})
+
+    def test_saved_mapping_is_used_only_while_known(self):
+        self.owner.runtime.resolve_entity = lambda logical: "sensor.car_remaining" if logical == "sensor.remaining" else logical
+        self.owner.runtime.config["entities"] = {"sensor.remaining": "sensor.old_remaining"}
+        self.state("sensor.car_remaining", 42)
+        # 1. saved id that Home Assistant no longer knows: the resolver result is used
+        self.assertIs(self.activity.get("remaining", "sensor.remaining"), self.states["sensor.car_remaining"])
+        # 2. saved id that still exists: used unchanged
+        self.state("sensor.old_remaining", 7)
+        self.assertIs(self.activity.get("remaining", "sensor.remaining"), self.states["sensor.old_remaining"])
 
     async def test_restored_battery_is_not_fresh_evidence(self):
         self.state("battery", 70, restored=True)

@@ -91,6 +91,7 @@ integration = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = integration
 spec.loader.exec_module(integration)
 flow_module = importlib.import_module("companion_lifecycle.config_flow")
+refuel_mod = importlib.import_module("companion_lifecycle.refuel")
 
 
 class Resources:
@@ -179,6 +180,151 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         finally:
             self.hass.states.get = states
 
+    async def feed_volume(self, readings):
+        entity = self.runtime.entities["volume"]
+        for t, value in readings:
+            self.runtime.queue.put_nowait((t, entity, value, "L", self.runtime.snapshot()))
+        await self.runtime.queue.join()
+        return await self.hass.data[integration.DOMAIN].db("refuels", "vehicle", None, None, True)
+
+    async def start_car(self, **settings):
+        self.assertTrue(await integration.async_setup(self.hass, {}))
+        self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+        self.runtime = self.entry.runtime_data
+        await self.runtime.queue.join()
+        if settings:  # saved like the card does: a vehicle setting, so it survives a restart
+            hub = self.hass.data[integration.DOMAIN]
+            view = (await hub.db("list_vehicles"))[0]["views"][0]["id"]
+            await hub.db("patch_config", "vehicle", view, settings)
+            self.runtime.config = {**self.runtime.config, **settings}
+        if self.runtime._refuel_recovery is not None:
+            await self.runtime._refuel_recovery
+
+    async def test_a_hybrid_refuel_is_detected_saved_once_and_survives_a_restart(self):
+        await self.start_car(refuel_source="volume")
+        self.assertTrue(self.runtime.refuel_enabled())
+        t0 = 1_780_000_000
+        rows = await self.feed_volume([(t0, "12.4"), (t0 + 60, "12.3"), (t0 + 3600, "43.8")])
+        self.assertEqual(rows, [], "one high reading is only a candidate")
+        await self.runtime.stop()
+        self.assertIn("refuel", await self.hass.data[integration.DOMAIN].db("get", "vehicle", "engine"))
+        self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+        self.runtime = self.entry.runtime_data
+        await self.runtime.queue.join()
+        rows = await self.feed_volume([(t0 + 3700, "43.7"), (t0 + 3800, "43.7")])
+        self.assertEqual([(r["litres_estimated"], r["status"]) for r in rows], [(31.5, "pending")])
+
+    async def test_a_fresh_detector_is_seeded_from_the_archive(self):
+        await self.start_car(refuel_source="volume")
+        t0 = 1_780_000_000
+        entity = self.runtime.entities["volume"]
+        hub = self.hass.data[integration.DOMAIN]
+        await hub.db("record_update", "vehicle", [(entity, t0 - 7200, "12.5", "L"), (entity, t0 - 3600, "12.4", "L")], [], {})
+        self.runtime.engine.state.pop("refuel", None)  # as after the upgrade: no saved detector state
+        self.runtime.__dict__.pop("_refuel_seeds_tried", None)
+        rows = await self.feed_volume([(t0, "43.8"), (t0 + 60, "43.6")])
+        self.assertEqual([(r["litres_estimated"], r["quality"]) for r in rows], [(31.4, "confirmed")])
+
+    async def feed_level(self, readings):
+        entity = self.runtime.entities["fuel"]
+        for t, value in readings:
+            self.runtime.queue.put_nowait((t, entity, value, "%", self.runtime.snapshot()))
+        await self.runtime.queue.join()
+        return await self.hass.data[integration.DOMAIN].db("refuels", "vehicle", None, None, True)
+
+    async def test_level_mode_ignores_litres(self):
+        await self.start_car(refuel_source="level")
+        self.assertTrue(self.runtime.refuel_enabled())
+        t0 = time.time() + 60  # after the start-up heartbeat reading, which the detector has already seen
+        rows = await self.feed_volume([(t0, "12.4"), (t0 + 60, "12.3"), (t0 + 3600, "43.8"), (t0 + 3660, "43.7")])
+        self.assertEqual(rows, [], "the litre sensor is not the chosen source")
+        rows = await self.feed_level([(t0 + 9000, "25"), (t0 + 9060, "26"), (t0 + 12600, "79"), (t0 + 12660, "81")])
+        self.assertEqual([(r["source"], r["quality"], round(r["litres"], 2)) for r in rows], [("fuel_percent", "percent", 28.56)])
+        self.assertEqual((await self.hass.data[integration.DOMAIN].db("pending_refuels", "vehicle"))["count"], 1)
+        self.assertNotIn("refuel", self.runtime.engine.state)
+
+    async def test_litre_mode_uses_only_litres(self):
+        await self.start_car(refuel_source="volume")
+        t0 = time.time() + 60
+        rows = await self.feed_level([(t0, "25"), (t0 + 60, "26"), (t0 + 3600, "79"), (t0 + 3660, "81")])
+        self.assertEqual(rows, [], "the fuel level is not the chosen source")
+        rows = await self.feed_volume([(t0 + 9000, "12.4"), (t0 + 9060, "12.3"), (t0 + 12600, "43.8"), (t0 + 12660, "43.7")])
+        self.assertEqual([(r["source"], r["quality"], r["litres"]) for r in rows], [("sensor", "confirmed", 31.5)])
+        self.assertNotIn("refuel_pct", self.runtime.engine.state)
+
+    async def test_a_tank_capacity_change_never_looks_like_a_refuel(self):
+        await self.start_car(refuel_source="level")
+        t0 = time.time() + 60
+        self.runtime.config = {**self.runtime.config, "fuel_tank_l": 51}
+        await self.feed_level([(t0, "50"), (t0 + 60, "50.5")])
+        self.runtime.config = {**self.runtime.config, "fuel_tank_l": 65}  # the user raises the tank capacity
+        rows = await self.feed_level([(t0 + 120, "50"), (t0 + 180, "49.5")])
+        self.assertEqual(rows, [], "an unchanged level after a capacity change is not a refuel")
+        self.assertEqual(self.runtime.engine.state["refuel_pct"]["capacity"], 65)
+
+    async def test_a_switch_to_litres_keeps_records_and_counts_one_refuel_once(self):
+        await self.start_car(refuel_source="level")
+        hub, volume, t0 = self.hass.data[integration.DOMAIN], self.runtime.entities["volume"], time.time() + 60
+        await hub.db("record_update", "vehicle", [(volume, t0 - 600, "12.8", "L"), (volume, t0 - 540, "12.7", "L")], [], {})
+        rows = await self.feed_level([(t0, "25"), (t0 + 60, "26"), (t0 + 3600, "79"), (t0 + 3660, "81")])
+        self.assertEqual([r["source"] for r in rows], ["fuel_percent"])
+        self.runtime.config = {**self.runtime.config, "refuel_source": "volume"}  # the owner switches to litres
+        # the litre detector starts from its last archived readings (before the refuel) and sees the same rise: not added
+        rows = await self.feed_volume([(t0 + 4000, "41.3"), (t0 + 4060, "41.2")])
+        self.assertEqual([r["source"] for r in rows], ["fuel_percent"])
+        self.assertEqual((self.runtime.engine.state["refuel_src"], "refuel_pct" in self.runtime.engine.state), ("volume", False))
+        self.assertTrue(self.runtime.engine.state["refuel"]["event"]["supported"], "the litre detector did see the rise")
+        # the next refuel comes from litres (records are listed up to one day ahead); the fuel-level record stays
+        rows = await self.feed_volume([(t0 + 20000, "20"), (t0 + 20060, "20.2"), (t0 + 23600, "50"), (t0 + 23660, "49.8")])
+        self.assertEqual(sorted((r["source"], r["litres"]) for r in rows), [("fuel_percent", 28.56), ("sensor", 30.0)])
+        # fuel level readings are ignored now
+        rows = await self.feed_level([(t0 + 40000, "30"), (t0 + 40060, "31"), (t0 + 43600, "95"), (t0 + 43660, "94")])
+        self.assertEqual(len(rows), 2)
+
+    async def test_the_history_recovery_runs_once_with_the_active_source(self):
+        await self.start_car(refuel_source="level")
+        hub, level, volume, now = self.hass.data[integration.DOMAIN], self.runtime.entities["fuel"], self.runtime.entities["volume"], time.time()
+        await hub.db("put", "vehicle", "refuel_recovered", 1)  # an install where the old litre pass already ran
+        await hub.db("put", "vehicle", "refuel_history_done", 1)  # the v1 flag (archive only) must not block the v2 rerun
+        with hub.archive.connect() as db:
+            db.execute("DELETE FROM kv WHERE vehicle='vehicle' AND key=?", (refuel_mod.HISTORY_FLAG,))
+        await hub.db("record_update", "vehicle", [(level, now - 9000, "20", "%"), (level, now - 8940, "20.5", "%"),
+                                                  (level, now - 5000, "85", "%"), (level, now - 4940, "84.5", "%"),
+                                                  (volume, now - 9000, "10", "L"), (volume, now - 8940, "10.1", "L"),
+                                                  (volume, now - 5000, "43", "L"), (volume, now - 4940, "43.1", "L")], [], {})
+        await self.runtime._recover_refuels()
+        rows = await hub.db("refuels", "vehicle", None, None, True)
+        self.assertEqual([(r["source"], r["quality"]) for r in rows], [("fuel_percent", "recovered")])
+        self.assertIsNotNone(await hub.db("get", "vehicle", refuel_mod.HISTORY_FLAG))
+        # never again, also not for litres after a switch
+        self.runtime.config = {**self.runtime.config, "refuel_source": "volume"}
+        await self.runtime._recover_refuels()
+        self.assertEqual(len(await hub.db("refuels", "vehicle", None, None, True)), 1)
+
+    async def test_an_electric_car_ignores_the_fuel_level(self):
+        self.assertTrue(await integration.async_setup(self.hass, {}))
+        self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+        self.runtime = self.entry.runtime_data
+        await self.runtime.queue.join()
+        self.runtime.config = {**self.runtime.config, "powertrain": "ev"}
+        rows = await self.feed_level([(1_780_000_000, "20"), (1_780_000_060, "21"), (1_780_003_600, "90"), (1_780_003_660, "89")])
+        self.assertEqual(rows, [])
+        self.assertNotIn("refuel_pct", self.runtime.engine.state)
+
+    async def test_an_electric_car_or_detection_off_never_detects(self):
+        self.assertTrue(await integration.async_setup(self.hass, {}))
+        self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+        self.runtime = self.entry.runtime_data
+        await self.runtime.queue.join()
+        t0 = 1_780_000_000
+        for config in ({"powertrain": "ev"}, {"powertrain": "phev", "refuel_detection": False}):
+            self.runtime.config = {**self.runtime.config, **config}
+            self.assertFalse(self.runtime.refuel_enabled())
+            rows = await self.feed_volume([(t0, "12.4"), (t0 + 60, "12.3"), (t0 + 3600, "43.8"), (t0 + 3700, "43.7")])
+            self.assertEqual(rows, [])
+            self.assertFalse({"refuel", "refuel_pct", "refuel_src"} & set(self.runtime.engine.state))
+            t0 += 86400
+
     async def test_stop_does_not_hang_when_the_worker_never_finishes(self):
         self.assertTrue(await integration.async_setup(self.hass, {}))
         self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
@@ -189,6 +335,40 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.runtime.queue._finished.clear()  # put_nowait() would clear it; the forced count must too
         await asyncio.wait_for(self.runtime.stop(), 3)
         self.assertIsNone(self.runtime.worker)
+        self.runtime = None
+
+    async def test_refresh_blocked_by_stop_adds_no_listeners(self):
+        self.assertTrue(await integration.async_setup(self.hass, {}))
+        self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+        self.runtime = self.entry.runtime_data
+        await self.runtime.queue.join()
+        runtime = self.runtime
+        subscribed, refreshed = [], []
+        module_ = importlib.import_module("companion_lifecycle.runtime")
+        original_track = module_.async_track_state_change_event
+        module_.async_track_state_change_event = lambda *a, **k: subscribed.append(a) or (lambda: None)
+        runtime.plan_log = types.SimpleNamespace(refresh=lambda: refreshed.append("plan"), stop=lambda: asyncio.sleep(0))
+        runtime.car_log = types.SimpleNamespace(refresh=lambda: refreshed.append("car"), stop=lambda: asyncio.sleep(0))
+        gate = asyncio.Event()
+        real_db = runtime.hub.db
+        async def blocked(*args):
+            if args[0] == "get" and "costs" in args:
+                await gate.wait()
+            return await real_db(*args)
+        runtime.hub.db = blocked
+        try:
+            task = asyncio.ensure_future(runtime.refresh())
+            await asyncio.sleep(0.05)
+            self.assertFalse(task.done())
+            await runtime.stop()
+            gate.set()
+            await asyncio.wait_for(task, 3)
+        finally:
+            module_.async_track_state_change_event = original_track
+            runtime.hub.db = real_db
+        self.assertEqual(subscribed, [])
+        self.assertEqual(refreshed, [])
+        self.assertFalse(hasattr(runtime, "state_unsub"))
         self.runtime = None
 
     async def test_tick_queue_is_coalesced_while_writes_stall(self):
@@ -243,6 +423,12 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.runtime.stop(), 3)
         self.runtime = None
 
+    async def settle_refresh(self):
+        """Wait for the debounced registry refresh itself (not wall time); a no-op when none is pending."""
+        task = self.runtime._refresh_task
+        if task is not None:
+            await asyncio.wait_for(asyncio.shield(task), 5)
+
     async def test_registry_events_refresh_only_related_sensors_once(self):
         self.assertTrue(await integration.async_setup(self.hass, {}))
         self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
@@ -256,13 +442,14 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             await real_refresh()
         self.runtime.refresh = counting_refresh
         self.runtime._registry_event(types.SimpleNamespace(data={"action": "create", "entity_id": "sensor.unrelated"}))
-        await asyncio.sleep(.2)
+        self.assertIsNone(self.runtime._refresh_task)  # nothing was scheduled
+        await self.settle_refresh()
         self.assertEqual(calls, [])  # unrelated entities are ignored
         known = next(iter(self.runtime.entities.values()))
         renamed = types.SimpleNamespace(data={"action": "update", "entity_id": "sensor.renamed", "old_entity_id": known})
         self.runtime._registry_event(renamed)
         self.runtime._registry_event(renamed)  # a second event in the same quiet period adds no refresh
-        await asyncio.sleep(.2)
+        await self.settle_refresh()
         self.assertEqual(len(calls), 1)
         await asyncio.wait_for(self.runtime.stop(), 3)
         self.runtime = None
@@ -306,10 +493,10 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.runtime.refresh = counting_refresh
         known = next(iter(self.runtime.entities.values()))
         self.runtime._registry_event(types.SimpleNamespace(data={"action": "remove", "entity_id": known}))
-        await asyncio.sleep(.2)
+        await self.settle_refresh()
         self.assertEqual(len(calls), 1)  # removing a known sensor refreshes once
         self.runtime._registry_event(types.SimpleNamespace(data={"action": "create", "entity_id": known}))
-        await asyncio.sleep(.2)
+        await self.settle_refresh()
         self.assertEqual(len(calls), 2)  # recreating it refreshes once more
         await asyncio.wait_for(self.runtime.stop(), 3)
         self.assertEqual([e for e in registrations if e[0] == "entity_registry_updated"], [])  # no leaked listener
@@ -693,10 +880,60 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         # Preconditioning and Live status use the same resolver.
         self.assertEqual(self.runtime.preconditioning.entity("climate.cabin_climate"), "climate.s05_climatizacion")
         self.assertEqual(const.vehicle_entity(self.runtime, "sensor.inside_temperature"), "sensor.s05_temperatura_interior")
-        # The user's own mapping always wins.
+        # The user's own mapping wins while Home Assistant still knows that entity...
+        self.hass.values["climate.my_car"] = self.hass.state("climate.my_car", "off", "")
         self.runtime.config = {**self.runtime.config, "entities": {"climate.cabin_climate": "climate.my_car"}}
         self.assertEqual(resolve("climate.cabin_climate"), "climate.my_car")
         self.assertEqual(self.runtime.preconditioning.entity("climate.cabin_climate"), "climate.my_car")
+        # ...and stops winning once it is gone (renamed or removed): the car's own entity is used instead.
+        del self.hass.values["climate.my_car"]
+        self.assertEqual(resolve("climate.cabin_climate"), "climate.s05_climatizacion")
+
+    async def test_renamed_sensor_is_found_after_its_saved_id_goes_stale(self):
+        """Settings saved before a rename keep the old entity id. The car's entity is still found by translation_key."""
+        battery = self.add_battery("sensor.s05_battery_level")
+        # The "engine" sensor was renamed by the user: its translation_key stays "engine".
+        self.hass.registry.entities["binary_sensor.s05_vehicle_powered_on"] = types.SimpleNamespace(
+            id="engine_registry", entity_id="binary_sensor.s05_vehicle_powered_on", platform="deepal", translation_key="engine",
+            unique_id="vehicle_engine", config_entry_id="source", device_id=battery.device_id, disabled_by=None)
+        self.hass.values["binary_sensor.s05_vehicle_powered_on"] = self.hass.state("binary_sensor.s05_vehicle_powered_on", "on", "")
+        self.assertTrue(await integration.async_setup(self.hass, {}))
+        self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+        self.runtime = self.entry.runtime_data
+        await self.runtime.queue.join()
+        self.runtime.config = {**self.runtime.config, "entities": {
+            "binary_sensor.engine": "binary_sensor.s05_engine",  # saved before the rename: no longer exists
+            "sensor.battery_level": "sensor.s05_battery_level_old",  # saved before a rename: no longer exists
+        }}
+        self.assertEqual(self.runtime.resolve_entity("binary_sensor.engine"), "binary_sensor.s05_vehicle_powered_on")
+        self.assertEqual(self.runtime.resolve_entity("sensor.battery_level"), "sensor.s05_battery_level")
+
+    async def test_runtime_entities_follow_a_rename_while_running(self):
+        """Renamed in Home Assistant while running: the battery id is re-resolved without a restart and health sees it."""
+        health = importlib.import_module("companion_lifecycle.health")
+        battery = self.add_battery("sensor.s05_battery_level")
+        self.assertTrue(await integration.async_setup(self.hass, {}))
+        self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+        self.runtime = self.entry.runtime_data
+        await self.runtime.queue.join()
+        self.runtime.refresh_delay = .05
+        self.assertEqual(self.runtime.entities["batt"], "sensor.s05_battery_level")
+        # Home Assistant renames the battery entity: the registry entry and the state move to the new id.
+        new_id = "sensor.s05_battery_renamed"
+        del self.hass.registry.entities["sensor.s05_battery_level"]
+        self.hass.values.pop("sensor.s05_battery_level")
+        self.hass.registry.entities[new_id] = types.SimpleNamespace(**{**vars(battery), "id": new_id + "_registry", "entity_id": new_id,
+                                                                        "domain": "sensor"})
+        self.hass.values[new_id] = types.SimpleNamespace(entity_id=new_id, state="79", attributes={"unit_of_measurement": "%"},
+                                                         last_updated=clock[0])
+        self.runtime._registry_event(types.SimpleNamespace(data={"action": "update", "entity_id": new_id,
+                                                                  "old_entity_id": "sensor.s05_battery_level"}))
+        await self.settle_refresh()
+        self.assertEqual(self.runtime.entities["batt"], new_id)
+        batt = next(row for row in health.sensor_checks(self.runtime, clock[0].timestamp()) if row["id"] == "sensor_batt")
+        self.assertEqual(batt["status"], "ok")
+        await asyncio.wait_for(self.runtime.stop(), 3)
+        self.runtime = None
 
     async def test_translation_keys_match_the_card_table(self):
         const = importlib.import_module("companion_lifecycle.const")

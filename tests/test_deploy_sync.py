@@ -234,6 +234,80 @@ class DeploySyncTest(unittest.TestCase):
         self.assertEqual(code, 8, out)
         self.assertEqual(os.listdir(target), [])
 
+    # runtime assets (images, fonts, extensionless files)
+    def add_assets(self):
+        self.put("frontend/images/car.webp", b"RIFF\x00\x01\r\n\x02WEBP")
+        self.put("frontend/support/font.woff2", b"wOF2\x00\r\n\x00\x01")
+        self.put("LICENSE", "MIT\n")
+
+    def files_to_copy(self, out):
+        lines = out.splitlines()
+        start = next(i for i, l in enumerate(lines) if l.startswith("files to copy:"))
+        n = int(lines[start].split(":")[1])
+        return lines[start + 1:start + 1 + n]
+
+    def test_new_assets_are_selected_and_copied(self):
+        self.add_assets()
+        code, out = self.run_sync()
+        todo = self.files_to_copy(out)
+        for rel in ("frontend/images/car.webp", "frontend/support/font.woff2", "LICENSE"):
+            self.assertIn(rel, todo)
+        self.deploy()
+        self.assertEqual(self.read("frontend/images/car.webp", self.dst), self.read("frontend/images/car.webp", self.src))
+        code, out = self.run_sync("--verify")
+        self.assertIn("already matches", out)  # identical assets are not selected again
+
+    def test_modified_binary_assets_byte_exact(self):
+        self.add_assets()
+        self.deploy()
+        # CRLF -> LF inside a binary is a real change, never "equivalent"
+        self.put("frontend/images/car.webp", b"RIFF\x00\x01\n\x02WEBP", root=self.dst)
+        self.put("frontend/support/font.woff2", b"wOF2\x00\r\n\x00\x02")
+        code, out = self.run_sync("--verify")
+        self.assertEqual(sorted(self.files_to_copy(out)), ["frontend/images/car.webp", "frontend/support/font.woff2"])
+
+    def test_text_line_endings_stay_equivalent(self):
+        self.add_assets()
+        self.deploy()
+        self.put("LICENSE", "MIT\r\n")
+        self.put("__init__.py", "VALUE = 1\r\n")
+        code, out = self.run_sync("--verify")
+        self.assertIn("already matches", out)
+
+    def test_unknown_types_and_destination_only_reported_not_touched(self):
+        self.put("frontend/data.bin", b"\x00")
+        self.put("debug.log", "x")
+        self.put("notes.bak", "x")
+        self.put("frontend/old.js.deploying", "x")
+        code, out = self.run_sync()
+        self.assertIn("UNKNOWN TYPE (not compared, not copied; check whether it is a runtime file): frontend/data.bin", out)
+        todo = self.files_to_copy(out)
+        for rel in ("frontend/data.bin", "debug.log", "notes.bak", "frontend/old.js.deploying", "data.sqlite"):
+            self.assertNotIn(rel, todo)
+        self.assertFalse(any(".storage" in r for r in todo))
+        self.deploy()
+        self.assertFalse(os.path.exists(os.path.join(self.dst, "frontend", "data.bin")))
+        self.put("frontend/images/old.png", b"\x89PNG", root=self.dst)
+        self.put("home-assistant.log", "x", root=self.dst)
+        code, out = self.run_sync()
+        self.assertIn("destination only (kept, never deleted): 1", out)
+        self.assertIn("  frontend/images/old.png", out)
+        self.assertNotIn("  home-assistant.log", out)
+        self.assertTrue(os.path.exists(os.path.join(self.dst, "frontend", "images", "old.png")))
+
+    def test_assets_keep_plan_and_backup_protection(self):
+        self.add_assets()
+        self.deploy()
+        self.put("frontend/images/car.webp", b"RIFF\x00\x02WEBP")
+        code, out = self.run_sync("--apply", "--plan", "000000000000")
+        self.assertEqual(code, 5, out)
+        code, out = self.run_sync()
+        out2 = self.deploy()
+        self.assertIn("backup of replaced files:", out2)
+        bk = out2.split("backup of replaced files: ")[1].splitlines()[0].strip()
+        with open(os.path.join(bk, "frontend", "images", "car.webp"), "rb") as fh:
+            self.assertEqual(fh.read(), b"RIFF\x00\x01\r\n\x02WEBP")
+
 
 if __name__ == "__main__":
     unittest.main()

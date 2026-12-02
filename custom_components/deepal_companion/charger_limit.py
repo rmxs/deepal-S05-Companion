@@ -67,7 +67,7 @@ UNKNOWN_STATES = {"unknown", "unavailable", "none", ""}
 STOP_WORDS = re.compile(r"lock|block|bloque|disabl|paus|stop|inhibit|sperr|blocc|bloquear")
 ALLOW_WORDS = re.compile(r"charg(?:e|ing)|enabl|allow|start|carga|cargar|laden|ricarica|power|activ")
 ACTIVITY = {
-    "stopped": ("Charging reached target · {0}%", "info", "mdi:battery-charging-high"),
+    "stopped": ("Charge limit reached · {0}%", "info", "mdi:battery-charging-high"),
     "would_stop": ("Dry run: would stop charging at {0}%", "info", "mdi:battery-charging-high"),
     "released": ("Charger released", "info", "mdi:power-plug"),
     "paused": ("Charging limit paused", "info", "mdi:pause-circle-outline"),
@@ -367,6 +367,26 @@ def power_fits(entity_id, text=""):
     return bool(CHARGER_WORDS.search(words)) or not HOUSE_WORDS.search(words)
 
 
+def device_words(device, lookup=None):
+    """Name, maker and model of a device for matching. A child device (ChildDeviceEntry) has no manufacturer or model
+    of its own; Home Assistant stops providing them in 2027.9, so they are read with a default and, only when the
+    attribute is missing, taken from the parent device (via_device_id). Every other device, with or without a parent,
+    gives exactly the same words as before."""
+    if device is None:
+        return []
+    words = [getattr(device, "name_by_user", None), getattr(device, "name", None)]
+    parent = None
+    for field in ("manufacturer", "model"):
+        missing = not hasattr(device, field)  # only a child entry lacks the attribute itself
+        value = getattr(device, field, None)
+        if missing and lookup is not None and getattr(device, "via_device_id", None):
+            if parent is None:
+                parent = lookup(device.via_device_id)
+            value = getattr(parent, field, None) if parent is not None else None
+        words.append(value)
+    return words
+
+
 def _context(hass):
     """entity_id -> the words around it: its integration and its device's name, maker and model ('' without the registries)."""
     try:
@@ -382,8 +402,7 @@ def _context(hass):
                 return ""
             device = devs.async_get(entry.device_id) if entry.device_id else None
             parts = [entry.platform, entry.original_name]
-            if device is not None:
-                parts += [device.name_by_user, device.name, device.manufacturer, device.model]
+            parts += device_words(device, devs.async_get)
             return " ".join(str(p) for p in parts if p)
         except Exception:  # noqa: BLE001
             return ""
@@ -523,10 +542,43 @@ class ChargerLimit:
             # Home Assistant stopped during a stop test: the saved 'release pending' restarts the charger on the next check
             test.update(result="failed", finished=self.clock(), reason={"key": REASONS["error"], "args": ["Home Assistant restarted"]})
 
+    async def restore_renamed(self):
+        """A charger entity renamed while Home Assistant was off: the saved id no longer exists, but the charger's device id
+        does. The stop control, power and energy are found again from that device, and a slot is filled only when discovery
+        is sure of it. Command chargers (Feyree) and slots that still exist are left alone."""
+        cfg = self.config
+        device = cfg.get("device_id")
+        if not device or cfg.get("profile") != "auto":
+            return
+        # Missing only when Home Assistant has no record at all (no state and no registry entry): at startup the charger's
+        # integration may not have loaded yet, so a saved id without a state is not a rename.
+        known = getattr(self.runtime, "known_entity", None) or (lambda entity: self.get(entity) is not None)
+        missing = [key for key in ("control", "power", "energy") if cfg.get(key) and not known(cfg[key])]
+        if not missing:
+            return
+        try:
+            found = discover(self.hass, device, self.car_entities())
+        except Exception:  # noqa: BLE001 - without the device the saved ids stay, for the owner to pick
+            return
+        out = dict(cfg)
+        if "control" in missing and found.get("control") and found.get("sure", True):
+            out.update(control=found["control"], on_stops=found["on_stops"])
+        for key in ("power", "energy"):
+            if key in missing and found.get(key):
+                out[key] = found[key]
+        if out == cfg:
+            return
+        self.config = validate(out, self.car_entities())
+        await self.db("put", self.runtime.vehicle, "charger_limit_config", self.config)
+
     async def start(self):
         from homeassistant.helpers.event import async_track_time_interval
         from datetime import timedelta
         await self.load()
+        try:
+            await self.restore_renamed()
+        except Exception:  # noqa: BLE001 - the saved settings stay as they are if this fails
+            _LOGGER.exception("Charger entities of %s could not be found again", self.runtime.vehicle)
         self.unsubs.append(async_track_time_interval(self.hass, self._tick_cb, timedelta(seconds=INTERVAL)))
         self._listen()
         self._spawn(self.evaluate())
@@ -564,6 +616,29 @@ class ChargerLimit:
 
     async def persist(self):
         await self.db("put", self.runtime.vehicle, "charger_limit_state", self.state)
+
+    ENTITY_KEYS = ("control", "power", "energy", "status", "start_button")
+
+    async def rename_entity(self, old, new):
+        """Home Assistant renamed an entity: the saved charger entities (and the settings kept for a pending release)
+        follow it, and the change is saved. Only an exact match changes. Returns True when something changed."""
+        if not old or not new or old == new or self.stopped:
+            return False
+        async with self.lock:  # not while a check or a stop is using the settings; runs as its own task
+            if self.stopped:  # unloaded while waiting: no listener may be subscribed again
+                return False
+            changed = False
+            for holder in (self.config, self.state.get("release_config")):
+                if isinstance(holder, dict):
+                    for key in self.ENTITY_KEYS:
+                        if holder.get(key) == old:
+                            holder[key] = new
+                            changed = True
+            if changed:
+                await self.db("put", self.runtime.vehicle, "charger_limit_config", self.config)
+                await self.persist()
+                self._listen()
+            return changed
 
     async def save(self, value):
         """Settings: the same call for the page and for tests. Changing the mode or the control starts clean.

@@ -1,5 +1,47 @@
 # Changelog
 
+## 2.0.1-b6 — Beta
+
+**Before you update:** restart Home Assistant after the update. If the previous interface still shows, refresh the browser (Ctrl+F5) or clear the app cache.
+
+**Database version 3:** this version upgrades the saved data to database version 3 (a new refuellings table; existing data is kept). Version 2.0.1-b5 and older cannot open version 3 data, so going back requires restoring a backup first.
+
+### New
+- **Energy tab, Per day as cards:** each day is a card, so nothing needs a tap. The top line shows the day (today highlighted), km, consumption (kWh/100 km) and Charged. The bottom line shows the battery from the start to the end of the day, the trips with driving time, and a charging pill with the charging time, an AC, DC or AC + DC badge and the day's cost. Tap a column header (Day, km, Consumption, Charged) to sort by it; tap it again to reverse the order.
+- **Plug-in hybrid fuel per day:** fuel consumed and fuel added are on separate lines, with the refuelling cost. L/100 km per day is shown only when the fuel volume really drops while driving. Under the list, the average consumption over the last 365 days is shown when there are at least two refuellings and 50 km.
+- **Refuelling detection (plug-in hybrid):** Companion notices a petrol fill-up even when the dashboard is closed. The **Refuelling detected** strip shows the date and the estimated litres; tap it to enter the litres and the total paid. Past refuellings from the last 12 months are found once, without a price, so you can complete them. Detection can be turned off in Settings → Advanced → Vehicle and sensors; saved refuellings stay. An electric-only car is not affected.
+- **Costs tab, one month at a time:** the second tab of the Energy sheet shows the month's total, split into Electricity and Fuel. The chart has one column per week; tap a column to see its dates and amounts. The **This month** list shows charges and refuellings together, newest first, with Free or Not priced tags. You can correct or delete a refuelling, or add one by hand.
+- **Cost per km (Costs tab):** the month's cost per km and the distance driven (from the odometer), for example "€0.12 / km · 430 km". It is shown only when the total is known and fully priced, and at least 1 km was driven.
+- **Apply to past charges:** after you change a charging profile's price or its Free setting, Charging profiles offers to apply it to past charges from a date you choose. It asks first, and charges with a typed total paid keep it.
+- **Car log, compact days:** events are grouped in collapsible days (Today, Yesterday, then the date) with the number of matching events. The newest day is open, and the days you open or close stay as you left them across refreshes. Events are a compact timeline, and warnings stay marked. The status, category tiles and range filters are unchanged.
+- **Health: dismiss old alerts and Sensors view:** administrators can dismiss a warning about something that already happened (an unconfirmed or failed preconditioning step, or a notification that could not be delivered). Live problems such as missing sensors, prices or the charger limit cannot be dismissed. The **Sensors** tab lists every car entity with its value and last update, problems first, and tags the entities Companion uses. On an electric-only car, fuel entities show as "Not used on this car".
+
+### Changed
+- **Refuelling source:** refuellings are found from the fuel volume (L) sensor by default. Without that sensor, choose **Fuel level**; Companion then uses the level (%) times **Fuel tank capacity (L)** (default 51 L, 20–120 L), marked "≈ from fuel level". Only the chosen source is used, so a refuelling is never counted twice.
+- **Charge limit wording:** the charger target is **Charge limit** everywhere in English, and the alert reads "Charge limit reached · N%". Saved settings are unchanged.
+- **Costs from the integration, in your currency:** per-charge and per-day costs show the cost the integration calculated: "Free" only when it is 0, "Not priced" when there is none, never 0 for a missing price. Charging cost fields, the price per kWh and the cost chart use the Home Assistant currency instead of a fixed €.
+- **Colours:** the Free pill is green, and fuel is violet in the Energy and Costs tabs.
+- **Driving time and history note:** a day with an hour or more of driving reads "1 h 5 min driving". When the history starts inside the period shown, the note reads "History starts about N days ago".
+- **Export includes refuellings:** the JSON export has a `refuels` list (format version 1 is unchanged). Importing that list does not restore refuellings yet.
+- **Tuya cloud EV charger:** the docs say the charger works with the **Auto (switch or lock)** charger type (on/off switch as the stop control, status, power in kW and session energy). Not yet tested on hardware.
+
+### Fixed
+- **Totals no longer show a false €0 or "Free":** the header, the Costs summary and the chart footer show "—", "Free" or a partial total with "{n} not priced". Only an explicitly free profile counts as Free. The Sessions chart footer follows the selected period.
+- **Charged and charger energy are labelled apart:** "Charged" is energy added to the battery; charger-side kWh shows in the day details when every charge of that day is priced. Drives over midnight are split between days using the odometer samples.
+- **Charging sessions and time:** sessions match their backend price by a stable id (ambiguous matches stay unmatched). New sessions record their real active time; older sessions show "Session duration".
+- **Charging profile editor keeps your edits:** closing the editor during an autosave keeps your changes, an invalid form keeps the editor open, and a save conflict says "Changed elsewhere – reload". Old charges no longer keep the price from when they were assigned.
+- **Preconditioning "unknown" settles:** when the car did not confirm a start or stop, the status settles once the car sends a newer report of its own. If the climate is still on after a stop, it becomes an error with one notification, shown in Health even if an earlier alert was dismissed. Nothing is ever sent to the car.
+- **Health: portable charger away is not a warning:** when the charger is unplugged, away or off and the car is not plugged in, Health shows "The charger is offline. The limit works again when it is back." as a passed check.
+- **Renamed entities:** a renamed car sensor is found again by its type, and Health follows the rename without a restart. Renamed charger and notification entities are updated in saved settings, and live charging uses the same lookup.
+- **Panel and phones:** the Saved status sits above the bottom navigation on phones, and content is no longer hidden behind it on phones held sideways. A page that never loads shows an error with **Try again** after 45 seconds.
+- **Energy sheet and Costs:** values typed while costs reload are kept; if the charging sessions cannot be read, the sheet says "Charging costs could not be loaded." and keeps working. The month buttons ask before they discard a typed refuelling, and a refuelling in another currency than Home Assistant's gives a total of "—".
+- **Dashboard returns cleanly:** car view windows resume their movement when you come back to the dashboard, and a removed card stops asking for the preconditioning state and the notification count. Car logs read Home Assistant's history for doors, locks and the cable again.
+
+### Known limitations
+- On a day with both charger-measured and estimated energy, the daily charging bar adds charger-side and battery-side energy. The chart shows a note for that day; a correction is planned for a later version.
+- A charging session that is already running when you update shows no active-time figure until it ends, so its charging time is shown lower.
+- A drive over midnight with no odometer sample inside it counts fully on its start day.
+
 ## 2.0.1-b5 — Beta
 
 ### New

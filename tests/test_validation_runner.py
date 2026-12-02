@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("deepal_validate", ROOT / "scripts" / "validate.py")
@@ -196,8 +197,70 @@ class SelectionTests(unittest.TestCase):
     def test_high_risk_backend_runs_all_python(self):
         plan, ids = plan_for("custom_components/deepal_companion/charger_limit.py")
         self.assertEqual(plan.risk, "high")
-        self.assertIn("py_unittest", ids)
+        self.assertIn("py_backend", ids)
+        self.assertNotIn("py_unittest", ids, "--affected leaves the local tooling tests out")
         self.assertFalse([i for i in ids if i.startswith("py:")], "the full suite replaces single modules")
+
+    def test_affected_suite_replaces_single_backend_modules_but_not_tooling_tests(self):
+        plan, ids = plan_for("custom_components/deepal_companion/charger_limit.py", "custom_components/deepal_companion/car_log.py",
+                             "scripts/validate.py")
+        self.assertIn("py_backend", ids)
+        self.assertNotIn("py:test_car_log", ids, "py_backend already runs it")
+        tooling = {"py:" + n for n in REGISTRY["python_tooling_tests"]}
+        self.assertEqual({i for i in ids if i.startswith("py:")} - tooling, set(), ids)
+        self.assertIn("py:test_task_workflow", ids, "tooling tests are not part of py_backend")
+        self.assertIn("py:test_validation_runner", ids)
+        _, ids = plan_for("custom_components/deepal_companion/car_log.py")
+        self.assertIn("py:test_car_log", ids, "without py_backend single modules still run")
+
+    def test_changed_generated_config_asks_for_a_new_affected_run(self):
+        repo = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo, True)
+        backend = repo / "custom_components" / "deepal_companion"
+        backend.mkdir(parents=True)
+        (backend / "defaults.json").write_text("{}\n", encoding="utf-8")
+        reg = {**REGISTRY, "tests": [{"id": "build", "name": "b", "kind": "build", "scope": "local", "requires_build": False,
+                                      "cmd": [PY, "-c", "open(r'%s','w').write('{\"a\":1}')" % (backend / "defaults.json")],
+                                      "env": {}, "cwd": ".", "timeout_s": 60, "contract": "exit_code", "evidence": None,
+                                      "count_regex": None},
+                                     {"id": "generated_unchanged", "name": "g", "kind": "internal", "internal": "generated_unchanged",
+                                      "scope": "local", "requires_build": True}]}
+        run_dir = repo / "run"
+        run_dir.mkdir()
+        results = V.execute(repo, reg, reg["tests"], run_dir)
+        check = next(r for r in results if r["id"] == "generated_unchanged")
+        self.assertEqual(check["status"], "FAILED")
+        self.assertIn("run --affected again, not --failed", (run_dir / "generated_unchanged.log").read_text(encoding="utf-8"))
+
+    def test_affected_python_suite_skips_only_the_tooling_tests(self):
+        entry = V.by_id(REGISTRY)["py_backend"]
+        self.assertEqual(entry["cmd"][1:], ["scripts/run_python_tests.py", "--skip-tooling"])
+        self.assertEqual(entry["covered_by"], "py_unittest", "--full and --release run every module once")
+        self.assertEqual(REGISTRY["affected_python_suite"], "py_backend")
+        self.assertEqual(set(REGISTRY["python_tooling_tests"]),
+                         {"test_task_workflow", "test_release_engine", "test_validation_runner", "test_deploy_sync"})
+        spec = importlib.util.spec_from_file_location("deepal_run_python_tests", ROOT / "scripts" / "run_python_tests.py")
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        self.assertEqual(runner.tooling_modules(ROOT), REGISTRY["python_tooling_tests"])
+        repo = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo, True)
+        (repo / "tests").mkdir()
+        (repo / "tests" / "test_kept_one.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_a(self): pass\n", encoding="utf-8")
+        (repo / "tests" / "test_tool_one.py").write_text("raise ImportError('never imported')\n", encoding="utf-8")
+        suite, names = runner.build_suite(repo, {"test_tool_one"})
+        self.assertEqual((names, suite.countTestCases()), (["test_kept_one"], 1))
+        for path, expected in (("scripts/validate.py", "py:test_task_workflow"), (".claude/release.py", "py:test_release_engine"),
+                               (".claude/sync_ha.py", "py:test_deploy_sync"), (".claude/task.py", "py:test_task_workflow"),
+                               ("scripts/run_python_tests.py", "py:test_validation_runner")):
+            with self.subTest(path):
+                self.assertIn(expected, plan_for(path)[1])
+        for path in ("source/card.js", "source/energy.js", "custom_components/deepal_companion/runtime.py",
+                     "custom_components/deepal_companion/frontend/lang/de.js"):
+            with self.subTest(path):
+                ids = plan_for(path)[1]
+                self.assertFalse({"py:" + n for n in REGISTRY["python_tooling_tests"]} & set(ids), ids)
+                self.assertNotIn("py_unittest", ids)
 
     def test_unknown_application_file_falls_back_to_full(self):
         plan, ids = plan_for("custom_components/deepal_companion/brand_new_file.yaml")
@@ -209,7 +272,7 @@ class SelectionTests(unittest.TestCase):
         plan, ids = plan_for("docs/USAGE.md", "custom_components/deepal_companion/car_log.py",
                              "custom_components/deepal_companion/frontend/lang/de.js", "custom_components/deepal_companion/runtime.py")
         self.assertEqual(plan.risk, "high")
-        for tid in ("py_unittest", "test_language", "build"):
+        for tid in ("py_backend", "test_language", "build"):
             self.assertIn(tid, ids)
 
     def test_python_test_change_selects_dependent_tests(self):
@@ -235,7 +298,7 @@ class SelectionTests(unittest.TestCase):
         (backend / "half_written.py").write_text("def broken(:\n", encoding="utf-8")
         plan = V.select(repo, REGISTRY, [{"path": "custom_components/deepal_companion/car_log.py", "change": "modified", "source": "test"}],
                         V.Plan("affected"))
-        self.assertIn("py_unittest", plan.ids)
+        self.assertIn("py_backend", plan.ids)
         self.assertEqual(plan.risk, "high")
         self.assertIn("could not be parsed", plan.areas[0]["escalated"])
 
@@ -249,12 +312,52 @@ class SelectionTests(unittest.TestCase):
 
     def test_backend_data_files_select_the_tests_of_their_readers(self):
         plan, ids = plan_for("custom_components/deepal_companion/phone_text/de.json")
-        self.assertIn("py_unittest", ids, "phone_text.py reads phone_text/*.json and is a shared module")
+        self.assertIn("py_backend", ids, "phone_text.py reads phone_text/*.json and is a shared module")
         self.assertIn("phone_text", plan.areas[0]["read_by"])
         plan, ids = plan_for("custom_components/deepal_companion/defaults.json")
-        self.assertIn("py_unittest", ids)
-        _, ids = plan_for("source/card.js")
-        self.assertIn("py_unittest", ids, "defaults.json is generated from source/card.js and read by the backend")
+        self.assertIn("py_backend", ids)
+        _, ids = plan_for("source/card.js", "custom_components/deepal_companion/defaults.json")
+        self.assertIn("py_backend", ids, "defaults.json is generated from source/card.js and read by the backend")
+
+    def test_card_source_selects_backend_only_when_the_generated_config_changed(self):
+        # The change list is complete (snapshot, --base): unchanged defaults/setting keys mean unchanged backend input; the
+        # build and generated_unchanged in the same run prove they stay unchanged.
+        plan, ids = plan_for("source/card.js")
+        self.assertFalse({"py_backend", "py_unittest"} & set(ids), ids)
+        for tid in ("py:test_currency_symbol", "build", "generated_unchanged", "browser_default"):
+            self.assertIn(tid, ids)
+        self.assertTrue(plan.build_required)
+        for config in REGISTRY["generated_config"]:
+            with self.subTest(config):
+                self.assertIn("py_backend", plan_for("source/card.js", config)[1])
+        self.assertIn("py:test_currency_symbol", plan_for("source/energy.js")[1], "it scans source/*.js by glob")
+
+    @unittest.skipUnless(GIT, "git is not installed")
+    def test_task_file_runs_ask_git_about_the_unnamed_generated_config(self):
+        repo = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo, True)
+        scaffold(repo)
+        backend = repo / "custom_components" / "deepal_companion"
+        (backend / "storage.py").write_text("SETTINGS = 'defaults.json'\n", encoding="utf-8")
+        (backend / "defaults.json").write_text("{}\n", encoding="utf-8")
+        (backend / "setting_keys.json").write_text("[]\n", encoding="utf-8")
+        (repo / "source").mkdir(exist_ok=True)
+        (repo / "source" / "card.js").write_text("// card\n", encoding="utf-8")
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        git = lambda *a: subprocess.run(["git", *a], cwd=repo, env=env, check=True, capture_output=True)
+        git("init", "-q")
+        git("config", "core.autocrlf", "false")
+        git("add", "-A")
+        git("commit", "-q", "-m", "base")
+
+        def ids(source):
+            plan = V.select(repo, REGISTRY, [{"path": "source/card.js", "change": "modified", "source": source}], V.Plan("affected"))
+            return plan.ids
+        self.assertNotIn("py_backend", ids("task files"), "config matches HEAD")
+        (backend / "defaults.json").write_text('{"a": 1}\n', encoding="utf-8")
+        self.assertIn("py_backend", ids("task files"), "--files named only card.js, but the built defaults changed")
+        self.assertNotIn("py_backend", ids("snapshot"), "a snapshot change list is complete: defaults.json would be listed")
 
     def test_shared_test_helpers_are_followed_all_the_way(self):
         _, ids = plan_for("tests/test_api.py")
@@ -577,9 +680,9 @@ class VisualClassificationTests(unittest.TestCase):
 
     def test_visual_drops_only_the_backend_group(self):
         full, visual = self.plan_ids(None), self.plan_ids("VISUAL: test")
-        self.assertIn("py_unittest", full)
-        self.assertNotIn("py_unittest", visual)
-        self.assertEqual(set(full) - set(visual), {"py_unittest"}, "build, frontend and browser checks all stay")
+        self.assertEqual(self.reg["visual_classification"]["files"]["source/card.js"]["drop_when_visual"], ["generated_config"])
+        self.assertFalse({"py_unittest", "py_backend"} & set(full + visual), "unchanged generated config: no backend tests")
+        self.assertLessEqual(set(full) - set(visual), {"py_backend"}, "build, frontend and browser checks all stay")
         self.assertIn("build", visual)
 
     def test_release_and_full_keep_every_check(self):
@@ -588,6 +691,342 @@ class VisualClassificationTests(unittest.TestCase):
                 code, text, _ = run_main(["--repo", str(ROOT), mode, "--plan"], runner=never_run)
                 self.assertEqual(code, 0, text)
                 self.assertIn("py_unittest", text)
+
+
+STATS = "source/companion-stats.js"
+BUNDLE = "custom_components/deepal_companion/frontend/companion-card.js"
+STATS_CSS = "source/styles/statistics.css"
+
+
+class ComponentSelectionTests(unittest.TestCase):
+    """Component-aware development selection: narrow only for proven component-local changes; everything else stays broad."""
+
+    def ids(self, changes, registry=REGISTRY, mode="affected"):
+        plan = V.Plan(mode)
+        V.select(ROOT, registry, [dict({"change": "modified", "source": "test"}, **c) for c in changes], plan)
+        return plan, [e["id"] for e in V.finalise(registry, plan)]
+
+    def broad(self, *paths):
+        return set(plan_for(*paths)[1])
+
+    def test_statistics_only_selects_its_tests_and_the_build(self):
+        plan, ids = self.ids([{"path": STATS}])
+        self.assertEqual(plan.components, ["statistics"])
+        comp = REGISTRY["components"]["statistics"]
+        self.assertTrue(set(comp["tests"] + comp["integration"]) <= set(ids))
+        self.assertTrue(set(REGISTRY["groups"]["build_pipeline"]) <= set(ids))
+        self.assertIn("registry_check", ids)
+        self.assertLess(len(ids), 12)
+        for unrelated in ("browser_default", "browser_CHARGE_TARGET_ONLY", "browser_NOTIFY_FEATURES_ONLY", "test_curve", "py_unittest"):
+            self.assertNotIn(unrelated, ids)
+
+    def test_proven_generated_bundle_keeps_the_component_scope(self):
+        label = "GENERATED: built from statistics"
+        _, ids = self.ids([{"path": STATS}, {"path": BUNDLE, "classification": label}, {"path": BUNDLE + ".gz", "classification": label}])
+        self.assertEqual(set(ids), set(self.ids([{"path": STATS}])[1]))
+
+    def test_unproven_or_foreign_generated_bundle_escalates(self):
+        for name, extra in {"manual edit (no proof)": {"path": BUNDLE},
+                            "proof for another component": {"path": BUNDLE, "classification": "GENERATED: built from refuel"},
+                            "generated only": None}.items():
+            with self.subTest(name):
+                changes = [{"path": BUNDLE}] if extra is None else [{"path": STATS}, extra]
+                plan, ids = self.ids(changes)
+                self.assertEqual(plan.components, [])
+                self.assertIn("browser_default", ids)
+
+    def test_shared_card_ui_or_backend_change_escalates(self):
+        for other in ("source/card.js", "source/companion-ui.js", "custom_components/deepal_companion/pricing.py", "scripts/build.cjs",
+                      "custom_components/deepal_companion/frontend/lang/de.js", "weird/unknown.xyz"):
+            with self.subTest(other):
+                plan, ids = self.ids([{"path": STATS}, {"path": other}])
+                self.assertEqual(plan.components, [])
+                self.assertTrue(self.broad(STATS, other) <= set(ids), "the existing broad selection for both files is kept")
+
+    def test_unmapped_component_sources_stay_conservative(self):
+        for rel in ("source/companion-charge-curve.js", "source/energy.js"):
+            with self.subTest(rel):
+                plan, ids = self.ids([{"path": rel}])
+                self.assertEqual(plan.components, [])
+                self.assertIn("browser_default", ids)
+
+    def test_feature_components_narrow_to_their_own_scope(self):
+        for rel, component in (("source/companion-refuel.js", "refuelling"), ("source/companion-charge-prompt.js", "charge-prompt"),
+                               ("source/companion-charge-cost.js", "charging-costs"), ("source/companion-info-tiles.js", "information-tiles"),
+                               ("source/companion-notification-card.js", "notification-card"),
+                               ("source/companion-climate.js", "climate"),
+                               ("source/companion-vehicle-view.js", "vehicle-view")):
+            with self.subTest(rel):
+                plan, ids = self.ids([{"path": rel}])
+                self.assertEqual(plan.components, [component])
+                self.assertNotIn("browser_default", ids)
+
+    def test_added_or_deleted_component_source_is_not_narrowed(self):
+        for change in ("added", "deleted"):
+            with self.subTest(change):
+                self.assertEqual(self.ids([{"path": STATS, "change": change}])[0].components, [])
+
+    def test_several_components_select_the_union_once(self):
+        reg = json.loads(json.dumps(REGISTRY))
+        reg["components"]["curve-test"] = {"sources": ["source/companion-charge-curve.js"], "tests": ["test_range", "browser_MEMORY_ONLY"],
+                                           "requires_build": True}
+        plan, ids = self.ids([{"path": STATS}, {"path": "source/companion-charge-curve.js"}], registry=reg)
+        self.assertEqual(plan.components, ["curve-test", "statistics"])
+        self.assertIn("browser_MEMORY_ONLY", ids)
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_invalid_map_never_narrows_and_is_reported(self):
+        bad = {
+            "unknown test id": {"tests": ["no_such_test"]},
+            "missing source": {"sources": ["source/missing.js"]},
+            "shared file owned": {"sources": ["source/card.js"]},
+            "empty tests": {"tests": []},
+            "wrong type": {"sources": "source/companion-stats.js"},
+            "unknown key": {"skip_everything": True},
+            "missing dependency": {"backend": ["custom_components/deepal_companion/nothing.py"]},
+        }
+        for name, patch in bad.items():
+            with self.subTest(name):
+                reg = json.loads(json.dumps(REGISTRY))
+                reg["components"]["statistics"].update(patch)
+                self.assertTrue(V.component_problems(ROOT, reg))
+                plan, ids = self.ids([{"path": STATS}], registry=reg)
+                self.assertEqual(plan.components, [])
+                self.assertIn("browser_default", ids)
+        reg = json.loads(json.dumps(REGISTRY))
+        reg["components"]["twin"] = dict(reg["components"]["statistics"])
+        self.assertTrue(any("already owned" in p for p in V.component_problems(ROOT, reg)), "ambiguous ownership")
+
+    def test_charging_controls_only_selects_its_tests(self):
+        cc, label = "source/companion-charging-controls.js", "GENERATED: built from charging-controls"
+        plan, ids = self.ids([{"path": cc}, {"path": BUNDLE, "classification": label}, {"path": BUNDLE + ".gz", "classification": label}])
+        self.assertEqual(plan.components, ["charging-controls"])
+        comp = REGISTRY["components"]["charging-controls"]
+        self.assertTrue(set(comp["tests"] + comp["integration"]) <= set(ids))
+        self.assertNotIn("browser_default", ids)
+        self.assertNotIn("browser_STAT_ONLY", ids, "statistics tests are not selected for a charging change")
+        for other in ("source/card.js", "source/companion-design.js", "custom_components/deepal_companion/charger_limit.py"):
+            with self.subTest(other):
+                self.assertEqual(self.ids([{"path": cc}, {"path": other}])[0].components, [])
+        both = self.ids([{"path": cc}, {"path": STATS}])
+        self.assertEqual(both[0].components, ["charging-controls", "statistics"])
+        self.assertIn("browser_STAT_ONLY", both[1])
+
+    def test_energy_tile_only_selects_its_tests(self):
+        et, label = "source/companion-energy-tile.js", "GENERATED: built from energy-tile"
+        plan, ids = self.ids([{"path": et}, {"path": BUNDLE, "classification": label}, {"path": BUNDLE + ".gz", "classification": label}])
+        self.assertEqual(plan.components, ["energy-tile"])
+        comp = REGISTRY["components"]["energy-tile"]
+        self.assertTrue(set(comp["tests"] + comp["integration"]) <= set(ids))
+        self.assertNotIn("browser_default", ids)
+        for other in ("source/card.js", "source/companion-design.js"):
+            with self.subTest(other):
+                self.assertEqual(self.ids([{"path": et}, {"path": other}])[0].components, [], "shared edits escalate")
+        both = self.ids([{"path": et}, {"path": "source/companion-charging-controls.js"}])
+        self.assertEqual(both[0].components, ["charging-controls", "energy-tile"], "two mapped components: the union of their checks")
+        self.assertIn("browser_CHARGER_CARD_ONLY", both[1])
+
+    def test_real_map_is_valid(self):
+        self.assertEqual(V.component_problems(ROOT, REGISTRY), [])
+
+    def test_full_and_release_ignore_components(self):
+        for mode in ("--full", "--release"):
+            with self.subTest(mode):
+                code, text, _ = run_main(["--repo", str(ROOT), mode, "--plan"], runner=never_run)
+                self.assertEqual(code, 0, text)
+                self.assertIn("COMPONENT_SCOPE: none", text)
+                self.assertIn("browser_default", text)
+                self.assertIn("py_unittest", text)
+
+    def test_backend_selection_is_unchanged_by_components(self):
+        reg = {k: v for k, v in REGISTRY.items() if k != "components"}
+        for rel in ("custom_components/deepal_companion/pricing.py", "custom_components/deepal_companion/car_log.py"):
+            with self.subTest(rel):
+                self.assertEqual(self.ids([{"path": rel}])[1], self.ids([{"path": rel}], registry=reg)[1])
+
+
+class StyleFragmentSelectionTests(unittest.TestCase):
+    """Card source fragments (source/styles, source/core, source/ui): only component-owned style files narrow; shared styles,
+    JavaScript fragments, mixed or unproven changes and invalid maps keep the broad selection."""
+
+    OWNED = {"source/styles/statistics.css": "statistics", "source/styles/info-tiles.css": "information-tiles",
+             "source/styles/settings.css": "settings"}
+
+    def ids(self, changes, registry=REGISTRY):
+        return ComponentSelectionTests.ids(self, changes, registry)
+
+    def fragments(self, folder, ext):
+        return sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "source" / folder).glob("*" + ext))
+
+    def test_component_owned_style_fragments_narrow(self):
+        for rel, component in self.OWNED.items():
+            with self.subTest(rel):
+                plan, ids = self.ids([{"path": rel}])
+                self.assertEqual(plan.components, [component])
+                comp = REGISTRY["components"][component]
+                self.assertTrue(set(comp["tests"] + comp["integration"]) <= set(ids))
+                self.assertTrue(set(REGISTRY["groups"]["build_pipeline"]) <= set(ids))
+                for unrelated in ("browser_default", "py_unittest", "vehicle_view"):
+                    self.assertNotIn(unrelated, ids)
+        self.assertIn("charge_plan_full", self.ids([{"path": "source/styles/info-tiles.css"}])[1], "Cockpit/Ultra tiles")
+
+    def test_shared_and_geometry_style_fragments_stay_broad(self):
+        shared = [r for r in self.fragments("styles", ".css") if r not in self.OWNED]
+        self.assertIn("source/styles/card-vehicle.css", shared)
+        for rel in shared:
+            with self.subTest(rel):
+                plan, ids = self.ids([{"path": rel}])
+                self.assertEqual(plan.components, [])
+                self.assertEqual(plan.risk, "high")
+                self.assertTrue(set(REGISTRY["groups"]["frontend_all"]) <= set(ids))
+                self.assertIn("vehicle_view", ids, "vehicle geometry and layer regression")
+                self.assertNotIn("py_unittest", ids, "static CSS never feeds defaults or the backend")
+
+    def test_owned_style_plus_other_change_escalates(self):
+        for other in ("source/styles/card-dialogs.css", "source/card.js", "source/ui/icons.js", "source/energy.js",
+                      "source/companion-ui.js", BUNDLE):
+            with self.subTest(other):
+                plan, ids = self.ids([{"path": STATS_CSS}, {"path": other}])
+                self.assertEqual(plan.components, [])
+                self.assertIn("browser_default", ids)
+
+    def test_new_or_unowned_style_file_is_not_narrowed(self):
+        for change in ({"path": "source/styles/new-part.css", "change": "added"}, {"path": STATS_CSS, "change": "added"}):
+            with self.subTest(change["path"]):
+                plan, ids = self.ids([change])
+                self.assertEqual(plan.components, [])
+                self.assertTrue(set(REGISTRY["groups"]["frontend_all"]) <= set(ids))
+
+    def test_invalid_style_ownership_never_narrows(self):
+        for name, patch in {"shared fragment owned": ["source/styles/card-dialogs.css"],
+                            "JavaScript fragment owned": ["source/core/defaults.js"],
+                            "missing fragment": ["source/styles/missing.css"]}.items():
+            with self.subTest(name):
+                reg = json.loads(json.dumps(REGISTRY))
+                reg["components"]["statistics"]["sources"] = reg["components"]["statistics"]["sources"] + patch
+                self.assertTrue(V.component_problems(ROOT, reg))
+                self.assertEqual(self.ids([{"path": STATS_CSS}], registry=reg)[0].components, [])
+        reg = json.loads(json.dumps(REGISTRY))
+        reg["components"]["settings"]["sources"].append(STATS_CSS)
+        self.assertTrue(any("already owned" in p for p in V.component_problems(ROOT, reg)), "one owner per fragment")
+
+    def test_javascript_fragments_select_like_card_js(self):
+        card = set(self.ids([{"path": "source/card.js"}])[1])
+        self.assertIn("py:test_currency_symbol", card)
+        self.assertIn("build", card)
+        for rel in self.fragments("core", ".js") + self.fragments("ui", ".js"):
+            with self.subTest(rel):
+                plan, ids = self.ids([{"path": rel}])
+                self.assertEqual(plan.components, [])
+                self.assertTrue(card <= set(ids), "defaults, definitions, icons and formatters validate like card.js")
+
+
+class ComponentProvenanceTests(unittest.TestCase):
+    """The generated bundle counts as component output only when the snapshot proves it."""
+
+    SRC = "class CompanionStats { a() { return 1; } }\n"
+    OTHER = "const SHARED = 1;\n"
+    CSS = ".stpanel { gap:12px; }\n"  # source/styles/statistics.css: put back verbatim inside the card stylesheet
+
+    def setUp(self):
+        self.repo = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        self.reg = json.loads(json.dumps(REGISTRY))
+        self.reg["not_scanned"] = list(self.reg["not_scanned"]) + ["out/"]
+        self.reg["components"] = {"statistics": self.reg["components"]["statistics"]}  # the fixture tree holds only its files
+        self.write(STATS, self.SRC.replace("\n", "\r\n"))
+        self.write(STATS_CSS, self.CSS)
+        self.write("source/card.js", self.OTHER)
+        self.write("scripts/build.cjs", "// build")  # a declared dependency: an invalid map would refuse any attribution
+        self.write_bundle(self.OTHER + "const CSS = `" + self.CSS + "`;\n" + self.SRC)
+        V.snapshot_create(self.repo, self.reg, self.repo / "out", "t")
+
+    def bundle_with(self, css=None, src=None, other=None):
+        return (other or self.OTHER) + "const CSS = `" + (css or self.CSS) + "`;\n" + (src or self.SRC)
+
+    def write(self, rel, text):
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+
+    def write_bundle(self, text, gz=None):
+        import gzip
+        self.write(BUNDLE, text)
+        (self.repo / (BUNDLE + ".gz")).write_bytes(gzip.compress((gz if gz is not None else text).encode("utf-8")))
+
+    def labels(self):
+        changes = V.snapshot_changes(self.repo, self.reg, self.repo / "out", "t")
+        return {c["path"]: c.get("classification") for c in changes}, V.component_scope(self.reg, changes)
+
+    def test_rebuilt_bundle_is_attributed_to_the_component(self):
+        new = self.SRC.replace("1", "2")
+        self.write(STATS, new)
+        self.write_bundle(self.bundle_with(src=new))
+        labels, scope = self.labels()
+        self.assertEqual(labels[BUNDLE], "GENERATED: built from statistics")
+        self.assertEqual(labels[BUNDLE + ".gz"], "GENERATED: built from statistics")
+        self.assertEqual(scope, ["statistics"])
+
+    def test_manual_or_foreign_bundle_edits_are_not_attributed(self):
+        new = self.SRC.replace("1", "2")
+        cases = {"manual edit elsewhere": (self.bundle_with(other=self.OTHER.replace("1", "9"), src=new), None),
+                 "bundle not rebuilt from the source": (self.bundle_with(src=self.SRC.replace("1", "3")), None),
+                 "gz differs": (self.bundle_with(src=new), "stale")}
+        for name, (bundle, gz) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                self.write(STATS, new)
+                self.write_bundle(bundle, gz)
+                labels, scope = self.labels()
+                if name == "gz differs":
+                    self.assertIsNone(labels[BUNDLE + ".gz"])
+                else:
+                    self.assertIsNone(labels[BUNDLE])
+                self.assertIsNone(scope)
+
+    def test_style_fragment_rebuild_is_attributed_to_its_component(self):
+        css = self.CSS.replace("12px", "14px")
+        self.write(STATS_CSS, css)
+        self.write_bundle(self.bundle_with(css=css))
+        labels, scope = self.labels()
+        self.assertEqual(labels[BUNDLE], "GENERATED: built from statistics")
+        self.assertEqual(scope, ["statistics"])
+
+    def test_style_fragment_with_other_bundle_or_source_change_is_not_narrowed(self):
+        css = self.CSS.replace("12px", "14px")
+        cases = {"unexpected bundle edit": (self.bundle_with(css=css, other=self.OTHER.replace("1", "9")), None),
+                 "bundle not rebuilt from the fragment": (self.bundle_with(css=self.CSS.replace("12px", "16px")), None),
+                 "plus a shared JavaScript edit": (self.bundle_with(css=css), self.OTHER + "// other\n")}
+        for name, (bundle, card) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                self.write(STATS_CSS, css)
+                if card:
+                    self.write("source/card.js", card)
+                self.write_bundle(bundle)
+                labels, scope = self.labels()
+                self.assertIsNone(scope)
+                if not card:
+                    self.assertIsNone(labels[BUNDLE])
+
+    def test_outstanding_changes_before_the_snapshot_are_not_in_scope(self):
+        # card.js was already changed by other work before the snapshot; only the component edit is new.
+        self.write("source/card.js", self.OTHER + "// someone else\n")
+        V.snapshot_create(self.repo, self.reg, self.repo / "out", "t")
+        self.write(STATS, self.SRC.replace("1", "2"))
+        labels, scope = self.labels()
+        self.assertEqual(set(labels), {STATS})
+        self.assertEqual(scope, ["statistics"])
+
+    def test_component_evidence_cannot_stand_in_for_a_broader_request(self):
+        spec = importlib.util.spec_from_file_location("deepal_task", ROOT / ".claude" / "task.py")
+        if not (ROOT / ".claude" / "task.py").exists():
+            self.skipTest("task.py is local only")
+        task = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(task)
+        narrow = {"fingerprint": "f", "ids": ["build", "test_range"], "mode": "affected", "status": "PASS"}
+        self.assertIsNone(task.newest_evidence({"evidence": [narrow]}, "f", ["build", "test_range", "browser_default"]))
+        self.assertIs(task.newest_evidence({"evidence": [narrow]}, "f", ["test_range"]), narrow)
 
 
 class LockTests(unittest.TestCase):
@@ -677,29 +1116,369 @@ class LockTests(unittest.TestCase):
 
     def test_reclaim_never_removes_a_lock_taken_after_the_stale_read(self):
         """Caller B read the stale lock; before B reclaims it, caller A reclaims it and takes a fresh lock. B must not
-        delete A's lock: it puts it back and gives up."""
+        delete or even move A's lock (the name must never be free while A holds it): it gives up."""
         self.lock(dead_pid(), "crashed-run")
         path = self.lockdir / V.LOCK_NAME
-        real_replace = V.os.replace
-
-        def racing_replace(src, dst):
-            if pathlib.Path(src) == path:  # A wins between B's read and B's move
-                pathlib.Path(src).write_text(json.dumps({"pid": os.getpid(), "run_id": "A", "started": "s", "argv": []}), encoding="utf-8")
-                V.os.replace = real_replace
-            return real_replace(src, dst)
-
-        V.os.replace = racing_replace
+        judged = V.classify_lock(path)
+        self.assertEqual(judged[0], "STALE")
+        self.assertEqual(V.reclaim_lock(path, judged[2], "A"), "reclaimed")
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)  # A has created its lock and not written it yet
+        moves = []
         try:
-            with self.assertRaises(V.UsageError):
-                V.acquire_lock(self.lockdir, "B", [])
+            with mock.patch.object(V.os, "replace", lambda *a: moves.append(a)), mock.patch.object(V.os, "rename", lambda *a: moves.append(a)):
+                self.assertEqual(V.reclaim_lock(path, judged[2], "B"), "lost")
         finally:
-            V.os.replace = real_replace
-        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["run_id"], "A", "A keeps its lock")
+            os.close(fd)
+        self.assertEqual(moves, [], "B never moves a lock aside, so no third run can take the free name")
+        self.assertTrue(path.exists(), "A keeps its lock")
 
     def test_plan_takes_no_lock(self):
         self.lock(os.getpid())
         code, _, _ = run_main(["--repo", str(self.repo), "--tests", "good", "--plan", "--output-dir", str(self.out)], runner=never_run)
         self.assertEqual(code, 0)
+
+
+class LockIdentityTests(unittest.TestCase):
+    """Lock classification (AVAILABLE, ACTIVE, STALE, UNKNOWN) by pid plus process creation time, --lock-status,
+    --reclaim-stale-lock, handled cancellation and abrupt termination. Isolated folders; no sleeps."""
+
+    def setUp(self):
+        self.repo = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        self.out = self.repo / "out"
+        self.dir = self.repo / "lk"
+        self.lockdir = V.lock_dir(self.repo)
+        self.addCleanup(shutil.rmtree, self.lockdir, True)
+        self.reg = fixture_registry([{"id": "good", "kind": "node", "cmd": [PY, "-c", "print(1)"]}])
+        scaffold(self.repo, self.reg)
+        self.me = V.process_start_time(os.getpid())
+
+    def path(self, folder=None):
+        return (folder or self.dir) / V.LOCK_NAME
+
+    def put(self, holder, folder=None):
+        p = self.path(folder)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(holder if isinstance(holder, str) else json.dumps(holder), encoding="utf-8")
+        return p
+
+    def state(self, folder=None, **kw):
+        return V.classify_lock(self.path(folder), **kw)[0]
+
+    def cli(self, *flags, runner=never_run):
+        return run_main(["--repo", str(self.repo), *flags], runner=runner)
+
+    def go(self, runner):
+        return run_main(["--repo", str(self.repo), "--tests", "good", "--output-dir", str(self.out)], runner=runner)
+
+    def test_identity_is_readable_for_this_process(self):
+        self.assertTrue(self.me, "process creation time is readable on this platform")
+        self.assertEqual(self.me, V.process_start_time(os.getpid()), "stable for one process")
+        self.assertIsNone(V.process_start_time(dead_pid()))
+        for bad in (None, 0, -1, "x"):
+            self.assertIsNone(V.process_start_time(bad))
+
+    def test_normal_acquire_records_identity_and_release_frees(self):
+        self.assertEqual(self.state(), "AVAILABLE")
+        self.assertIsNone(V.acquire_lock(self.dir, "r1", ["x"]))
+        holder = json.loads(self.path().read_text(encoding="utf-8"))
+        self.assertEqual((holder["pid"], holder["pid_created"], holder["run_id"]), (os.getpid(), self.me, "r1"))
+        self.assertEqual(self.state(), "ACTIVE")
+        V.release_lock(self.dir, "other-run")
+        self.assertEqual(self.state(), "ACTIVE", "release removes only its own lock")
+        V.release_lock(self.dir, "r1")
+        self.assertEqual(self.state(), "AVAILABLE")
+
+    def test_dead_owner_is_stale_with_or_without_identity(self):
+        pid = dead_pid()
+        for holder in ({"pid": pid, "run_id": "old"}, {"pid": pid, "pid_created": "win:1", "run_id": "new"}):
+            self.put(holder)
+            self.assertEqual(self.state(), "STALE", holder)
+
+    def test_pid_reuse_is_stale_and_reclaimed(self):
+        self.put({"pid": os.getpid(), "pid_created": "not-this-process", "run_id": "ghost", "started": "s", "argv": []})
+        state, _, _, reason = V.classify_lock(self.path())
+        self.assertEqual(state, "STALE")
+        self.assertIn("pid reused", reason)
+        note = V.acquire_lock(self.dir, "fresh", [])
+        self.assertIn("run_id ghost", note)
+        self.assertEqual(json.loads(self.path().read_text(encoding="utf-8"))["run_id"], "fresh")
+
+    def test_unconfirmable_identity_fails_closed(self):
+        cases = ({"pid": os.getpid(), "run_id": "legacy"}, {"pid": os.getpid(), "pid_created": self.me, "run_id": "noread"})
+        for holder, identity in zip(cases, (V.process_start_time, lambda pid: None)):
+            with self.subTest(holder["run_id"]):
+                p = self.put(holder)
+                before = p.read_bytes()
+                self.assertEqual(self.state(identity=identity), "UNKNOWN")
+                with self.assertRaises(V.UsageError) as caught:
+                    V.acquire_lock(self.dir, "b", [], identity=identity)
+                self.assertIn("LOCK_STATUS: UNKNOWN", str(caught.exception))
+                self.assertIn("ask the owner", str(caught.exception))
+                self.assertEqual(p.read_bytes(), before, "an UNKNOWN lock is never touched")
+
+    def test_malformed_lock_is_unknown_while_young_then_stale(self):
+        for text in ("{", "[]", "{\"run_id\": \"x\"}"):
+            with self.subTest(text):
+                p = self.put(text)
+                self.assertEqual(self.state(), "UNKNOWN")
+                with self.assertRaises(V.UsageError):
+                    V.acquire_lock(self.dir, "b", [])
+                old = p.stat().st_mtime - V.LOCK_GRACE_S - 5
+                os.utime(p, (old, old))
+                self.assertEqual(self.state(), "STALE")
+                self.assertIsNotNone(V.acquire_lock(self.dir, "b", []))
+                V.release_lock(self.dir, "b")
+
+    def test_live_owner_is_protected_and_blocked_at_once(self):
+        V.acquire_lock(self.lockdir, "live-run-task-abc", ["validate.py"])
+        self.addCleanup(V.release_lock, self.lockdir, "live-run-task-abc")
+        before = self.path(self.lockdir).read_bytes()
+
+        def no_wait(*_a):
+            raise AssertionError("a blocked caller must never sleep or poll")
+        calls = []
+        with mock.patch.object(V.time, "sleep", no_wait):
+            code, _, err = self.go(lambda *a, **k: calls.append(a))
+            status = self.cli("--lock-status")
+            reclaim = self.cli("--reclaim-stale-lock")
+        self.assertEqual((code, calls), (2, []))
+        self.assertIn("STATUS: BLOCKED", err)
+        self.assertIn("LOCK_STATUS: ACTIVE", err)
+        self.assertIn("python .claude/task.py result abc", err, "the next command names the owning task")
+        self.assertEqual((status[0], reclaim[0]), (2, 2))
+        self.assertIn("LOCK_STATUS: ACTIVE", status[1])
+        self.assertIn("RECLAIM: NOT DONE", reclaim[1])
+        self.assertEqual(self.path(self.lockdir).read_bytes(), before, "the live lock is unchanged")
+
+    def test_lock_status_and_reclaim_commands(self):
+        code, out, _ = self.cli("--lock-status")
+        self.assertEqual(code, 0)
+        self.assertIn("LOCK_STATUS: AVAILABLE", out)
+        self.put({"pid": dead_pid(), "pid_created": "x", "run_id": "crashed", "started": "s", "argv": ["validate.py", "--full"]}, self.lockdir)
+        code, out, _ = self.cli("--lock-status")
+        self.assertEqual(code, 0)
+        self.assertIn("LOCK_STATUS: STALE", out)
+        self.assertIn("run_id crashed", out)
+        self.assertIn("--reclaim-stale-lock", out)
+        self.assertTrue(self.path(self.lockdir).exists(), "--lock-status never changes the lock")
+        code, out, _ = self.cli("--reclaim-stale-lock")
+        self.assertEqual(code, 0, out)
+        self.assertIn("RECLAIM: RECLAIMED", out)
+        self.assertFalse(self.path(self.lockdir).exists())
+        with self.assertRaises(SystemExit) as caught, contextlib.redirect_stderr(io.StringIO()):
+            V.main(["--repo", str(self.repo), "--lock-status", "--plan"])
+        self.assertEqual(caught.exception.code, 2, "--plan does not combine with the lock commands")
+
+    def test_reclaim_leaves_reports_and_evidence_untouched(self):
+        folder = self.lockdir
+        files = {"runs/r1/report.json": "{\"summary\": {}}", "latest.json": "{\"report\": \"r1\"}",
+                 "tasks/t.json": "{\"id\": \"t\"}", "tasks/t.run.json": "{\"state\": \"passed\"}"}
+        for rel, text in files.items():
+            (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+            (folder / rel).write_text(text, encoding="utf-8")
+        self.put({"pid": dead_pid(), "run_id": "crashed"}, folder)
+        code, out, _ = self.cli("--reclaim-stale-lock")
+        self.assertEqual(code, 0, out)
+        left = sorted(str(p.relative_to(folder)).replace("\\", "/") for p in folder.rglob("*") if p.is_file())
+        left = [x for x in left if not x.endswith(V.GUARD_SUFFIX)]  # the empty guard file is the only thing a reclaim leaves
+        self.assertEqual(left, sorted(files), "only the lock file was removed")
+        for rel, text in files.items():
+            self.assertEqual((folder / rel).read_text(encoding="utf-8"), text)
+
+    def test_concurrent_acquisition_has_exactly_one_winner(self):
+        import threading
+        n = 8
+        gate = threading.Barrier(n)
+        won, lost = [], []
+
+        def contender(i):
+            gate.wait(10)
+            try:
+                V.acquire_lock(self.dir, f"c{i}", [])
+                won.append(i)
+            except V.UsageError:
+                lost.append(i)
+        threads = [threading.Thread(target=contender, args=(i,)) for i in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        self.assertEqual((len(won), len(lost)), (1, n - 1))
+        self.assertEqual(json.loads(self.path().read_text(encoding="utf-8"))["run_id"], f"c{won[0]}")
+
+    def test_three_runs_over_one_stale_lock_have_one_winner_in_every_interleaving(self):
+        """Measured before the guard: three processes racing for a stale lock gave two winners in about 2 of 25 rounds (the
+        loser moved A's fresh lock aside, C took the free name, both ran). The reclaim steps are now serialised and re-checked,
+        so after any ordering of A's and B's steps exactly one live lock exists."""
+        for order in ("A_then_B", "B_then_A"):
+            self.put({"pid": dead_pid(), "run_id": "crashed"})
+            judged_a, judged_b = V.classify_lock(self.path()), V.classify_lock(self.path())
+            first, second = ((judged_a, "A"), (judged_b, "B")) if order == "A_then_B" else ((judged_b, "B"), (judged_a, "A"))
+            self.assertEqual(V.reclaim_lock(self.path(), first[0][2], first[1]), "reclaimed")
+            V.acquire_lock(self.dir, "C", [])
+            self.assertEqual(V.reclaim_lock(self.path(), second[0][2], second[1]), "lost")
+            self.assertEqual(json.loads(self.path().read_text(encoding="utf-8"))["run_id"], "C", order)
+            self.path().unlink()
+
+    def test_reclaim_gives_up_at_once_while_another_reclaimer_is_active(self):
+        self.put({"pid": dead_pid(), "run_id": "crashed"})
+        judged = V.classify_lock(self.path())
+        guard = V._take_guard(self.path())
+        self.assertIsNotNone(guard)
+        try:
+            self.assertIsNone(V._take_guard(self.path()), "the guard is taken by one reclaimer at a time and never waited for")
+            self.assertEqual(V.reclaim_lock(self.path(), judged[2], "B"), "lost")
+            self.assertTrue(self.path().exists())
+        finally:
+            V._drop_guard(guard)
+        self.assertEqual(V.reclaim_lock(self.path(), judged[2], "B"), "reclaimed", "the guard is free again")
+
+    def test_lock_changed_between_judgement_and_removal_is_kept(self):
+        self.put({"pid": dead_pid(), "run_id": "crashed"})
+        judged = V.classify_lock(self.path())
+        self.path().unlink()
+        self.put({"pid": os.getpid(), "pid_created": V.process_start_time(os.getpid()), "run_id": "A"})
+        self.assertEqual(V.reclaim_lock(self.path(), judged[2], "B"), "lost")
+        self.assertEqual(json.loads(self.path().read_text(encoding="utf-8"))["run_id"], "A")
+
+    def test_two_reclaimers_one_wins_and_the_new_lock_survives(self):
+        self.put({"pid": dead_pid(), "run_id": "crashed"})
+        a = V.classify_lock(self.path())
+        b = V.classify_lock(self.path())
+        self.assertEqual((a[0], b[0]), ("STALE", "STALE"))
+        self.assertEqual(V.reclaim_lock(self.path(), a[2], "A"), "reclaimed")
+        self.assertIsNone(V.acquire_lock(self.dir, "A", []))
+        live = self.path().read_bytes()
+        self.assertEqual(V.reclaim_lock(self.path(), b[2], "B"), "lost", "B read the old stale text: it must give up")
+        self.assertEqual(self.path().read_bytes(), live, "A's live lock is back in place")
+        self.assertEqual(self.state(), "ACTIVE")
+        self.assertEqual([p.name for p in self.dir.iterdir() if not p.name.endswith(V.GUARD_SUFFIX)], [V.LOCK_NAME], "nothing else left behind")
+
+    def test_empty_stale_lock_is_compared_by_file_identity_not_text(self):
+        p = self.put("")
+        old = p.stat().st_mtime - V.LOCK_GRACE_S - 5
+        os.utime(p, (old, old))
+        a, b = V.classify_lock(p), V.classify_lock(p)
+        self.assertEqual((a[0], b[0], a[2], b[2]), ("STALE", "STALE", "", ""))
+        self.assertEqual(V.reclaim_lock(p, a[2], "A"), "reclaimed")
+        p.write_text("", encoding="utf-8")  # A's new lock, still empty: same text, different file
+        self.assertEqual(V.reclaim_lock(p, b[2], "B"), "lost", "B must not delete A's fresh, still-empty lock")
+        self.assertTrue(p.exists())
+        self.assertEqual([x.name for x in self.dir.iterdir() if not x.name.endswith(V.GUARD_SUFFIX)], [V.LOCK_NAME])
+
+    def test_second_stop_signal_during_release_cannot_leave_the_lock(self):
+        import signal
+        sig = getattr(signal, "SIGBREAK", None) or signal.SIGTERM
+        before = signal.getsignal(sig)
+        real_release = V.release_lock
+
+        def release_hit_by_second_signal(*a, **k):
+            signal.raise_signal(sig)  # ignored while the lock is being released
+            return real_release(*a, **k)
+
+        def stopped(*_a, **_k):
+            signal.raise_signal(sig)
+            raise AssertionError("the stop signal must interrupt the run")
+        with mock.patch.object(V, "release_lock", release_hit_by_second_signal):
+            code, _, err = self.go(stopped)
+        self.assertEqual(code, 130, err)
+        self.assertIn("the lock was released", err)
+        self.assertFalse(self.path(self.lockdir).exists())
+        self.assertEqual(signal.getsignal(sig), before, "the previous handler is restored")
+
+    def test_lock_in_use_on_windows_is_a_clean_block(self):
+        self.put({"pid": dead_pid(), "run_id": "crashed"})
+        before = self.path().read_bytes()
+
+        def denied(*_a, **_k):
+            raise PermissionError(13, "in use")
+        with mock.patch.object(pathlib.Path, "unlink", denied):
+            with self.assertRaises(V.UsageError) as caught:
+                V.acquire_lock(self.dir, "B", [])
+        self.assertIn("same moment", str(caught.exception))
+        self.assertEqual(self.path().read_bytes(), before)
+
+    def test_signal_right_after_acquire_still_releases_and_says_so(self):
+        real = V.acquire_lock
+
+        def acquire_then_interrupt(*a, **k):
+            real(*a, **k)
+            raise KeyboardInterrupt  # a stop signal lands between acquiring and the rest of the run
+        with mock.patch.object(V, "acquire_lock", acquire_then_interrupt):
+            code, _, err = self.go(never_run)
+        self.assertEqual(code, 130)
+        self.assertIn("the lock was released", err)
+        self.assertFalse(self.path(self.lockdir).exists())
+
+    def test_interrupt_before_the_lock_is_taken_is_not_reported_as_released(self):
+        def interrupted(*_a, **_k):
+            raise KeyboardInterrupt
+        with mock.patch.object(V, "acquire_lock", interrupted):
+            code, _, err = self.go(never_run)
+        self.assertEqual(code, 130)
+        self.assertNotIn("was released", err)
+        self.assertIn("--lock-status", err)
+
+    def test_keyboard_interrupt_stops_and_releases(self):
+        def interrupted(*_a, **_k):
+            self.assertEqual(self.state(self.lockdir), "ACTIVE")
+            raise KeyboardInterrupt
+        code, _, err = self.go(interrupted)
+        self.assertEqual(code, 130)
+        self.assertIn("STATUS: INTERRUPTED", err)
+        self.assertFalse(self.path(self.lockdir).exists())
+
+    def test_stop_signal_reaches_the_finally_and_handlers_are_restored(self):
+        import signal
+        sig = getattr(signal, "SIGBREAK", None) or signal.SIGTERM
+        before = signal.getsignal(sig)
+
+        def stopped(*_a, **_k):
+            signal.raise_signal(sig)
+            raise AssertionError("the stop signal must interrupt the run")
+        code, _, err = self.go(stopped)
+        self.assertEqual(code, 130, err)
+        self.assertFalse(self.path(self.lockdir).exists())
+        self.assertEqual(signal.getsignal(sig), before)
+
+    def test_interrupt_stops_the_running_test_process(self):
+        killed = []
+
+        class Proc:
+            pid = 4242
+            returncode = None
+
+            def communicate(self, timeout=None):
+                raise KeyboardInterrupt
+        log = self.repo / "t.log"
+        with mock.patch.object(V.subprocess, "Popen", lambda *a, **k: Proc()), mock.patch.object(V, "kill_tree", killed.append):
+            with self.assertRaises(KeyboardInterrupt):
+                V.subprocess_runner(["x"], self.repo, {}, 60, log)
+        self.assertEqual(len(killed), 1, "the child process tree is stopped before unwinding")
+
+    def test_hard_killed_holder_leaves_a_stale_lock_the_next_run_reclaims(self):
+        script = ("import importlib.util, pathlib, sys\n"
+                  f"s = importlib.util.spec_from_file_location('v', {str(ROOT / 'scripts' / 'validate.py')!r})\n"
+                  "v = importlib.util.module_from_spec(s); s.loader.exec_module(v)\n"
+                  f"v.acquire_lock(pathlib.Path({str(self.dir)!r}), 'killed-run', [])\n"
+                  "print('LOCKED', flush=True)\n"
+                  "sys.stdin.read()\n")
+        proc = subprocess.Popen([PY, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(proc.stdout.readline().strip(), "LOCKED")
+            self.assertEqual(self.state(), "ACTIVE", "another live process holds it")
+            with self.assertRaises(V.UsageError):
+                V.acquire_lock(self.dir, "next", [])
+        finally:
+            proc.kill()
+            proc.wait(30)
+            proc.stdin.close()
+            proc.stdout.close()
+        self.assertEqual(self.state(), "STALE", "a hard kill skips cleanup; the lock is recognised as stale")
+        note = V.acquire_lock(self.dir, "next", [])
+        self.assertIn("run_id killed-run", note)
+        self.assertEqual(self.state(), "ACTIVE")
 
 
 if __name__ == "__main__":

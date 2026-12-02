@@ -2,7 +2,7 @@
 """Deepal Companion validation runner: picks and runs the tests a change needs, or a whole suite.
 
 The test list lives in scripts/test-registry.json. Dependencies are read from the source on every run (Python imports,
-the browser harness routes in tests/test_browser.cjs, and which test files name which frontend files). Nothing is cached:
+the browser harness routes in tests/test_browser.cjs, and which test files name which frontend files). No result is cached:
 every run executes its tests again. Tests run one after another. Reports and task snapshots are written outside the
 repository (see --output-dir). Python 3.12, standard library only.
 
@@ -17,6 +17,10 @@ Examples
 
 Every run that builds or tests holds validate.lock in the working tree's default output folder (whatever --output-dir says): a second run exits 2 (STATUS: BLOCKED) while a live run holds
 it; a lock left by a dead process is reclaimed. Each run prints RUN_ID and writes runs/<run_id>/report.json (--run-id names it).
+The lock records pid and process creation time: --lock-status prints AVAILABLE, ACTIVE, STALE (owner gone or pid reused)
+or UNKNOWN (cannot be confirmed: blocked), never waiting; --reclaim-stale-lock removes only a confirmed STALE lock. Never
+poll the lock file in a loop. Ctrl+C, SIGTERM and SIGBREAK stop the tests and release the lock; a hard kill leaves a STALE
+lock that the next run reclaims.
 """
 from __future__ import annotations
 
@@ -25,6 +29,7 @@ import ast
 import collections
 import datetime as _dt
 import fnmatch
+import functools
 import gzip
 import hashlib
 import json
@@ -32,6 +37,7 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -88,29 +94,42 @@ def harness_scan(repo: pathlib.Path, registry: dict) -> tuple[set, dict]:
     return modes, routes
 
 
+@functools.lru_cache(maxsize=512)
+def _package_imports(source: str) -> frozenset | None:
+    """Package modules a backend source text imports (None: unparsable). A pure function of the text, so callers that plan
+    many times in one process (task.py, the runner's tests) parse each unchanged file once; files are still read every time."""
+    found = set()
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level >= 1:
+                found |= {module.split(".")[0]} if module else {a.name for a in node.names}
+            elif module.startswith("custom_components.deepal_companion"):
+                rest = module.split(".")[2:]
+                found |= {rest[0]} if rest else {a.name for a in node.names}
+        elif isinstance(node, ast.Import):
+            found |= {a.name.split(".")[2] for a in node.names if a.name.startswith("custom_components.deepal_companion.")}
+    return frozenset(found)
+
+
 def backend_graph(repo: pathlib.Path) -> tuple[dict, dict, set]:
     """Backend module -> modules it imports; module -> every module that imports it (directly or not); unreadable modules."""
     pkg = repo / BACKEND_REL
     mods = {p.stem: p for p in pkg.glob("*.py")}
     graph, unreadable = {}, set()
     for name, path in mods.items():
-        found = set()
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError, ValueError):
+            found = _package_imports(path.read_text(encoding="utf-8"))
+        except UnicodeDecodeError:
+            found = None
+        if found is None:
             unreadable.add(name)
             graph[name] = set()
             continue
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                module = node.module or ""
-                if node.level >= 1:
-                    found |= {module.split(".")[0]} if module else {a.name for a in node.names}
-                elif module.startswith("custom_components.deepal_companion"):
-                    rest = module.split(".")[2:]
-                    found |= {rest[0]} if rest else {a.name for a in node.names}
-            elif isinstance(node, ast.Import):
-                found |= {a.name.split(".")[2] for a in node.names if a.name.startswith("custom_components.deepal_companion.")}
         graph[name] = {m for m in found if m in mods and m != name}
     importers = {name: set() for name in mods}
     for name in mods:
@@ -208,6 +227,17 @@ def check_registry(repo: pathlib.Path, registry: dict) -> list[str]:
     for rel in registry.get("reference_scan_exclude", []):
         if not (repo / rel).exists():
             problems.append(f"reference_scan_exclude names a missing file: {rel}")
+    # The suite --affected escalates to, the tooling modules it leaves out (each must stay selectable through its own
+    # entry) and the generated config files the card source reaches the backend through.
+    suite = registry.get("affected_python_suite", "py_unittest")
+    if suite not in known or known[suite].get("kind") != "python_suite":
+        problems.append(f"affected_python_suite is not a registered python_suite: {suite}")
+    for name in registry.get("python_tooling_tests", []):
+        if "py:" + name not in known or not (repo / "tests" / (name + ".py")).exists():
+            problems.append(f"python_tooling_tests names {name}, which has no test file or py:{name} entry")
+    for rel in registry.get("generated_config", []):
+        if not (repo / rel).exists():
+            problems.append(f"generated_config names a missing file: {rel}")
     for rel in helpers | fixtures:
         if not (repo / rel).exists():
             problems.append(f"registered helper or fixture is missing: {rel}")
@@ -228,6 +258,7 @@ def check_registry(repo: pathlib.Path, registry: dict) -> list[str]:
             mode_only = [m for m, where in routes.items() if t["mode"] in where and "DEFAULT" not in where]
             if mode_only:
                 problems.append(f"{t['id']} claims default coverage but these modules run only in modes: {mode_only}")
+    problems += component_problems(repo, registry)
     # CI workflow and package.json.
     problems += check_ci(repo, registry)
     pkg = json.loads(read(repo, "package.json")).get("scripts", {})
@@ -454,7 +485,9 @@ def snapshot_create(repo: pathlib.Path, registry: dict, output: pathlib.Path, na
     data = {"created": _dt.datetime.now().isoformat(timespec="seconds"), "repo": str(repo), "files": files}
     # Baseline text of the few files that may get a reduced VISUAL selection: without it no change is ever called visual.
     texts = {}
-    for rel in (registry.get("visual_classification") or {}).get("files", {}):
+    comp_files = [r for c in (registry.get("components") or {}).values() if isinstance(c, dict)
+                  for r in (c.get("sources") or []) + (c.get("generated") or [])]
+    for rel in list((registry.get("visual_classification") or {}).get("files", {})) + comp_files:
         try:
             texts[rel] = (repo / rel).read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError):
@@ -477,6 +510,7 @@ def snapshot_changes(repo: pathlib.Path, registry: dict, output: pathlib.Path, n
         visual = visual_change(repo, registry, snap, old, new, change)
         if visual:
             change["classification"] = visual
+    generated_provenance(repo, registry, snap, old, new, changes)
     return changes
 
 
@@ -554,10 +588,131 @@ def _snapshot_changes(old: dict, new: dict) -> list[dict]:
 
 
 # --------------------------------------------------------------------------------------------------- selection
+# --------------------------------------------------------------------------------------------------- components
+COMPONENT_KEYS = {"sources", "generated", "tests", "integration", "shared", "backend", "requires_build", "broaden_when", "note"}
+
+
+def component_problems(repo: pathlib.Path, registry: dict) -> list[str]:
+    """Every reason the registry 'components' map cannot be trusted. Any problem disables component-aware selection."""
+    comps, problems = registry.get("components", {}), []
+    if not isinstance(comps, dict):
+        return ["components must be an object"]
+    known, owner = by_id(registry), {}
+    shared = set(registry.get("shared_frontend", []))
+    for cid, comp in comps.items():
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", str(cid)) or not isinstance(comp, dict):
+            problems.append(f"component {cid}: invalid id or entry")
+            continue
+        extra = set(comp) - COMPONENT_KEYS
+        if extra:
+            problems.append(f"component {cid}: unknown keys {sorted(extra)}")
+        lists = {}
+        for key in ("sources", "tests", "generated", "integration", "shared", "backend"):
+            value = comp.get(key, [])
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                problems.append(f"component {cid}: '{key}' must be a list of strings")
+                value = []
+            lists[key] = value
+        for key in ("sources", "tests"):
+            if not lists[key]:
+                problems.append(f"component {cid}: '{key}' must not be empty")
+        if not isinstance(comp.get("requires_build", False), bool):
+            problems.append(f"component {cid}: 'requires_build' must be true or false")
+        for rel in lists["sources"]:
+            if not (repo / rel).is_file():
+                problems.append(f"component {cid}: source {rel} does not exist")
+            if rel in shared or rel == "source/card.js":
+                problems.append(f"component {cid}: {rel} is shared frontend infrastructure and cannot be component-owned")
+            if rel in owner:
+                problems.append(f"component {cid}: {rel} is already owned by component {owner[rel]}")
+            owner.setdefault(rel, cid)
+        for rel in lists["generated"] + lists["shared"] + lists["backend"]:
+            if not (repo / rel).exists():
+                problems.append(f"component {cid}: dependency {rel} does not exist")
+        for tid in lists["tests"] + lists["integration"]:
+            if tid not in known:
+                problems.append(f"component {cid}: unknown test id {tid}")
+    return problems
+
+
+def component_of(registry: dict, rel: str) -> str | None:
+    comps = registry.get("components") or {}
+    return next((cid for cid, c in comps.items() if isinstance(c, dict) and rel in (c.get("sources") or [])), None)
+
+
+def generated_provenance(repo: pathlib.Path, registry: dict, snap: dict, old: dict, new: dict, changes: list[dict]):
+    """Mark a changed generated bundle 'GENERATED: built from <ids>' only when it is proven to be the snapshot bundle with
+    exactly the changed component sources swapped in (LF; each old source found once), and its .gz decompresses to it.
+    Baselines must match the snapshot hashes. A manual edit, another source, or no baseline leaves it unmarked (broad)."""
+    texts = snap.get("texts") or {}
+    sha = lambda b: hashlib.sha256(b).hexdigest()
+    changed = {c["path"] for c in changes if c.get("change") == "modified"}
+    comp_changes = sorted(p for p in changed if component_of(registry, p))
+    if not comp_changes or component_problems(repo, registry):
+        return
+    bundles = sorted({b for c in (registry.get("components") or {}).values() for b in (c.get("generated") or [])})
+    for bundle in bundles:
+        if bundle not in changed or bundle not in texts or sha(texts[bundle].encode("utf-8")) != old.get(bundle):
+            continue
+        try:
+            current = (repo / bundle).read_bytes()
+        except OSError:
+            continue
+        if sha(current) != new.get(bundle):
+            continue
+        candidate, ok = texts[bundle], True
+        for rel in comp_changes:
+            before = texts.get(rel)
+            try:
+                after = (repo / rel).read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                after = None
+            if before is None or after is None or sha(before.encode("utf-8")) != old.get(rel):
+                ok = False
+                break
+            a, b = before.replace("\r\n", "\n"), after.replace("\r\n", "\n")
+            if candidate.count(a) != 1:
+                ok = False
+                break
+            candidate = candidate.replace(a, b)
+        if not ok or candidate.encode("utf-8") != current:
+            continue
+        label = "GENERATED: built from " + ", ".join(sorted({component_of(registry, r) for r in comp_changes}))
+        for change in changes:
+            if change["path"] == bundle:
+                change["classification"] = label
+            elif change["path"] == bundle + ".gz":
+                try:
+                    if gzip.decompress((repo / change["path"]).read_bytes()) == current:
+                        change["classification"] = label
+                except (OSError, EOFError, gzip.BadGzipFile):
+                    pass
+
+
+def component_scope(registry: dict, changes: list[dict]) -> list[str] | None:
+    """Component ids when every change is a component-owned source edit or a proven generated bundle; else None (broad)."""
+    comps = registry.get("components") or {}
+    owned = sorted({component_of(registry, c["path"]) for c in changes
+                    if component_of(registry, c["path"]) and c.get("change") == "modified"})
+    if not owned:
+        return None
+    bundles = {b for c in comps.values() for b in (c.get("generated") or [])}
+    for change in changes:
+        rel, label = change["path"], str(change.get("classification", ""))
+        if component_of(registry, rel) and change.get("change") == "modified":
+            continue
+        if (label.startswith("GENERATED: built from ") and rel.removesuffix(".gz") in bundles
+                and set(label.removeprefix("GENERATED: built from ").split(", ")) <= set(owned)):
+            continue
+        return None
+    return owned
+
+
 class Plan:
     def __init__(self, mode: str):
         self.mode, self.ids, self.reasons, self.risk = mode, set(), {}, "low"
         self.changes, self.areas, self.fallback, self.notes, self.build_required = [], [], None, [], False
+        self.components = []
 
     def add(self, tid: str, reason: str):
         self.ids.add(tid)
@@ -628,7 +783,31 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
     fe_importers = frontend_importers(repo)
     groups = registry.get("groups", {})
     high_backend = registry.get("high_risk_backend", [])
+    # The whole-suite escalation of --affected: py_backend leaves out the local tooling tests (python_tooling_tests), which
+    # their own files select. --full, --release, --backend, "full" areas and fallbacks keep py_unittest.
+    suite = registry.get("affected_python_suite", "py_unittest")
     plan.changes = changes
+    if plan.mode == "affected" and registry.get("components"):
+        problems = component_problems(repo, registry)
+        scope = None if problems else component_scope(registry, changes)
+        if problems:
+            plan.notes.append("component map invalid, broad selection kept: " + "; ".join(problems[:3]))
+        if scope:
+            # Verified component-local change: its own and integration tests plus the build; no other file changed.
+            comps = registry["components"]
+            plan.components = scope
+            for cid in scope:
+                for tid in comps[cid]["tests"] + comps[cid].get("integration", []):
+                    plan.add(tid, f"component {cid}")
+                if comps[cid].get("requires_build"):
+                    plan.build_required = True
+            for change in changes:
+                cid = component_of(registry, change["path"])
+                plan.areas.append({"path": change["path"], "area": "component:" + (cid or "generated"), "risk": "medium",
+                                   "classification": change.get("classification") or "COMPONENT_LOCAL"})
+            plan.raise_risk("medium")
+            plan.notes.append("component scope: " + ", ".join(scope) + " (component development validation, not full or release)")
+            return plan
 
     def backend(module: str, rel: str, record: dict) -> str:
         """Select Python tests for one changed backend module; returns the risk."""
@@ -639,13 +818,13 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
             why = (f"high-risk or shared backend module {module} (imported directly by {len(direct)})" if module in high_backend or shared
                    else "backend files that could not be parsed: " + ", ".join(sorted(unreadable)))
             record["escalated"] = why
-            plan.add("py_unittest", f"{rel}: {why}")
+            plan.add(suite, f"{rel}: {why}")
             return "high"
         chosen = [n for n, mods in loads.items() if mods & affected]
         unknown = [n for n, mods in loads.items() if not mods and not any(f in texts.get("tests/" + n + ".py", "") for f in (".js", ".json"))]
         if not chosen:
             record["escalated"] = f"no Python test loads {module}"
-            plan.add("py_unittest", f"no Python test loads {module}; running all Python tests")
+            plan.add(suite, f"no Python test loads {module}; running all Python tests")
             return "high"
         for n in chosen:
             plan.add("py:" + n, f"loads {sorted(loads[n] & affected)} (affected by {rel})")
@@ -656,6 +835,23 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
     def name_pattern(name: str):
         # A file name counts only as a whole name ("lang/el.js" names el.js; "companion-panel.js" does not).
         return re.compile(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])" if not name.endswith(".js") else r"(?<![\w-])" + re.escape(name))
+
+    def data_readers(data: str, why: str, record: dict) -> str:
+        """A data file (translations, phone texts, generated defaults): select as if every backend module that names it,
+        or its folder, had changed. Returns the risk."""
+        names = {data.split("/")[-1]} | ({data.split("/")[-2]} if data.count("/") > 2 else set())
+        readers = sorted(p.stem for p in (repo / BACKEND_REL).glob("*.py")
+                         if any(name_pattern(n).search(p.read_text(encoding="utf-8", errors="replace")) for n in names))
+        record["read_by"] = sorted(set(record.get("read_by", [])) | set(readers))
+        if not readers:
+            record["escalated"] = "no backend module names this file"
+            plan.add(suite, f"{why}: no backend module names it; running all Python tests")
+            return "high"
+        risk = "medium"
+        for module in readers:
+            if backend(module, why + " (read by " + module + ".py)", record) == "high":
+                risk = "high"
+        return risk
 
     for change in changes:
         rel = change["path"]
@@ -701,19 +897,26 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
                 if backend(pathlib.Path(rel).stem, rel, record) == "high":
                     risk = "high"
             elif directive == "backend_readers":
-                # A data file (translations, phone texts, generated defaults): select as if every backend module that
-                # names it, or its folder, had changed.
-                names = {rel.split("/")[-1]} | ({rel.split("/")[-2]} if rel.count("/") > 2 else set())
-                readers = sorted(p.stem for p in (repo / BACKEND_REL).glob("*.py")
-                                 if any(name_pattern(n).search(p.read_text(encoding="utf-8", errors="replace")) for n in names))
-                record["read_by"] = readers
-                if not readers:
-                    record["escalated"] = "no backend module names this file"
-                    plan.add("py_unittest", f"{rel}: no backend module names it; running all Python tests")
+                if data_readers(rel, rel, record) == "high":
                     risk = "high"
-                for module in readers:
-                    if backend(module, rel + " (read by " + module + ".py)", record) == "high":
-                        risk = "high"
+            elif directive == "generated_config":
+                # This file reaches the backend only through the generated config files (scripts/build.cjs). Unchanged
+                # config means unchanged backend input: the build runs in this batch and generated_unchanged fails if it
+                # would change them, so a passing run cannot hide a config change. A config file in the change list is
+                # selected by its own area; task-file runs (--files) name only some files, so git decides for the rest.
+                plan.build_required = True
+                listed = {c["path"] for c in changes}
+                unlisted = [p for p in registry.get("generated_config", []) if p not in listed]
+                if unlisted and any(c.get("source") == "task files" for c in changes):
+                    try:
+                        dirty = git(repo, "status", "--porcelain", "-z", "--", *unlisted).decode("utf-8", "surrogateescape")
+                        moved = sorted(p for p in unlisted if p in dirty)
+                    except UsageError:
+                        moved = unlisted
+                    for config in moved:
+                        record.setdefault("generated_config_changed", []).append(config)
+                        if data_readers(config, f"{rel}: generated {config} differs from git HEAD", record) == "high":
+                            risk = "high"
             elif directive == "test_file":
                 ids = resolve_test_file(rel, registry, routes)
                 if rel.endswith(".py"):
@@ -779,6 +982,14 @@ def finalise(registry: dict, plan: Plan) -> list[dict]:
         if cover and cover in plan.ids:
             plan.ids.discard(tid)
             plan.notes.append(f"{tid} not run separately: {cover} runs it")
+    # The affected suite runs every Python module except the tooling tests, so a single module beside it would run twice.
+    suite = registry.get("affected_python_suite")
+    if suite and suite != "py_unittest" and suite in plan.ids:
+        tooling = {"py:" + n for n in registry.get("python_tooling_tests", [])}
+        for tid in list(plan.ids):
+            if tests[tid]["kind"] == "python_module" and tid not in tooling:
+                plan.ids.discard(tid)
+                plan.notes.append(f"{tid} not run separately: {suite} runs it")
     return sorted((tests[t] for t in plan.ids), key=lambda t: (t["order"], t["id"]))
 
 
@@ -839,7 +1050,66 @@ def pid_alive(pid) -> bool:
     return True
 
 
+def process_start_time(pid) -> str | None:
+    """Creation time of a running process as an opaque token, or None when it cannot be read (process gone, no access,
+    unsupported platform). Together with the pid it identifies one process: a recycled pid has another creation time."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if pid <= 0:
+        return None
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return None
+        try:
+            code = wintypes.DWORD()  # an exited process stays queryable while someone holds a handle: not running
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != 259:  # STILL_ACTIVE
+                return None
+            times = [wintypes.FILETIME() for _ in range(4)]
+            if not kernel32.GetProcessTimes(handle, *[ctypes.byref(t) for t in times]):
+                return None
+            return f"win:{(times[0].dwHighDateTime << 32) | times[0].dwLowDateTime}"
+        finally:
+            kernel32.CloseHandle(handle)
+    try:  # Linux: field 22 of /proc/<pid>/stat (clock ticks since boot); the name in field 2 may contain spaces
+        stat = pathlib.Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        return "proc:" + stat.rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        pass
+    try:  # other POSIX systems (macOS): the start time ps reports
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout.strip()
+        return f"ps:{out}" if out else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def owner_gone(pid, created=None, alive=None, identity=None) -> bool:
+    """True only when it is certain that the process recorded as (pid, creation time) no longer runs: the pid is gone,
+    or it now belongs to a process with another creation time. Without a recorded creation time a live pid counts as
+    the owner (fail closed)."""
+    alive = alive or pid_alive
+    identity = identity or process_start_time
+    if not alive(pid):
+        return True
+    if not created:
+        return False
+    current = identity(pid)
+    return current is not None and current != created
+
+
 LOCK_NAME = "validate.lock"
+LOCK_GRACE_S = 30  # a lock file without readable content is a starting run for this long, then it is stale
+LOCK_EXIT = {"AVAILABLE": 0, "STALE": 0, "ACTIVE": 2, "UNKNOWN": 2}
 
 
 def lock_dir(repo: pathlib.Path) -> pathlib.Path:
@@ -848,13 +1118,151 @@ def lock_dir(repo: pathlib.Path) -> pathlib.Path:
     return default_output(repo)
 
 
-def acquire_lock(output: pathlib.Path, run_id: str, argv: list, alive=pid_alive, name: str = LOCK_NAME) -> str | None:
+def _stamp(st) -> tuple:
+    """Identity of one lock file (not just its text): two different empty files never share it."""
+    return (st.st_ino, st.st_dev, st.st_size, st.st_mtime_ns)
+
+
+class LockText(str):
+    """The text of a lock as read, carrying the identity (`stamp`) of the file it came from."""
+    stamp = None
+
+
+def classify_lock(path: pathlib.Path, alive=pid_alive, identity=process_start_time) -> tuple[str, dict, str | None, str]:
+    """(state, holder, raw text, reason) of a lock file; never waits and never changes it.
+    AVAILABLE no lock. ACTIVE its pid runs and has the recorded creation time. STALE the pid is gone, the pid now belongs
+    to another process (creation time differs: pid reuse), or the file has no readable owner and is older than
+    LOCK_GRACE_S. UNKNOWN (fail closed): no readable owner yet but recent (a run is starting), the file cannot be read, or
+    the pid runs but its identity cannot be confirmed (no recorded creation time, or it cannot be read for that pid)."""
+    try:
+        before = _stamp(path.stat())
+        raw = LockText(path.read_text(encoding="utf-8"))
+        raw.stamp = before
+        if _stamp(path.stat()) != before:
+            return "UNKNOWN", {}, None, "the lock changed while it was read: a run is starting or ending"
+    except FileNotFoundError:
+        return "AVAILABLE", {}, None, "no lock"
+    except (OSError, UnicodeDecodeError) as error:
+        return "UNKNOWN", {}, None, f"the lock cannot be read ({type(error).__name__})"
+    try:
+        holder = json.loads(raw)
+        if not isinstance(holder, dict) or "pid" not in holder:
+            raise ValueError("no owner")
+    except ValueError:
+        try:
+            age = time.time() - path.stat().st_mtime
+        except FileNotFoundError:
+            return "AVAILABLE", {}, None, "no lock"
+        if age < LOCK_GRACE_S:
+            return "UNKNOWN", {}, raw, f"the lock has no readable owner yet ({age:.0f} s old): a run may be starting"
+        return "STALE", {}, raw, f"the lock has no readable owner and is {age:.0f} s old"
+    pid = holder.get("pid")
+    if not alive(pid):
+        return "STALE", holder, raw, f"pid {pid} is gone"
+    recorded = holder.get("pid_created")
+    if not recorded:
+        return "UNKNOWN", holder, raw, f"pid {pid} is running but the lock records no creation time (older lock format)"
+    current = identity(pid)
+    if current is None:
+        return "UNKNOWN", holder, raw, f"pid {pid} is running but its creation time cannot be read"
+    if current != recorded:
+        return "STALE", holder, raw, f"pid {pid} now belongs to another process (pid reused)"
+    return "ACTIVE", holder, raw, f"pid {pid} is the run that took the lock"
+
+
+def _task_of(holder: dict) -> str | None:
+    """The task.py task a run belongs to (run ids made by task.py end in -task-<ID>), if any."""
+    found = re.search(r"-task-([\w.-]+)$", str(holder.get("run_id") or ""))
+    return found.group(1) if found else None
+
+
+def lock_report(path: pathlib.Path, state: str, holder: dict, reason: str) -> str:
+    owner = (f"run_id {holder.get('run_id', '?')}, pid {holder.get('pid', '?')}, started {holder.get('started', '?')}, "
+             f"argv {' '.join(map(str, holder.get('argv') or [])) or '-'}") if holder else "-"
+    tid = _task_of(holder)
+    read = f"python .claude/task.py result {tid}" if tid else "python .claude/task.py result ID (the task that started it)"
+    nxt = {"AVAILABLE": "nothing to do",
+           "ACTIVE": f"do not wait in a loop or start another run; read its result: {read}",
+           "STALE": "python scripts/validate.py --reclaim-stale-lock (a normal run also reclaims it)",
+           "UNKNOWN": "do not delete the lock while its process may run; check python scripts/validate.py --lock-status "
+                      "again and ask the owner"}[state]
+    return f"LOCK_STATUS: {state}\nLOCK_PATH: {path}\nLOCK_OWNER: {owner}\nLOCK_REASON: {reason}\nNEXT: {nxt}"
+
+
+GUARD_SUFFIX = ".guard"
+
+
+def _take_guard(path: pathlib.Path):
+    """A non-blocking operating-system lock on `<lock>.guard`: it serialises the removal of stale locks, is released by the
+    system when its holder dies (nothing to clean up or wait for), and is never waited for. None when another reclaimer holds it."""
+    try:
+        handle = open(path.with_name(path.name + GUARD_SUFFIX), "a+b")
+    except OSError:
+        return None  # an unwritable lock folder: fail closed, the stale lock is left alone
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    return handle
+
+
+def _drop_guard(handle):
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
+    handle.close()  # closing also releases the POSIX lock
+
+
+def reclaim_lock(path: pathlib.Path, raw: str, tag: str) -> str:
+    """Remove a lock judged stale from the text (and file identity) `raw` came from, race-safely. Only one reclaimer at a time
+    (the guard); under it the lock is read again and deleted only if it is still the judged file, so a lock another run created
+    after the judgement is never touched and the lock name is never free while a live lock exists (an earlier design moved the
+    file aside and put it back, which let a third run take the name and two runs held the lock). A stale lock's creator is gone,
+    so nothing else can change it meanwhile. Returns reclaimed | gone (already removed) | lost (a new holder took it, another
+    reclaimer is active, or it is in use). Touches nothing but the lock file (and the empty guard file)."""
+    guard = _take_guard(path)
+    if guard is None:
+        return "lost"
+    try:
+        try:
+            stamp_now = _stamp(path.stat())
+            text_now = path.read_text(encoding="utf-8")
+            if _stamp(path.stat()) != stamp_now:
+                return "lost"
+        except FileNotFoundError:
+            return "gone"
+        except (OSError, UnicodeDecodeError):
+            return "lost"
+        stamp = getattr(raw, "stamp", None)
+        if text_now != raw or (stamp is not None and stamp_now != stamp):
+            return "lost"
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return "gone"
+        except PermissionError:  # Windows: its creator still has the file open, so it is a live holder
+            return "lost"
+        return "reclaimed"
+    finally:
+        _drop_guard(guard)
+
+
+def acquire_lock(output: pathlib.Path, run_id: str, argv: list, alive=pid_alive, name: str = LOCK_NAME,
+                 identity=process_start_time) -> str | None:
     """One build-and-test run at a time per working tree (task.py, direct and release runs alike); main() passes lock_dir().
-    Returns a note when a stale lock was reclaimed; raises UsageError while a live run holds it.
-    Simultaneous starts: O_EXCL lets exactly one create the file. A stale lock is reclaimed by renaming it to a private
-    name and checking that the renamed file is the stale one read; if a new holder's lock was moved instead, it is put back
-    and this caller gives up. PID reuse: a recycled pid looks alive, so the lock is kept (never reclaimed on a guess); the
-    message names the file for the owner to remove."""
+    Returns a note when a stale lock was reclaimed; raises UsageError at once (never waits) while the lock is ACTIVE or
+    UNKNOWN (see classify_lock). Simultaneous starts: O_EXCL lets exactly one create the file; a STALE lock is removed
+    through reclaim_lock. The lock records pid and process creation time, so a recycled pid is recognised as stale."""
     output.mkdir(parents=True, exist_ok=True)
     path = output / name
     note = None
@@ -862,44 +1270,24 @@ def acquire_lock(output: pathlib.Path, run_id: str, argv: list, alive=pid_alive,
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
-            try:
-                raw = path.read_text(encoding="utf-8")
-                holder = json.loads(raw)
-            except (OSError, ValueError):
-                raw, holder = None, {}
-                try:  # half-written by a starting run: give it a moment before calling it stale
-                    if time.time() - path.stat().st_mtime < 30:
-                        raise UsageError(f"another validation run is starting ({path}); wait and read its result")
-                except FileNotFoundError:
-                    continue
-            if holder and alive(holder.get("pid")):
-                raise UsageError(f"another validation run is in progress: run_id {holder.get('run_id')} (pid {holder.get('pid')}, "
-                                 f"started {holder.get('started')}). Wait for it; read its result instead of starting another. "
-                                 f"If that process is not a validation run (reused pid), remove {path}")
-            tomb = path.with_name(f"{name}.stale.{os.getpid()}.{run_id}")
-            try:
-                os.replace(path, tomb)
-            except FileNotFoundError:
-                continue  # another caller reclaimed it first; compete again for a fresh lock
-            try:
-                moved = tomb.read_text(encoding="utf-8")
-            except OSError:
-                moved = None
-            if raw is not None and moved != raw:  # we moved a lock created after our read: give it back, do not run
-                try:
-                    os.link(tomb, path)
-                except OSError:
-                    pass
-                tomb.unlink(missing_ok=True)
-                raise UsageError(f"another validation run took the lock {path} at the same moment; read its result")
-            tomb.unlink(missing_ok=True)
-            note = f"reclaimed a stale validation lock from run_id {holder.get('run_id', 'unknown')} (pid {holder.get('pid', '?')} is gone)"
+            state, holder, raw, reason = classify_lock(path, alive, identity)
+            if state == "AVAILABLE":
+                continue
+            if state != "STALE" or raw is None:
+                raise UsageError(f"another validation run holds the lock ({state}: {reason}); run_id {holder.get('run_id', '?')}\n"
+                                 + lock_report(path, state, holder, reason))
+            outcome = reclaim_lock(path, raw, run_id)
+            if outcome == "lost":
+                raise UsageError(f"another validation run took the lock {path} at the same moment; read its result "
+                                 "(python scripts/validate.py --lock-status)")
+            if outcome == "reclaimed":
+                note = f"reclaimed a stale validation lock from run_id {holder.get('run_id', 'unknown')} ({reason})"
             continue
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"pid": os.getpid(), "run_id": run_id, "started": _dt.datetime.now().isoformat(timespec="seconds"),
-                       "argv": [str(a) for a in argv]}, f)
+            json.dump({"pid": os.getpid(), "pid_created": identity(os.getpid()), "run_id": run_id,
+                       "started": _dt.datetime.now().isoformat(timespec="seconds"), "argv": [str(a) for a in argv]}, f)
         return note
-    raise UsageError(f"could not take the validation lock {path}")
+    raise UsageError(f"could not take the validation lock {path} (python scripts/validate.py --lock-status)")
 
 
 def release_lock(output: pathlib.Path, run_id: str, name: str = LOCK_NAME):
@@ -907,9 +1295,11 @@ def release_lock(output: pathlib.Path, run_id: str, name: str = LOCK_NAME):
     try:
         holder = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return
-    if holder.get("run_id") == run_id and holder.get("pid") == os.getpid():
+        return False
+    if isinstance(holder, dict) and holder.get("run_id") == run_id and holder.get("pid") == os.getpid():
         path.unlink(missing_ok=True)
+        return True
+    return False
 
 
 def kill_tree(proc: subprocess.Popen):
@@ -944,6 +1334,9 @@ def subprocess_runner(args: list, cwd: pathlib.Path, env: dict, timeout: int, lo
         except subprocess.TimeoutExpired:
             out, err = b"", b"(output not collected: processes still held the output after the timeout)"
         result = {"rc": None, "error": f"timed out after {timeout} s (process tree stopped)"}
+    except BaseException:  # Ctrl+C or a stop signal: the test runs in its own process group, so stop it before unwinding
+        kill_tree(proc)
+        raise
     result["output"] = (out or b"").decode("utf-8", "replace") + (err or b"").decode("utf-8", "replace")
     result["ms"] = round((time.perf_counter() - start) * 1000)
     log.write_text(result["output"], encoding="utf-8", errors="replace")
@@ -1037,6 +1430,10 @@ def execute(repo: pathlib.Path, registry: dict, entries: list[dict], run_dir: pa
                 after = generated_hashes(repo)
                 problems = [f"{p}: changed by the build (generated files were out of date)" for p in sorted(set(before_build) | set(after))
                             if before_build.get(p) != after.get(p)]
+                config = [p for p in problems if p.split(":")[0] in registry.get("generated_config", [])]
+                if config:
+                    # The plan skipped backend tests because this config was unchanged; a rerun of the failures alone would too.
+                    problems.append("generated config changed: run --affected again, not --failed")
             log.write_text("\n".join(problems) + ("\n" if problems else "OK\n"), encoding="utf-8")
             rec.update(status="FAILED" if problems else "PASSED", detail=excerpt("\n".join(problems)) if problems else None,
                        count=len(problems), log=str(log), duration_ms=round((time.perf_counter() - start) * 1000))
@@ -1083,6 +1480,7 @@ def summarise(plan: Plan, entries: list[dict], results: list[dict] | None, repor
     return {
         "STATUS": status + (" (LOCAL VALIDATION ONLY; CI-only checks pending)" if counts["PENDING_CI"] and status == "PASS" else ""),
         "MODE": plan.mode, "CHANGE_SCOPE": describe_scope(plan), "RISK": plan.risk.upper(),
+        "COMPONENT_SCOPE": ", ".join(plan.components) or "none (broad selection)",
         "SELECTION_REASON": "; ".join(sorted({a["area"] for a in plan.areas})) or plan.mode,
         "FALLBACK_REASON": plan.fallback or "none",
         "BUILD_REQUIRED": "yes" if any(e["id"] == "build" for e in entries) else "no",
@@ -1146,6 +1544,9 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--check-registry", action="store_true", help="check that the registry covers every test, mode and CI step")
     m.add_argument("--list", action="store_true", help="list registry ids")
     m.add_argument("--snapshot-create", metavar="NAME", help="record file hashes at task start")
+    m.add_argument("--lock-status", action="store_true", help="print LOCK_STATUS AVAILABLE|ACTIVE|STALE|UNKNOWN and the owner; "
+                   "exit 0 for AVAILABLE/STALE, 2 for ACTIVE/UNKNOWN; never waits")
+    m.add_argument("--reclaim-stale-lock", action="store_true", help="remove the lock only when it is confirmed STALE; runs no test")
     scope = p.add_mutually_exclusive_group()
     scope.add_argument("--files", nargs="+", metavar="PATH", help="the files the task changed (with --affected)")
     scope.add_argument("--base", metavar="REF", help="git commit to compare with (with --affected)")
@@ -1166,12 +1567,16 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
         parser.error("--files, --base and --since-snapshot need --affected")
     if args.report and not args.failed:
         parser.error("--report needs --failed")
-    if args.plan and (args.list or args.check_registry or args.benchmark or args.snapshot_create):
+    if args.plan and (args.list or args.check_registry or args.benchmark or args.snapshot_create or args.lock_status
+                      or args.reclaim_stale_lock):
         parser.error("--plan only applies to modes that run tests")
     repo = pathlib.Path(args.repo).resolve() if args.repo else pathlib.Path(__file__).resolve().parents[1]
     output = pathlib.Path(args.output_dir).resolve() if args.output_dir else default_output(repo)
     started = time.perf_counter()
+    lock_state = {}
     try:
+        if args.lock_status or args.reclaim_stale_lock:
+            return lock_command(lock_dir(repo) / LOCK_NAME, args.reclaim_stale_lock)
         registry = load_registry(repo)
         tests = by_id(registry)
         if args.list:
@@ -1269,8 +1674,9 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
         run_dir = output / "runs" / run_id
         if args.run_id and run_dir.exists():
             raise UsageError(f"run {run_id} already exists in {run_dir.parent}; choose a new --run-id")
-        reclaimed = acquire_lock(lock_dir(repo), run_id, sys.argv if argv is None else ["validate.py", *argv])
+        restore = stop_signals_interrupt()
         try:
+            reclaimed = acquire_lock(lock_dir(repo), run_id, sys.argv if argv is None else ["validate.py", *argv])
             if reclaimed:
                 print(f"note: {reclaimed}")
             print(f"RUN_ID: {run_id}", flush=True)
@@ -1287,14 +1693,91 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
                 print(f"note: {note}")
             if args.json:
                 print(json.dumps(report, indent=1))
-        finally:
-            release_lock(lock_dir(repo), run_id)
+        finally:  # also on Ctrl+C and the stop signals above; a hard kill skips this and leaves a STALE lock
+            unguard = ignore_stop_signals()  # a second Ctrl+C or stop signal must not skip the release below
+            try:
+                lock_state["released"] = release_lock(lock_dir(repo), run_id)  # a no-op when the lock is not ours
+            finally:
+                unguard()
+                restore()
         if summary["STATUS"] == "PENDING_CI_ONLY":
             return 3
         return 0 if summary["STATUS"].startswith(("PASS ", "NO_CHANGES", "NO_TESTS_NEEDED")) or summary["STATUS"] == "PASS" else 1
     except UsageError as error:
         print(f"STATUS: BLOCKED\nREASON: {error}", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        if lock_state.get("released"):
+            tail = "running tests were stopped and the lock was released"
+        else:
+            tail = "the lock was not confirmed released: run python scripts/validate.py --lock-status"
+        print(f"STATUS: INTERRUPTED\nREASON: stopped by Ctrl+C or a stop signal; {tail}; no report was written for this run",
+              file=sys.stderr)
+        return 130
+
+
+def lock_command(path: pathlib.Path, reclaim: bool) -> int:
+    """--lock-status and --reclaim-stale-lock: classify once, never wait; reclaim only a confirmed STALE lock."""
+    state, holder, raw, reason = classify_lock(path)
+    print(lock_report(path, state, holder, reason))
+    if not reclaim:
+        return LOCK_EXIT[state]
+    if state != "STALE" or raw is None:
+        print(f"RECLAIM: NOT DONE (the lock is {state}; only a STALE lock is reclaimed)")
+        return LOCK_EXIT[state]
+    outcome = reclaim_lock(path, raw, "manual")
+    print(f"RECLAIM: {outcome.upper()}" + {"reclaimed": " (the stale lock was removed; nothing else was touched)",
+                                           "gone": " (it was already removed)",
+                                           "lost": " (a new run took the lock at the same moment: it is kept)"}[outcome])
+    return 2 if outcome == "lost" else 0
+
+
+def ignore_stop_signals():
+    """Ignore Ctrl+C and the stop signals while the lock is released (a few file operations); returns a function that puts
+    the previous handlers back. Only possible in the main thread; elsewhere nothing changes."""
+    previous = {}
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            previous[sig] = signal.signal(sig, signal.SIG_IGN)
+        except (ValueError, OSError):
+            pass
+
+    def restore():
+        for sig, handler in previous.items():
+            try:
+                signal.signal(sig, handler)
+            except (ValueError, OSError, TypeError):
+                pass
+    return restore
+
+
+def stop_signals_interrupt():
+    """While a run holds the lock, SIGTERM and SIGBREAK (Ctrl+Break on Windows) raise KeyboardInterrupt like Ctrl+C does,
+    so the run's finally stops the tests and releases the lock. Returns a function restoring the previous handlers.
+    Only possible in the main thread; elsewhere nothing changes."""
+    previous = {}
+
+    def interrupt(signum, _frame):
+        raise KeyboardInterrupt(f"signal {signum}")
+    for name in ("SIGTERM", "SIGBREAK"):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            previous[sig] = signal.signal(sig, interrupt)
+        except (ValueError, OSError):  # not the main thread, or not supported here
+            pass
+
+    def restore():
+        for sig, handler in previous.items():
+            try:
+                signal.signal(sig, handler)
+            except (ValueError, OSError, TypeError):
+                pass
+    return restore
 
 
 def mode_ids(registry: dict, label: str) -> list[str]:

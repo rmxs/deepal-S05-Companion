@@ -105,8 +105,8 @@ The preview shows the actions selected for that alert. Lock sends a real vehicle
 
 ## Alerts and the Charger limit
 
-- **Charging reached target** follows **Stop charging at** (Charging page). The alert shows "Follows Stop charging at (N %)" and uses the current target without being saved again. Its own number is used only while the target is Off or 100 %.
-- While the Charger limit has the charger stopped on purpose, **Charging complete**, **Charging interrupted** and **Plugged in, but not charging** do not fire, and **Charging reached target** is not sent while the limit is about to stop or has stopped. The limit sends one message instead ("Charging reached target · N%"). This applies only when the limit is Live and can reach a phone (the master switch is on and an enabled alert has a device). In Dry run or Off, or without a phone, the alerts work as usual.
+- **Charge limit reached** follows **Charge limit** (Charging page). The alert shows "Follows Charge limit (N %)" and uses the current target without being saved again. Its own number is used only while the target is Off or 100 %.
+- While the Charger limit has the charger stopped on purpose, **Charging complete**, **Charging interrupted** and **Plugged in, but not charging** do not fire, and **Charge limit reached** is not sent while the limit is about to stop or has stopped. The limit sends one message instead ("Charge limit reached · N%"). This applies only when the limit is Live and can reach a phone (the master switch is on and an enabled alert has a device). In Dry run or Off, or without a phone, the alerts work as usual.
 - The limit's stopped, would-stop, released and paused messages are silent during the quiet hours of the first enabled alert that has quiet hours. A failure to stop or release is always loud.
 
 ## Set quiet hours

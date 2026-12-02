@@ -24,7 +24,8 @@
     "stats",
     "info",
     "costs",
-    "reminder"
+    "reminder",
+    "refuel"
   ],
   "hidden": [
     "charge",
@@ -107,6 +108,9 @@
   "energy_sheet": true,
   "charge_prompt_min_gain": 3,
   "charge_prompt_recent": 10,
+  "fuel_tank_l": 51,
+  "refuel_source": "volume",
+  "refuel_detection": true,
   "charge_spike_jump": 20,
   "battery_kwh": 0,
   "status_sub": "roll",

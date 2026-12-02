@@ -28,33 +28,44 @@ const styles=`
 .carlog-tile span{font-size:12px;font-weight:600;overflow-wrap:anywhere;text-align:center}
 .carlog-tile small{font-size:12px;color:var(--ds-fg2)}
 .carlog-tile[aria-pressed=true]{border-color:rgba(var(--tone),.45);background:rgba(var(--tone),.12)}
-.carlog-tile:focus-visible,.tl-card:focus-visible,.carlog-chip:focus-visible,.carlog-more:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
+.carlog-tile:focus-visible,button.tl-card:focus-visible,.carlog-chip:focus-visible,.carlog-more:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
 .carlog-range{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .carlog-meta-row{flex-basis:100%;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px}
 /* selected chip: source/companion-shared.css */
 .carlog-more{display:block;margin:18px auto 6px;padding:8px 18px;border:1px solid var(--ds-line);border-radius:999px;background:var(--ds-card);color:var(--ds-fg);font:inherit;cursor:pointer;min-height:36px}
-.carlog-day{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:28px 0 12px;font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--ds-fg2)}
-.carlog-body>.carlog-day:first-child,.carlog-note+.carlog-day{margin-top:6px}
-.carlog-day em{font-style:normal;text-transform:none;letter-spacing:0;font-weight:400;color:var(--primary-color)}
-.tl-list{position:relative;display:grid;gap:12px}
-.tl-list::before{content:"";position:absolute;left:21px;top:8px;bottom:8px;width:2px;background:var(--ds-line)}
-.tl-item{position:relative;display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:start}
-.tl-node{position:relative;z-index:1;display:grid;place-items:center;width:44px;height:44px;border-radius:14px;color:rgb(var(--tone));background:var(--ds-card);border:1px solid rgba(var(--tone),.55);box-shadow:inset 0 0 0 40px rgba(var(--tone),.12)}
-.tl-node ha-icon{--mdc-icon-size:22px}
-.tl-card{display:grid;gap:4px;padding:var(--cp-item-p) 14px;border:1px solid var(--cp-off-line);border-radius:var(--cp-item-r);background:var(--cp-off-bg);color:var(--ds-fg);font:inherit;text-align:left;width:100%;box-sizing:border-box;min-width:0}
+.carlog-dg{border-top:1px solid var(--ds-line)}
+.carlog-dg:last-of-type{border-bottom:1px solid var(--ds-line)}
+.carlog-day{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:6px 4px;border:0;background:none;color:var(--ds-fg);font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer;box-sizing:border-box}
+.carlog-day>span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.carlog-day small{font-size:12px;font-weight:400;color:var(--ds-fg2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.carlog-day .dg-chev{--mdc-icon-size:18px;color:var(--ds-fg2);transition:transform .18s ease}
+.carlog-day[aria-expanded=true] .dg-chev{transform:rotate(180deg)}
+.carlog-day.today>span:first-child{color:var(--primary-color)}
+.carlog-day:focus-visible{outline:2px solid var(--primary-color);outline-offset:-2px;border-radius:8px}
+.carlog-dgb{display:grid;grid-template-rows:0fr;visibility:hidden;transition:grid-template-rows .18s ease,visibility 0s .18s}
+.carlog-dgb.open{grid-template-rows:1fr;visibility:visible;transition:grid-template-rows .18s ease}
+.carlog-dgb>div{min-height:0;overflow:hidden}
+.tl-list{position:relative;display:grid;gap:0;padding:0 2px 8px}
+.tl-list::before{content:"";position:absolute;left:15px;top:18px;bottom:22px;width:1px;background:var(--ds-line)}
+.tl-item{position:relative;display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;align-items:start;padding:5px 0}
+.tl-node{position:relative;z-index:1;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;color:rgb(var(--tone));background:var(--ds-card);box-shadow:inset 0 0 0 40px rgba(var(--tone),.14)}
+.tl-node ha-icon{--mdc-icon-size:16px}
+.tl-card{display:grid;gap:1px;padding:3px 0 0;border:0;border-radius:0;background:none;color:var(--ds-fg);font:inherit;text-align:left;width:100%;box-sizing:border-box;min-width:0}
 button.tl-card{cursor:pointer}
-.tl-top{display:flex;align-items:center;gap:8px}
-.tl-top time{font-size:13px;color:var(--ds-fg2);font-variant-numeric:tabular-nums;flex:1}
-.tl-badge{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--ds-line);background:var(--ds-soft);color:var(--ds-fg);white-space:nowrap}
-.tl-chev{--mdc-icon-size:20px;color:var(--ds-fg2);transition:transform .15s}
+.tl-top{display:flex;align-items:baseline;gap:8px}
+.tl-top strong{flex:1;min-width:0}
+.tl-top time{font-size:12px;color:var(--ds-fg2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tl-badge{font-size:11px;padding:1px 7px;border-radius:999px;background:var(--ds-soft);color:var(--ds-fg2);white-space:nowrap}
+.tl-chev{--mdc-icon-size:16px;align-self:center;color:var(--ds-fg2);transition:transform .15s}
 button.tl-card[aria-expanded=true] .tl-chev{transform:rotate(180deg)}
-.tl-card strong{font-size:15px;overflow-wrap:anywhere}
-.tl-card p{margin:0;font-size:12.5px;line-height:1.45;color:var(--ds-fg2);overflow-wrap:anywhere}
-.tl-item.important .tl-card{border-left:3px solid rgb(var(--ds-warn))}
-.tl-item.critical .tl-card{border-left:3px solid rgb(var(--ds-bad))}
-.tl-steps{list-style:none;margin:12px 0 2px;padding:2px 2px 0;display:grid}
+.tl-card strong{font-size:13.5px;font-weight:500;overflow-wrap:anywhere}
+.tl-card p{margin:0;font-size:12px;line-height:1.4;color:var(--ds-fg2);overflow-wrap:anywhere}
+.tl-item.important .tl-card,.tl-item.critical .tl-card{padding-left:8px;border-left:2px solid rgb(var(--ds-warn))}
+.tl-item.critical .tl-card{border-left-color:rgb(var(--ds-bad))}
+.tl-item.important .tl-card strong,.tl-item.critical .tl-card strong{font-weight:600}
+.tl-steps{list-style:none;margin:6px 0 2px;padding:2px 2px 0;display:grid}
 .tl-steps[hidden]{display:none}
-.tl-steps li{display:grid;grid-template-columns:62px 16px minmax(0,1fr);column-gap:10px;padding:6px 0;font-size:13px;color:var(--ds-fg)}
+.tl-steps li{display:grid;grid-template-columns:62px 16px minmax(0,1fr);column-gap:10px;padding:4px 0;font-size:12.5px;color:var(--ds-fg)}
 .tl-steps time{font-size:12px;color:var(--ds-fg2);font-variant-numeric:tabular-nums;white-space:nowrap;padding-top:2px}
 .tl-dot{position:relative;display:block}
 .tl-dot::before{content:"";position:absolute;left:3px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--ds-card);border:2px solid rgb(var(--tone,var(--ds-info)))}
@@ -65,13 +76,15 @@ button.tl-card[aria-expanded=true] .tl-chev{transform:rotate(180deg)}
 .carlog-note{display:grid;gap:4px;padding:10px 12px;border:1px solid var(--ds-line);border-left:3px solid rgb(var(--ds-info));border-radius:12px;background:var(--ds-soft);font-size:12px;line-height:1.45;color:var(--ds-fg2)}
 .carlog-note strong{font-size:13px;color:var(--ds-fg)}
 
-@media(max-width:380px){.cs-tiles{gap:6px}.carlog-tiles{gap:6px}.tl-item{grid-template-columns:36px minmax(0,1fr);gap:8px}.tl-node{width:36px;height:36px}.tl-list::before{left:17px}}
+@media(max-width:380px){.cs-tiles{gap:6px}.carlog-tiles{gap:6px}.tl-item{gap:8px}}
+@media(prefers-reduced-motion:reduce){.carlog-dgb,.carlog-dgb.open,.carlog-day .dg-chev,.tl-chev{transition:none}}
 `;
 const TONES={security:'var(--ds-info)',charging:'var(--ds-ok)',others:'var(--ds-warn)',all:'var(--ds-ac,var(--ds-ok))'};
 const CATS=[['all','mdi:pulse','All'],['security','mdi:shield-lock-outline','Security'],['charging','mdi:ev-station','Charging'],['others','mdi:alert-outline','Others']];
 const ABOUT={security:'Locking and unlocking, doors, trunk, hood and windows, and a warning when the car is left unlocked.',charging:'Cable connected or disconnected, and each charge with its start and end level and duration.',others:'Warning lights, key battery, tyre alarms, lost connection or data, and preconditioning.'};
 const SEVC={info:'var(--ds-info)',important:'var(--ds-warn)',critical:'var(--ds-bad)'};
 const RANK={info:0,important:1,critical:2};
+let views=0; /* each mounted car log gets its own id prefix, so two views never share an element id */
 export async function mountCarLog(panel,stage){
   const t=(...args)=>panel.t(...args);
   const host=document.createElement('div');host.className='carlog';
@@ -79,7 +92,7 @@ export async function mountCarLog(panel,stage){
   stage.append(host);
   const q=selector=>host.querySelector(selector);
   let dead=false,busy=false,again=false,timer=null,soon=null,unsub=null,data=null,filter=null,failure='',range='30',all=[],fresh=true,older={more:false,before:null};
-  const owner={...panel.selected},open=new Set();
+  const uid='carlog'+(++views),owner={...panel.selected},open=new Set(),dayOpen=new Map(); /* dayOpen: day key -> expanded, only for days the user toggled; the newest day is open by default */
   const F=()=>window.__DEEPAL_COMPANION_UI.format(panel._hass);
   const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;};
   const icon=(name,cls)=>{const i=document.createElement('ha-icon');i.setAttribute('icon',name);i.setAttribute('aria-hidden','true');if(cls)i.className=cls;return i;};
@@ -95,6 +108,12 @@ export async function mountCarLog(panel,stage){
     if(row.kind==='charging_start')parts.push(levelText(null,d.level));
     else if(row.kind==='charging_end'){parts.push(levelText(d.start_level,d.level));if(d.minutes!=null)parts.push(span(d.minutes));}
     else if(row.kind==='locked'&&d.minutes!=null)parts.push(t('after {0} min',d.minutes));
+    else if(row.kind==='refuel'){
+      const litres=d.litres!=null?new Intl.NumberFormat(panel._hass?.locale?.language||'en',{maximumFractionDigits:1}).format(d.litres):null;
+      if(litres)parts.push(d.estimated?t('Approximately {0} L added',litres):t('{0} L added',litres));
+      if(d.total!=null){const code=d.currency||panel._hass?.config?.currency||'';try{parts.push(new Intl.NumberFormat(panel._hass?.locale?.language||'en',{style:'currency',currency:code}).format(d.total));}catch(_){parts.push(new Intl.NumberFormat(panel._hass?.locale?.language||'en',{minimumFractionDigits:2,maximumFractionDigits:2}).format(d.total)+(code?' '+code:''));}} /* an unknown or missing currency code is never replaced by another one; the amount keeps the locale format */
+      else parts.push(t('Cost pending'));
+    }
     else if(row.kind==='left_unlocked'&&d.since)parts.push(t('Unlocked since {0}',f.hm(d.since*1000)));
     else if(row.kind==='precondition'){
       if(d.minutes!=null)parts.push(span(d.minutes));
@@ -136,8 +155,8 @@ export async function mountCarLog(panel,stage){
     const item=el('div','tl-item '+(row.sev||'info'));
     const n=el('span','tl-node');n.style.setProperty('--tone',tone(row));n.append(icon(row.icon||'mdi:information-outline'));
     const card=el('article','tl-card'),top=el('div','tl-top'),time=el('time',null,stamp(row)),hint=pollHint(row);
-    if(hint)time.title=hint;time.dateTime=new Date(row.time*1000).toISOString();top.append(time);
-    card.append(top,el('strong',null,title(row)));
+    if(hint)time.title=hint;time.dateTime=new Date(row.time*1000).toISOString();top.append(el('strong',null,title(row)),time);
+    card.append(top);
     const sub=detail(row);if(sub)card.append(el('p',null,sub));
     item.append(n,card);return item;
   }
@@ -185,8 +204,8 @@ export async function mountCarLog(panel,stage){
     const item=el('div','tl-item '+sev);
     const n=el('span','tl-node');n.style.setProperty('--tone',tone({sev,cat}));n.append(icon(isCharge?'mdi:ev-station':isPre?'mdi:fan':(lockRow=>lockRow?.kind==='locked'?'mdi:lock-outline':'mdi:car-door')([...rows].sort((a,b)=>b.time-a.time).find(r=>r.kind==='locked'||r.kind==='unlocked'))));
     const card=el('button','tl-card');card.type='button';card.setAttribute('aria-expanded',open.has(session)?'true':'false');
-    const top=el('div','tl-top');top.append(el('time',null,when));if(badge)top.append(el('span','tl-badge',badge));top.append(icon('mdi:chevron-down','tl-chev'));
-    card.append(top,el('strong',null,head));if(sub)card.append(el('p',null,sub));
+    const top=el('div','tl-top');top.append(el('strong',null,head));if(badge)top.append(el('span','tl-badge',badge));top.append(el('time',null,when),icon('mdi:chevron-down','tl-chev'));
+    card.append(top);if(sub)card.append(el('p',null,sub));
     const steps=stepList(rows,session);card.append(steps);
     card.onclick=()=>{const on=!open.has(session);on?open.add(session):open.delete(session);card.setAttribute('aria-expanded',on?'true':'false');steps.hidden=!on;};
     item.append(n,card);return item;
@@ -231,18 +250,27 @@ export async function mountCarLog(panel,stage){
     if(!rows.length){if(!filter||!data.since)body.append(el('p','cp-empty',t('Nothing in this period. Try a longer one.')));return;}
     const sessions=new Map();
     for(const r of rows)if(r.session){if(!sessions.has(r.session))sessions.set(r.session,[]);sessions.get(r.session).push(r);}
-    const done=new Set();let day=null,list=null,hinted=false;
+    /* one collapsible group per day, newest first; the count is the day's events in the active filter */
+    const done=new Set(),groups=[];let g=null;
     for(const r of rows){
-      if(r.session&&done.has(r.session))continue;
       const key=f.date(r.time*1000);
-      if(key!==day){
-        day=key;const h=el('h3','carlog-day');h.append(el('span',null,key===todayKey?t('Today'):key===yesterdayKey?t('Yesterday'):f.wdm(r.time*1000)));
-        if(!hinted&&sessions.size){hinted=true;h.append(el('em',null,t('Tap a card for details')));}
-        body.append(h);list=el('div','tl-list');body.append(list);
-      }
-      if(r.session){done.add(r.session);list.append(groupItem(r.session,sessions.get(r.session)));}
-      else list.append(singleItem(r));
+      if(!g||g.key!==key){g=groups.find(x=>x.key===key);if(!g){g={key,time:r.time,count:0,items:[]};groups.push(g);}}
+      g.count++;
+      if(r.session&&done.has(r.session))continue;
+      if(r.session){done.add(r.session);g.items.push(groupItem(r.session,sessions.get(r.session)));}
+      else g.items.push(singleItem(r));
     }
+    groups.filter(x=>x.items.length).forEach((x,i)=>{
+      const on=dayOpen.has(x.key)?dayOpen.get(x.key):i===0,id=uid+'-d-'+i,wd=f.wdm(x.time*1000);
+      const box=el('section','carlog-dg'),h=el('button','carlog-day'+(x.key===todayKey?' today':''));h.type='button';h.setAttribute('aria-expanded',on?'true':'false');h.setAttribute('aria-controls',id);
+      const name=x.key===todayKey?t('Today')+' · '+wd:x.key===yesterdayKey?t('Yesterday')+' · '+wd:wd;
+      h.append(el('span',null,name),el('small',null,x.count===1?t('1 event'):t('{0} events',x.count)),icon('mdi:chevron-down','dg-chev'));
+      const wrap=el('div','carlog-dgb'+(on?' open':'')),inner=el('div'),list=el('div','tl-list');wrap.id=id;if(!on){wrap.inert=true;wrap.setAttribute('aria-hidden','true');}
+      list.append(...x.items);inner.append(list);wrap.append(inner);
+      /* expanding is local: no request and no redraw */
+      h.onclick=()=>{const v=h.getAttribute('aria-expanded')!=='true';dayOpen.set(x.key,v);h.setAttribute('aria-expanded',v?'true':'false');wrap.classList.toggle('open',v);wrap.inert=!v;if(v)wrap.removeAttribute('aria-hidden');else wrap.setAttribute('aria-hidden','true');};
+      box.append(h,wrap);body.append(box);
+    });
     if(data.more){const b=el('button','carlog-more',t('Show older'));b.type='button';b.onclick=more;body.append(b);}
   }
   const ask=extra=>panel.request('car_log_get',{...(filter?{cat:filter}:{}),range,...extra},owner);

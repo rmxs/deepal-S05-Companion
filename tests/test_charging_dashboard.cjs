@@ -8,7 +8,7 @@ module.exports=async page=>{
   const fixture=await panel.evaluate(root=>{
     const list=root.shadowRoot.querySelector('.charge-session-list');window.savedSessionList=list.innerHTML;
     const s=Date.now()-86400000,base={s,e:s+3600000,from:30,to:80,kwh:9.2,dc:false,live:false};
-    const rows=[{...base,pricing:{energy:10,cost:0,estimated:true},assignment:{profile:{id:'work',name:'Work',free:true}}},{...base,s:s+2000,pricing:{energy:10,cost:3.25,estimated:false},assignment:{profile:{id:'public',name:'Public charger'}}},{...base,s:s+4000,pricing:{energy:null,cost:null,estimated:true}},{...base,s:s+6000,live:true,pricing:{energy:10,cost:999999.99,estimated:true},assignment:{profile:{id:'long',name:'Long charging location name to check responsive wrapping and readability'}}}];
+    const rows=[{...base,pricing:{energy:10,cost:0,free:true,estimated:true},assignment:{profile:{id:'work',name:'Work',free:true}}},{...base,s:s+2000,pricing:{energy:10,cost:3.25,estimated:false},assignment:{profile:{id:'public',name:'Public charger'}}},{...base,s:s+4000,pricing:{energy:null,cost:null,estimated:true}},{...base,s:s+6000,live:true,pricing:{energy:10,cost:999999.99,estimated:true},assignment:{profile:{id:'long',name:'Long charging location name to check responsive wrapping and readability'}}}];
     list.innerHTML=rows.map(row=>root.sessionCard(row)).join('');return rows.length;
   });
   assert.equal(fixture,4);assert.equal(await panel.locator('.charge-session[data-cost-state=free]').count(),1);assert.equal(await panel.locator('.charge-session[data-cost-state=unpriced]').count(),1);
@@ -40,6 +40,27 @@ module.exports=async page=>{
   assert.equal(await panel.locator('[data-action=load-sessions]').count(),0);
   assert.equal(await page.evaluate(()=>window.calls.filter(m=>m.op==='sessions_page').length),pageRequestsBefore+1,'Each Load more must request another database page');
   await page.evaluate(()=>delete window.pageRows);
+  /* the chart footer is the selected period's; a late answer for an older period is dropped; the Recorder recovery asks for the current period and cannot overwrite a newer one */
+  const periods=await panel.evaluate(async root=>{
+    const EN=window.__DEEPAL_COMPANION_ENERGY,saved={sync:EN.syncRecorderCharges,request:root.request,filter:root.filterSessions},held=[],tick=()=>new Promise(r=>setTimeout(r,0));
+    const sum=(cost,unpriced,free,paid=3-free)=>({total:3,priced:3,unpriced:0,cost:999,energy:10,chart_rows:[],period:{sessions:3,paid_sessions:paid,free_sessions:free,unpriced,cost,energy:10,paid_energy:5,free_energy:5}});
+    root.request=(op,data,owner)=>op==='charging_dashboard'&&data?.start_time?new Promise(res=>held.push({data,res})):saved.request.call(root,op,data,owner);
+    EN.syncRecorderCharges=async()=>{};root.filterSessions=async()=>{};
+    const day=864e5,now=Date.now(),A={start:now-7*day,end:now,period:7},B={start:now-30*day,end:now,period:30},money=root.sessionFormat().money,foot=()=>root.costGraph.querySelector('.energy-foot span:last-child').textContent,out={};
+    try{
+      root.loadCostChartPeriod(A);root.loadCostChartPeriod(B);held[1].res(sum(30,2,0));await tick();await tick();held[0].res(sum(7,0,1));await tick();await tick();out.two=foot();
+      held.length=0;root.recorderRecovery=false;const stage=root.costGraph.parentElement;
+      const recovery=root.recoverRecorderSessions(stage,root.mountRevision);for(let i=0;i<50&&!held.length;i++)await tick();
+      out.recoveryRange=held[0]?.data.start_time===new Date(B.start).toISOString();
+      root.loadCostChartPeriod(A);held[1].res(sum(7,0,1));await tick();await tick();held[0].res(sum(30,2,0));await recovery;await tick();out.afterRecovery=foot();
+      held.length=0;root.loadCostChartPeriod(A);held[0].res(sum(0,0,3,0));await tick();await tick();out.free=foot();
+    }finally{EN.syncRecorderCharges=saved.sync;root.request=saved.request;root.filterSessions=saved.filter;root.recorderRecovery=false;}
+    return {...out,m30:money.format(30),m7:money.format(7)};
+  });
+  assert(periods.two.includes(periods.m30)&&periods.two.includes('2 not priced')&&!periods.two.includes(periods.m7),'a late answer for an older period is dropped: '+periods.two);
+  assert.equal(periods.recoveryRange,true,'the Recorder recovery asks for the period selected now');
+  assert(periods.afterRecovery.includes(periods.m7)&&!periods.afterRecovery.includes('not priced'),'recovery cannot overwrite a newer period: '+periods.afterRecovery);
+  assert(periods.free.includes('Free charging'),'all sessions genuinely free: Free, not a 0 amount: '+periods.free);
   await panel.locator('[data-mode=settings]').click();await page.waitForFunction(()=>!!document.querySelector('deepal-companion-panel').settings);
   console.log('PASS: free/paid/unpriced/active charging cards, empty state, large amounts, narrow screens and responsive keyboard-accessible history chart.');
 };

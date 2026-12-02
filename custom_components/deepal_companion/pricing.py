@@ -1,6 +1,9 @@
 """Deterministic fixed-tariff accounting; receipts take precedence over estimates."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import math
+
 from .charging import number
 
 
@@ -66,4 +69,66 @@ def calculate(session, record=None, readings=None, unit=""):
     total, price = nonnegative(record.get("total")), nonnegative(profile.get("price"))
     cost = total if total is not None else 0 if profile.get("free") else nonnegative(energy * price) if energy is not None and price is not None else None
     return {"energy": energy, "cost": cost, "source": source, "estimated": estimated,
-            "cost_estimated": total is None and not profile.get("free") and estimated}
+            "cost_estimated": total is None and not profile.get("free") and estimated,
+            "free": bool(profile.get("free")) and total is None}
+
+
+def local_day(ms, zone):
+    """The Home Assistant calendar day (YYYY-MM-DD) of a time in milliseconds; None for a missing or invalid time."""
+    if type(ms) not in (int, float) or not math.isfinite(ms):
+        return None
+    try:
+        return datetime.fromtimestamp(ms / 1000, timezone.utc).astimezone(zone or timezone.utc).date().isoformat()
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def charge_day_totals(rows, zone):
+    """Charging cost per Home Assistant calendar day, from the backend pricing of each session (by its start).
+    cost sums only the priced sessions; sessions/priced let the card mark a day with unpriced charges. Nothing is
+    guessed: a day without any priced session has cost None."""
+    days = {}
+    for row in rows or []:
+        key = local_day(row.get("s"), zone)
+        if key is None:
+            continue
+        day = days.setdefault(key, {"cost": None, "sessions": 0, "priced": 0, "free": True, "estimated": False})
+        day["sessions"] += 1
+        pricing = row.get("pricing") if isinstance(row.get("pricing"), dict) else {}
+        cost = pricing.get("cost")
+        if type(cost) not in (int, float) or not math.isfinite(cost):
+            continue
+        day["priced"] += 1
+        day["cost"] = (day["cost"] or 0) + cost
+        day["free"] = day["free"] and pricing.get("free") is True
+        day["estimated"] = day["estimated"] or bool(pricing.get("cost_estimated"))
+    for day in days.values():
+        if day["cost"] is None:
+            day["free"] = False
+        else:
+            day["cost"] = round(day["cost"], 4)
+    return days
+
+
+def refuel_day_totals(rows, zone, currency=""):
+    """Amount paid for petrol per Home Assistant calendar day, keyed YYYY-MM-DD, with its currency. A day is left out
+    when one of its refuellings has no total or the refuellings were paid in different currencies (never a partial sum)."""
+    days, broken = {}, set()
+    for row in rows or []:
+        litres = row.get("litres")
+        if type(litres) not in (int, float) or not litres > 0:
+            continue
+        key = local_day(row.get("t"), zone)
+        if key is None or key in broken:
+            continue
+        total, cur = row.get("total"), row.get("currency") or currency or ""
+        day = days.get(key)
+        if type(total) not in (int, float) or not math.isfinite(total) or (day is not None and day["currency"] != cur):
+            broken.add(key)
+            days.pop(key, None)
+            continue
+        if day is None:
+            days[key] = {"total": total, "currency": cur}
+        else:
+            day["total"] += total
+    return {key: {"total": round(day["total"], 4), "currency": day["currency"]} for key, day in days.items()}

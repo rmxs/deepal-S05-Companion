@@ -38,7 +38,7 @@ const EV = {
     vars: ["name", "battery", "range", "left"], title: "{name} · Charging almost finished", text: "About {left} minutes left. Battery {battery}%.",
   },
   charge_target: {
-    g: "charge", icon: "mdi:battery-charging-80", label: "Charging reached target", sub: "The battery reached your target percentage while still charging.",
+    g: "charge", icon: "mdi:battery-charging-80", label: "Charge limit reached", sub: "The battery reached your target percentage while still charging.",
     d: { on: false, delay: 0, repeat: 0, max: 1, sev: "info", away: false, parked: false, actions: ["dismiss"], thr: 80 }, ctl: ["delay", "sev", "thr", "actions"], acts: ["dismiss"],
     thr: { label: "Target", unit: "%", min: 50, max: 100, step: 1, follows: true, sub: "A notification is sent while charging when the battery reaches this percentage." },
     delayHelp: "Minutes the battery must stay at the target before you are notified.",

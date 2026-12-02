@@ -5,6 +5,43 @@ const companionDesign = (config={},name="") => {
   const kind=["mobile","tablet","energy","minimal","cockpit","ultra"].includes(config.companion_design)?config.companion_design:/tablet/i.test(name)?"tablet":/energy/i.test(name)?"energy":"mobile";
   return {kind,width:Number(config.companion_width)>0?Math.min(1600,Math.max(280,Number(config.companion_width))):{mobile:480,tablet:960,energy:720,minimal:720,cockpit:760,ultra:560}[kind]};
 };
+/* Refuelling strip and fuel history (companion-refuel.js); the Energy sheet adds the same text to its own styles. */
+const companionFuelCss=`
+.fuel-strip,.fh-x{--fuel-warn:light-dark(#a85a06,#ffcb66);--fuel-ok:light-dark(#0b7a4b,#4ade80)}
+.fp-pump{color:var(--fuel-ok)}
+.fp-chip{flex:none;padding:3px 8px;border-radius:999px;border:1px solid rgba(var(--ds-warn,250,204,21),.35);background:rgba(var(--ds-warn,250,204,21),.1);color:var(--fuel-warn);font-size:11px;font-weight:600;white-space:nowrap}
+.fp-row{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1fr) 44px;gap:8px;align-items:stretch}
+.fp-in{display:flex;align-items:center;min-width:0;min-height:44px;box-sizing:border-box;padding:0 10px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft,rgba(127,127,127,.08))}
+.fp-in input{flex:1;min-width:0;width:100%;border:0;background:transparent;color:var(--ds-fg);font:inherit;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;outline:0;padding:0}
+.fp-in:focus-within{border-color:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.6)}
+.fp-in input::placeholder{color:var(--ds-fg2);font-weight:400;font-size:13px}.fp-in span{flex:none;color:var(--ds-fg2);font-size:12px;margin-left:4px}
+.fp-in.bad{border-color:rgba(var(--ds-bad,248,113,113),.6)}.fp-row.busy .fp-in{opacity:.55}
+.fp-in.when{grid-column:1/-1}.fp-in.when input{font-size:13px;font-weight:500;color-scheme:light dark}
+.fp-ok{box-sizing:border-box;width:44px;min-height:44px;display:grid;place-items:center;padding:0;border:1px solid rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.35);border-radius:10px;background:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.14);color:var(--fuel-ok);cursor:pointer}.fp-ok .i{--is:20px;width:20px;height:20px;stroke-width:2.2}.fp-ok:disabled{opacity:.4;cursor:default}.fp-row.busy .fp-ok:disabled{opacity:1}
+.fp-foot{display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-size:11px;color:var(--ds-fg2);font-variant-numeric:tabular-nums}.fp-foot>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fp-foot b{flex:none;color:var(--fuel-ok);font-weight:600}.fp-foot .err{color:rgb(var(--ds-bad,248,113,113));white-space:normal;text-align:right}
+.fp-spin{width:16px;height:16px;border-radius:50%;border:2px solid rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.3);border-top-color:var(--fuel-ok);animation:fpsp .8s linear infinite}@keyframes fpsp{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.fp-spin{animation-duration:2.4s}}
+.fp-links{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin-top:6px}.fp-links button{min-height:32px;border:0;background:transparent;color:var(--ds-fg2);padding:0;font:inherit;font-size:12px;cursor:pointer}.fp-links button.danger{color:rgb(var(--ds-bad,248,113,113))}
+.fuel-strip{grid-column:1/-1;box-sizing:border-box;padding:0 10px;border:1px solid rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.3);border-radius:14px;background:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.06)}
+.fs-head{display:flex;align-items:center;gap:10px;min-height:48px;width:100%;padding:0;border:0;background:none;color:var(--ds-fg);font:inherit;text-align:left;cursor:pointer}
+.fs-head .fs-ic{position:relative;flex:none;display:grid;place-items:center}.fs-head .fs-ic .i{--is:20px;width:20px;height:20px}
+.fs-ic em{position:absolute;top:-7px;right:-9px;min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border-radius:8px;background:rgb(var(--ds-warn,250,204,21));color:#000;font-size:10px;line-height:16px;font-weight:700;font-style:normal;text-align:center}
+.fs-t{min-width:0;flex:1;display:flex;flex-direction:column}.fs-t b{font-size:13px}.fs-t small{font-size:11px;color:var(--ds-fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.fs-head .chev{--is:16px;width:16px;height:16px;color:var(--ds-fg2);transition:transform .2s}.fuel-strip.open .chev{transform:rotate(90deg)}
+.fuel-strip .fs-body{padding:10px 0;border-top:1px solid var(--ds-line)}
+@container (max-width:360px){.fs-head .fp-chip{display:none}} /* narrow cards: the pump badge and the title already say it */
+.fuel-strip.saved{border-color:rgba(var(--ds-ok,52,211,153),.35);background:rgba(var(--ds-ok,52,211,153),.06)}.fuel-strip.saved .fs-ic{color:rgb(var(--ds-ok,52,211,153))}.fuel-strip.saved .fs-head{cursor:default}
+.fh-x{display:flex;flex-direction:column;gap:10px}
+.fh-row{display:grid;grid-template-columns:38px minmax(0,1fr) auto 44px;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--ds-line)}
+.fh-ic{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.12);color:var(--fuel-ok)}.fh-ic .i{--is:20px;width:20px;height:20px}
+.fh-m{min-width:0}.fh-m b{display:block;font-size:13px}.fh-m small{display:block;font-size:11px;color:var(--ds-fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.fh-v{text-align:right;font-variant-numeric:tabular-nums}.fh-v b{display:block;font-size:14px}.fh-v small{font-size:11px;color:var(--ds-fg2)}
+.fh-mk{display:inline-block;margin-left:4px;padding:0 5px;border-radius:6px;font-size:10px;line-height:16px;border:1px solid var(--ds-line);color:var(--ds-fg2)}.fh-mk.c{border-color:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.4);color:var(--fuel-ok)}
+.fh-pend{padding:3px 8px;border-radius:999px;border:1px solid rgba(var(--ds-warn,250,204,21),.35);background:rgba(var(--ds-warn,250,204,21),.1);color:var(--fuel-warn);font-size:11px;font-weight:600;white-space:nowrap}
+.fh-ed{width:44px;height:44px;border:0;background:none;color:var(--ds-fg2);display:grid;place-items:center;cursor:pointer}.fh-ed .i{--is:18px;width:18px;height:18px}.fh-ed[aria-expanded=true]{color:var(--fuel-ok)}
+.fh-edit{padding:10px 0 12px;border-bottom:1px solid var(--ds-line)}
+.fh-note{font-size:12px;line-height:1.5;color:var(--ds-fg2);margin:0}.fh-note[role=alert]{color:rgb(var(--ds-bad,248,113,113))}.fh-note button{margin-left:8px;min-height:32px;border:1px solid var(--ds-line);border-radius:8px;background:none;color:var(--ds-fg);font:inherit;font-size:12px;padding:2px 10px;cursor:pointer}
+`;
 const companionDesignCss = `
 :host{width:100%;margin-inline:auto;container-type:inline-size}
 ha-card[data-companion-design]{position:relative}
@@ -199,7 +236,7 @@ const dzMarkup=(card,kind,d)=>{
   if(kind==="ultra"){
     const lockTap=card._s("lock.doors")!==null?' data-dz-lock role="button" tabindex="0" aria-label="'+esc(T(st.text))+'"':' aria-label="'+esc(T(st.text))+'"';
     const m=(pct,rgb,icon,label,cls)=>'<span class="u-m '+cls+'" style="--rg:'+rgb+'"'+tap+' title="'+esc(label)+'">'+ico(icon)+(pct===null||pct===undefined?"--":Math.round(pct)+"%")+'</span>';
-    const items=(d.charging?[]:dzInfo(card).slice(0,2)).map(x=>'<span class="u-i" data-ent="'+esc(x.ent)+'"'+(x.tap?' data-tap="'+esc(JSON.stringify(x.tap))+'"':"")+(x.hold?' data-hold="'+esc(JSON.stringify(x.hold))+'"':"")+' role="button" tabindex="0" title="'+esc(x.label)+'" aria-label="'+esc(x.label+": "+x.val)+'">'+esc(x.val)+'</span>').join("");
+    const items=(d.charging?[]:dzInfo(card).slice(0,2)).map(x=>'<span class="u-i" '+(x.plan?'data-plan':'data-ent="'+esc(x.ent)+'"')+(x.tap?' data-tap="'+esc(JSON.stringify(x.tap))+'"':"")+(x.hold?' data-hold="'+esc(JSON.stringify(x.hold))+'"':"")+' role="button" tabindex="0" title="'+esc(x.label)+'" aria-label="'+esc(x.label+": "+x.val)+'">'+esc(x.val)+'</span>').join("");
     const chg=d.charging?'<span class="u-chg">'+ico("bolt")+(d.left?esc(T("{0} left",d.left)):esc(T("Charging now")))+'</span>':"";
     return '<span class="u-dot" style="--st-c:'+st.rgb+(stale?";opacity:.45":"")+'"></span><span class="n">'+esc(card._el.nm?.textContent||c.name||"Deepal S05")+'</span><span class="u-lock" style="--st-c:'+st.rgb+'"'+lockTap+'>'+ico(st.icon)+'</span><span class="sep s1"></span>'
       +'<span class="big">'+num(d.total)+'<small>km</small></span><span class="sep"></span>'
@@ -228,40 +265,41 @@ const dzPaint=(card,kind)=>{
     dz.addEventListener("click",event=>{if(event.target.closest("[data-dz-gear]"))card._openDashboard();else if(event.target.closest("[data-dz-lock]")){card._lockSheet=true;card._force();}});
     host.append(dz);
   }
-  dz.className="dz "+(kind==="minimal"?"dz-min":kind==="ultra"?"dz-ul":"dz-cp");
+  const cls="dz "+(kind==="minimal"?"dz-min":kind==="ultra"?"dz-ul":"dz-cp");if(dz.className!==cls)dz.className=cls;
+  /* card._dv is a new object on every effective base render (mapped entities, minute, language, theme, pending commands, _force),
+     so the same object and kind mean the markup inputs are unchanged and the string build is skipped */
+  if(dz._dv===d&&dz._kind===kind)return;dz._dv=d;dz._kind=kind;
   const html=dzMarkup(card,kind,d);if(dz._html!==html){dz.innerHTML=html;dz._html=html;}
 };
-const designRender=DeepalS05Card.prototype._render;
-DeepalS05Card.prototype._render=function(...args){
-  const result=designRender.apply(this,args);if(!this._c||!this._el?.card)return result;
+/* Design component (see CARD_COMPONENT_ORDER in card.js). Legacy: still reads and writes card fields directly. */
+function companionDesignUpdate(){
+  if(!this._c||!this._el?.card)return;
   const design=companionDesign(this._pageDesign?{...this._c,companion_design:this._pageDesign}:this._c,this._compViewName);
-  this.style.maxWidth=design.width+"px";this._el.card.dataset.companionDesign=design.kind;
+  /* write only real changes: rewriting equal values queued attribute mutations and style checks on every unrelated HA update */
+  const maxWidth=design.width+"px";if(this.style.maxWidth!==maxWidth)this.style.maxWidth=maxWidth;if(this._el.card.dataset.companionDesign!==design.kind)this._el.card.dataset.companionDesign=design.kind;
   if(!this.shadowRoot.querySelector("style[data-companion-design]")){
-    const style=document.createElement("style");style.dataset.companionDesign="";style.textContent=companionDesignCss;this.shadowRoot.append(style);
+    const style=document.createElement("style");style.dataset.companionDesign="";style.textContent=companionDesignCss+companionFuelCss;this.shadowRoot.append(style);
   }
-  this.shadowRoot.querySelectorAll('[role=dialog]').forEach(node=>node.setAttribute("aria-modal","false"));
+  this.shadowRoot.querySelectorAll('[role=dialog]:not([aria-modal=false])').forEach(node=>node.setAttribute("aria-modal","false"));
   if(!this._el.card.querySelector(".companion-cost-launch")){
     const button=document.createElement("button");button.className="companion-cost-launch";
     const lang=this._hass?.locale?.language||"en";
-    button.innerHTML='<span class="cost-icon" aria-hidden="true">€</span><span class="cost-label"><b>'+esc(T("Charging costs"))+'</b><small>'+esc(T("Sessions & prices"))+'</small></span>'+ico("chevr");
+    button.innerHTML='<span class="cost-icon" aria-hidden="true">'+esc(currencySymbol(this._hass?.config?.currency,lang))+'</span><span class="cost-label"><b>'+esc(T("Charging costs"))+'</b><small>'+esc(T("Sessions & prices"))+'</small></span>'+ico("chevr");
     button.addEventListener("click",()=>{const tab=this._enEl?.querySelector('[data-en-mode="costs"]');if(tab){tab.click();return;}this._compOpenCosts=true;this._enSheet=true;this._force();});
     const foot=this._el.card.querySelector(":scope>.foot");if(foot)foot.before(button);else this._el.card.append(button); /* the Settings gear sits inside the image now, so it is not a direct child of the card */
   }
   const costs=this._el.card.querySelector('.companion-cost-launch');this._el.costs=costs;
   costs.style.order=String(this._c.order.indexOf('costs'));costs.toggleAttribute('data-off',this._c.hidden.includes('costs'));
   dzPaint(this,design.kind);
-  return result;
-};
-const designConnected=DeepalS05Card.prototype.connectedCallback,designDisconnected=DeepalS05Card.prototype.disconnectedCallback;
-DeepalS05Card.prototype.connectedCallback=function(){
-  designConnected.call(this);
-  if(this._c&&this._el)this._paintNotificationLink();
-  this._compOutside=event=>{if(this._popupBox()&&!event.composedPath().includes(this))this._closeTop();};
-  document.addEventListener("pointerdown",this._compOutside,true);
-};
-DeepalS05Card.prototype.disconnectedCallback=function(){
-  document.removeEventListener("pointerdown",this._compOutside,true);this._compOutside=null;
-  designDisconnected.call(this);
-};
+}
+function companionDesignDestroy(card){if(card._compOutside)document.removeEventListener("pointerdown",card._compOutside,true);card._compOutside=null;}
+registerCardComponent({id:"design",update:card=>companionDesignUpdate.call(card),
+  mount(card){
+    if(card._c&&card._el)card._paintNotificationLink();
+    companionDesignDestroy(card); /* never two outside-click listeners */
+    card._compOutside=event=>{if(card._popupBox()&&!event.composedPath().includes(card))card._closeTop();};
+    document.addEventListener("pointerdown",card._compOutside,true);
+  },
+  destroy:companionDesignDestroy});
 const designKey=DeepalS05Card.prototype._key;
 DeepalS05Card.prototype._key=function(event){return designKey.call(this,event);};/* Tab must reach the card's focus trap too */

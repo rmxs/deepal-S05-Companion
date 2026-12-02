@@ -46,6 +46,33 @@ class SensorLifecycleTests(unittest.IsolatedAsyncioTestCase):
         entity.hass = types.SimpleNamespace(async_create_task=asyncio.create_task)
         return entity
 
+    async def test_cost_is_unknown_when_no_session_is_priced_and_energy_basis_is_battery_only(self):
+        async def summary():
+            return {"sessions": 3, "battery_kwh": 5, "cost": 0, "unpriced": 3}
+        runtime = types.SimpleNamespace(vehicle="car", entry=types.SimpleNamespace(title="Car"), summary_values=summary,
+                                        hass=types.SimpleNamespace(config=types.SimpleNamespace(currency="EUR")))
+        states = {}
+        for key in ("cost", "sessions", "battery_kwh", "unpriced"):
+            entity = Sensor(runtime, key)
+            await entity.async_update()
+            states[key] = entity
+        self.assertIsNone(states["cost"]._attr_native_value)
+        self.assertEqual(states["sessions"]._attr_native_value, 3)
+        self.assertTrue(states["cost"]._attr_extra_state_attributes["cost_is_partial"])
+        self.assertEqual(states["cost"]._attr_extra_state_attributes["unpriced_sessions"], 3)
+        for key in ("cost", "sessions", "unpriced"):
+            self.assertNotIn("energy_basis", states[key]._attr_extra_state_attributes)
+        self.assertIn("energy_basis", states["battery_kwh"]._attr_extra_state_attributes)
+
+    async def test_partial_cost_keeps_the_priced_sum(self):
+        async def summary():
+            return {"sessions": 3, "battery_kwh": 5, "cost": 4.5, "unpriced": 1}
+        runtime = types.SimpleNamespace(vehicle="car", entry=types.SimpleNamespace(title="Car"), summary_values=summary,
+                                        hass=types.SimpleNamespace(config=types.SimpleNamespace(currency="EUR")))
+        entity = Sensor(runtime, "cost")
+        await entity.async_update()
+        self.assertEqual(entity._attr_native_value, 4.5)
+
     async def test_device_link_opens_companion_panel(self):
         async def fetch():
             return []

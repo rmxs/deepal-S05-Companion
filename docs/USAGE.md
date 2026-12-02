@@ -89,7 +89,7 @@ Every command that asks first (lock, unlock, windows, trunk, climate, lights, ho
 2. Expand a location, such as **Home** or **Work**, or choose **Add location**.
 3. Enter its name. Start typing to choose a suggested charging network, or enter your own name. Suggestions do not set a tariff.
 4. For a free location, enable **Free charging**.
-5. For a paid location, enter the **€/kWh** price.
+5. For a paid location, enter the price per kWh in your Home Assistant currency.
 6. Choose its energy source:
    - **Battery estimate** — use the battery level increase and the configured charging efficiency.
    - **Total energy meter** — select the charger’s cumulative energy sensor.
@@ -102,6 +102,10 @@ Every command that asks first (lock, unlock, windows, trunk, climate, lights, ho
 Each location can use a different charger sensor. Energy sensors use Wh or kWh; power sensors use W or kW. Choose a total or session energy meter rather than a daily energy meter.
 
 Home, Work, Free, Ionity and Public are provided as starting locations. Work and Free start as free charging. Set the other tariffs before using them.
+
+### Apply a new price to past charges
+
+Each saved charge keeps the price its location had when the charge was assigned, so changing a location’s price or Free setting does not change older charges by itself. After you save a new price or Free setting, choose **Apply to past charges** under that location, pick a **From** date (it starts at the first charge that still has the old price), and read the confirmation. It shows how many charges will change. Confirm to update only the price and Free setting of that location’s charges from that date. Charges with a typed total paid and manual charges keep their own amounts. Changing the date closes the confirmation, so confirm again with the new count.
 
 ### Delete a charging profile
 
@@ -143,7 +147,7 @@ On the real card, the reminder needs a finished charge that added at least the m
 
 **Ignore one-off battery jumps above (%)** (default 20) protects the recorded charge: a single battery reading far above the charge so far is ignored until the next reading confirms it. A real fast jump is counted as soon as one more reading agrees.
 
-**Charging target.** Set **Stop charging at** in the **Charger limit** block (**Charging** page) to a goal from 50 to 95 % (or the presets Off, 70, 80 or 90 %). 100 % does nothing as a Charger limit. While charging, the Energy tile shows the goal with an estimated time, for example “80 % at ~22:21”; at 100 % it shows “Full at” that time. The card itself cannot stop charging; the Charger limit can, when you connect your own charger there. For Feyree (Tuya Local) wallboxes, set **Charger type** to **Feyree (Tuya Local)** above the Stop control; Companion then finds the Start/Stop charging command and the power and status sensors itself. To receive a phone alert when the target is reached, enable the charging notification and use it together with this setting in **Notifications**.
+**Charging target.** Set **Charge limit** in the **Charger limit** block (**Charging** page) to a goal from 50 to 95 % (or the presets Off, 70, 80 or 90 %). 100 % does nothing as a Charger limit. While charging, the Energy tile shows the goal with an estimated time, for example “80 % at ~22:21”; at 100 % it shows “Full at” that time. The card itself cannot stop charging; the Charger limit can, when you connect your own charger there. For Feyree (Tuya Local) wallboxes, set **Charger type** to **Feyree (Tuya Local)** above the Stop control; Companion then finds the Start/Stop charging command and the power and status sensors itself. For a Tuya cloud integration EV charger, keep **Charger type** on **Auto (switch or lock)** (not yet tested on hardware): its on/off switch is the stop control, and the status, power (kW) and session energy sensors are used. To receive a phone alert when the target is reached, enable the charging notification and use it together with this setting in **Notifications**.
 
 ## 9. Browse sessions and charts
 
@@ -161,7 +165,29 @@ Filtering and sorting apply to the saved archive, including sessions that have n
 
 The card’s **Energy** view also includes weekly/monthly history, daily distance and estimated consumption, charges and cost assignments. Enable **Card Settings → Charging → “Energy” sheet on the tile**, then tap the Energy tile to open it.
 
+The **Costs** tab shows one month at a time: the month’s total split into Electricity and Fuel, a cost-per-day chart, and the month’s refuellings below it. The **Per day** table lists each day’s distance, charging (kWh with the day’s cost), battery use and, on plug-in hybrids, fuel. Charging shows **Free** only for a charge from a profile marked free, and **Not priced** when no price is set. A tariff with a price of 0 shows 0. When some charges in the period are unpriced, the total shows a partial figure with **{n} not priced** instead of a false 0 or **Free**. On plug-in hybrids, the fuel column shows L/100 km for a day only when the fuel volume really dropped while driving; some cars’ fuel sensors do not update that often, and on those days the column shows only the refuel tag. Below the table, **≈ x L/100 km (average)** shows the litres bought after the first refuelling divided by the kilometres driven up to the last one, over the last 365 days. It needs at least two refuellings and 50 km, and includes electric kilometres. Tap a column header to sort by it, tap **Day** to switch newest and oldest first, and use the button under the table to switch battery use between kWh and kWh/100 km.
+
+Prices come only from the integration. A charge without a price shows **Not priced**, never 0.
+
 In the costs dashboard, the energy total is labelled **Energy from charger**. It includes charging losses, so it is higher than the *Energy added to battery* sensor. When any charge in the period has its energy estimated from the battery level rather than measured, the total is shown with **≈** in front. A charge that loses its car connection for a while stays one session. If the car never reports again, the charge closes after 6 hours at its last known reading.
+
+### Confirm a detected refuelling (plug-in hybrids)
+
+When the fuel-volume sensor shows a refuelling, a **Refuelling detected** strip appears on the card, with a pump icon and a badge for the number waiting. Tap it, then:
+
+1. Check **Litres**. It is prefilled with the sensor estimate; change it if needed.
+2. Enter **Total paid**. The price per litre is shown while you type.
+3. Press ✓ to save.
+
+If it was not a refuelling, tap **Not a refuelling**, then tap again to confirm. The strip is a Layout section, so you can move or hide it in **Card Settings → Layout**. Detection needs **Refuelling detection** turned on (see [Refuelling](SETTINGS.md#refuelling-plug-in-hybrid)).
+
+### Fuel history and manual entries
+
+Open the **Costs** tab in the Energy sheet and use the month switcher at the top to move between months. The refuellings of the month are listed below the chart. Administrators can edit litres, total paid or time, restore the sensor estimate, or delete a refuelling (**Undo** is offered after a delete). **Add refuelling** records one by hand and offers to complete a nearby detected refuelling instead.
+
+The average price is the total paid divided by the litres that have a price. Refuellings without a price stay unpriced and do not affect it. Refuellings also appear in the Sessions list and in Car logs.
+
+Detected refuellings are estimates. The first time detection is set up, the last 12 months of saved fuel readings are scanned once; refuellings found this way have no cost until you add one. Electric-only cars show none of this. Slow sensor updates can miss or merge a short fill-up, The JSON export includes them in a `refuels` list; importing that list does not restore them yet.
 
 ## 10. Open a charging curve
 
@@ -241,7 +267,7 @@ The window opens only when the car has the schedule entities from Deepal Alterna
 
 ## 15. Read the car logs
 
-Open **Car logs** in the Companion dashboard. Events are listed in plain language, newest first, grouped by day: **Security** (locks, doors, windows, left unlocked), **Charging** (cable and every charge) and **Others** (warnings, key fob battery, tyre alarms, preconditioning). Tap a tile to filter the list. Companion loads the newest 30 entries; **Show older** loads the next 30. The page only reads what Companion has recorded; nothing is sent to the car.
+Open **Car logs** in the Companion dashboard. Events are listed in plain language, newest first, grouped by day: **Security** (locks, doors, windows, left unlocked), **Charging** (cable and every charge) and **Others** (warnings, key fob battery, tyre alarms, preconditioning). Tap a tile to filter the list. Companion loads the newest 30 entries; **Show older** loads the next 30. Confirmed refuellings appear here too. The page only reads what Companion has recorded; nothing is sent to the car.
 
 ## 16. Open a statistics window
 

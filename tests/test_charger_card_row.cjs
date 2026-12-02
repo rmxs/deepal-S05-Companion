@@ -80,6 +80,9 @@ module.exports=async page=>{
   await page.keyboard.press('Enter');await page.waitForTimeout(200);
   assert.equal(await asked(),'limit_resume','Enter on the stopped tile asks first');
   await page.evaluate(()=>document.getElementById('mobile')._closeSheet());
+  /* Closing a sheet returns focus to the tile that opened it in the next animation frame (_focusSync). Wait for that frame
+     first: focusing the range before it runs lets the return move focus back to the tile, and Enter then lands there. */
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve())));
   const rangeFocus=await page.evaluate(()=>{const t=document.getElementById('mobile').shadowRoot.querySelector('#total');t.focus();return {role:t.getAttribute('role'),tab:t.tabIndex,focused:document.getElementById('mobile').shadowRoot.activeElement===t};});
   assert.deepEqual(rangeFocus,{role:'button',tab:0,focused:true},'the big range can be reached with the keyboard');
   await page.keyboard.press('Enter');await page.waitForTimeout(200);

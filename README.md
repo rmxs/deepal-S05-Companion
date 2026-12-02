@@ -17,7 +17,7 @@ Deepal Companion works with [**Deepal Alternative**](https://github.com/Sunek0/h
 
 ## What’s new in 2.0.1
 
-- **Charger limit:** stops charging at your charging target by switching off your own charger. Set it on the **Charging** page with **Stop charging at** (Off, 70%, 80%, 90% or 50–95%; 100% does nothing). Mode is Off, Dry run or Live. For a Feyree (Tuya Local) wallbox, set **Charger type** to **Feyree (Tuya Local)**; Companion finds its Start/Stop command.
+- **Charger limit:** stops charging at your charging target by switching off your own charger. Set it on the **Charging** page with **Charge limit** (Off, 70%, 80%, 90% or 50–95%; 100% does nothing). Mode is Off, Dry run or Live. For a Feyree (Tuya Local) wallbox, set **Charger type** to **Feyree (Tuya Local)**; Companion finds its Start/Stop command.
 - **Range window:** tap the big range number on the card to see your real range on a full battery, worked out from the kilometres you drove and the battery you used, with kilometres per 1 % of battery and energy per 100 km.
 - **Climate pop-up:** one slim preconditioning line (Cool, Comfort or Hot, then 5, 10 or 15 minutes, then Start) replaces the seat buttons, which stay in the Seats view.
 - **Car side:** mirror the 3/4 picture so the car faces the driver or passenger side. The Black paint now uses neutral jet-black images in every door, hood and tailgate state.
@@ -48,7 +48,7 @@ After updating, restart Home Assistant and refresh the dashboard (Ctrl+F5).
 - **Larger inside temperature:** the Large circle climate tile shows the inside temperature bigger, so it reads at a glance.
 - **New button layouts:** show the main buttons and open the rest from a **More** button on the car image, or put every button in that panel. A **Swipe pages** layout lets you swipe between button pages. Choose one under **Layout → Button style → Layout**.
 - **Cleaner control panel:** the More panel opens under the image and closes itself when a button opens a popup, so one tap on X is enough. Rows with fewer than five buttons are centred.
-- **“Free charging” instead of €0.00:** when every priced session is free, the Energy summary and daily totals say so.
+- **“Free charging” instead of a zero amount:** when every priced session is free, the Energy summary and daily totals say so.
 - **Fixes:** Diagnostics says how many sensors are unavailable instead of “All OK”, read-only info tiles no longer ask for a confirmation before failing, and the five main buttons keep their spacing on narrow phones.
 
 Earlier highlights from 0.2.0:
@@ -190,7 +190,8 @@ This release adds a Charge plan, Car logs, a statistics window, a theme colour, 
 - Automatic charging-session recording while dashboards are closed.
 - A permanent charging archive containing sessions, saved prices and available charging curves.
 - Weekly (default) and monthly battery history, with fuel history on plug-in hybrids, and previous-period navigation.
-- Daily distance, charged energy, estimated battery use and petrol use from recorded fuel-volume decreases. Fuel level and volume use the vehicle sensors; no tank capacity or 51 L assumption is needed.
+- Refuelling detection on plug-in hybrids: detected from the fuel-volume sensor and confirmed on the card with litres and the amount paid, plus a fuel history and average price per litre. Estimates only; no car requests are sent.
+- Daily distance, charged energy, estimated battery use and petrol use in litres from recorded fuel-volume decreases. Before the fuel volume sensor had readings (it only exists since mid-November), litres are worked out from the fuel level (%) times the tank size (the Fuel tank capacity setting, 51 L when not set).
 - Smooth charging-current curves with changed-reading dots, touch/keyboard inspection, Low/High current and battery percentages when recorded.
 - Optional on-card charging curve while charging.
 - Charging details, cable flow, charge-port pulse and light-sweep effects.
@@ -321,6 +322,7 @@ Use **Sessions → Data options** to import available Recorder charges, export J
 - [Preconditioning](docs/PRECONDITIONING.md)
 - [Phone alerts and Live notifications](docs/NOTIFICATIONS.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Development changelog](DEVELOPMENT_CHANGELOG.md) (technical history for maintainers)
 - [Report an issue](https://github.com/rmxs/deepal-S05-Companion/issues)
 
 ## Support the project

@@ -139,7 +139,11 @@ class LiveCharging:
     def get(self, role, logical=None):
         entity = getattr(self.runtime, "entities", {}).get(role) or getattr(self.runtime, "live_entities", {}).get(role)
         if logical:
-            entity = self.runtime.config.get("entities", {}).get(logical) or entity or vehicle_entity(self.runtime, logical)
+            mapped = self.runtime.config.get("entities", {}).get(logical)
+            if mapped and self.runtime.known_entity(mapped):  # the saved mapping only while Home Assistant still knows it
+                entity = mapped
+            else:
+                entity = self.runtime.resolve_entity(logical) or entity or vehicle_entity(self.runtime, logical)
         return self.hass.states.get(entity) if entity else None
 
     def snapshot(self, now, options):

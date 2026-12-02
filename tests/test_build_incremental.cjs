@@ -3,7 +3,7 @@
 // scripts/build.cjs in a temporary folder, then runs the real design helper scripts and the complete build on a temporary
 // copy of the project; it never touches the project's own files. Run: node tests/test_build_incremental.cjs
 const assert = require("assert"), fs = require("fs"), os = require("os"), path = require("path"), z = require("zlib"), cp = require("child_process");
-const {writeIfChanged, finishFrontend, writes} = require("../scripts/build.cjs");
+const {writeIfChanged, finishFrontend, writes, expandIncludes} = require("../scripts/build.cjs");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "deepal-build-incremental-"));
 const old = new Date("2020-01-01T00:00:00Z");
 const age = (file) => { fs.utimesSync(file, old, old); return fs.statSync(file).mtimeMs; };
@@ -91,6 +91,23 @@ try {
   fs.writeFileSync(js("good.js"), "export const a = 10;\n");
   finishFrontend(front);
   ok(z.gunzipSync(fs.readFileSync(js("good.js.gz"))).equals(fs.readFileSync(js("good.js"))), "an edited .js gets a new .gz");
+
+  // Card source fragments: verbatim at the marker, each once, static CSS only, no nesting, no orphan file.
+  const src = path.join(tmp, "src");
+  const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(src, rel)), {recursive: true}); fs.writeFileSync(path.join(src, rel), text); };
+  put("styles/a.css", ".a { b:1; }\n"); put("core/d.js", "const D = 1;\n");
+  const card = "const CSS = `\n${X}/*@include styles/a.css*/\n`;\n/*@include core/d.js*/\nconst E = 2;\n";
+  eq(expandIncludes(card, src), "const CSS = `\n${X}.a { b:1; }\n`;\nconst D = 1;\nconst E = 2;\n", "fragments go back verbatim at their markers");
+  eq(expandIncludes(card.replace(/\n/g, "\r\n"), src), "const CSS = `\r\n${X}.a { b:1; }\n`;\r\nconst D = 1;\nconst E = 2;\r\n", "a CRLF marker line is expanded too");
+  assert.throws(() => expandIncludes(card + "/*@include core/d.js*/\n", src), /included twice/); checks++;
+  assert.throws(() => expandIncludes("/*@include core/d.js*/\n", src), /not included.*styles\/a\.css/); checks++;
+  assert.throws(() => expandIncludes(card + "/*@include other/x.js*/\n", src), /outside source/); checks++;
+  for (const [text, rx] of [[".a { b:`1`; }\n", /not static CSS/], [".a { b:${1}; }\n", /not static CSS/], [".a { content:'\\2022'; }\n", /not static CSS/],
+    [".a { b:1; }", /end with a newline/], ["/*@include core/d.js*/\n", /Nested include/]]) {
+    put("styles/a.css", text); assert.throws(() => expandIncludes(card, src), rx); checks++;
+  }
+  put("styles/a.css", ".a { b:1; }\n");
+  assert.throws(() => expandIncludes(card.replace("*/\nconst E", "*/ const E"), src), /Malformed include marker/); checks++;
 
   // Design helper scripts and the complete build, on a temporary copy of the build inputs and outputs.
   // postcss and tailwindcss resolve through NODE_PATH; the font and icon packages the helpers read by path are copied.

@@ -85,7 +85,7 @@ class ArchiveTests(unittest.TestCase):
         reopened = Database(self.path)
         rows = reopened.sessions("one")
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["recovered_pricing"]["cost"], 3.66)
+        self.assertNotIn("recovered_pricing", rows[0])  # the backend prices recovered charges itself
         self.assertEqual(rows[0]["origin"], "recorder")
 
     def setUp(self):
@@ -163,7 +163,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(self.db.config("two", view)["config"]["powertrain"], "auto")
 
     def test_schema_version_is_read_from_the_database(self):
-        self.assertEqual(self.db.schema_version(), 2)
+        self.assertEqual(self.db.schema_version(), 3)
 
     def test_clone_rename_and_delete(self):
         view = self.views[0]["id"]
@@ -264,6 +264,21 @@ class ChargingTests(unittest.TestCase):
         self.assertEqual(engine.feed(1120, 41, True, 18.4)[0]["to"], 41)
         engine.feed(1180, 70, True, 18.4)
         self.assertEqual(engine.feed(1240, 70, True, 18.4)[0]["to"], 70)
+
+    def test_active_time_counts_only_charging_not_the_hold(self):
+        engine = ChargingEngine()
+        step, now, row = 600, 1000, None
+        def run(seconds, charging, level):
+            nonlocal now, row
+            for _ in range(seconds // step):
+                now += step
+                row = engine.feed(now, level, charging, 18.4, plugged=True)[0]
+        row = engine.feed(now, 20, True, 18.4, plugged=True)[0]
+        run(3600, True, 30)
+        run(5 * 3600, False, 30)
+        run(3600, True, 40)
+        self.assertEqual(row["active_ms"], 2 * 3600 * 1000)
+        self.assertEqual(row["e"] - row["s"], 7 * 3600 * 1000)
 
     def test_spike_tolerance_is_adjustable(self):
         engine = ChargingEngine()

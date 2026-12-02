@@ -1,7 +1,7 @@
 """Constants for Deepal Companion."""
 DOMAIN = "deepal_companion"
-VERSION = "2.0.1-b5"
-FRONTEND_REVISION = "20261128-07"
+VERSION = "2.0.1-b6"
+FRONTEND_REVISION = "20261201-01"
 FRONTEND_VERSION = VERSION + "&rev=" + FRONTEND_REVISION
 SIGNAL = f"{DOMAIN}_updated"
 PLAN_SIGNAL = f"{DOMAIN}_plan_updated"
@@ -72,6 +72,9 @@ VIEW_LOOK_KEYS = ("car_color", "iso_wheels", "hero_style", "hero_sky", "car_side
 SHARED_KEYS = frozenset({
     "prefix", "entities", "powertrain", "battery_kwh", "fuel_max",
     "charge_prompt_min_gain", "charge_prompt_recent", "charge_spike_jump",
+    "refuel_detection",  # petrol refuelling detection of a plug-in hybrid (refuel.py)
+    "refuel_source",  # the one fuel source of refuelling detection: "volume" (litres, default) or "level" (fuel level % x tank)
+    "fuel_tank_l",  # tank capacity in litres: turns the fuel level (%) into litres for refuelling detection
     "charge_target",  # one car, one charger limit: every profile and the limiter see the same target
     *VIEW_LOOK_KEYS,
 })
@@ -82,7 +85,8 @@ FLAG_SECTIONS = (("charge_curve", "curve"), ("charging_reminder", "reminder"), (
 DEFAULT_PROMPT_MIN_GAIN = 3  # battery percentage points a charge must add before it asks for a profile
 DEFAULT_PROMPT_RECENT = 10  # latest charges the profile reminder looks at
 DEFAULT_SPIKE_JUMP = 20  # one reading this far above the charge so far waits for confirmation
-RANGES = {"charge_prompt_min_gain": (0, 100), "charge_prompt_recent": (1, 20), "charge_spike_jump": (5, 50), "charge_target": (0, 100)}
+RANGES = {"charge_prompt_min_gain": (0, 100), "charge_prompt_recent": (1, 20), "charge_spike_jump": (5, 50), "charge_target": (0, 100),
+          "fuel_tank_l": (20, 120)}
 ENERGY_KEYS = {
     "batt": "sensor.battery_level", "ac": "sensor.ac_charge_current",
     "dc": "sensor.dc_charge_current", "odo": "sensor.total_odometer",

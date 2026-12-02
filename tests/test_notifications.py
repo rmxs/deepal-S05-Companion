@@ -763,3 +763,75 @@ class ChargeDoneMigration(unittest.TestCase):
         config = {"enabled": True, "rules": [rule(preset="charge_done", condition=kept)]}
         self.assertFalse(mod.migrate_charge_done(config, {"prefix": "s05"}, lambda entity: True))
         self.assertEqual(config["rules"][0]["condition"], kept)
+
+
+class RenamedEntity(Notifications):
+    """A renamed car entity: saved alert conditions follow the new id (exact ids only)."""
+    test_combined_live_activity = None  # inherited setUp only
+
+    def cond(self, entity):
+        return f"{{{{ is_state('{entity}', 'off') and states.{entity}.last_changed is not none }}}}"
+
+    async def test_a_rename_rewrites_only_exact_ids_and_is_saved(self):
+        self.engine.config = {"enabled": True, "rules": [rule(id="a", condition=self.cond("binary_sensor.cable")),
+                                                         rule(id="b", condition=self.cond("binary_sensor.cable_2"))]}
+        self.assertTrue(await self.engine.rename_entity("binary_sensor.cable", "binary_sensor.my_cable"))
+        rules = self.store["local_notifications"]["rules"]
+        self.assertEqual(rules[0]["condition"], self.cond("binary_sensor.my_cable"))
+        self.assertEqual(rules[1]["condition"], self.cond("binary_sensor.cable_2"), "no substring damage")
+
+    async def test_a_rename_is_idempotent_and_unrelated_renames_change_nothing(self):
+        self.engine.config = {"enabled": True, "rules": [rule(condition=self.cond("binary_sensor.cable"))]}
+        self.assertTrue(await self.engine.rename_entity("binary_sensor.cable", "binary_sensor.my_cable"))
+        before = deepcopy(self.store)
+        self.assertFalse(await self.engine.rename_entity("binary_sensor.cable", "binary_sensor.my_cable"))
+        self.assertFalse(await self.engine.rename_entity("sensor.other", "sensor.other_new"))
+        self.assertEqual(self.store, before)
+
+    def test_a_rename_while_home_assistant_was_off_is_corrected_at_start(self):
+        old, new = "binary_sensor.s05_charger_plugged", "binary_sensor.my_cable"
+        config = {"enabled": True, "rules": [rule(condition=self.cond(old)), rule(id="x", condition=self.cond("sensor.s05_battery_level"))]}
+        known = lambda entity: entity != old  # noqa: E731
+        resolve = lambda logical: new if logical == "binary_sensor.charger_plugged" else "sensor.s05_battery_level"  # noqa: E731
+        self.assertTrue(mod.migrate_renamed(config, {"prefix": "s05"}, known, resolve))
+        self.assertEqual(config["rules"][0]["condition"], self.cond(new))
+        self.assertEqual(config["rules"][1]["condition"], self.cond("sensor.s05_battery_level"))
+        self.assertFalse(mod.migrate_renamed(config, {"prefix": "s05"}, known, resolve), "nothing left to do")
+
+    def full_rule(self, entity, **extra):
+        return rule(condition=self.cond(entity), variables={"items": f"{{{{ states('{entity}') }}}}", "minutes": 5,
+                                                            "other": "{{ states('binary_sensor.cable_2') }}"},
+                    checks=[{"label": "x", "test": f"{{{{ is_state('{entity}', 'on') }}}}", "show": f"{{{{ states('{entity}') }}}}"}],
+                    builder={"entity": entity, "state": "on"}, **extra)
+
+    def assert_all(self, r, entity):
+        self.assertEqual(r["condition"], self.cond(entity))
+        self.assertEqual(r["variables"]["items"], f"{{{{ states('{entity}') }}}}")
+        self.assertEqual(r["variables"]["minutes"], 5, "non-text variables stay")
+        self.assertEqual(r["variables"]["other"], "{{ states('binary_sensor.cable_2') }}", "no substring damage")
+        self.assertEqual(r["checks"][0]["test"], f"{{{{ is_state('{entity}', 'on') }}}}")
+        self.assertEqual(r["checks"][0]["show"], f"{{{{ states('{entity}') }}}}")
+        self.assertEqual(r["builder"]["entity"], entity)
+
+    async def test_a_rename_follows_variables_checks_and_builder(self):
+        self.engine.config = {"enabled": True, "rules": [self.full_rule("binary_sensor.cable")]}
+        self.assertTrue(await self.engine.rename_entity("binary_sensor.cable", "binary_sensor.my_cable"))
+        self.assert_all(self.store["local_notifications"]["rules"][0], "binary_sensor.my_cable")
+        before = deepcopy(self.store)
+        self.assertFalse(await self.engine.rename_entity("binary_sensor.cable", "binary_sensor.my_cable"))
+        self.assertEqual(self.store, before, "nothing saved when nothing changed")
+
+    def test_a_rename_while_off_follows_variables_checks_and_builder(self):
+        old, new = "binary_sensor.s05_charger_plugged", "binary_sensor.my_cable"
+        config = {"enabled": True, "rules": [self.full_rule(old)]}
+        known = lambda entity: entity != old  # noqa: E731
+        resolve = lambda logical: new if logical == "binary_sensor.charger_plugged" else ""  # noqa: E731
+        self.assertTrue(mod.migrate_renamed(config, {"prefix": "s05"}, known, resolve))
+        self.assert_all(config["rules"][0], new)
+        self.assertFalse(mod.migrate_renamed(config, {"prefix": "s05"}, known, resolve), "nothing left to do")
+
+    def test_a_builder_only_rename_while_off_is_found(self):
+        old, new = "binary_sensor.s05_charger_plugged", "binary_sensor.my_cable"
+        config = {"enabled": True, "rules": [rule(condition="{{ true }}", builder={"entity": old})]}
+        self.assertTrue(mod.migrate_renamed(config, {"prefix": "s05"}, lambda e: e != old, lambda logical: new))
+        self.assertEqual(config["rules"][0]["builder"]["entity"], new)

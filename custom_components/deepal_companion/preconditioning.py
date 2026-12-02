@@ -425,20 +425,27 @@ class Preconditioning:
     def get(self, logical):
         return self.hass.states.get(self.entity(logical))
 
-    def report_time(self):
-        """Time of the latest vehicle report (sensor.last_updated), not when HA last wrote an entity."""
+    def car_report_time(self):
+        """Report time stated by the car itself (sensor.last_updated), or None. Never the HA write time."""
         state = self.get("sensor.last_updated")
         if state is not None and str(state.state).lower() not in UNKNOWN_STATES:
             try:
                 return datetime.fromisoformat(str(state.state)).timestamp()
             except ValueError:
                 pass
+        return None
+
+    def report_time(self):
+        """Time of the latest vehicle report (sensor.last_updated), not when HA last wrote an entity."""
+        car = self.car_report_time()
+        if car is not None:
+            return car
         flag = self.get("binary_sensor.climate_on") or self.get("climate.cabin_climate")
         value = getattr(flag, "last_reported", None) or getattr(flag, "last_updated", None)
         return value.timestamp() if isinstance(value, datetime) else None
 
     def climate(self):
-        """{'on': True/False/None, 'report': ts, 'current', 'target', 'available'}"""
+        """{'on': True/False/None, 'report': ts, 'car_report': ts from the car only (no HA fallback), 'current', 'target', 'available'}"""
         flag, main = self.get("binary_sensor.climate_on"), self.get("climate.cabin_climate")
         on = None
         if flag is not None and str(flag.state).lower() in ("on", "off"):
@@ -455,7 +462,8 @@ class Preconditioning:
                 return None
         current = num(self.get("sensor.inside_temperature"))
         target = (main.attributes or {}).get("temperature") if main is not None else None
-        return {"on": on, "report": self.report_time(), "current": current, "target": target, "available": available}
+        return {"on": on, "report": self.report_time(), "car_report": self.car_report_time(), "current": current, "target": target,
+                "available": available}
 
     def battery(self):
         """Traction battery SOC (sensor.battery_level; not fuel, not 12 V). Fresh only if the vehicle reported
@@ -999,15 +1007,16 @@ class Preconditioning:
         self.state.pop("comfort_set", None)
         self.state.update(status=status, confirmed="off", requested=None, op_kind=None, session_start=None, deadline=None, stop_at=None,
                           owner=None, recheck_at=None, session_id=None, schedule_id=None, missed_stop=False, stop_reason=None)
+        self.state.pop("unknown_kind", None)
 
-    async def _fail(self, gen, error, kind):
+    async def _fail(self, gen, error, kind, schedule_note=True):
         if not self.current(gen):
             return
         error = self.tx(error)
         self.state.update(status="FAILED", last_error=error, last_failure={"time": self.clock(), "kind": kind, "error": error})
         self.log(kind + "_failed", op_id=self.state["op_id"], error=error)
         await self.notify("failure", "Preconditioning start failed" if kind == "start" else "Preconditioning stop failed", error, end=True)
-        if self.state.get("schedule_id"):
+        if schedule_note and self.state.get("schedule_id"):
             await self.notify("schedule_result", "Scheduled preconditioning failed", error, key="schedule")
         if kind == "start" and self.state.get("owner") != "companion":
             self.state.update(requested=None, op_kind=None)
@@ -1052,7 +1061,9 @@ class Preconditioning:
                 self.end_session("INACTIVE", now)
                 await self.persist()
                 return
-            if self.state["status"] == "UNKNOWN" and reading["on"] is True and reading["report"] and reading["report"] > (self.state.get("last_command") or 0):
+            if await self._stop_still_on(reading):
+                return
+            if self.state["status"] == "UNKNOWN" and reading["on"] is True and reading["report"] and reading["report"] > (self.state.get("last_command") or 0)                     and self._unconfirmed_kind() != "stop":  # ON after an unconfirmed STOP is never shown as a normal session
                 self.state.update(status="ACTIVE", confirmed="on")
                 changed = True
             odo = self.get("sensor.total_odometer")
@@ -1089,9 +1100,13 @@ class Preconditioning:
                 if limit and now - self.state["deadline"] > 3600:  # give up holding a session nobody can verify
                     self.log("session_abandoned", session_id=self.state.get("session_id"))
                     self._end_comfort("session_abandoned")  # its seats and wheel are switched off like any other end
+                    kind = self._unconfirmed_kind()
                     self.end_session("UNKNOWN", now)
+                    self.state["unknown_kind"] = kind  # end_session clears op_kind; a later car report resolves by it
                     changed = True
         else:
+            if self.state["status"] == "UNKNOWN" and await self._auto_resolve(reading, now):
+                return
             if reading["on"] is not None and self.state.get("confirmed") != ("on" if reading["on"] else "off"):
                 if reading["on"] and self.state.get("confirmed") is not None:
                     self.log("external_on")  # Deepal app or in-car: never stopped automatically here
@@ -1100,6 +1115,53 @@ class Preconditioning:
         changed = await self.run_schedules(now) or changed
         if changed:
             await self.persist()
+
+    # -- an UNKNOWN status resolved by a later report of the car itself (read-only: never sends a command)
+    def _unconfirmed_kind(self):
+        """'start' or 'stop': the command whose result the car did not confirm."""
+        kind = self.state.get("op_kind")
+        if kind in ("start", "stop"):
+            return kind
+        requested = self.state.get("requested")
+        if requested in ("on", "off"):
+            return "start" if requested == "on" else "stop"
+        failure = self.state.get("last_failure") if isinstance(self.state.get("last_failure"), dict) else {}
+        kind = self.state.get("unknown_kind") or failure.get("kind")
+        return kind if kind in ("start", "stop") else "start"
+
+    def _fresh_car_report(self, reading):
+        """The car's own report time if it shows on/off and is newer than the unconfirmed command, else None.
+        The HA write-time fallback of report_time() never counts here."""
+        report = reading.get("car_report")
+        if reading.get("on") is None or not report:
+            return None
+        failure = self.state.get("last_failure") if isinstance(self.state.get("last_failure"), dict) else {}
+        since = self.state.get("last_command") or failure.get("time") or 0
+        return report if report > since else None
+
+    async def _stop_still_on(self, reading):
+        """A STOP the car did not confirm, and a newer car report says ON: an error, never cleared silently."""
+        if self.state["status"] != "UNKNOWN" or self._unconfirmed_kind() != "stop" or reading.get("on") is not True                 or self._fresh_car_report(reading) is None:
+            return False
+        gen = self.gen
+        self.state["confirmed"] = "on"
+        # new last_failure: a dismissal does not hide it; one phone message only (no extra schedule message)
+        await self._fail(gen, "Climate is still on – the stop did not work", "stop", schedule_note=False)
+        return True
+
+    async def _auto_resolve(self, reading, now):
+        """UNKNOWN without an owned session: a newer car report settles it (start: on or off; stop: off)."""
+        report = self._fresh_car_report(reading)
+        if report is None:
+            return False
+        if await self._stop_still_on(reading):
+            return True
+        kind, observed = self._unconfirmed_kind(), "on" if reading["on"] else "off"
+        self.log("auto_resolved", command=kind, observed=observed, report=report, owner="external" if reading["on"] else None)
+        self.end_session("INACTIVE", now)
+        self.state.update(confirmed=observed, last_error=None)
+        await self.persist()
+        return True
 
     async def run_schedules(self, now):
         if not self.config["scheduling_enabled"]:

@@ -79,15 +79,15 @@ module.exports = async page => {
   await page.waitForFunction(() => !document.querySelector('deepal-companion-panel').shadowRoot.querySelector('.supplied-notification-design').shadowRoot.querySelector('.design-why-dialog')); /* Esc closes it */
   await board.locator('.design-why-help').nth(1).click(); await page.evaluate(() => [...document.querySelector('deepal-companion-panel').shadowRoot.querySelector('.supplied-notification-design').shadowRoot.querySelectorAll('.design-why-dialog button')].find(b => b.getAttribute('aria-label') === 'Close').click());
   await page.waitForFunction(() => !document.querySelector('deepal-companion-panel').shadowRoot.querySelector('.supplied-notification-design').shadowRoot.querySelector('.design-why-dialog')); /* the dialog removes itself when its close event fires */
-  /* 3b. "Charging reached target" follows the Charger limit's charging target: a read-only line while one is set, the own number otherwise */
+  /* 3b. "Charge limit reached" follows the Charger limit's charging target: a read-only line while one is set, the own number otherwise */
   await board.locator('#main-card [data-design-click="switchView(\'overview\')"]').first().click();
   const followState = async target => { await panel.evaluate((p, value) => { p.config = {...p.config, charge_target: value}; }, target);
     await board.locator('[data-alert-id=charge_target] [data-alert-open]').first().click(); await board.locator('#view-detail').waitFor({state: 'visible'});
     const state = await board.evaluate(n => { const r = n.shadowRoot, line = r.querySelector('#design-threshold-follow'), row = r.querySelector('[data-parameter=threshold]'), shown = el => !!el && !el.hidden && getComputedStyle(el).display !== 'none'; return {line: shown(line) ? line.textContent.trim() : null, own: shown(row), value: r.querySelector('#input-threshold').value || r.querySelector('#input-threshold').placeholder}; });
     await board.locator('#main-card [data-design-click="switchView(\'overview\')"]').first().click(); return state; };
   let follow = await followState(70);
-  assert.equal(follow.line, 'Follows Stop charging at (70 %)', 'the alert shows the charging target it follows'); assert.equal(follow.own, false, 'no number to edit while it follows');
-  follow = await followState(55); assert.equal(follow.line, 'Follows Stop charging at (55 %)', 'a new target shows at once');
+  assert.equal(follow.line, 'Follows Charge limit (70 %)', 'the alert shows the charging target it follows'); assert.equal(follow.own, false, 'no number to edit while it follows');
+  follow = await followState(55); assert.equal(follow.line, 'Follows Charge limit (55 %)', 'a new target shows at once');
   for (const off of [0, 100]) { follow = await followState(off); assert.equal(follow.line, null, 'no target (' + off + '): no follow line'); assert.equal(follow.own, true, 'the own number is back'); assert.equal(follow.value, '80', 'its saved number is kept'); }
   /* 4. Left open or unlocked (live): parked switch and the 5-minute wait */
   { const back = board.locator('#main-card [data-design-click="switchView(\'overview\')"]').first(); if (await back.isVisible()) await back.click(); } /* already on the overview after 3b */
@@ -99,13 +99,32 @@ module.exports = async page => {
     window.unread = 2; window.unreadCalls = [];
     const card = document.createElement('deepal-companion-card'); card.id = 'badge-card'; card.setConfig({type: 'custom:deepal-companion-card', vehicle_id: 'car', view_id: 'mobile'}); document.body.append(card); card.hass = window.testHass;
   });
-  await page.waitForFunction(() => document.getElementById('badge-card')._nfUnread === 2);
+  await page.waitForFunction(() => document.getElementById('badge-card')._notificationPart().unread === 2);
   assert.equal(await page.evaluate(() => document.getElementById('badge-card')._el.nfbell.querySelector('.bdg')?.textContent), '2', 'two unread alerts');
   await page.evaluate(() => document.getElementById('badge-card')._el.nfbell.click());
   await page.waitForFunction(() => window.unreadCalls.some(c => c.mark === true));
   assert.equal(await page.evaluate(() => document.getElementById('badge-card')._el.nfbell.querySelector('.bdg')), null, 'opening the list clears the badge');
-  await page.evaluate(() => { const card = document.getElementById('badge-card'); card._closeSheet(); window.unreadCalls = []; card._isCompanionPreview = true; card._nfUnread = 5; card._drawnReset = (card._el.nfbell._drawn = null); card._paintNotificationLink(); });
+  assert.equal(await page.evaluate(() => window.unreadCalls.filter(c => c.mark === true).length), 1, 'opening the list marks seen exactly once');
+  await page.evaluate(() => { const card = document.getElementById('badge-card'); card._closeSheet(); window.unreadCalls = []; card._isCompanionPreview = true; card._notificationPart().unread = 5; card._drawnReset = (card._el.nfbell._drawn = null); card._paintNotificationLink(); });
   assert.equal(await page.evaluate(() => document.getElementById('badge-card')._el.nfbell.querySelector('.bdg')), null, 'the preview never shows a number');
   await page.evaluate(() => { const card = document.getElementById('badge-card'); card._isCompanionPreview = false; card.remove(); });
+  /* Card-level notification lifecycle: one timer per card, none after removal, and an unread reply that lands after removal
+     must not restart the timer on the removed card. */
+  const nf = await page.evaluate(async () => {
+    const until = async (f) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => requestAnimationFrame(r)); return f(); };
+    const base = window.testHass, held = [];
+    const hass = { ...base, callWS: (m) => m.op === 'notifications_unread' ? new Promise((r) => held.push(() => r({ unread: 4 }))) : base.callWS(m) };
+    const mk = (id) => { const c = document.createElement('deepal-companion-card'); c.id = id; c.setConfig({ type: 'custom:deepal-companion-card', vehicle_id: 'car', view_id: 'mobile' }); document.body.append(c); c.hass = hass; return c; };
+    const a = mk('nf-a'), b = mk('nf-b');
+    await until(() => a._notifications?.timer && b._notifications?.timer && held.length >= 2);
+    const separate = a._notifications !== b._notifications, timer = a._notifications.timer;
+    a.remove(); const removed = a._notifications.timer;
+    held.splice(0).forEach((f) => f()); await until(() => b._notifications.unread === 4);
+    const result = { separate, removed, late: a._notifications.timer, alive: window.activeIntervals?.has(timer) || false, other: b._notifications.unread };
+    document.body.append(a); a._force(); result.reconnected = !!a._notifications.timer;
+    a.remove(); b.remove(); held.splice(0).forEach((f) => f());
+    return result;
+  });
+  assert.deepEqual(nf, { separate: true, removed: 0, late: 0, alive: false, other: 4, reconnected: true }, 'notification timer is owned per card and never restarts on a removed card');
   console.log('PASS: Advanced conditions (on/off, add/edit/remove, any/all, save), Why isn’t it sending with ? explanations, unread badge, preview, Greek and Spanish texts.');
 };

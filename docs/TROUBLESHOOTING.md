@@ -19,7 +19,7 @@
 
 1. Restart Home Assistant after the update.
 2. Fully reload the browser or reopen the Companion App.
-3. Reopen the page and choose **Try again**, if shown.
+3. Reopen the page and choose **Try again**, if shown. If the page does not load, it shows an error with **Try again** after 45 seconds.
 
 ## Card settings do not match Companion
 

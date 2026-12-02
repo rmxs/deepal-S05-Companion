@@ -36,7 +36,7 @@ module.exports=async function settingsRoundtrip(page){
     info_order:[...defaults.info_order].reverse(),diag:[],diag_ignore:["binary_sensor.s05_engine_warning"],hero_show:["name","range","cloud","updated"],info:["humidity"],
     info_custom:[{entity:"sensor.s05_inside_temperature",label:"Validation temperature",icon:"thermo"}],
     entities:{...base.entities,"sensor.inside_temperature":"sensor.s05_inside_temperature"},images:{off:"/deepal_companion/frontend/images/car/hero_off.jpg"},
-    climate_on_mode:"cool",companion_design:"tablet",companion_width:820
+    climate_on_mode:"cool",companion_design:"tablet",companion_width:820,refuel_source:"level"
   };
   let cases=keys.map(key=>{
     const control=catalog[key];let value=fixed[key];

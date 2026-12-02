@@ -319,8 +319,11 @@ class CarLog:
         from homeassistant.components.recorder import get_instance, history
         hass = self.runtime.hass
 
-        def read():
-            return history.get_significant_states(hass, start, end, entity_ids, include_start_time_state=True,
+        from homeassistant.util import dt as dt_util
+
+        def read():  # the recorder wants datetimes, not seconds
+            return history.get_significant_states(hass, dt_util.utc_from_timestamp(start), dt_util.utc_from_timestamp(end),
+                                                  entity_ids, include_start_time_state=True,
                                                   significant_changes_only=False, no_attributes=True)
         found = await get_instance(hass).async_add_executor_job(read)
         result = {}
@@ -670,6 +673,32 @@ def archived_charges(sessions, since, logged):
     return rows
 
 
+async def read_refuels(runtime):
+    """Refuellings of the retention period from the refuel records (the one source; the log never detects them itself)."""
+    has_fuel = getattr(runtime, "has_fuel", None)
+    try:
+        if not callable(has_fuel) or not has_fuel():
+            return []
+        return list(await runtime.hub.db("refuels", runtime.vehicle, time.time() - RETENTION, time.time() + 86400) or [])
+    except Exception:  # noqa: BLE001 - the archive is optional here; the log still works without it
+        _LOGGER.debug("Refuel records not readable for the car log", exc_info=True)
+        return []
+
+
+def refuel_rows(records):
+    """One "others" row per refuelling record, with the quantity and, once registered, the amount paid."""
+    rows = []
+    for record in records:
+        litres = record.get("litres")
+        detail = {k: v for k, v in (("litres", round(litres, 1) if litres else None), ("total", record.get("total")),
+                                    ("currency", record.get("currency") or None),
+                                    ("estimated", record.get("quantity_source") in ("sensor", "fuel_percent"))) if v is not None}
+        rows.append({"id": "refuel-" + record["id"], "time": record["t"] / 1000, "cat": "others", "kind": "refuel",
+                     "title": "Refuelling added" if record.get("source") == "manual" else "Refuelling detected",
+                     "sev": "info", "icon": "mdi:gas-station", "origin": "direct", "detail": detail})
+    return rows
+
+
 def day_start(now):
     """Local midnight in the Home Assistant time zone."""
     try:
@@ -811,6 +840,7 @@ async def view(runtime, params=None):
     rows += precondition_rows(history, now - RETENTION)
     sessions = await read_sessions(runtime)
     rows += archived_charges(sessions, log.since, list(log.rows))
+    rows += refuel_rows(await read_refuels(runtime))
     rows = attach_energy(group_security(merge_door_windows(rows)), sessions)
     rows.sort(key=lambda r: r["time"], reverse=True)
     window = {"today": day_start(now), "7": now - 7 * 86400}.get(str(params.get("range")), now - RETENTION)

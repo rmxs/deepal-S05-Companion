@@ -1,0 +1,8 @@
+/* Sheet */
+.sheet { overscroll-behavior: contain; position:fixed; inset:0; z-index:100000; display:none; align-items:flex-end; justify-content:center; padding:10px; background: rgba(0,0,0,calc(.62 * var(--scrim, 1))); backdrop-filter: blur(calc(var(--scrim, 1) * 12px)); -webkit-backdrop-filter: blur(calc(var(--scrim, 1) * 12px)); } /* the blur follows the drawer: it grows while it opens, shrinks as it is dragged down or closed */
+/* fluid performance: while a window is open or the card is off screen, the effects behind freeze */
+ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off *::before, ha-card.off *::after { animation-play-state: paused !important; }
+.sheet.show, .sheet.closing { display:flex; } .sheet.closing { pointer-events:none; } /* the drawer spring sets --dy and --scrim */
+@media (min-width:640px) { .sheet { align-items:center; } .box { opacity: var(--scrim, 1); } }
+.box { overscroll-behavior: contain; width:100%; max-width:560px; max-height:70%; min-height:min(300px, 100%); box-sizing:border-box; display:flex; flex-direction:column; padding:var(--cp-sheet-p) var(--cp-sheet-p) 12px; border-radius:var(--cp-sheet-r); background: linear-gradient(var(--ha-card-background, var(--card-background-color, #222)), var(--ha-card-background, var(--card-background-color, #222))), var(--primary-background-color, #1c1c1c); /* opaque even when the theme card colour is translucent: the hero never shows through */ border:1px solid var(--ds-line); transform: translate3d(0, var(--dy, 0px), 0); will-change: transform; overflow:hidden; }
+.box.wide { overflow:hidden; max-height:94%; } .box.confirm { min-height:0; }

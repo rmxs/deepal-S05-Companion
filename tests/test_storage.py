@@ -119,7 +119,7 @@ class StorageTests(unittest.TestCase):
         self.db.initialize()
         self.assertEqual(self.db.storage_stats()['hot_readings'], 24)
         with self.db.connect() as db:
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 2)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 3)
 
     def test_backup_keeps_cold_readings_and_sessions(self):
         self.seed()

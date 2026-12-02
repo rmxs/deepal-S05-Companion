@@ -155,6 +155,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             return self.db.sessions("car", start, end)
         runtime = types.SimpleNamespace(entry=types.SimpleNamespace(data={"battery_entity": "sensor.batt"}, options={}), refresh=refresh, priced_sessions=sessions)
         self.hub = types.SimpleNamespace(db=db, read_db=read_db, vehicles={"car": runtime}, setting_keys={"car_color", "battery_kwh", "charge_target", "entities", "prefix", "companion_design", "companion_width", "charge_prompt_min_gain", "charge_prompt_recent", "charge_spike_jump"}, changed=lambda vehicle: None)
+        runtime.hub, runtime.vehicle, runtime.config, runtime._summary_revision = self.hub, "car", {}, 0  # the real CompanionRuntime contract (runtime.py)
         self.hass = types.SimpleNamespace(data={"deepal_companion": self.hub},
                                           async_add_executor_job=lambda fn, *args: asyncio.get_running_loop().run_in_executor(None, fn, *args))
 
@@ -199,7 +200,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_charge_target_save_reaches_the_runtime_and_the_charger_limit(self):
         runtime = self.hub.vehicles["car"]
         runtime.config, runtime._summary_revision, evaluated = {"charge_target": 0}, 0, []
-        runtime.hub, runtime.vehicle = self.hub, "car"
+        runtime.hub, runtime.vehicle = self.hub, "car"  # refuel_prompt reads pending refuels through the runtime
         async def evaluate():
             evaluated.append(runtime.config["charge_target"])
         runtime.charger_limit = types.SimpleNamespace(evaluate=evaluate, _spawn=lambda coro: asyncio.ensure_future(coro))
@@ -336,7 +337,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         async def counted_refresh():
             calls.append("refresh")
         runtime.refresh = counted_refresh
-        runtime.hub, runtime.vehicle = self.hub, "car"
+        runtime.hub, runtime.vehicle = self.hub, "car"  # refuel_prompt reads pending refuels through the runtime
         # 1. The entity mapping changed: the full refresh runs once.
         runtime._summary_revision = 0
         result = await self.request("config_patch", {"patch": {"entities": {"batt": "sensor.battery_level"}}})
@@ -424,6 +425,56 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([p.get('default') for p in self.db.get('car', 'costs')['profiles']], [None] * len(current))
         self.assertFalse((await attempt({1: True})).errors)
         self.assertEqual([p['id'] for p in self.db.get('car', 'costs')['profiles'] if p.get('default')], [current[1]['id']])
+
+    async def test_refuelling_needs_a_hybrid_and_an_administrator_to_change(self):
+        ev = (await self.request("refuel_list")).results[0]
+        self.assertEqual((ev["available"], ev["rows"]), (False, []))
+        self.assertTrue((await self.request("refuel_create", {"t": 1_780_000_000_000, "litres": 20, "total": 30})).errors)
+        runtime = self.hub.vehicles["car"]
+        runtime.has_fuel = lambda: True
+        runtime.refuel_enabled = lambda: True
+        runtime.hub, runtime.vehicle = self.hub, "car"  # refuel_prompt reads pending refuels through the runtime
+        self.assertEqual((await self.request("refuel_create", {"t": 1_780_000_000_000, "litres": 20}, Connection(admin=False))).errors[0][0], "unauthorized")
+        made = (await self.request("refuel_create", {"t": 1_780_000_000_000, "litres": 20, "total": 35.6})).results[0]["row"]
+        self.assertEqual((made["litres"], made["total"], made["currency"]), (20, 35.6, "EUR"))
+        for bad in ({"litres": 0}, {"litres": "x"}, {"total": -1}):
+            self.assertTrue((await self.request("refuel_save", {"id": made["id"], "changes": bad, "revision": made["revision"]})).errors)
+        self.assertTrue((await self.request("refuel_save", {"id": made["id"], "changes": {"total": 40}, "revision": made["revision"] + 5})).errors)
+        saved = (await self.request("refuel_save", {"id": made["id"], "changes": {"total": 40}, "revision": made["revision"]})).results[0]["row"]
+        self.assertEqual(saved["total"], 40)
+        listed = (await self.request("refuel_list", connection=Connection(admin=False))).results[0]
+        self.assertEqual((listed["summary"]["count"], listed["summary"]["cost"], listed["total"]["litres"]), (1, 40, 20))
+        self.assertEqual(listed["day_totals"], {"2026-05-28": {"total": 40, "currency": "EUR"}}, "the backend adds up the day (UTC without a HA time zone)")
+        self.assertTrue((await self.request("refuel_remove", {"id": made["id"], "action": "explode", "revision": saved["revision"]})).errors)
+        self.assertTrue((await self.request("refuel_remove", {"id": made["id"], "action": "delete"})).errors, "the revision is required")
+        self.assertTrue((await self.request("refuel_remove", {"id": made["id"], "action": "delete", "revision": 99})).errors)
+        removed = (await self.request("refuel_remove", {"id": made["id"], "action": "delete", "revision": saved["revision"]})).results[0]["row"]
+        self.assertIsNotNone(removed["deleted"])
+        self.assertEqual((await self.request("refuel_list")).results[0]["rows"], [])
+        self.assertTrue((await self.request("config_patch", {"patch": {"refuel_detection": "yes"}})).errors)
+
+    async def test_sessions_day_totals_only_when_asked(self):
+        plain = (await self.request("sessions", {})).results[0]
+        self.assertIsInstance(plain, list, "older cards keep the plain session list")
+        totals = (await self.request("sessions", {"day_totals": True})).results[0]
+        self.assertEqual(set(totals), {"rows", "day_totals"})
+        self.assertEqual(totals["rows"], plain)
+        self.assertIsInstance(totals["day_totals"], dict)
+
+    async def test_fuel_tank_capacity_is_validated(self):
+        self.hub.setting_keys = {*self.hub.setting_keys, "fuel_tank_l"}
+        for bad in (19, 121, True, "51"):
+            self.assertTrue((await self.request("config_patch", {"patch": {"fuel_tank_l": bad}})).errors, bad)
+        self.assertFalse((await self.request("config_patch", {"patch": {"fuel_tank_l": 60}})).errors)
+        self.assertEqual(self.db.list_vehicles()[0]["config"]["fuel_tank_l"], 60)  # one car, one tank: a vehicle setting
+
+    async def test_refuel_source_is_validated_and_a_vehicle_setting(self):
+        self.hub.setting_keys = {*self.hub.setting_keys, "refuel_source"}
+        for bad in ("litres", "", None, True, 1):
+            self.assertTrue((await self.request("config_patch", {"patch": {"refuel_source": bad}})).errors, bad)
+        self.assertFalse((await self.request("config_patch", {"patch": {"refuel_source": "volume"}})).errors)
+        self.assertEqual(self.db.list_vehicles()[0]["config"]["refuel_source"], "volume")  # one car, one fuel source
+        self.assertFalse((await self.request("config_patch", {"patch": {"refuel_source": "level"}})).errors)
 
     async def test_missing_field_is_named_in_plain_words(self):
         import companion_api_test.api as module_api

@@ -104,6 +104,46 @@ class Pricing(unittest.TestCase):
         self.assertNotIn("Work", row["detail"])
         self.assertEqual(health.pricing_checks({"profiles": [{"id": "h", "price": 0.2, "free": False, "source": "battery"}]})[0]["status"], "ok")
 
+    def test_paid_meter_profile_without_price_is_reported_too(self):
+        costs = {"profiles": [{"id": "wall", "name": "Wallbox meter", "price": None, "free": False, "source": "meter"}]}
+        row = health.pricing_checks(costs)[0]
+        self.assertEqual(row["status"], "warning")
+        self.assertIn("Wallbox meter", row["detail"])
+
+
+class Refuel(unittest.TestCase):
+    def fake(self, source="level", entity="sensor.s05_fuel_level", present=True, tank=None, detection=None, hybrid=True):
+        states = {entity: state("50")} if present else {}
+        config = {"fuel_tank_l": tank, "refuel_detection": detection}
+        return types.SimpleNamespace(
+            hass=types.SimpleNamespace(states=types.SimpleNamespace(get=lambda e: states.get(e))),
+            config=config, has_fuel=lambda: hybrid,
+            _refuel_source=lambda: (source, "refuel_pct", entity if entity else None, None, None))
+
+    def test_electric_car_has_nothing_to_check(self):
+        self.assertEqual(health.refuel_checks(self.fake(hybrid=False)), [])
+
+    def test_ready_hybrid_is_ok(self):
+        self.assertEqual(health.refuel_checks(self.fake(tank=51))[0]["status"], "ok")
+
+    def test_missing_sensor_and_no_sensor_warn(self):
+        self.assertEqual(health.refuel_checks(self.fake(present=False))[0]["status"], "warning")
+        self.assertEqual(health.refuel_checks(self.fake(entity=None))[0]["status"], "warning")
+
+    def test_tank_size_outside_range_warns(self):
+        self.assertEqual(health.refuel_checks(self.fake(tank=5))[0]["status"], "warning")
+        self.assertEqual(health.refuel_checks(self.fake(tank=200))[0]["status"], "warning")
+        self.assertEqual(health.refuel_checks(self.fake(tank=60))[0]["status"], "ok")
+        row = health.refuel_checks(self.fake(tank=5))[0]
+        low, high = health.TANK_RANGE
+        self.assertEqual(row["detail_key"], "The fuel tank size is outside {0}–{1} L, so the default size is used.")
+        self.assertEqual(row["args"], [str(low), str(high)])
+
+    def test_detection_switched_off_is_stated(self):
+        row = health.refuel_checks(self.fake(detection=False))[0]
+        self.assertEqual(row["status"], "ok")
+        self.assertIn("off", row["detail"])
+
 
 class Build(unittest.IsolatedAsyncioTestCase):
     async def test_a_failing_check_is_reported_without_hiding_the_rest_and_nothing_is_written(self):
@@ -136,7 +176,94 @@ class Build(unittest.IsolatedAsyncioTestCase):
         self.assertIn("sensor_batt", ids)                 # the others still ran
         self.assertEqual(result["status"], "warning")
         self.assertEqual(sum(result["counts"].values()), len(result["checks"]))
+        self.assertIn("sensor.s05_battery_level", {r["entity"] for r in result["sensors"]["rows"]})
 
+
+
+def full_state(value, unit=None, name=None, age=60):
+    attrs = {k: v for k, v in (("unit_of_measurement", unit), ("friendly_name", name)) if v}
+    return types.SimpleNamespace(state=value, attributes=attrs, last_updated=types.SimpleNamespace(timestamp=lambda: NOW - age))
+
+
+def device(entity, key=None, disabled=None, name=None):
+    return {"entity_id": entity, "translation_key": key, "disabled_by": disabled, "name": name}
+
+
+class Inventory(unittest.TestCase):
+    def inventory(self, fuel):
+        entities = {"batt": "sensor.s05_battery_level", "ac": "sensor.s05_ac_current", "plug": "binary_sensor.s05_plug",
+                    "fuel": "sensor.s05_fuel_level", "volume": "sensor.s05_fuel_volume"}
+        states = {"sensor.s05_battery_level": full_state("82", "%", "S05 Battery level"),
+                  "sensor.s05_ac_current": full_state("unavailable"),
+                  "sensor.s05_fuel_level": full_state("40", "%"),
+                  "sensor.s05_fuel_range": full_state("unknown", "km"),
+                  "sensor.s05_range": full_state("341", "km")}
+        rt = runtime(states, entities)
+        rt.has_fuel = lambda: fuel
+        rt.device_entities = [device("sensor.s05_battery_level", "battery_level"), device("sensor.s05_ac_current", "ac_charge_current"),
+                              device("sensor.s05_fuel_level", "fuel_level"), device("sensor.s05_fuel_range", "fuel_range"),
+                              device("sensor.s05_range", "range"), device("sensor.s05_tyre_rr", "tyre_pressure_rr", disabled="user")]
+        result = health.sensor_inventory(rt, NOW)
+        return result, {r["entity"]: r for r in result["rows"]}
+
+    def test_found_missing_unavailable_and_disabled(self):
+        result, rows = self.inventory(fuel=True)
+        batt = rows["sensor.s05_battery_level"]
+        self.assertEqual((batt["status"], batt["role"], batt["label"], batt["state"], batt["unit"]), ("ok", "batt", "S05 Battery level", "82", "%"))
+        self.assertEqual(batt["last_updated"], int(NOW - 60))
+        self.assertEqual(rows["sensor.s05_ac_current"]["status"], "unavailable")
+        plug = rows["binary_sensor.s05_plug"]           # a used role that Home Assistant does not know
+        self.assertEqual((plug["status"], plug["label"], plug["state"], plug["last_updated"]), ("missing", "Charger plugged", None, None))
+        tyre = rows["sensor.s05_tyre_rr"]
+        self.assertEqual((tyre["status"], tyre["disabled"], tyre["role"]), ("disabled", True, None))
+        self.assertEqual(rows["sensor.s05_range"]["status"], "ok")
+        self.assertNotIn("sensor.s05_fuel_volume", rows)  # optional fuel volume without a state is left out
+        self.assertEqual(result["rows"][0]["status"], "missing")  # problems first
+        self.assertEqual(result["rows"][-1]["status"], "disabled")
+        self.assertEqual(result["counts"]["unavailable"], 2)
+
+    def test_hybrid_lists_fuel_entities_as_normal_rows(self):
+        _, rows = self.inventory(fuel=True)
+        self.assertEqual(rows["sensor.s05_fuel_level"]["status"], "ok")
+        self.assertEqual(rows["sensor.s05_fuel_range"]["status"], "unavailable")
+
+    def test_electric_car_never_reports_fuel_entities_as_a_problem(self):
+        result, rows = self.inventory(fuel=False)
+        self.assertEqual(rows["sensor.s05_fuel_level"]["status"], "not_used")
+        self.assertEqual(rows["sensor.s05_fuel_range"]["status"], "not_used")  # unmapped, found by its key
+        self.assertNotIn("sensor.s05_fuel_volume", rows)
+        self.assertEqual(rows["sensor.s05_range"]["status"], "ok")             # the electric range is not a fuel sensor
+        self.assertEqual(result["counts"]["unavailable"], 1)
+        self.assertEqual(result["counts"]["not_used"], 2)
+
+    def test_without_device_list_it_still_lists_the_roles(self):
+        rt = runtime({"sensor.s05_battery_level": state("80")})
+        rows = {r["entity"]: r for r in health.sensor_inventory(rt, NOW)["rows"]}
+        self.assertEqual(rows["sensor.s05_battery_level"]["status"], "ok")
+        self.assertEqual(rows["binary_sensor.s05_cloud"]["status"], "missing")
+
+    def test_a_used_sensor_outside_the_device_is_looked_up_in_the_registry(self):
+        entities = {"batt": "sensor.other_battery", "plug": "binary_sensor.other_plug", "cloud": "binary_sensor.gone"}
+        registry = {"sensor.other_battery": types.SimpleNamespace(disabled_by=None),
+                    "binary_sensor.other_plug": types.SimpleNamespace(disabled_by="user")}
+        rt = runtime({}, entities)
+        rt.registry_entry = registry.get
+        rows = {r["entity"]: r for r in health.sensor_inventory(rt, NOW)["rows"]}
+        self.assertEqual(rows["sensor.other_battery"]["status"], "unavailable")   # registered, not loaded
+        self.assertEqual((rows["binary_sensor.other_plug"]["status"], rows["binary_sensor.other_plug"]["disabled"]), ("disabled", True))
+        self.assertEqual(rows["binary_sensor.gone"]["status"], "missing")          # neither a state nor a registry entry
+
+    def test_fuel_match_uses_the_key_or_whole_words_so_a_car_name_does_not_hide_sensors(self):
+        self.assertTrue(health.is_fuel_entity(device("sensor.s05_fuel_range", "fuel_range")))
+        self.assertTrue(health.is_fuel_entity(device("sensor.s05_tank", None, name="S05 Petrol level")))
+        self.assertTrue(health.is_fuel_entity(device("sensor.s05_fuel_level")))
+        self.assertFalse(health.is_fuel_entity(device("sensor.fuelmaster_range", None, name="Fuelmaster Range")))
+        self.assertFalse(health.is_fuel_entity(device("sensor.fuel_car_battery_level", "battery_level", name="Fuel car Battery level")))
+        rt = runtime({"sensor.fuel_car_battery_level": full_state("80", "%", "Fuel car Battery level")}, {"batt": "sensor.fuel_car_battery_level"})
+        rt.has_fuel = lambda: False
+        rt.device_entities = [device("sensor.fuel_car_battery_level", "battery_level")]
+        rows = {r["entity"]: r for r in health.sensor_inventory(rt, NOW)["rows"]}
+        self.assertEqual(rows["sensor.fuel_car_battery_level"]["status"], "ok")
 
 
 class PreconditioningCheck(unittest.TestCase):

@@ -44,5 +44,24 @@ if(outDir)await page.screenshot({path:outDir+"/plan_full.png"});
  ok("saving turns the to-full switch off", await q(()=>JSON.stringify(window.calls)===JSON.stringify([["deepal","set_charge_schedule",{start_time:"23:00",end_time:"07:00",enabled:true}],["switch","turn_off",{entity_id:"switch.s05_charge_schedule_to_full"}]])));
  await q(()=>{delete card._hass.states["switch.s05_charge_schedule_to_full"];card._hass={...card._hass};card._planSheet=true;card._planDraft=null;card._force()});await page.waitForTimeout(500);
  ok("without the switch entity the pill is hidden", await q(()=>!card.shadowRoot.querySelector("[data-plan-full]")&&!!card.shadowRoot.querySelector("[data-plan-t=end]")));
+ /* Compact (minimal) and Ultra designs paint the Info tiles their own way: the charge plan is a chip / an item there, shows the
+    plan time (or From … with Until full) and opens the same plan window, never Home Assistant's more-info. */
+ await q(()=>{card._closeSheet();const now=new Date().toISOString();card._hass.states["switch.s05_charge_schedule_to_full"]={state:"off",attributes:{},last_changed:now,last_updated:now};card._hass={...card._hass};
+   card._c.info=["charge_plan","odometer"];card._c.info_order=["charge_plan","odometer",...(card._c.info_order||[]).filter(x=>x!=="charge_plan"&&x!=="odometer")];
+   window.moreInfo=[];card.addEventListener("hass-more-info",e=>window.moreInfo.push(e.detail&&e.detail.entityId));card._pageDesign="minimal";card._force();});await page.waitForTimeout(400);
+ const plan=(sel)=>q(new Function("return [...card.shadowRoot.querySelectorAll("+JSON.stringify(sel)+")].map(x=>({t:x.textContent,dot:!!x.querySelector('.cpd'),ent:x.getAttribute('data-ent')}))"));
+ let cp=await plan(".dz [data-plan]");
+ ok("Compact: one charge plan chip with the plan time and the on dot", cp.length===1&&/23:00/.test(cp[0].t)&&/07:00/.test(cp[0].t)&&cp[0].dot);
+ await page.evaluate(()=>card.shadowRoot.querySelector(".dz [data-plan]").click());await page.waitForTimeout(400);
+ ok("Compact: the chip opens the plan window", await q(()=>card._planSheet===true&&!!card.shadowRoot.querySelector(".cpp [data-plan-t=start]")&&window.moreInfo.length===0));
+ await q(()=>{card._closeSheet();card._hass.states["switch.s05_charge_schedule_to_full"]={...card._hass.states["switch.s05_charge_schedule_to_full"],state:"on"};card._hass={...card._hass};card._force();});await page.waitForTimeout(400);
+ cp=await plan(".dz [data-plan]");
+ ok("Compact: Until full shows From and the start time", cp.length===1&&/From 23:00/.test(cp[0].t)&&!/07:00/.test(cp[0].t));
+ await q(()=>{card._pageDesign="ultra";card._force();});await page.waitForTimeout(800);
+ const up=await plan(".dz .u-i");
+ ok("Ultra: one charge plan item with the plan text and no entity id", up.filter(x=>/From 23:00/.test(x.t)).length===1&&up.every(x=>x.ent!=="undefined"));
+ await page.evaluate(()=>[...card.shadowRoot.querySelectorAll(".dz .u-i")].find(x=>/From 23:00/.test(x.textContent)).click());await page.waitForTimeout(400);
+ ok("Ultra: the item opens the plan window, not more-info", await q(()=>card._planSheet===true&&window.moreInfo.length===0));
+ await q(()=>{card._closeSheet();card._pageDesign=undefined;card._force();});await page.waitForTimeout(300);
  ok("no page errors", errs.length===0);if(errs.length)console.log(errs);
  await b.close();server.close();process.exit(fails?1:0);})();

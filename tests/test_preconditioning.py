@@ -1078,3 +1078,147 @@ class ComfortTests(Base):
 
     def test_snapshot_has_no_live_levels_any_more(self):
         self.assertNotIn("comfort_now", self.ctl.snapshot(), "the popup no longer controls the seats live")
+
+
+health = importlib.import_module("dcpkg.health")
+
+
+class AutoResolveTests(Base):
+    """An UNKNOWN status without an owned session is settled by a newer report of the car itself; never by a command."""
+
+    def calls(self):
+        return (list(self.car.calls), getattr(self.car, "refreshes", 0))
+
+    async def unconfirmed_external_stop(self):
+        self.car.on, self.car.report = True, self.now  # climate switched on outside Companion: no owned session
+        self.car.ignore = 3  # the gateway accepts the STOP, the car never reports OFF
+        await self.ctl.request_stop()
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "UNKNOWN")
+        self.assertFalse(self.ctl.state.get("owner"))
+        self.assertEqual(self.ctl.state["op_kind"], "stop")
+
+    async def test_off_after_stop_resolves(self):
+        await self.unconfirmed_external_stop()
+        before = self.calls()
+        self.now += 30
+        self.car.on, self.car.report = False, self.now  # the car itself reports OFF after the command
+        await self.ctl.tick()
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertEqual(self.ctl.state["confirmed"], "off")
+        entry = self.ctl.history[0]
+        self.assertEqual((entry["kind"], entry["command"], entry["observed"], entry["report"]), ("auto_resolved", "stop", "off", self.now))
+        self.assertEqual(health.precondition_checks(self.ctl)[0]["status"], "ok")
+        self.assertEqual(self.calls(), before, "no command and no refresh")
+
+    async def test_on_after_unowned_start_resolves_as_external(self):
+        self.ctl.state.update(status="UNKNOWN", op_kind=None, requested=None, owner=None, session_start=None,
+                              unknown_kind="start", last_command=self.now - 4000, last_error="x")
+        self.car.on, self.car.report = True, self.now
+        sent = len(self.sent)
+        await self.ctl.tick()
+        s = self.ctl.state
+        self.assertEqual((s["status"], s["confirmed"], s.get("owner")), ("INACTIVE", "on", None))
+        self.assertEqual((self.ctl.history[0]["kind"], self.ctl.history[0]["owner"]), ("auto_resolved", "external"))
+        self.assertEqual(len(self.sent), sent, "a plain resolution sends no phone notification")
+        await self.run_to(self.now + 1800)
+        self.assertEqual(self.car.calls, [], "external climate is never stopped")
+
+    async def test_on_after_stop_is_an_error_and_not_cleared(self):
+        await self.unconfirmed_external_stop()
+        before_row = health.precondition_checks(self.ctl)[0]
+        self.assertEqual(before_row["status"], "warning")
+        before = self.calls()
+        self.now += 30
+        self.car.report = self.now  # newer car report: still ON
+        await self.run_to(self.now + 900)
+        s = self.ctl.state
+        self.assertEqual(s["status"], "FAILED")
+        self.assertEqual(s["last_error"], "Climate is still on – the stop did not work")
+        row = health.precondition_checks(self.ctl)[0]
+        self.assertEqual(row["status"], "error")
+        self.assertNotEqual(row["dismiss_key"], before_row["dismiss_key"], "an earlier dismissal does not hide it")
+        self.assertEqual(sum(p["title"] == "Preconditioning stop failed" for p in self.sent), 1, "notified once")
+        self.assertEqual(self.calls(), before, "no automatic STOP")
+
+    async def test_fallback_report_time_does_not_resolve(self):
+        await self.unconfirmed_external_stop()
+        real = self.hass.states.get
+        self.car.on = False
+
+        def get(entity):
+            if entity == "sensor.s05_last_updated":
+                return st("unknown")
+            value = real(entity)
+            if entity in ("binary_sensor.s05_climate_on", "climate.s05_cabin_climate"):
+                value.last_updated = datetime.fromtimestamp(self.now, timezone.utc)  # only HA's write time is new
+            return value
+        self.hass.states.get = get
+        await self.run_to(self.now + 120)
+        self.assertEqual(self.ctl.state["status"], "UNKNOWN")
+        self.assertNotIn("auto_resolved", self.kinds())
+
+    async def test_report_older_than_the_command_does_not_resolve(self):
+        await self.unconfirmed_external_stop()
+        self.car.on, self.car.report = False, self.ctl.state["last_command"] - 5
+        await self.ctl.tick()
+        self.assertEqual(self.ctl.state["status"], "UNKNOWN")
+        self.car.on, self.car.report = True, self.ctl.state["last_command"] - 5
+        await self.ctl.tick()
+        self.assertEqual(self.ctl.state["status"], "UNKNOWN")
+
+    async def test_restart_before_any_command_resolves(self):
+        self.ctl.state.update(status="STARTING", op_id="x", op_kind="start", requested="on", pending_duration=15)
+        await self.ctl.recover()
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertIn("auto_resolved", self.kinds())
+        self.assertEqual(self.car.calls, [])
+
+    async def test_restart_during_unowned_stop_resolves_when_car_reports_off(self):
+        self.ctl.state.update(status="STOPPING", op_id="x", op_kind="stop", requested="off", last_command=self.now - 30)
+        self.car.report = self.now
+        await self.ctl.recover()
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertEqual(self.ctl.history[0]["kind"], "auto_resolved")
+        self.assertEqual(self.car.calls, [])
+
+    async def test_abandoned_session_resolves_later(self):
+        self.ctl.state.update(status="ACTIVE", owner="companion", session_start=self.now - 5000, deadline=self.now - 4000,
+                              op_kind="start", requested="on", last_command=self.now - 5000, session_id="s")
+        self.car.blind = True
+        await self.ctl.tick()
+        self.assertEqual(self.ctl.state["status"], "UNKNOWN")
+        self.assertIn("session_abandoned", self.kinds())
+        self.car.blind, self.car.on, self.car.report = False, False, self.now
+        await self.ctl.tick()
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertEqual(self.car.calls, [])
+
+    async def test_owned_session_stop_still_on_is_an_error_and_waits_before_the_next_stop(self):
+        await self.ctl.request_start(22, 15)
+        await self.settle()
+        self.assertEqual((self.ctl.state["status"], self.ctl.state["owner"]), ("ACTIVE", "companion"))
+        self.ctl.state["schedule_id"] = "plan1"  # a scheduled session: still only one phone message
+        self.car.ignore = 3  # STOP accepted by the gateway, the car stays ON
+        await self.ctl.request_stop()
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "UNKNOWN")
+        stops = [c[0] for c in self.car.calls].count("set_hvac_mode")
+        sent = len(self.sent)
+        self.now += 15
+        self.car.report = self.now  # newer car report: still ON
+        await self.ctl.tick()
+        await self.settle()
+        s = self.ctl.state
+        self.assertEqual((s["status"], s["owner"]), ("FAILED", "companion"), "not shown as a normal ACTIVE session")
+        self.assertEqual(s["last_error"], "Climate is still on – the stop did not work")
+        self.assertEqual([p["title"] for p in self.sent[sent:]], ["Preconditioning stop failed"], "one message, no schedule message")
+        failed_at = s["last_failure"]["time"]
+        s["deadline"] = self.now + 30  # the 15-minute limit arrives within the 5-minute pause
+        await self.run_to(failed_at + 285)
+        self.assertEqual([c[0] for c in self.car.calls].count("set_hvac_mode"), stops, "no STOP during the 5-minute pause")
+        await self.run_to(failed_at + 330)
+        self.assertEqual([c[0] for c in self.car.calls].count("set_hvac_mode"), stops + 1, "the existing limit stop runs once after the pause")
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")

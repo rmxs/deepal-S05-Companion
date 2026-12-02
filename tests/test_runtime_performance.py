@@ -110,13 +110,65 @@ class RuntimePerformanceTests(unittest.IsolatedAsyncioTestCase):
         runtime = self.runtime(0)
         async def sessions():
             base = {"s": 1700000000000, "live": False, "kwh": 5}
-            return [{**base, "pricing": {"energy": 10, "cost": 0}}, {**base, "pricing": {"energy": 8, "cost": 4}}, {**base, "pricing": {"energy": None, "cost": None}}]
+            return [{**base, "pricing": {"energy": 10, "cost": 0, "free": True}}, {**base, "pricing": {"energy": 8, "cost": 4}}, {**base, "pricing": {"energy": None, "cost": None}}]
         runtime.priced_sessions = sessions
         module = importlib.import_module("companion_lifecycle.runtime")
         with patch.object(module.dt_util, "as_local", lambda value: value, create=True), patch.object(module.time, "time", return_value=1700000010):
             period = (await runtime.charging_dashboard())["period"]
         self.assertEqual((period["sessions"], period["free_sessions"], period["paid_sessions"], period["unpriced"]), (3, 1, 1, 1))
         self.assertEqual((period["energy"], period["free_energy"], period["paid_energy"], period["cost"]), (23, 10, 8, 4))
+
+    async def test_dashboard_keeps_charger_and_battery_energy_apart_and_counts_free_by_flag(self):
+        runtime = self.runtime(0)
+        async def sessions():
+            base = {"s": 1700000000000, "live": False}
+            return [{**base, "kwh": 5, "pricing": {"energy": 10, "cost": 0, "free": True}},
+                    {**base, "kwh": 5, "pricing": {"energy": 8, "cost": 0, "free": False}},  # a price-0 tariff is not free
+                    {**base, "kwh": 6, "pricing": {"energy": None, "cost": None, "free": False}}]
+        runtime.priced_sessions = sessions
+        module = importlib.import_module("companion_lifecycle.runtime")
+        with patch.object(module.dt_util, "as_local", lambda value: value, create=True), patch.object(module.time, "time", return_value=1700000010):
+            result = await runtime.charging_dashboard()
+        period, day = result["period"], result["chart_rows"][0]
+        self.assertEqual((period["free_sessions"], period["paid_sessions"], period["free_energy"], period["paid_energy"]), (1, 1, 10, 8))
+        self.assertEqual((period["charger_energy"], period["battery_energy"], period["energy"], period["energy_mixed"]), (18, 6, 24, True))
+        self.assertEqual((day["pricing"]["charger_energy"], day["pricing"]["battery_energy"], day["pricing"]["energy_mixed"]), (18, 6, True))
+        self.assertEqual(day["split"], {"free": 10, "paid": 8, "unpriced": 6})
+        self.assertEqual((result["charger_energy"], result["battery_energy"], result["energy"], result["energy_mixed"]), (18, 6, 24, True))
+
+    async def test_pricing_free_flag_follows_the_profile_only(self):
+        runtime = self.runtime(1)
+        for record in self.settings["sessions"].values():
+            record["profile"]["free"] = True
+        free = (await runtime.priced_sessions())[0]["pricing"]
+        self.assertEqual((free["cost"], free["free"]), (0, True))
+        for record in self.settings["sessions"].values():
+            record["profile"].update(free=False, price=0)
+        runtime._summary_revision += 1
+        runtime.price_cache.clear()
+        zero = (await runtime.priced_sessions())[0]["pricing"]
+        self.assertEqual((zero["cost"], zero["free"]), (0, False))
+
+    async def test_concurrent_pricing_reads_wait_on_the_database_and_stay_isolated(self):
+        runtime = self.runtime(3)
+        gate = asyncio.Event()
+        original = runtime.hub.read_db
+        async def blocked(load):
+            await gate.wait()
+            return await original(load)
+        runtime.hub.read_db = blocked
+        first = asyncio.ensure_future(runtime.priced_sessions())
+        second = asyncio.ensure_future(runtime.priced_sessions())
+        await asyncio.sleep(0)
+        self.assertFalse(first.done() or second.done())
+        gate.set()
+        a, b = await asyncio.gather(first, second)
+        self.assertTrue(a and b)
+        self.assertEqual(a, b)
+        self.assertIsNot(a, b)
+        self.assertIsNot(a[0], b[0])
+        a[0]["pricing"]["cost"] = -1
+        self.assertNotEqual(b[0]["pricing"]["cost"], -1)
 
     def runtime(self, count):
         self.calls = []

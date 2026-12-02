@@ -9,14 +9,14 @@
  * (MIT) — see THIRD_PARTY_NOTICES.md in the card folder.
  */
 (() => {
-const CARD_VERSION = "2.0.1-b5"; // the build overwrites this with the package version
+const CARD_VERSION = "2.0.1-b6"; // the build overwrites this with the package version
 const CARD_CREDIT = "Made with ♥ in Greece · L.K.";
 const TAG = "deepal-companion-card";
 const SETTINGS_TAG = "deepal-companion-settings";
 const EDITOR_TAG = "deepal-companion-card-editor";
 if (customElements.get(TAG)) return;
 
-const NUM_RANGE = { charge_prompt_min_gain: [0, 100], charge_prompt_recent: [1, 20], charge_spike_jump: [5, 50], charge_curve_refresh: [1, 60], charge_curve_gap: [1, 120], charge_target: [0, 100], bat_t1: [0, 100], bat_t2: [0, 100], bat_t3: [0, 100], fuel_t1: [0, 100], fuel_t2: [0, 100], fuel_t3: [0, 100], image_scale: [0.5, 3] };
+const NUM_RANGE = { fuel_tank_l: [20, 120], charge_prompt_min_gain: [0, 100], charge_prompt_recent: [1, 20], charge_spike_jump: [5, 50], charge_curve_refresh: [1, 60], charge_curve_gap: [1, 120], charge_target: [0, 100], bat_t1: [0, 100], bat_t2: [0, 100], bat_t3: [0, 100], fuel_t1: [0, 100], fuel_t2: [0, 100], fuel_t3: [0, 100], image_scale: [0.5, 3] };
 const BAD = ["unknown", "unavailable", "none", "None", "null", ""];
 const TRANSITIONAL = ["locking", "unlocking", "opening", "closing"];
 const CLIMATE_TURN_OFF = 128; // ClimateEntityFeature.TURN_OFF
@@ -28,7 +28,7 @@ const SCRIPT_BASE = "/deepal_companion/frontend/";
 /* ───────────────────────── Defaults ───────────────────────── */
 /* sections the Minimal / Cockpit designs do not draw: shown greyed out in the Sections list, saved order and visibility stay untouched */
 const DESIGN_UNUSED = { minimal: ["hero", "actions", "status", "stats", "costs"], ultra: ["hero", "actions", "status", "stats", "costs"], cockpit: ["stats"] };
-const SECTIONS = ["hero", "actions", "status", "charge", "curve", "stats", "info", "costs", "reminder"]; /* diagnostics is no longer a section: warnings live on the top Diagnostics button */
+const SECTIONS = ["hero", "actions", "status", "charge", "curve", "stats", "info", "costs", "reminder", "refuel"]; /* refuel: the refuelling strip of a plug-in hybrid (companion-refuel.js) */ /* diagnostics is no longer a section: warnings live on the top Diagnostics button */
 /* Status is drawn on the vehicle image. In the Sections list it is its own tile, always directly after the Vehicle image tile: it is never dragged alone and moves with the image. */
 const keepStatus = (list) => { const rest = list.filter((x) => x !== "status"), h = rest.indexOf("hero"); rest.splice(h < 0 ? rest.length : h + 1, 0, "status"); return rest; };
 const SECTION_LABELS = {
@@ -40,6 +40,7 @@ const SECTION_LABELS = {
   charge: "Charging (when plugged in)",
   costs: "Charging costs",
   reminder: "Charging reminder",
+  refuel: "Refuelling (plug-in hybrid)",
   curve: "Charging curve (while charging)",
 };
 const HERO_SHOW_OPTS = [["name", "Name"], ["plate", "Plate"], ["range", "Total range"], ["cloud", "Cloud connection"], ["updated", "Last update"]];
@@ -115,6 +116,9 @@ const DEFAULTS = { companion_design: "", companion_width: 0,
   energy_sheet: true, // tapping the Energy/Battery tile opens the history sheet (false = opens the sensor)
   charge_prompt_min_gain: 3, // battery percent a finished charge must add before it asks for a charging profile
   charge_prompt_recent: 10, // how many of the latest charges the profile reminder checks
+  fuel_tank_l: 51, // plug-in hybrid tank in litres: turns the fuel level (%) into litres for refuelling detection
+  refuel_source: "volume", // plug-in hybrid: the one fuel source of refuelling detection: "volume" (fuel volume sensor, litres) or "level" (fuel level % x tank)
+  refuel_detection: true, // plug-in hybrid: detect petrol refuelling from the fuel volume and ask for its cost on the card (off: no detection; saved refuellings stay)
   charge_spike_jump: 20, // a single battery reading this many percent above the charge so far must be confirmed by the next one
   battery_kwh: 0, // battery capacity in kWh; 0 = automatic by vehicle type (PHEV 18.4 / electric 68.8); used for the kWh estimate of charges in the Energy sheet
   status_sub: "roll", // message under "Locked/Unlocked": off · roll (rolling) · ticker (rolling with dots)
@@ -195,7 +199,8 @@ const tkIndex = (hass, p) => {
   return idx;
 };
 const resolveId = (hass, c, key) => {
-  const ov = c.entities?.[key]; if (ov) return ov;
+  /* A saved id counts only while Home Assistant still knows it: after a rename the old id must not hide the renamed entity. */
+  const ov = c.entities?.[key]; if (ov && (!hass?.states || hass.states[ov] || hass.entities?.[ov])) return ov;
   const i = key.indexOf("."), p = effPrefix(hass, c), cand = `${key.slice(0, i)}.${p}_${key.slice(i + 1)}`;
   if (!hass?.states || hass.states[cand]) return cand;
   const idx = tkIndex(hass, p);
@@ -283,10 +288,17 @@ function haCalendarDay(now, timezone, offset=0) {
   return guess;
 }
 
+/* The currency sign of the Home Assistant currency (for example a euro, dollar or krona sign), so no screen has a fixed sign. */
+function currencySymbol(currency, lang = "en") {
+  const code = String(currency || "EUR").toUpperCase();
+  try { return new Intl.NumberFormat(lang, { style: "currency", currency: code }).formatToParts(0).find((p) => p.type === "currency")?.value || code; }
+  catch (_) { return code; }
+}
 function haFmt(hass) {
   const l = (hass && hass.locale) || {}, lang = l.language || (hass && hass.language) || "en", tf = l.time_format || "language", df = l.date_format || "language";
   const tz = hass?.config?.time_zone, tl = tf === "system" ? undefined : lang, dl = df === "system" ? undefined : lang;
-  if(!tz)return {hm:()=>"—",dm:()=>"—",wdm:()=>"—",wdh:()=>"—",date:()=>"—",timeZone:undefined,dayStart:()=>NaN,hour:()=>NaN};
+  const symbol = currencySymbol(hass?.config?.currency, lang);
+  if(!tz)return {hm:()=>"—",dm:()=>"—",wdm:()=>"—",wdh:()=>"—",date:()=>"—",timeZone:undefined,dayStart:()=>NaN,hour:()=>NaN,symbol};
   const hm = (t, seconds=false) => { const o = { hour: tf === "12" ? "numeric" : "2-digit", minute: "2-digit" }; if(seconds===true)o.second="2-digit"; if (tz) o.timeZone = tz; if (tf === "12") o.hour12 = true; else if (tf === "24") { o.hourCycle = "h23"; } try { return new Date(t).toLocaleTimeString(tl, o); } catch (_) { return ""; } };
   const dm = (t, long) => { const o = { day: "numeric", month: long ? "long" : "short" }; if (tz) o.timeZone = tz;
     try { const p = new Intl.DateTimeFormat(dl, o).formatToParts(new Date(t)), d = (p.find((x) => x.type === "day") || {}).value, m = (p.find((x) => x.type === "month") || {}).value;
@@ -294,7 +306,7 @@ function haFmt(hass) {
   const wdm = (t) => { try { return `${new Intl.DateTimeFormat(dl, tz ? { weekday: "long", timeZone: tz } : { weekday: "long" }).format(new Date(t))}, ${dm(t, true)}`; } catch (_) { return dm(t, true); } };
   const wdh = (t) => { try { return `${new Intl.DateTimeFormat(dl, tz ? { weekday: "short", day: "numeric", timeZone: tz } : { weekday: "short", day: "numeric" }).format(new Date(t))} ${hm(t)}`; } catch (_) { return hm(t); } };
   const date=(t)=>{const options={day:'2-digit',month:'2-digit',year:'numeric',...(tz?{timeZone:tz}:{})};try{const formatter=new Intl.DateTimeFormat(dl,options),parts=formatter.formatToParts(new Date(t)),get=type=>parts.find(part=>part.type===type)?.value||'';return df==='DMY'?`${get('day')}/${get('month')}/${get('year')}`:df==='MDY'?`${get('month')}/${get('day')}/${get('year')}`:df==='YMD'?`${get('year')}/${get('month')}/${get('day')}`:formatter.format(new Date(t));}catch(_){return '';}};
-  return { hm, dm, wdm, wdh, date, timeZone:tz, dayStart:(t,offset=0)=>haCalendarDay(t,tz,offset), hour:t=>Number(new Intl.DateTimeFormat("en",{hour:"numeric",hourCycle:"h23",...(tz?{timeZone:tz}:{})}).format(new Date(t))) };
+  return { hm, dm, wdm, wdh, date, timeZone:tz, symbol, dayStart:(t,offset=0)=>haCalendarDay(t,tz,offset), hour:t=>Number(new Intl.DateTimeFormat("en",{hour:"numeric",hourCycle:"h23",...(tz?{timeZone:tz}:{})}).format(new Date(t))) };
 }
 const LEVEL_KEYS = ["sensor.battery_level", "sensor.fuel_level", "sensor.remaining_range", "sensor.fuel_range"]; /* levels protected from 0/unavailable values from the API */
 const BATT_KWH = { phev: 18.4, ev: 68.8 };
@@ -369,6 +381,7 @@ const ICONS = {
   info: '<circle cx="12" cy="12" r="8.4"/><path d="M12 11v5.2"/><path d="M12 7.9h.01" stroke-width="2.2"/>',
   close: '<path d="M6.2 6.2l11.6 11.6M17.8 6.2 6.2 17.8"/>',
   plus: '<path d="M12 5.5v13M5.5 12h13"/>',
+  pen: '<path d="M4.5 19.5h4l10-10-4-4-10 10zM13 7l4 4"/>', /* edit (refuelling rows) */
   minus: '<path d="M5.5 12h13"/>',
   up: '<path d="M6.5 14.5l5.5-5.5 5.5 5.5"/>',
   down: '<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>',
@@ -670,7 +683,7 @@ const I18N = {
     return new Promise((res) => {
       if (LANGS[code]) return res(true);
       const s = document.createElement("script");
-      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261128-07`; s.async = true;
+      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261201-01`; s.async = true;
       s.onload = () => res(!!LANGS[code]); s.onerror = () => res(false);
       document.head.appendChild(s);
     });
@@ -788,11 +801,7 @@ const smoothPath = (p) => {
 };
 const CHG_D = smoothPath(CHG_PTS);
 /* Car View charging view (750×500, dec_deepal vista_carga): cable from the ground to the plug, and the port position */
-const WIN_SPEED = 100 / 1600; // how fast the drawn window glass moves: the real windows travel fully in about 1.5 s (measured from the opening sensor history)
-const WIN_REAR_TRAVEL = 0.64; // the rear glass does not go all the way down: at 100% about 64% of it is gone
 const FAR_ALERT = 0.55; // opacity of the red on the windows of the far side
-/* Window openings in the 3/4 view: per window and door state (c = door closed, o = door open), 21 columns of [x, top y, bottom y] of the glass in layer coordinates (750×500). A window that is open by a share is cut along these: the lowered glass stays in the lower part, the opening at the top is red. */
-const WIN_ISO = {"front_left":{"c":[[433,180,189],[437,175,201],[441,169,200],[445,163,199],[449,158,198],[453,154,198],[457,150,197],[461,146,196],[465,144,195],[469,142,195],[472,140,194],[476,139,194],[480,138,193],[484,137,192],[488,136,191],[492,136,191],[496,135,190],[500,135,189],[504,137,188],[508,157,188],[512,186,187]],"o":[[460,181,182],[467,177,183],[474,172,197],[481,167,197],[489,162,197],[496,158,197],[503,154,196],[510,151,196],[517,147,195],[524,145,195],[532,142,194],[539,140,194],[546,138,193],[553,137,193],[560,136,192],[567,134,191],[574,134,191],[582,132,190],[589,132,178],[596,131,154],[603,130,132]]},"front_right":{"c":[[267,178,178],[272,169,187],[277,165,186],[282,161,185],[287,158,184],[292,154,183],[297,151,183],[302,148,182],[307,145,181],[312,142,180],[317,140,180],[322,138,179],[327,136,178],[332,134,177],[337,133,177],[342,132,176],[347,131,167],[352,130,156],[357,129,147],[362,129,138],[367,128,130]],"o":[[204,162,166],[206,153,167],[208,145,167],[210,138,167],[212,132,167],[214,126,167],[216,121,166],[218,117,166],[220,119,166],[222,120,166],[224,121,166],[225,122,167],[227,123,168],[229,125,170],[231,127,173],[233,129,182],[235,132,183],[237,138,185],[239,145,181],[241,156,170],[243,166,168]]},"rear_left":{"c":[[510,134,135],[514,134,146],[517,133,155],[521,133,173],[524,133,185],[528,133,184],[532,133,184],[535,133,183],[539,133,182],[542,133,182],[546,133,181],[550,133,180],[553,133,180],[557,134,179],[560,134,178],[564,135,177],[568,141,176],[571,147,175],[575,155,174],[578,162,172],[582,170,170]],"o":[[539,185,185],[545,146,184],[550,133,183],[556,132,183],[562,132,183],[568,132,182],[574,131,182],[579,131,181],[585,130,180],[591,131,180],[596,130,179],[602,130,178],[608,130,178],[614,130,177],[620,130,176],[625,130,175],[631,130,174],[637,131,173],[642,131,172],[648,148,171],[654,169,170]]},"rear_right":{"c":[[357,173,175],[361,162,174],[364,154,174],[368,144,173],[372,136,173],[376,129,172],[380,128,172],[383,127,171],[387,127,171],[391,127,170],[394,127,169],[398,127,169],[402,127,168],[406,127,167],[410,127,166],[413,127,165],[417,127,164],[421,128,164],[424,128,163],[428,129,156],[432,129,135]],"o":[[315,152,154],[317,148,156],[320,142,158],[322,138,160],[325,132,162],[327,129,163],[330,124,165],[332,121,166],[335,121,168],[337,121,169],[340,122,170],[342,122,171],[344,122,172],[347,123,174],[349,123,168],[352,124,158],[354,124,152],[357,125,144],[359,126,139],[362,126,132],[364,127,128]]}};
 const CARGA_PTS = [[705, 370], [677, 365], [640, 359], [613, 353], [597, 347], [588, 338], [583, 325], [580, 310], [578, 295], [576, 278], [574, 262], [572, 248], [570, 238]];
 const CARGA_PORT = [566, 236];
 /* Door handles that light up amber when the vehicle is unlocked: [door, x, y, angle] in layer coordinates (3/4: 750×500, visible side only; top view: 750×750, all 4 doors) */
@@ -928,7 +937,7 @@ const SEC_MAP = {
   "Waiting effect": { merge: "Button behaviour" }, "Ask for confirmation": { merge: "Button behaviour" },
   "Charging details": { merge: "Charging on the card" }, "Charging effect": { merge: "Charging on the card" },
   "Card": { adv: "App", merge: "App settings" }, "Card page": { adv: "App", merge: "App settings" }, "Sidebar": { adv: "App", merge: "App settings" }, "Data update rate": { adv: "App", merge: "App settings" },
-  "Tank": { adv: "Vehicle and sensors", merge: "Vehicle data" }, "Photos (hero & dashboard)": { adv: "Vehicle and sensors", merge: "Vehicle data" }, "Climate on-mode": { adv: "Vehicle and sensors", merge: "Vehicle data" },
+  "Tank": { adv: "Vehicle and sensors", merge: "Vehicle data" }, "Refuelling": { adv: "Vehicle and sensors" }, "Photos (hero & dashboard)": { adv: "Vehicle and sensors", merge: "Vehicle data" }, "Climate on-mode": { adv: "Vehicle and sensors", merge: "Vehicle data" },
   "New sensors": { adv: "Vehicle and sensors", merge: "Sensors" }, "Entity mapping": { adv: "Vehicle and sensors", merge: "Sensors" },
   "Image size and space": { adv: "Look", merge: "Size and margins" }, "Margins": { adv: "Look", merge: "Size and margins" }, "Airflow colours": { adv: "Look" }, "Level colours": { adv: "Look" }, "Notification colours": { adv: "Look" },
   "Charging reminder": { adv: "Charging records", merge: "Charging records" }, "Charge detection": { adv: "Charging records", merge: "Charging records" }, "Charging curve": { adv: "Charging records", merge: "Charging records" },
@@ -1290,29 +1299,7 @@ ha-card[data-pfx="neon"] .act .ring { display:none; } ha-card[data-pfx="neon"] .
 .cs { width:34px; height:34px; flex:none; border-radius:50%; border:0; display:grid; place-items:center; padding:0; cursor:pointer; background: var(--ds-soft); color: var(--ds-fg); -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring), background .2s ease; }
 .cs .i { --is:16px; } .cs { --cp-press:.9; } .cs:active { background: rgba(var(--ds-info), .25); } .cs[disabled] { opacity:.4; }
 .cv { display:flex; flex-direction:column; align-items:center; line-height:1.1; min-width:0; } .cv small { font-size:11px; color: var(--ds-fg2); } .cv b { font-size:15px; font-weight:600; color: rgb(var(--ds-info)); }
-.gauge { position:absolute; right:-35px; bottom:-35px; width: 150px; height: 150px; pointer-events:none; }
-.gauge svg { width:100%; height:100%; overflow:visible; }
-.gauge circle { fill:none; stroke-linecap:round; } .gauge .tr { stroke: var(--ds-line); } .gauge line.tg { stroke:rgb(var(--ds-info)); stroke-width:1.4; stroke-linecap:butt; } .gauge line.tg.off { stroke:var(--ds-fg2); }
-.gauge .ev { stroke: rgb(var(--ds-ev)); filter: drop-shadow(0 0 4px rgba(var(--ds-ev), .5)); transition: stroke-dasharray .8s ease; }
-.gauge .fu { stroke: rgb(var(--ds-fu)); transition: stroke-dasharray .8s ease; }
-.gauge .c { position:absolute; inset:0; display:grid; place-items:center; font-size:29px; font-weight:700; letter-spacing:-.03em; color: var(--ds-fg); }
-.gauge .c { display:flex; flex-direction:column; justify-content:center; align-items:center; line-height:1.05; }
-.gauge .c .gf { display:inline-flex; align-items:center; gap:2px; font-size:15px; font-weight:700; letter-spacing:-.02em; margin-top:2px; } .gauge .c .gf svg.i { width:14px; height:14px; transform:none; overflow:visible; }
-.gauge .c small { font-size:12px; font-weight:500; color: var(--ds-fg2); }
-.gauge .c .lim { margin-top:2px; font-size:10.5px; font-weight:500; letter-spacing:0; line-height:1.2; color: var(--ds-fg2); white-space:nowrap; } .gauge .c .lim b { font-weight:700; color: var(--ds-fg); opacity:.85; } /* charge limit under the fuel percentage: quiet text, the value a little stronger */
-.gauge .c.hl { padding-bottom:16px; box-sizing:border-box; } .t2.batt { position:relative; } .t2.batt .lim-pill { position:absolute; left:12px; bottom:10px; padding:2px 8px; border-radius:999px; background:rgba(var(--ds-ac),.16); color:var(--ds-fg); font-size:11px; font-weight:500; line-height:1.3; white-space:nowrap; pointer-events:none; z-index:2; } /* with the limit line the stack sits higher, so the last line stays inside the tile */
-.t2.batt[data-eui=gauge] { container-type:inline-size; } .t2.batt[data-eui=gauge] > .lg:not(.hv) { display:none; }
-.hg { position:relative; width:100%; margin-top:6px; pointer-events:none; }
-.t2 .lg.hv { flex-direction:row; justify-content:space-between; gap:6px; margin-top:6px; }
-@container (min-width: 250px) { .t2.batt[data-eui=gauge] > .lg:not(.hv) { display:flex; } .t2 .lg.hv { display:none; } .hg { position:absolute; right:-4px; bottom:6px; width:68%; margin:0; } }
-.hg svg { display:block; width:100%; overflow:visible; }
-.hg > svg path { fill:none; stroke-width:12; stroke-linecap:round; } .hg .tr { stroke: var(--ds-line); } .hg .ev { stroke: rgb(var(--ds-ev)); filter: drop-shadow(0 0 4px rgba(var(--ds-ev), .5)); transition: stroke-dasharray .8s ease; } .hg .fu { stroke: rgb(var(--ds-fu)); transition: stroke-dasharray .8s ease; }
-.hg .fg { stroke: rgb(var(--ds-ev)); opacity:.28; } .hg .fp { stroke: rgb(var(--ds-ev)); filter: drop-shadow(0 0 3px rgba(var(--ds-ev), .9)); animation: ds-chgflow 2.4s cubic-bezier(.45,.05,.55,.95) infinite, ds-chgfade 2.4s linear infinite; }
-.hg .c { position:absolute; left:0; right:0; bottom:0; display:flex; flex-direction:column; align-items:center; line-height:1.05; font-size:clamp(19px, 12.5cqw, 28px); font-weight:700; letter-spacing:-.03em; color: var(--ds-fg); }
-.hg .c small { font-size:12px; font-weight:500; color: var(--ds-fg2); }
-.hg .c .gf { display:inline-flex; align-items:center; gap:2px; font-size:clamp(12px, 7cqw, 15px); font-weight:700; letter-spacing:-.02em; margin-top:2px; } .hg .c .gf svg.i { width:14px; height:14px; transform:none; overflow:visible; }
-@media (prefers-reduced-motion: reduce) { .hg .fp { animation:none; opacity:0; } }
-.cap-h { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .t2 .ts.chg.cap-b { margin:0; max-width:none; padding:2px 10px; border-radius:999px; background: rgba(var(--ds-ac), .15); border:1px solid rgba(var(--ds-ac), .22); font-size:11px; } .t2 .ts.chg.cap-b b { font-size:11px; }
 .cap-g { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; } .cap-g.one { grid-template-columns:minmax(0,1fr); }
 .cap-c { background: rgba(0,0,0,.22); border:1px solid var(--ds-line); border-radius:16px; padding:9px 10px; display:flex; flex-direction:column; gap:6px; min-width:0; }
@@ -1730,6 +1717,7 @@ h4 { margin:0 0 2px; font-size:11.5px; font-weight:700; letter-spacing:.08em; te
 .fxp .fl { fill:none; stroke:currentColor; stroke-width:2.5; stroke-linecap:round; stroke-dasharray:2 6; animation:fxf 1s linear infinite; } .fxp .pd { fill:currentColor; } .fxp .ha { fill:currentColor; opacity:.35; transform-box:fill-box; transform-origin:center; animation:fxp 1.6s ease-out infinite; } .fxp .cr { fill:none; stroke:currentColor; stroke-width:1.6; opacity:.6; } .fxp .bd { fill:currentColor; opacity:.6; animation:fxs 2s ease-in-out infinite; } .fxp .no { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; }
 @keyframes fxf { to { stroke-dashoffset:-16; } } @keyframes fxp { 0% { transform:scale(.5); opacity:.6; } 100% { transform:scale(1.8); opacity:0; } } @keyframes fxs { 0% { transform:translateX(-4px) skewX(-18deg); } 100% { transform:translateX(40px) skewX(-18deg); } } @media (prefers-reduced-motion: reduce) { .fxp * { animation:none !important; } }
 .wtiles { display:flex; flex-direction:column; gap:8px; } .wtiles .tile.wide { margin-top:0; }
+.wtiles.two { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } .wtiles.two .tile.wide { height:100%; min-width:0; }
 .orow:has(.stp) { grid-template-columns:minmax(0,1fr) auto; align-items:center; padding:6px 8px 6px 12px; border-radius:13px; background: var(--ds-soft); } .stp { display:flex; align-items:center; gap:2px; padding:3px; border-radius:12px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color, 255,255,255), .05); } .stp .mv { width:34px; height:34px; } .stp input { width:44px !important; height:34px; padding:0; border:0 !important; border-radius:9px; box-shadow:none !important; background:transparent !important; text-align:center; font-weight:700; color: var(--ds-fg); -moz-appearance:textfield; } .stp input::-webkit-outer-spin-button, .stp input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; } .stp b { min-width:22px; margin-left:-4px; font-size:12px; font-weight:600; color: var(--ds-fg2); }
 .tgt { display:flex; flex-direction:column; gap:10px; padding:12px; border-radius:16px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color, 255,255,255), .04); } .tgh { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; } .tgt-t { display:flex; flex-direction:column; align-items:flex-start; gap:3px; min-width:0; font-size:13.5px; } .tgt-t small { font-size:12px; color: var(--ds-fg2); } .adv { font-style:normal; font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:999px; color:#e8b64a; background:rgba(232,182,74,.14); border:1px solid rgba(232,182,74,.4); } .tv { flex:none; padding:6px 12px; border-radius:12px; font-size:14px; font-weight:700; color: rgb(var(--ds-ac, var(--ds-ok))); background: rgba(var(--ds-ac, var(--ds-ok)), .14); border:1px solid rgba(var(--ds-ac, var(--ds-ok)), .4); } .rng { width:100%; margin:2px 0; accent-color: rgb(var(--ds-ac, var(--ds-ok))); } .rng.dim { opacity:.45; } .pres { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; } .pre { height:44px; border-radius:13px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color, 255,255,255), .04); color: var(--ds-fg2); font-size:13px; font-weight:600; cursor:pointer; } .pre.on { color: rgb(var(--ds-ac, var(--ds-ok))); background: rgba(var(--ds-ac, var(--ds-ok)), .14); border-color: rgba(var(--ds-ac, var(--ds-ok)), .5); }
 .pos { flex:none; display:grid; place-items:center; min-width:22px; height:22px; padding:0 4px; box-sizing:border-box; border-radius:7px; font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums; color: rgb(var(--ds-ac, var(--ds-ok))); background: rgba(var(--ds-ac, var(--ds-ok)), .14); } .row.off .pos { color: var(--ds-fg2); background: rgba(var(--rgb-primary-text-color, 255,255,255), .06); }
@@ -1874,6 +1862,21 @@ ${T.moon ? `<circle cx="${sx}" cy="${sy}" r="${T.r}" fill="${sc}" mask="url(#skm
 <path d="M100 8C86 17 62 24 34 28" fill="none" stroke="url(#skl)" stroke-opacity="${T.la}" stroke-width=".35" filter="url(#sks)"/></svg>`;
 };
 
+/* Feature components that update after each card render. The order is fixed here, not by file order; a module registers its
+   component once with registerCardComponent({ id, update(card), mount?(card), destroy?(card) }). update runs after every _render
+   call, also when the base render stops early at its signature check; mount runs on connect, destroy (in reverse order) on disconnect. */
+const CARD_COMPONENT_ORDER = ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost"];
+const CARD_COMPONENTS = new Map();
+function registerCardComponent(component) {
+  if (!CARD_COMPONENT_ORDER.includes(component.id)) throw new Error("Unknown card component: " + component.id);
+  if (CARD_COMPONENTS.has(component.id)) throw new Error("Card component registered twice: " + component.id);
+  CARD_COMPONENTS.set(component.id, component);
+}
+function runCardComponents(card, phase) {
+  const ids = phase === "destroy" ? [...CARD_COMPONENT_ORDER].reverse() : CARD_COMPONENT_ORDER;
+  for (const id of ids) CARD_COMPONENTS.get(id)?.[phase]?.(card);
+}
+
 class DeepalS05Card extends HTMLElement {
   constructor() {
     super();
@@ -1881,7 +1884,7 @@ class DeepalS05Card extends HTMLElement {
     /* touch (bound once, the shadowRoot outlives _build): the click that follows pointerup "lands" on the just-opened window and closed it immediately; we swallow it */
     this.shadowRoot.addEventListener("click", (e) => { if (Date.now() < (this._noClickUntil || 0)) { e.stopPropagation(); e.preventDefault(); } }, true);
     this._pending = {}; this._flashes = {}; this._opt = {}; this._last = {};
-    this._toastState = null; this._confirm = null; this._diagSheet = false; this._lockSheet = false; this._lockAsk = null; this._enSheet = false; this._enEl = null; this._nfSheet = false; this._nfEl = null; this._nfAct = null; this._pcSheet = false; this._pcEl = null; this._pcAct = null; this._planSheet = false; this._planEl = null; this._planDraft = null; this._planBusy = false; this._pcStyle = undefined; this._stSheet = null; this._stEl = null;
+    this._toastState = null; this._confirm = null; this._diagSheet = false; this._lockSheet = false; this._lockAsk = null; this._enSheet = false; this._enEl = null; this._nfSheet = false; this._nfEl = null; this._nfAct = null; this._pcSheet = false; this._pcEl = null; this._pcAct = null; this._planSheet = false; this._chargingPart = null; this._pcStyle = undefined; this._stSheet = null; this._statsPart = null;
     this._sig = null; this._built = false;
   }
 
@@ -1919,8 +1922,10 @@ class DeepalS05Card extends HTMLElement {
     I18N.subs.add(this); I18N.watch(this.shadowRoot);
     if (!this._onKey) this._onKey = (e) => this._key(e);
     document.addEventListener("keydown", this._onKey, true);
+    if (Object.values(this._winS || {}).some((w) => w.q.length)) this._winKick(); /* a window glide stopped by disconnectedCallback resumes instead of freezing until the next sensor reading */
     if (!this._skyTick) this._skyTick = setInterval(() => { this._tickAge(); if (this._el && this._c && ["auto", "neon"].includes(this._c.hero_sky)) this._skySet(this._el.hero.dataset.style === "carview"); }, 30000); /* the day phase changes even without another update */
     if (window.IntersectionObserver && !this._io) { this._io = new IntersectionObserver(([e]) => { if (this._el && this._el.card) this._el.card.classList.toggle("off", !e.isIntersecting); }); this._io.observe(this); }
+    runCardComponents(this, "mount");
   }
   /* Order and visibility of the small buttons at the top right (bell, view, refresh) */
   _applyTop() {
@@ -1940,15 +1945,15 @@ class DeepalS05Card extends HTMLElement {
   }
 
   disconnectedCallback() {
+    runCardComponents(this, "destroy");
     clearTimeout(this._pendTick); cancelAnimationFrame(this._scRaf); this._scRaf = 0; cancelAnimationFrame(this._winRaf); this._winRaf = 0;
     for (const a of [this._el && this._el.actions, this._el && this._el.info]) if (a && a._scRO) { a._scRO.disconnect(); a._scRO = null; }
     for (const image of this.shadowRoot.querySelectorAll("img")) { clearTimeout(image._retryTimer); image._retryTimer = null; }
-    clearInterval(this._skyTick); this._skyTick = 0; clearInterval(this._nfTimer); this._nfTimer = 0;
-    for (const p of Object.values(this._pending || {})) clearTimeout(p.timer); this._pending = {}; for (const f of Object.values(this._flashes || {})) clearTimeout(f.timer); this._flashes = {}; clearInterval(this._pqTk); this._pqTk = null; clearTimeout(this._pqPoll); for (const e of Object.values(this._sigHold || {})) clearTimeout(e.timer); this._sigHold = {};
+    clearInterval(this._skyTick); this._skyTick = 0; this._notifications?.destroy();
+    for (const p of Object.values(this._pending || {})) clearTimeout(p.timer); this._pending = {}; for (const f of Object.values(this._flashes || {})) clearTimeout(f.timer); this._flashes = {}; this.__climate?.destroy(); for (const e of Object.values(this._sigHold || {})) clearTimeout(e.timer); this._sigHold = {};
     /* timers that concern only the screen (not the saving ones) */
-    for (const t of ["_toastTimer", "_confirmTimer", "_pkT", "_pkUT", "_pkPT", "_tTimer", "_tTimer2", "_optTimer"]) clearTimeout(this[t]);
+    for (const t of ["_toastTimer", "_confirmTimer", "_optTimer"]) clearTimeout(this[t]);
     this._toastState = null; if (this._confirm) { this._confirm = null; this._tpend = undefined; }
-    if (this._pkRaf) { cancelAnimationFrame(this._pkRaf); this._pkRaf = 0; }
     I18N.subs.delete(this); if (this._onKey) document.removeEventListener("keydown", this._onKey, true); if (this._io) { this._io.disconnect(); this._io = null; } }
   getCardSize() { return 9; }
   getGridOptions() { return { columns: 12, min_columns: 6, rows: "auto" }; }
@@ -2254,19 +2259,7 @@ class DeepalS05Card extends HTMLElement {
     const s = this._s("climate.cabin_climate");
     return s !== null && s !== "off";
   }
-  _climateCall(turnOn) {
-    const o = this._obj("climate.cabin_climate");
-    if (!o) return null;
-    const feat = o.attributes?.supported_features || 0;
-    const modes = o.attributes?.hvac_modes || [];
-    if (turnOn) {
-      if (feat & CLIMATE_TURN_ON) return ["climate", "turn_on", "climate.cabin_climate"];
-      const mode = this._c.climate_on_mode || ["auto", "heat_cool", "cool", "heat", "fan_only"].find((m) => modes.includes(m)) || modes.find((m) => m !== "off");
-      return mode ? ["climate", "set_hvac_mode", "climate.cabin_climate", { hvac_mode: mode }] : null;
-    }
-    if (feat & CLIMATE_TURN_OFF) return ["climate", "turn_off", "climate.cabin_climate"];
-    return modes.includes("off") ? ["climate", "set_hvac_mode", "climate.cabin_climate", { hvac_mode: "off" }] : null;
-  }
+  _climateCall(turnOn) { return climateServiceCall(this._obj("climate.cabin_climate"), this._c, turnOn); }
 
   /* ───── buttons ───── */
   _actions() {
@@ -2287,7 +2280,7 @@ class DeepalS05Card extends HTMLElement {
       climate: { on: climateOn, icon: climateOn ? "snow" : "snowoff", sub: climate === null ? "unavailable" : climateOn ? (tg !== null ? `on · ${this._fmtNum(tg, 1)}°` : "on") : "off", tone: climate === null ? "bad" : "", disabled: climate === null, confirm: "climate",
         watch: this._obj("binary_sensor.climate_on") ? "binary_sensor.climate_on" : "climate.cabin_climate", timeout: 35000, call: cCall,
         unsupported: climateOn ? "This entity has no turn-off command for climate" : "This entity has no turn-on command for climate" },
-      precondition: (() => { this._pcFetch(); const p = this._pcInfo || {}, ok = !!(this._hass && this._hass.companionRequest);
+      precondition: (() => { this._pcFetch(); const p = this._climate.pcInfo || {}, ok = !!(this._hass && this._hass.companionRequest);
         return { on: !!p.active, icon: "precond", tone: p.active ? "ok" : "", pcsheet: true, pulse: !!p.scheduled && !p.active, disabled: !ok,
           sub: !ok ? "unavailable" : p.active ? (p.remaining ? `on · ${Math.ceil(p.remaining / 60)} min` : "on") : p.scheduled ? "scheduled" : "off" }; })(),
       tires: (() => { const s = this._tiresSummary(); return { icon: "tirealert", ...s, open: "iso" }; })(),
@@ -2315,17 +2308,9 @@ class DeepalS05Card extends HTMLElement {
     return { on: act.length > 0, sub: act.length ? act.join(" · ") : "interior", tone: "" };
   }
   /* Which seat and wheel comforts are working right now: one small chip per running function, nothing when all are off (the tile stays as it is). */
-  _seatInd() {
-    const L = (k) => this._level(k), pick = (h, v) => (L(h) > 0 ? "h" : L(v) > 0 ? "v" : "");
-    const dr = pick("number.front_left_seat_heating_level", "number.front_left_seat_ventilation_level"), pa = pick("number.front_right_seat_heating_level", "number.front_right_seat_ventilation_level");
-    const items = [];
-    if (L("switch.steering_wheel_heating") > 0) items.push(["h", "steering", ""]);
-    if (dr) items.push([dr, dr === "h" ? "seatheat" : "seatvent", ""]);
-    if (pa) items.push([pa, pa === "h" ? "seatheat" : "seatvent", " m"]);
-    if (!items.length) return "";
-    const label = esc(T("Seats & steering wheel"));
-    return `<button class="cmf" data-seats style="--hc:${UI.hex2rgb(this._c.lvl_orange, "251,146,60")}" aria-label="${label}" title="${label}">${items.map(([k, i, m]) => `<span class="it ${k}${m}">${ico(i)}<span class="dt"></span></span>`).join("")}</button>`;
-  }
+  /* Climate presentation: source/companion-climate.js. */
+  _airTone(v) { climateAirTone(this._el && this._el.dash && this._el.dash.querySelector(".air"), this._c, v); }
+  _seatInd() { return climateSeatIndicator(this._c, (k) => this._level(k)); }
   _tiresSummary() {
     const rs = TIRES.map((t) => this._tire(t)), vals = rs.map((r) => r.bar).filter((x) => x !== null);
     const unit = this._c.tire_unit, f = (b) => (unit === "kPa" ? Math.round(b * 100) : unit === "psi" ? (b / 0.0689476).toFixed(1) : b.toFixed(2));
@@ -2438,18 +2423,8 @@ class DeepalS05Card extends HTMLElement {
   }
   /* Lock popup: Lock / Unlock switch with the current state highlighted */
   _lockHtml() {
-    const s = this._s("lock.doors"), p = this._pending.lock, locked = s === "locked", unl = s === "unlocked", st = this._status(this._vehicle());
-    const text = p ? st.text : locked ? T("Locked") : unl ? T("Unlocked") : s ? s : T("Unavailable");
-    const rgb = p || unl ? "var(--ds-warn)" : locked ? "var(--ds-ac)" : "var(--ds-bad)";
-    const sub = p ? T("Waiting for confirmation from the vehicle") : this._statusMsgs(st, "roll").map((m) => m.t).join(" · ");
-    const off = !!p || !(locked || unl);
-    const ask = this._lockAsk && !p ? this._lockAsk : null; /* the question opens below the switch inside this window: no second popup */
-    const seg = (k, ic, lb, on) => `<button data-lk="${k}" class="${on ? "on" : ""} ${k === "unlock" ? "w" : ""}"${off || ask ? " disabled" : ""}>${ico(ic)}<span>${esc(lb)}</span></button>`;
-    const cf = ask ? CONFIRM_TEXT[ask] : null;
-    const askBox = cf ? `<div class="lkask ${ask === "unlock" ? "w" : ""}" role="group" aria-label="${esc(T(cf[0]))}"><b>${esc(T(cf[0]))}</b><p>${esc(T(cf[1]))}</p><div class="lkbtn"><button data-lk="no">${esc(T("Cancel"))}</button><button data-lk="yes" class="go">${esc(T(ask === "unlock" ? "Unlock" : "Lock"))}</button></div></div>` : `<p class="lkh">${esc(T("Tap the other side to change"))}</p>`;
-    return `${sheetHd(unl ? "unlock" : "lock", T("Doors"))}<div class="lkb ${String(rgb).includes("warn") ? "w" : String(rgb).includes("bad") ? "b" : ""}"><div class="lkt">${esc(text)}</div><div class="lks">${esc(sub)}</div></div>
-      <div class="lksw">${seg("lock", "lock", T("Lock"), ask ? ask === "lock" : locked)}${seg("unlock", "unlock", T("Unlock"), ask ? ask === "unlock" : unl)}</div>
-      ${askBox}`;
+    const p = this._pending.lock, st = this._status(this._vehicle());
+    return lockSheetMarkup({ state: this._s("lock.doors"), pending: !!p, statusText: st.text, statusSub: p ? "" : this._statusMsgs(st, "roll").map((m) => m.t).join(" · "), ask: this._lockAsk });
   }
   /* Confirmation window: the same layout as the Doors window (header, current state, Cancel / Confirm, question) for every command that asks first */
   _askHtml(key, o = {}) {
@@ -2470,70 +2445,36 @@ class DeepalS05Card extends HTMLElement {
       <p class="lkh q">${esc(T(q))}</p>
       <div class="lksw"><button ${no}>${ico("close")}<span>${esc(T("Cancel"))}</span></button><button ${yes} class="go">${ico(CONF_ICO[key] || "check")}<span>${esc(T("Confirm"))}</span></button></div>`;
   }
-  /* Charge plan: the Deepal Alternative schedule entities (switch + start/end time) */
-  _planHas() { return !!this._obj("switch.charge_schedule") && !!this._obj("time.charge_schedule_start") && !!this._obj("time.charge_schedule_end"); }
-  _planOn() { return this._s("switch.charge_schedule") === "on"; }
-  _planFullHas() { return !!this._obj("switch.charge_schedule_to_full"); }
-  _planFull() { return this._planFullHas() && this._s("switch.charge_schedule_to_full") === "on"; }
-  /* Deepal Alternative marks a plan saved in the Deepal app or on the car (S05 PHEV) as not controllable: the car rejects changing it from Home Assistant. A missing attribute (BEV, older versions) means controllable. */
-  _planLocked() { return (this._obj("switch.charge_schedule") || {}).attributes?.controllable === false; }
-  _planVal(on, a, b, full) { return on && a && (full || b) ? (full ? T("From {0}", a) : `${a}–${b}`) : T("Off"); }
-  _planTime(k) { const v = this._s("time." + k); return v ? String(v).slice(0, 5) : ""; }
-  _planBtn() {
-    if (!this._planHas() || this._c.plan_button === false) return "";
-    const on = this._planOn();
-    return `<button class="cpb${on ? " on" : ""}" data-plan aria-label="${esc(T("Charge plan"))}" title="${esc(T("Charge plan"))}">${ico("plan")}${on ? '<i class="cpd"></i>' : ""}</button>`;
+  /* Charging controls: owned by CompanionCharging (source/companion-charging-controls.js). The card keeps which sheet is
+     open (_planSheet), the confirm sheet for Charge anyway (_clAsk) and these adapters for the render, the design module and tests. */
+  _charging() {
+    if (Object.hasOwn(this, "_chargingPart") && this._chargingPart) return this._chargingPart;
+    return this._chargingPart = new CompanionCharging({ obj: (id) => this._obj(id), s: (id) => this._s(id), id: (key) => this._id(key), config: () => this._c,
+      hass: () => this._hass, preview: () => this._isCompanionPreview, previewMode: () => this._previewMode, fmtNum: (v, d) => this._fmtNum(v, d),
+      toast: (m, t) => this._toast(m, t), failToast: (e) => this._failToast(e), closeSheet: () => this._closeSheet(), force: () => this._force(),
+      style: () => this._pcStyle, /* the preconditioning panel stylesheet is shared with that sheet, so the card loads and keeps it */
+      loadStyle: async () => { try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261201-01`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; } } });
   }
-  _planSub(q) { return q.on ? (q.full ? T("Charging from {0} until full", q.start || "--:--") : T("Charging {0}–{1}", q.start || "--:--", q.end || "--:--")) : T("Off"); }
-  /* The Deepal app refuses a plan whose end is less than 30 minutes after its start (across midnight too). */
-  _planGap(a, b) { const m = (t) => { const [h, n] = String(t).split(":").map(Number); return h * 60 + n; }; return ((m(b) - m(a)) % 1440 + 1440) % 1440; }
-  /* Save stays off until something differs from what the car has now (switch, start, end or Until full). */
-  _planChanged(q) { const full = this._planFull(); return q.on !== this._planOn() || q.start !== this._planTime("charge_schedule_start") || !!q.full !== full || (!q.full && q.end !== this._planTime("charge_schedule_end")); }
-  _planSyncSave() { const sv = this._planEl?.querySelector("[data-plan-save]"); if (sv) sv.disabled = !!this._planBusy || this._planLocked() || !this._planOk(this._planDraft) || !this._planChanged(this._planDraft); }
-  _planOk(q) { return !!q.start && (!!q.full || (!!q.end && this._planGap(q.start, q.end) >= 30)); }
-  async _planPaint() {
-    const d = this._planEl; if (!d) return;
-    if (this._pcStyle === undefined) { /* the time fields and labels are the preconditioning panel's own, so its stylesheet is reused */
-      d.innerHTML = loaderHtml("plan");
-      try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261128-07`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; }
-      if (this._planEl !== d) return;
-    }
-    const q = this._planDraft || (this._planDraft = { on: this._planOn(), start: this._planTime("charge_schedule_start"), end: this._planTime("charge_schedule_end"), full: this._planFull() });
-    const hasFull = this._planFullHas();
-    const lk = this._planLocked(), dis = lk ? " disabled" : "", ptz = (this._obj("time.charge_schedule_start") || {}).attributes?.time_zone;
-    const fld = (label, k) => `<div class="f cpc"><div class="lab"><span>${esc(T(label))}</span></div><input type="time" data-plan-t="${k}" aria-label="${esc(T(label))}" value="${esc(q[k])}"${dis}></div>`;
-    /* End: a small "Until full" pill sits on the End card; when on, the time field becomes "Until full / No cutoff" */
-    const pill = hasFull ? `<button type="button" class="cpfp${q.full ? " on" : ""}" data-plan-full aria-pressed="${q.full ? "true" : "false"}" aria-label="${esc(T("Charge until full"))}" title="${esc(T("No end time: the car charges until the battery is full."))}"${dis}>${esc(T("Until full"))}</button>` : "";
-    const endCard = `<div class="f cpc"><div class="lab"><span>${esc(T("End"))}</span>${pill}</div>${q.full ? `<div class="cpfb"><b>${ico("battery")}<em>${esc(T("Until full"))}</em></b><span>${esc(T("No cutoff"))}</span></div>` : `<input type="time" data-plan-t="end" aria-label="${esc(T("End"))}" value="${esc(q.end)}"${dis}>`}</div>`;
-    d.innerHTML = `<style>${this._pcStyle}</style>${lk ? `<p class="lkh" data-plan-locked>${esc(T("This plan was set in the Deepal app or in the car. Turn it off there first, then set it here."))}</p>` : ""}<button class="cpr${q.on ? " on" : ""}" data-plan-sw role="switch" aria-checked="${q.on}"${dis}><span>${esc(T("Scheduled charging"))}<small data-plan-sub>${esc(this._planSub(q))}</small></span><i class="sw ${q.on ? "on" : ""}"></i></button>
-      <div class="pc cpq"><div class="two">${fld("Start", "start")}${endCard}</div></div>
-      <button class="cpsave" data-plan-save${lk || this._planBusy || !this._planOk(q) || !this._planChanged(q) ? " disabled" : ""}>${esc(T("Save plan"))}</button>${ptz ? `<p class="cptz">${esc(T("Car time zone"))} ${esc(ptz)}</p>` : ""}`;
-    const fb = d.querySelector("[data-plan-full]");
-    if (fb) fb.addEventListener("click", () => { this._planDraft.full = !this._planDraft.full; this._planPaint(); d.querySelector("[data-plan-full]")?.focus({ preventScroll: true }); });
-    d.querySelectorAll("[data-plan-t]").forEach((i) => i.addEventListener("input", () => { this._planDraft[i.dataset.planT] = i.value; this._planSyncSave(); const sub = d.querySelector("[data-plan-sub]"); if (sub) sub.textContent = this._planSub(this._planDraft); }));
-  }
-  async _planAct(b) {
-    const q = this._planDraft; if (!q || this._planBusy || this._planLocked()) return;
-    if (b.hasAttribute("data-plan-sw")) { /* update the nodes in place so the scroll position and a focused time field survive */
-      q.on = !q.on; b.classList.toggle("on", q.on); b.setAttribute("aria-checked", String(q.on));
-      const sw = b.querySelector(".sw"); if (sw) sw.classList.toggle("on", q.on);
-      const sub = b.querySelector("[data-plan-sub]"); if (sub) sub.textContent = this._planSub(q);
-      this._planSyncSave();
-      return;
-    }
-    const full = !!q.full && this._planFullHas(), tm = /^\d\d:\d\d$/;
-    if (!tm.test(q.start) || (!full && !tm.test(q.end))) return this._toast(T(full ? "Choose a start time." : "Choose a start and end time."), "error");
-    if (!full && this._planGap(q.start, q.end) < 30) return this._toast(T("The end time must be at least 30 minutes after the start time."), "error");
-    /* The car service always needs an end time; with "until full" the switch replaces it, so use one the app would accept. */
-    const old = this._planTime("charge_schedule_end"), m = (t) => { const [h, n] = t.split(":").map(Number); return h * 60 + n; };
-    const plus8 = (() => { const v = (m(q.start) + 480) % 1440; return String(Math.floor(v / 60)).padStart(2, "0") + ":" + String(v % 60).padStart(2, "0"); })();
-    const end = tm.test(q.end) && this._planGap(q.start, q.end) >= 30 ? q.end : (tm.test(old) && this._planGap(q.start, old) >= 30 ? old : plus8);
-    this._closeSheet(); /* the window closes at once; a failure shows as a toast */
-    try {
-      await this._hass.callService("deepal", "set_charge_schedule", { start_time: q.start, end_time: end, enabled: !!q.on });
-      if (this._planFullHas() && full !== this._planFull()) await this._hass.callService("switch", full ? "turn_on" : "turn_off", { entity_id: this._id("switch.charge_schedule_to_full") });
-    } catch (err) { this._failToast(err); }
-  }
+  _planHas() { return this._charging().planHas(); }
+  _planOn() { return this._charging().planOn(); }
+  _planFull() { return this._charging().planFull(); }
+  _planTime(k) { return this._charging().planTime(k); }
+  _planVal(on, a, b, full) { return this._charging().planVal(on, a, b, full); }
+  _planBtn() { return this._charging().planBtn(); }
+  _planAct(b) { return this._charging().planAct(b); }
+  _clFetch(force) { return this._charging().clFetch(force); }
+  _clDemo() { return this._charging().clDemo(); }
+  _clCurrent() { return this._charging().clCurrent(); }
+  _clRow(tg) { return this._charging().clRow(tg); }
+  _clTile(v) { return this._charging().clTile(v); }
+  _clResume() { return this._charging().clResume(); }
+  get _planEl() { return this._chargingPart?.planEl || null; }
+  get _planDraft() { return this._chargingPart?.draft ?? null; }
+  set _planDraft(v) { this._charging().draft = v; }
+  get _clInfo() { return this._chargingPart?.clInfo; }
+  set _clInfo(v) { this._charging().clInfo = v; }
+  get _clAt() { return this._chargingPart?.clAt; }
+  set _clAt(v) { this._charging().clAt = v; }
   _lockPick(want) {
     const s = this._s("lock.doors");
     if (want === "no") { clearTimeout(this._confirmTimer); this._lockAsk = null; return this._force(); }
@@ -2546,7 +2487,7 @@ class DeepalS05Card extends HTMLElement {
     }
     this._onAction("lock");
   }
-  _closeSheet() { clearTimeout(this._confirmTimer); if (this._confirm && this._confirm.temp !== undefined) this._tpend = undefined; this._confirm = null; this._diagSheet = false; this._lockSheet = false; this._lockAsk = null; this._enSheet = false; this._enEl = null; this._nfSheet = false; this._nfEl = null; if (this._nfAct) { this._nfAct.destroy(); this._nfAct = null; } this._pcSheet = false; this._pcEl = null; if (this._pcAct) { this._pcAct.destroy(); this._pcAct = null; this._pcFetch(true); } this._planSheet = false; this._planEl = null; this._planDraft = null; this._stSheet = null; this._stEl = null; this._force(); }
+  _closeSheet() { clearTimeout(this._confirmTimer); if (this._confirm && this._confirm.temp !== undefined) this._tpend = undefined; this._confirm = null; this._diagSheet = false; this._lockSheet = false; this._lockAsk = null; this._enSheet = false; this._enEl = null; this._nfSheet = false; this._nfEl = null; if (this._nfAct) { this._nfAct.destroy(); this._nfAct = null; } this._pcSheet = false; this._pcEl = null; if (this._pcAct) { this._pcAct.destroy(); this._pcAct = null; this._pcFetch(true); } this._planSheet = false; this._chargingPart?.closePlan(); this._stSheet = null; this._statsPart?.close(); this._force(); }
   _popupBox() { if (!this._el) return null; if (this._confirm || this._diagSheet || this._lockSheet || this._enSheet || this._nfSheet || this._pcSheet || this._planSheet || this._stSheet) return this._el.box; return this._view ? this._el.vbox : null; }
   _closeTop() { if (this._confirm || this._diagSheet || this._lockSheet || this._enSheet || this._nfSheet || this._pcSheet || this._planSheet || this._stSheet) return this._closeSheet(); if (this._view) { this._view = null; this._force(); } }
   _key(e) {
@@ -2584,28 +2525,13 @@ class DeepalS05Card extends HTMLElement {
     }
     this._wasOpen = open;
   }
-  _paintNotificationLink() {
-    const button=this._el?.nfbell;if(!button)return;
-    button.hidden=(this._c.top_buttons_hidden||[]).includes('bell');
-    const n=button.hidden||this._isCompanionPreview?0:this._nfUnread||0,key=String(n);
-    if(button._drawn!==key){button._drawn=key;button.innerHTML=ico('chat')+(n?`<i class="bdg">${n>9?'9+':n}</i>`:'');button.title=T('Notifications')+(n?` · ${n}`:'');button.setAttribute('aria-label',button.title);}
-    if(!button.hidden&&!this._nfTimer){this._nfCheck();this._nfTimer=setInterval(()=>this._nfCheck(),60000);}
+  /* Card-level notifications: owned by CompanionNotificationCard (source/companion-notification-card.js). */
+  _notificationPart() {
+    if (Object.hasOwn(this, "_notifications") && this._notifications) return this._notifications;
+    return this._notifications = new CompanionNotificationCard({ el: () => this._el, config: () => this._c, hass: () => this._hass, connected: () => this.isConnected,
+      preview: () => !!this._isCompanionPreview, sheetOpen: () => !!this._nfSheet });
   }
-  /* Unread alerts for this Home Assistant user, kept by the backend (so it follows the user across devices). One small request a minute while the page is visible. */
-  async _nfCheck(mark) {
-    if (this._isCompanionPreview) return; /* the settings preview has no unread alerts and never calls the backend */
-    const h = this._hass; if ((!mark && (document.hidden || this._nfSheet)) || !h || !h.companionRequest || (h.user && h.user.is_admin === false) || this._nfBusy) return;
-    this._nfBusy = true;
-    try {
-      const r = await h.companionRequest("notifications_unread", mark ? { mark: true } : {}), n = Number(r && r.unread) || 0;
-      if (n !== this._nfUnread) { this._nfUnread = n; this._paintNotificationLink(); }
-    } catch (e) { /* the badge is optional */ } finally { this._nfBusy = false; }
-  }
-  _nfMarkSeen() {
-    if (this._isCompanionPreview) return;
-    if (this._nfUnread) { this._nfUnread = 0; this._paintNotificationLink(); }
-    this._nfBusy = false; this._nfCheck(true);
-  }
+  _paintNotificationLink() { this._notificationPart().paint(); } /* adapter: design mount and settings changes repaint the bell */
   /* Settings live in the Companion dashboard (admins only); the card just links there. */
   /* The preconditioning sheet links to Companion dashboard → Preconditioning (admins only); a section name scrolls to it, e.g. "notifications". */
   _openPreconditionSettings(section) {
@@ -2623,69 +2549,15 @@ class DeepalS05Card extends HTMLElement {
     if (h && h.user && h.user.is_admin === false) return fail("Notifications are only available to administrators.");
     try {
       const request = (op, data) => h.companionRequest(op, data);
-      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261128-07`), request("notifications_history", { limit: 5 })]);
+      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261201-01`), request("notifications_history", { limit: 5 })]);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._nfAct = mod.mountActivity(host, request, { loaderHtml, loaderCss:LOADER_CSS, format:haFmt, t: T, compact: true, unread: this._nfOpenUnread || 0 }, (m, err) => this._toast(m, err ? "error" : undefined),()=>this._hass);
       this._nfAct.set(page);
     } catch (e) { fail(/Unknown.*operation/i.test((e && e.message) || "") ? "Restart Home Assistant to load notifications, then try again." : "Could not load notifications."); }
   }
-  /* Preconditioning state for the card button: colour while a Companion session runs, pulsing dot while a schedule is set.
-     Light polling (every 60 s, 15 s while active); never runs in previews. */
-  _pcFetch(force) {
-    const h = this._hass;
-    if (!h || !h.companionRequest || this._isCompanionPreview || this._pcBusy || document.hidden) return;
-    const every = this._pcInfo && (this._pcInfo.running || this._pcInfo.starting) ? 5000 : this._pcInfo && this._pcInfo.active ? 15000 : 60000;
-    if (!force && Date.now() - (this._pcAt || 0) < every) return;
-    this._pcBusy = true; this._pcAt = Date.now();
-    h.companionRequest("precondition_get").then((r) => {
-      const st = r.state || {}, cfg = r.config || {};
-      const info = { active: st.owner === "companion" && !!st.session_start && !!(r.climate && r.climate.on), scheduled: !!cfg.scheduling_enabled && (cfg.schedules || []).some((x) => x.enabled), running: st.status === "ACTIVE" || !!(r.climate && r.climate.on), starting: ["START_REQUESTED", "STARTING", "VERIFYING_START", "RETRYING_START"].includes(st.status), stopping: !!st.status && st.status !== "IDLE" && st.status !== "ACTIVE" && /STOP/.test(st.status), hasEnd: st.owner === "companion" && !!st.session_start && r.estimated_remaining != null };
-      this._pcRem = { rem: r.estimated_remaining, at: Date.now() };
-      const changed = JSON.stringify(info) !== JSON.stringify(this._pcInfo || {}); if (!changed && this._el && this._el.vclim) this._pqSync(this._el.vclim);
-      this._pcInfo = info; if (changed) this._force();
-    }).catch(() => {}).finally(() => { this._pcBusy = false; });
-  }
-  /* Charger limit status for the charging block: asked now and then while the car is plugged in (the limit itself runs in the backend). */
-  _clFetch(force) {
-    const h = this._hass;
-    if (!h || !h.companionRequest || this._isCompanionPreview || this._clBusy || document.hidden) return;
-    if (!force && Date.now() - (this._clAt || 0) < (this._clInfo && this._clInfo.mode === "off" ? 300000 : 15000)) return; /* a limit that is off is only looked at again every 5 minutes (a reopened card asks at once) */
-    this._clBusy = true; this._clAt = Date.now();
-    h.companionRequest("charger_limit_get").then((r) => {
-      const info = { phase: r.phase || "off", target: Number(r.target) || 0, target_full: !!r.target_full, mode: (r.config || {}).mode || "off", power_w: typeof r.power_w === "number" ? r.power_w : null, energy_kwh: typeof r.energy_kwh === "number" ? r.energy_kwh : null };
-      const changed = JSON.stringify(info) !== JSON.stringify(this._clInfo || {}); this._clInfo = info; if (changed) this._force();
-    }).catch(() => {}).finally(() => { this._clBusy = false; });
-  }
-  /* The limit row: what it is doing, the time the target is reached (the same estimate as the Target figure) and, while it holds the charger stopped, a Charge anyway button. */
-  _clDemo() { return this._isCompanionPreview && /^limit-/.test(this._previewMode || "") ? this._previewMode : ""; } /* the settings preview can show the limit without a charger */
-  /* The limit as the card shows it: live data from the backend, or the settings demo values (limit-wait: 7.2 kW, limit-stop: 12.4 kWh). */
-  _clCurrent() { const demo = this._clDemo(); this._clFetch(); return demo ? { phase: demo === "limit-stop" ? "stopped" : "waiting", target: 80, mode: "live", power_w: 7200, energy_kwh: 12.4 } : this._clInfo; }
-  /* The reading that goes after the status: the power while it waits (3.2 kW, 850 W), the energy once it has stopped (12.4 kWh). Empty when there is none. */
-  _clNum(i) {
-    if (i.phase === "waiting" && typeof i.power_w === "number") return i.power_w >= 1000 ? `${this._fmtNum(i.power_w / 1000, 1)} kW` : `${this._fmtNum(i.power_w)} W`;
-    if (i.phase === "stopped" && typeof i.energy_kwh === "number") return `${this._fmtNum(i.energy_kwh, 1)} kWh`;
-    return "";
-  }
-  _clRow(tg) {
-    const i = this._clCurrent(); if (!i || i.mode === "off" || i.phase === "off") return "";
-    const admin = !(this._hass && this._hass.user && this._hass.user.is_admin === false), g = i.target, num = this._clNum(i), tail = num ? ` · ${num}` : "";
-    const eta = tg && tg.eta && !tg.reached ? ` · ≈${UI.clock(tg.eta)}` : "";
-    const rows = { waiting: [T("Limit {0}%", g) + eta + tail, "ok"], stopped: [T("Stopped at {0}%", g) + tail, "ok"], paused: [T("Limit paused until you plug in again"), "warn"], would_stop: [T("Dry run: would have stopped at {0}%", g), "info"], failed: [T("Could not stop the charger"), "bad"], unavailable: [T("Charger not available"), "warn"], no_target: [T(i.target_full || g >= 100 ? "Target is 100%, nothing to stop" : "No charging target set"), "warn"] };
-    const r = rows[i.phase]; if (!r) return "";
-    const btn = admin && i.phase === "stopped" ? `<button class="cg-lbtn" data-cl-resume>${esc(T("Charge anyway"))}</button>` : "";
-    return `<div class="cg-lim ${r[1]}">${ico("bolt")}<span>${esc(r[0])}</span>${btn}</div>`;
-  }
-  /* The charger limit as one info tile (same tile as Odometer / Charge plan). Only while the limit is on; the value is the state, the target time is appended while it waits. Same data as the row above: the settings demo uses the limit-wait and limit-stop preview states. */
-  _clTile(v) {
-    const i = this._clCurrent();
-    if (!i || i.mode === "off" || i.phase === "off") return "";
-    const g = i.target, tg = UI.chargeTarget(v.battery, v.charging, this._s("sensor.remaining_charge_time_h_mm"), g), num = this._clNum(i);
-    const eta = tg && tg.eta && !tg.reached ? ` · ≈${UI.clock(tg.eta)}` : "";
-    const vals = { waiting: `${g}%${eta}`, stopped: T("Stopped"), paused: T("Paused"), would_stop: T("Dry run"), failed: T("Failed"), unavailable: T("Unavailable"), no_target: T(i.target_full || g >= 100 ? "Target 100%" : "No target") };
-    const val = vals[i.phase]; if (val === undefined) return "";
-    return `<div class="tile" data-cl-tile="${esc(i.phase)}" role="button" tabindex="0" title="${esc(T("Charger limit"))}">${ico("bolt")}<div><div class="v">${esc(val)}${num ? `<small>${esc(num)}</small>` : ""}</div><div class="l">${esc(T("Charger limit"))}</div></div></div>`;
-  }
+  /* Preconditioning state for the card button and the quick line: CompanionClimate.fetch (source/companion-climate.js). */
+  _pcFetch(force) { this._climate.fetch(force); }
   /* Tapping the tile while the charger is held stopped asks first; the answer calls charger_limit_resume (see the confirm sheet). In the settings demo nothing is sent. */
   _clAsk() {
     this._confirm = { id: "charger_limit", key: "limit_resume", limit: true };
@@ -2693,16 +2565,11 @@ class DeepalS05Card extends HTMLElement {
     this._confirmTimer = setTimeout(() => { this._confirm = null; this._force(); }, 8000);
     this._force();
   }
-  _clResume() {
-    const h = this._hass;
-    if (this._isCompanionPreview || !h || !h.companionRequest) return;
-    Promise.resolve(h.companionRequest("charger_limit_resume")).catch(() => {}).finally(() => { this._clAt = 0; this._clFetch(true); });
-  }
   async _loadPrecondition(d) {
     const gone = () => this._pcEl !== d, h = this._hass;
     if (!h || !h.companionRequest) { d.innerHTML = `<p class="hint">${esc(T("Preconditioning needs the Deepal Companion integration."))}</p>`; return; }
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261128-07`);
+      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261201-01`);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._pcAct = mod.mountPrecondition(host, { request: (op, data) => h.companionRequest(op, data), t: T, loaderHtml, loaderCss: LOADER_CSS, mode: "quick", admin: !!(this._rawHass || this._hass)?.user?.is_admin, onMore: (section) => this._openPreconditionSettings(section),
@@ -2740,12 +2607,17 @@ class DeepalS05Card extends HTMLElement {
       }
     } catch (err) { delete this._opt[key]; this._failToast(err); }
   }
-  /* Target temperature: directly from the climate entity (no helper) */
-  _tgt() {
-    const co = this._obj("climate.cabin_climate"), a = co?.attributes;
-    if (!a || a.temperature == null) return null;
-    return { state: String(a.temperature), attributes: { min: a.min_temp, max: a.max_temp, step: a.target_temp_step } };
+  /* Target temperature, its draft and the wheel: CompanionClimate (source/companion-climate.js); thin adapters keep the old names. */
+  get _climate() { return this.__climate || (this.__climate = new CompanionClimate(this._climateDeps())); }
+  _climateDeps() {
+    return { hass: () => this._hass, obj: (k) => this._obj(k), entityId: (k) => this._id(k), isOn: () => this._climateIsOn(), el: () => this._el,
+      connected: () => this.isConnected, preview: () => ({ companion: !!this._isCompanionPreview, mode: this._previewMode }), force: () => this._force(),
+      toast: (m, t) => this._toast(m, t), failToast: (e) => this._failToast(e), askTemp: (v) => this._askTemp(v), needConfirm: () => this._needTempConfirm(),
+      airTone: (v) => this._airTone(v) };
   }
+  get _tpend() { return this._climate.tpend; }
+  set _tpend(v) { this._climate.tpend = v; }
+  _tgt() { return this._climate.target(); }
   /* changing the target while the climate is off turns it on → asks for the same confirmation as power */
   _needTempConfirm() { return !this._climateIsOn() && (this._c.confirm_temp !== false || this._c.confirm.includes("climate")); }
   _failToast(err) { return this._toast(err?.message ? T("Failed: {0}", tError(err.message)) : T("The command failed"), "error"); }
@@ -2755,30 +2627,8 @@ class DeepalS05Card extends HTMLElement {
     this._confirmTimer = setTimeout(() => { this._confirm = null; this._tpend = undefined; this._force(); }, 8000);
     this._force();
   }
-  async _applyTemp(v) {
-    this._tpend = v; clearTimeout(this._tTimer2);
-    this._tTimer2 = setTimeout(() => { this._tpend = undefined; this._force(); }, 6000);
-    this._force();
-    try { await this._setTgt(v); }
-    catch (err) { this._tpend = undefined; this._failToast(err); }
-  }
-  _setTgt(v) { return this._hass.callService("climate", "set_temperature", { entity_id: this._id("climate.cabin_climate"), temperature: v }); }
-  _tempStep(d) {
-    const o = this._tgt();
-    if (!o) return;
-    const a = o.attributes || {}, step = a.step || 0.5, min = a.min ?? 16, max = a.max ?? 32;
-    const cur = this._tpend ?? parseFloat(o.state);
-    if (!Number.isFinite(cur)) return;
-    this._tpend = Math.min(max, Math.max(min, Math.round((cur + d * step) / step) * step));
-    clearTimeout(this._tTimer);
-    this._tTimer = setTimeout(() => {
-      const v = this._tpend;
-      if (this._needTempConfirm()) return this._askTemp(v);
-      this._applyTemp(v);
-    }, 800);
-    clearTimeout(this._tTimer2);
-    this._force();
-  }
+  _applyTemp(v) { return this._climate.applyTemp(v); }
+  _tempStep(d) { return this._climate.step(d); }
 
   /* ───── build ───── */
   _heroSrc(k, idx = 0) {
@@ -2790,69 +2640,7 @@ class DeepalS05Card extends HTMLElement {
   _layerBase() { return `${SCRIPT_BASE}images/`; }
 
   /* Air from the vents: bundles of thin curves that fan out, with fading transparency (image coordinates 510×285) */
-  _airSvg() {
-    // middle vents: fan; side vents (dashboard slits): thin "natural" flow lines
-    const R = [
-      [[244, 170, 236, 195, 190, 218, 160, 233], [236, 172, 232, 200, 222, 232, 205, 250]],
-      [[270, 170, 284, 198, 320, 216, 350, 233], [262, 172, 268, 205, 285, 235, 300, 250]],
-    ];
-    const f = (n) => n.toFixed(1), P = (p) => `M${f(p[0])} ${f(p[1])}C${f(p[2])} ${f(p[3])} ${f(p[4])} ${f(p[5])} ${f(p[6])} ${f(p[7])}`;
-    const grad = (id, x0, y0, x1, y1) => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${f(x0)}" y1="${f(y0)}" x2="${f(x1)}" y2="${f(y1)}"><stop offset="0" style="stop-color:var(--a0)" stop-opacity=".95"/><stop offset=".55" style="stop-color:var(--a1)" stop-opacity=".6"/><stop offset="1" style="stop-color:var(--a2)" stop-opacity="0"/></linearGradient>`;
-    let defs = '<filter id="airb" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="2.2"/></filter><filter id="airb2" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation=".6"/></filter><filter id="airb3" x="-20%" y="-10%" width="140%" height="120%"><feGaussianBlur stdDeviation=".45"/></filter>', body = "";
-    R.forEach(([A, B], r) => {
-      const N = 9, x0 = (A[0] + B[0]) / 2, y0 = (A[1] + B[1]) / 2, x1 = (A[6] + B[6]) / 2, y1 = (A[7] + B[7]) / 2;
-      defs += grad("ag" + r, x0, y0, x1, y1);
-      const Br = `L${f(B[6])} ${f(B[7])}C${f(B[4])} ${f(B[5])} ${f(B[2])} ${f(B[3])} ${f(B[0])} ${f(B[1])}Z`;
-      body += `<path class="bg" d="${P(A)}${Br}" fill="url(#ag${r})" filter="url(#airb)" style="--d:${(-r * 0.7).toFixed(1)}s"/>`;
-      let st = "";
-      for (let k = 0; k < N; k++) {
-        const t = k / (N - 1), s = A.map((v, i) => v * (1 - t) + B[i] * t);
-        const edge = k === 0 || k === N - 1, w = edge ? 1 : 1.4 + ((k * 7 + r) % 3) * 0.5;
-        const dl = -(((k * 0.53 + r * 0.9) % 2.4)).toFixed(2), tt = (2.0 + ((k * 5 + r * 3) % 7) * 0.22).toFixed(2);
-        st += `<path class="st" d="${P(s)}" pathLength="100" stroke="url(#ag${r})" stroke-width="${w}" style="--w:${(3.4 + ((k * 3 + r) % 5) * 0.4).toFixed(2)}s;--d:${dl}s;--t:${tt}s"/>`;
-      }
-      body += `<g filter="url(#airb2)">${st}</g>`;
-    });
-    // side slits: right x 438–464 (left is a mirror), flow toward the passengers
-    // right slit: soft flow toward the passengers
-    const W = [[0, 78, -6, -16, -22], [4, 92, 5, -10, -26], [8, 70, -4, -18, -16], [12, 100, 6, -6, -24], [16, 84, -5, -14, -28], [20, 96, 4, -9, -20], [24, 74, -3, -17, -23], [27, 88, 5, -8, -30]];
-    const wisp = (p, k, side, w, da) => `<path class="st" d="${P(p)}" pathLength="100" stroke="url(#as${side})" stroke-width="${w}" stroke-dasharray="${da}" style="--w:${(3.2 + ((k * 3 + side) % 5) * 0.45).toFixed(2)}s;--d:${-(((k * 0.61 + side * 0.9) % 2.4)).toFixed(2)}s;--t:${(2.8 + ((k * 5 + side * 3) % 7) * 0.28).toFixed(2)}s"/>`;
-    defs += grad("as0", 451, 123, 430, 215) + grad("as1", 80, 122, 12, 200);
-    let st = "";
-    W.forEach(([dx, L, a, b, c], k) => { const x = 438 + dx; st += wisp([x, 123, x + a, 123 + L * 0.3, x + b, 123 + L * 0.65, x + c, 123 + L], k, 0, (0.7 + (k % 3) * 0.2).toFixed(2), k % 2 ? "78 22" : "64 36"); });
-    body += `<path class="bg" d="M438 123C436 150 424 175 412 200L440 200C450 175 464 150 465 123Z" fill="url(#as0)" filter="url(#airb)" style="opacity:.4"/><g filter="url(#airb3)">${st}</g>`;
-    // left slit: the air comes out BEHIND the steering wheel (the wheel's interior is hidden with a mask) and flows outward/downward
-    defs += '<mask id="wmask" maskUnits="userSpaceOnUse" x="0" y="0" width="510" height="285"><rect width="510" height="285" fill="#fff"/><ellipse cx="115" cy="137" rx="69" ry="63" fill="#000" filter="url(#airb3)"/></mask>';
-    st = "";
-    for (let k = 0; k < 9; k++) {
-      const sx = 70 + k * 4, ex = 6 + ((k * 7) % 5) * 7, ey = 160 + ((k * 11) % 6) * 9, ph = (k % 3) * 4;
-      st += wisp([sx, 121 + (k % 2), sx - 28, 123 + ph, ex + 24, ey - 48 - ph, ex, ey], k, 1, (0.7 + (k % 3) * 0.2).toFixed(2), k % 2 ? "78 22" : "62 38");
-    }
-    body += `<g mask="url(#wmask)"><path class="bg" d="M72 120C40 122 20 140 4 170L4 205C30 190 44 160 82 126Z" fill="url(#as1)" filter="url(#airb)" style="opacity:.45"/><g filter="url(#airb3)">${st}</g></g>`;
-    return `<svg class="air" viewBox="0 0 510 285" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>${defs}</defs>${body}</svg>`;
-  }
   // air colour by target temperature: < air_t1 blue, up to air_t2 yellow, above orange
-  _airTone(v) {
-    const svg = this._el && this._el.dash && this._el.dash.querySelector(".air"); if (!svg || !Number.isFinite(v)) return;
-    const t1 = Number(this._c.air_t1) || 22, t2 = Number(this._c.air_t2) || 24;
-    const hex2rgb = UI.hex2rgb;
-    const base = v < t1 ? this._c.air_c1 : v <= t2 ? this._c.air_c2 : this._c.air_c3, rgb = hex2rgb(base, v < t1 ? "142,197,255" : v <= t2 ? "255,204,61" : "255,122,46").split(",").map(Number);
-    const mix = (w) => `rgb(${rgb.map((x) => Math.round(x + (255 - x) * w)).join(",")})`, c = [mix(0.82), mix(0.4), mix(0)];
-    c.forEach((x, i) => svg.style.setProperty("--a" + i, x));
-  }
-  _climHtml() {
-    return `<div class="dash" id="dash"><img class="b" alt="">${this._airSvg()}<div class="dov" id="dov"></div></div>
-      <div id="vtctl"></div>
-      <div class="pk ${this._c.target_style === "bar" ? "bar" : ""}" id="pk"><div class="pt">Target</div>
-        <div class="pbar"><div class="pbv"><span id="pkv">--</span><small>°C</small></div><div class="ptr"><input type="range" id="pkr" min="0" max="0" step="1" aria-label="Target"></div><div class="ptk" id="pktk"></div></div>
-        <div class="pw"><div class="pp" id="pkp"></div><div class="pf l"></div><div class="pf r"></div><div class="pc"></div></div></div>
-      <div class="pqx" id="pqx" hidden><span class="pqi" aria-hidden="true">${ico("precond")}</span><div class="pqs" data-pq-body></div></div>`;
-  }
-  _seatsHtml() {
-    const B = `${this._layerBase()}interior/`;
-    const btns = INT_SPOTS.map(([id, , icon, name, x, y]) => `<button class="sbtn ${icon === "seatvent" ? "cool" : "hot"}" data-spot="${id}" style="left:${x}%;top:${y}%" aria-label="${esc(I18N.t(name, []))}" title="${esc(name)}">${ico(icon)}<span class="lvl"><i></i><i></i><i></i></span></button>`).join("");
-    return `<div class="ipane"><div class="ipi"><img data-l="base" src="${esc(B)}base.webp?r=2" alt="">${INT_LAYERS.map((n) => `<img class="l" data-l="${n}" src="${esc(B + n)}.webp?r=2" alt="">`).join("")}${btns}</div></div>`;
-  }
 
   /* Layers are not all loaded together: the src is set only when a layer is needed for the first time (e.g. "open door"). DOM writes happen only if something changed. */
   _lazyOn(im, on) {
@@ -2887,14 +2675,7 @@ class DeepalS05Card extends HTMLElement {
     return w.cur;
   }
   _winPush(w, raw) {
-    if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) { w.cur = raw; w.q = []; return; }
-    if (!w.q.length) { if (w.cur !== raw) w.q.push(raw); }
-    else {
-      const last = w.q[w.q.length - 1], prev = w.q.length > 1 ? w.q[w.q.length - 2] : w.cur, dir = Math.sign(last - prev);
-      if (dir !== 0 && Math.sign(raw - last) === dir) w.q[w.q.length - 1] = raw; else w.q.push(raw);
-      if (w.q.length > 6) w.q.splice(1, w.q.length - 6);
-    }
-    this._winKick();
+    if (vehicleWinQueue(w, raw, !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches))) this._winKick();
   }
   _winKick() {
     if (this._winRaf) return;
@@ -2903,15 +2684,7 @@ class DeepalS05Card extends HTMLElement {
       this._winRaf = 0;
       if (!this.isConnected || !this._el) return;
       const dt = Math.max(0, t - last); last = t;
-      let moving = false;
-      for (const w of Object.values(this._winS || {})) {
-        let room = dt * WIN_SPEED;
-        while (w.q.length && room > 0) {
-          const goal = w.q[0], far = goal - w.cur;
-          if (Math.abs(far) <= room) { w.cur = goal; room -= Math.abs(far); w.q.shift(); } else { w.cur += Math.sign(far) * room; room = 0; }
-        }
-        if (w.q.length) moving = true;
-      }
+      const moving = vehicleWinAdvance(this._winS, dt);
       for (const [imgs, lay] of [[this._cvtImgs, this._cvtL], [this._cvImgs, this._cvL], [this._isoImgs, this._isoL]]) if (imgs && lay) imgs.forEach((im, i) => { if (lay[i] && /^window_/.test(lay[i][0])) this._layerOn(im, lay[i]); });
       if (moving) this._winRaf = requestAnimationFrame(step);
     };
@@ -2919,19 +2692,13 @@ class DeepalS05Card extends HTMLElement {
   }
   /* Share of the glass that is gone (0–1): the rear windows stop at WIN_REAR_TRAVEL */
   _winFrac(p, sd) { return this._winPct(p, sd) / 100 * (p === "rear" ? WIN_REAR_TRAVEL : 1); }
-  /* Clip of a window layer at a given opening: "open" keeps the band that is open (top), "glass" keeps the glass that is left (bottom).
-     The glass keeps its exact shape and slides straight down: the dark glass is the window shape moved down by the same distance everywhere, so below the moved top edge the glass is as it was. What the glass leaves free (also along the pillars) is the red opening. */
+  /* Clip of a window layer (geometry in companion-vehicle-view.js) */
   _winClip(p, sd, door, part, st) {
     const pts = (WIN_ISO[`${p}_${sd}`] || {})[door ? "o" : "c"];
     if (!pts) return "";
-    const f = this._winFrac(p, st || sd), hm = Math.max(...pts.map((q) => q[2] - q[1])), d = f * hm;
-    /* Far rear window: the glass slides down along its front edge, so the opening appears at the back and not as a sliver at the front */
-    let s = 0;
-    if (p === "rear" && sd === "right") { const mn = Math.min(...pts.map((q) => q[1])), j = pts.findIndex((q) => q[1] <= mn + 2); if (j > 0 && pts[0][1] > pts[j][1]) s = (pts[j][0] - pts[0][0]) / (pts[0][1] - pts[j][1]) * d; }
-    const pc = (x, y) => `${(x / 7.5).toFixed(2)}% ${(y / 5).toFixed(2)}%`, n = pts.length;
-    const cut = pts.map(([x, t]) => pc(x - s, Math.min(500, t + d))), top = pts.map(([x]) => pc(x, 0));
-    return part === "open" ? `polygon(${[...top, pc(pts[n - 1][0], 500), pc(pts[n - 1][0] - s, 500), ...cut.slice().reverse()].join(",")})` : `polygon(${[...cut, pc(pts[n - 1][0] - s, 500), pc(pts[0][0] - s, 500)].join(",")})`;
+    return vehicleWinClip(pts, this._winFrac(p, st || sd), p, sd, part);
   }
+
 
 
 
@@ -3165,19 +2932,8 @@ class DeepalS05Card extends HTMLElement {
       }, delay);
     });
   }
-  /* The car is stacked from many layers. After a (re)build it stays hidden until every layer needed right now has arrived, then fades in once,
-     so it never shows half painted (a dark ghost). After 6 s it appears anyway, so a slow or failed layer can never hide it for good. */
-  _cvGate(box, imgs) {
-    const need = imgs.filter((im) => im._on);
-    const done = () => need.every((im) => im.complete && im.naturalWidth > 0);
-    if (done()) { box.classList.remove("cv-loading"); return; }
-    box.classList.add("cv-loading");
-    let timer = null;
-    const reveal = () => { clearTimeout(timer); box.classList.remove("cv-loading"); need.forEach((im) => im.removeEventListener("load", check)); };
-    const check = () => { if (done()) reveal(); };
-    need.forEach((im) => im.addEventListener("load", check));
-    timer = setTimeout(reveal, 6000);
-  }
+  _cvGate(box, imgs) { vehicleCvGate(box, imgs); } /* reveal gate: companion-vehicle-view.js */
+
   /* New image/colour/folder: we retry from the start */
   _cvReset() { this._cvFail = false; this._topFail = false; this._cvKey = this._cvtKey = null; }
   /* The translucent charging view is built only the first time the charger connects */
@@ -3231,7 +2987,7 @@ class DeepalS05Card extends HTMLElement {
 
   _build() {
     const c = this._c;
-    this._pkKey = null; this._pkIdx = -1; this._isoKey = null; this._cvKey = null; this._cvImgs = null; this._cvtKey = null; this._cvtImgs = null; this._cvbRoot = null; // the hero DOM is rebuilt: the Car View layers must be loaded again
+    this._climate.resetWheel(); this._isoKey = null; this._cvKey = null; this._cvImgs = null; this._cvtKey = null; this._cvtImgs = null; this._cvbRoot = null; // the hero DOM is rebuilt: the Car View layers must be loaded again
     const lazyPhotos = c.hero_style === "carview"; /* in Car View the hero photos are not loaded */
     const imgs = Object.keys(HERO_FILES).map((k) => `<img data-k="${k}" data-i="0" data-src="${esc(this._heroSrc(k, 0))}"${lazyPhotos ? "" : ` src="${esc(this._heroSrc(k, 0))}"`} alt="" decoding="async">`).join("");
     this.shadowRoot.innerHTML = `
@@ -3267,8 +3023,8 @@ class DeepalS05Card extends HTMLElement {
             <div class="vgrp" id="vgi"><div class="vcol" id="viso"></div>
             <div class="vmiss" id="vmiss" hidden>${T("Vehicle images not found. Copy the {0} folder next to the card file (Settings → Images).", "<b>images</b>")}</div>
             <div id="vextra"></div></div>
-            <div class="vgrp" id="vgc"><div class="vcol" id="vclim">${this._climHtml()}</div></div>
-            <div class="vgrp" id="vgs"><div class="vcol" id="vseats">${this._seatsHtml()}</div></div>
+            <div class="vgrp" id="vgc"><div class="vcol" id="vclim">${climateSheetMarkup(this._c)}</div></div>
+            <div class="vgrp" id="vgs"><div class="vcol" id="vseats">${climateSeatsMarkup(this._layerBase())}</div></div>
           </div></div>
         </div></div>
         <div class="sheet" id="sheet"><div class="box" id="box" role="dialog" aria-modal="true"></div></div>
@@ -3299,10 +3055,10 @@ class DeepalS05Card extends HTMLElement {
     this._el.veh.addEventListener("error", (e) => { if (e.target?.dataset?.l === "base") this._el.vmiss.hidden = false; }, true);
     this._el.veh.addEventListener("load", (e) => { if (e.target?.dataset?.l === "base") this._el.vmiss.hidden = true; }, true);
     this._el.vbox = g("vbox");
-    this._el.vbox.addEventListener("click", (e) => { if (e.target.closest("[data-vclose]")) { this._view = null; this._force(); } else if (e.target.closest("[data-precondition]")) { e.stopPropagation(); this._pcSheet = true; this._force(); } else { const q = e.target.closest("[data-pq-t],[data-pq-d],[data-pq-go],[data-pq-back]"); if (q) { if (q.dataset.pqT) this._pqT = Number(q.dataset.pqT); else if (q.dataset.pqD) this._pqD = Number(q.dataset.pqD); else if (q.hasAttribute("data-pq-back")) { if (this._pqD) this._pqD = null; else this._pqT = null; } else return this._pqGo(); this._pqSync(this._el.vclim); } } });
+    this._el.vbox.addEventListener("click", (e) => { if (e.target.closest("[data-vclose]")) { this._view = null; this._force(); } else if (e.target.closest("[data-precondition]")) { e.stopPropagation(); this._pcSheet = true; this._force(); } else { const q = e.target.closest("[data-pq-t],[data-pq-d],[data-pq-go],[data-pq-back]"); if (q) return this._climate.quickTap(q); } });
     this._swipe(this._el.vbox, this._el.vsheet); this._swipe(this._el.box, this._el.sheet);
     this._noChain(this._el.vsheet); this._noChain(this._el.sheet);
-    this._pkInit(); this._bindPress();
+    this._climate.wheelInit(); this._bindPress();
     this._el.rfs.addEventListener("click", () => this._onAction("refresh"));
     this._el.vtg.addEventListener("click", (e) => { e.stopPropagation(); this._toggleView(); });
     this._el.stats.addEventListener("click", (e) => {
@@ -3329,7 +3085,7 @@ class DeepalS05Card extends HTMLElement {
       if (t.dataset.id) return this._onAction(t.dataset.id);
       if (t.dataset.tp) return this._tempStep(Number(t.dataset.tp));
     });
-    this._el.nfbell.addEventListener("click", () => { this._nfOpenUnread = this._nfUnread || 0; this._nfMarkSeen(); this._nfSheet = true; this._force(); });
+    this._el.nfbell.addEventListener("click", () => { const part = this._notificationPart(); this._nfOpenUnread = part.unread || 0; part.markSeen(); this._nfSheet = true; this._force(); });
     this._el.dgb.addEventListener("click", () => { this._diagSheet = true; this._force(); });
     this._el.tells.addEventListener("click", (e) => { if (e.target.closest("[data-diag-open]")) { this._diagSheet = true; this._force(); } });
     this._el.foot.addEventListener("click", () => { if (this._c.show_customize === false) return; this._openDashboard(); });
@@ -3341,12 +3097,7 @@ class DeepalS05Card extends HTMLElement {
       const dg = e.target.closest("[data-dg-set],[data-dg-add],[data-dg-ignore],[data-dg-ok]");
       if (dg) return this._diagAct(dg.dataset);
       if (e.target.closest("[data-pcmore]")) return this._openPreconditionSettings();
-      { const gi = e.target.closest("[data-rginfo]"), gt = e.target.closest("[data-rgtemp]"), sp = this._stEl;
-        if (gi && sp) { this._rgInfo = !this._rgInfo; gi.setAttribute("aria-pressed", String(this._rgInfo)); const b = sp.querySelector(".rginfo"); if (b) b.hidden = !this._rgInfo && !b.dataset.keep; return; }
-        if (gt && sp) { this._rgTemp = !this._rgTemp; gt.setAttribute("aria-expanded", String(this._rgTemp)); const b = sp.querySelector(".rgtemp"); if (b) b.hidden = !this._rgTemp; gt.querySelector(".i")?.replaceWith(Object.assign(document.createElement("span"), { innerHTML: ico(this._rgTemp ? "chevu" : "chevd") }).firstElementChild); return; } }
-      if (e.target.closest("[data-stmore]")) { const id = this._stSheet; this._closeSheet(); return this._act({ action: "more-info" }, id); }
-      { const rb = e.target.closest("[data-strange]"); if (rb && this._stEl) { this._stRange = rb.dataset.strange; this._stEl.innerHTML = loaderHtml("gauge"); return this._statLoad(this._stEl, this._stSheet); } }
-      if (e.target.closest?.(".stsvg")) return this._statPick(e);
+      if (this._stats().click(e)) return;
       const t = e.target.closest("[data-sheet],[data-close]");
       if (!t) return;
       if (t.dataset.sheet === "yes") {
@@ -3394,7 +3145,9 @@ class DeepalS05Card extends HTMLElement {
     for (const n of [this, card]) if (n) { n.style.setProperty("--ds-ac", dark ? ac[2] : ac[3]); n.style.setProperty("--ds-ac-sp", (dark ? ac[2] : ac[3]).replaceAll(",", " ")); n.style.setProperty("--cost-ac", (dark ? ac[2] : ac[3]).replaceAll(",", " ")); n.style.setProperty("--ds-ac-ink", dark ? ac[4] : ac[5]); n.style.setProperty("--ds-ac-rot", ac[6] + "deg"); n.style.setProperty("--ds-ac-sat", String(ac[7] ?? 1)); }
     if (c) lsWrite("dc_accent", ac[0]);
   }
-  _render() {
+  /* Base render, then the registered feature components (see CARD_COMPONENT_ORDER). */
+  _render() { this._renderBase(); runCardComponents(this, "update"); }
+  _renderBase() {
     if (!this._hass || !this._c) return;
     this._syncLang();
     if (!I18N.ready) return;
@@ -3593,24 +3346,10 @@ class DeepalS05Card extends HTMLElement {
     const leftTxt = this._fmtLeft(this._s("sensor.remaining_charge_time_h_mm"));
     { const t = new Date(this._s("sensor.last_updated")).getTime(); /* one shared set of values for the Minimal / Cockpit layouts (companion-design.js) */
       this._dv = { bat, range, fuel, fu, total, evRgb, fuRgb, fuelPct: fuelPct === null ? null : cl(fuelPct), charging: !!v.charging, left: leftTxt, st, off: this._offline(), cloudOn: this._is("binary_sensor.cloud_connection", "on"), age: this._age(), ageMin: Number.isFinite(t) ? Math.round((Date.now() - t) / 60000) : null }; }
-    const chgSub = "";
-    /* Circle: the percentage corresponds to the VISIBLE arc (from the bottom edge of the tile to the right edge), not the whole circle */
-    const GD = 40, GS = 1.5, arc = (r) => { const rp = r * GS, a = (x) => (x * 180) / Math.PI; return [180 - a(Math.asin(Math.min(1, GD / rp))) - 4, 360 - a(Math.acos(Math.min(1, GD / rp))) + 4]; };
-    const [o0, o1] = arc(44), [i0, i1] = arc(33), at = (a0, a1, p) => a0 + ((a1 - a0) * cl(p)) / 100, f1 = (x) => x.toFixed(1);
-    const oEnd = at(o0, o1, bat);
-    const clOn = this._clCurrent()?.mode === "live"; /* the limit is on only in live mode: when it is off there is no tick and no pill */
-    const tgState = UI.chargeTarget(bat, v.charging, this._s("sensor.remaining_charge_time_h_mm"), c.charge_target), tgMark = tgState && tgState.goal < 100 ? (() => { const a = at(o0, o1, tgState.goal) * Math.PI / 180, ln = (cls) => `<line class="${cls}" x1="${f1(50 + 41.0 * Math.cos(a))}" y1="${f1(50 + 41.0 * Math.sin(a))}" x2="${f1(50 + 47.0 * Math.cos(a))}" y2="${f1(50 + 47.0 * Math.sin(a))}"/>`; return ln(clOn ? "tg" : "tg off"); })() : ""; /* live limit: info colour; off or dry run: a muted tick, so the target still shows */ /* the limit tick is a plain white notch inside the battery band (ring r 44, stroke 8.5: band 39.75 to 48.25), from radius 41.0 to 47.0 so it keeps about 1.25 units of clearance on each edge; no halo or outline, and it never reaches the plan clock. A 100 % limit is the end of the ring itself (at the tile edge), so it gets no tick */
-    const limPill = tgState && clOn && tgState.goal < 100 ? `<span class="lim-pill">${esc(T("Limit {0}%", tgState.goal))}</span>` : ""; /* shown only while the limit is on; bottom-left of the tile */
-    const flow = v.charging && bat !== null && bat < 99.5 ? `<circle class="fg" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(o1 - oEnd)} 360" stroke-dashoffset="-${f1(oEnd)}"/><circle class="fp" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="25 360" style="--fs:-${f1(oEnd)};--fe:-${f1(Math.max(oEnd, o1 - 25))}"/>` : "";
-    const hgR = fu ? 88 : 82, hgD = (r) => `M${100 - r} 100A${r} ${r} 0 0 1 ${100 + r} 100`, hgEnd = cl(bat) * 3.6;
-    const hgArc = (r, p, cls) => `<path class="tr" d="${hgD(r)}" pathLength="360"/><path class="${cls}" d="${hgD(r)}" pathLength="360" stroke-dasharray="${f1(cl(p) * 3.6)} 360"/>`;
-    const hgFlow = v.charging && bat !== null && bat < 99.5 ? `<path class="fg" d="${hgD(hgR)}" pathLength="360" stroke-dasharray="${f1(360 - hgEnd)} 360" stroke-dashoffset="-${f1(hgEnd)}"/><path class="fp" d="${hgD(hgR)}" pathLength="360" stroke-dasharray="25 360" style="--fs:-${f1(hgEnd)};--fe:-${f1(Math.max(hgEnd, 335))}"/>` : "";
-    const halfGauge = c.energy_ui === "gauge" ? `<div class="lg"><span style="color:rgb(${evRgb})">${ico("bolt")}<b>${num(range)}</b><small>km</small></span>${fu ? `<span style="color:rgb(${fuRgb})">${ico("fuel")}<b>${num(fuel)}</b><small>km</small></span>` : ""}</div><div class="hg"><svg viewBox="0 0 200 106" aria-hidden="true">${hgArc(hgR, bat === null ? 0 : bat, "ev")}${hgFlow}${fu ? hgArc(66, fuelPct === null ? 0 : fuelPct, "fu") : ""}</svg><div class="c"><span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${fu ? `<span class="gf" style="color:rgb(${fuRgb})">${ico("fuel")}${fuelPct === null ? "--" : Math.round(cl(fuelPct))}<small>%</small></span>` : ""}</div></div><div class="lg hv"><span style="color:rgb(${evRgb})">${ico("bolt")}<b>${num(range)}</b><small>km</small></span>${fu ? `<span style="color:rgb(${fuRgb})">${ico("fuel")}<b>${num(fuel)}</b><small>km</small></span>` : ""}</div>` : "";
-    /* the Energy tile rolls through its lines while charging: Charging now · time left · charging target (when set) */
-    const rollTarget = tgState ? (tgState.reached ? T("Target reached") : tgState.goal >= 100 ? (tgState.eta ? T("Full at {0}", UI.clock(tgState.eta)) : T("Target") + " 100%") : (tgState.eta ? T("{0}% at ~{1}", tgState.goal, UI.clock(tgState.eta)) : T("Target") + " " + tgState.goal + "%")) : null;
-    const rollLines = [T("Charging now")].concat(c.chg_roll !== false && leftTxt ? [T("{0} left", leftTxt)] : [], c.chg_roll !== false && rollTarget ? [rollTarget] : []);
-    const rollMarkup = (lines) => lines.length < 2 ? `<b>${esc(lines[0])}</b>` : lines.length === 2 ? `<span class="cw" style="--d:0s"><b class="cf cf1">${esc(lines[0])}</b><b class="cf cf2">${esc(lines[1])}</b></span>` : `<span class="cw3"><span class="rl3">${[...lines, lines[0]].map((x) => `<b>${esc(x)}</b>`).join("")}</span></span>`;
-    const chgRoll = v.charging ? rollMarkup(rollLines) : "";
+    /* Energy tile: markup, gauges, charge-limit tick and charging roll in source/companion-energy-tile.js; the card passes its values in. */
+    const energyTile = energyTileMarkup({ bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging: v.charging, leftTxt, remaining: this._s("sensor.remaining_charge_time_h_mm"),
+      chargeTarget: c.charge_target, limitOn: this._clCurrent()?.mode === "live", energyUi: c.energy_ui, energySheet: c.energy_sheet, chgRoll: c.chg_roll,
+      batteryId: this._id("sensor.battery_level"), planButton: this._planBtn() });
     const statsMarkup = `
       ${c.climate_ui === "circle" ? `<div class="t2 tempc" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="Climate">
         <div class="tt">Temperature</div>
@@ -3622,53 +3361,17 @@ class DeepalS05Card extends HTMLElement {
         <div class="ct"><span class="cur">${temp === null ? "--" : this._fmtNum(temp, 0) + "°"}</span><span class="lbl">Inside</span></div>
         ${tgt === null ? "" : `<div class="cstep ${climOn ? "" : "idle"}"><button class="cs" data-tp="-1" ${off ? "disabled" : ""} aria-label="Lower temperature">${ico("minus")}</button><div class="cv"><small>target</small><b>${this._fmtNum(tgtShown, 1)}°</b></div><button class="cs" data-tp="1" ${off ? "disabled" : ""} aria-label="Raise temperature">${ico("plus")}</button></div>`}
       </div>`}
-      <div class="t2w"><div class="t2 batt"${c.energy_ui === "gauge" ? " data-eui=\"gauge\"" : ""} data-ent="${esc(this._id("sensor.battery_level"))}"${c.energy_sheet !== false ? ` data-energy="1" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.battery_level") }))}"` : ""} role="button" tabindex="0">
-        <div class="tt">${fu ? "Energy" : "Battery"}</div>
-        ${v.charging ? `<div class="ts chg">${chgRoll}${chgSub ? `<br><span class="sub">${chgSub}</span>` : ""}</div>` : ""}
-        ${c.energy_ui === "gauge" ? halfGauge : `<div class="lg"><span style="color:rgb(${evRgb})">${ico("bolt")}<b>${num(range)}</b><small>km</small></span>${fu ? `<span style="color:rgb(${fuRgb})">${ico("fuel")}<b>${num(fuel)}</b><small>km</small></span>` : ""}</div>
-        <div class="gauge"><svg viewBox="0 0 100 100" aria-hidden="true">
-          <circle class="tr" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(o1 - o0)} 360" stroke-dashoffset="-${f1(o0)}"/><circle class="ev" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(oEnd - o0)} 360" stroke-dashoffset="-${f1(o0)}"/>${flow}${tgMark}
-          ${fu ? `<circle class="tr" cx="50" cy="50" r="33" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(i1 - i0)} 360" stroke-dashoffset="-${f1(i0)}"/><circle class="fu" cx="50" cy="50" r="33" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(at(i0, i1, fuelPct) - i0)} 360" stroke-dashoffset="-${f1(i0)}"/>` : ""}</svg>
-          <div class="c"><span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${fu ? `<span class="gf" style="color:rgb(${fuRgb})">${fuelPct === null ? "--" : Math.round(cl(fuelPct))}<small>%</small></span>` : ""}</div></div>${limPill}`}</div>${this._planBtn()}</div>`;
+      ${energyTile}`;
 
-    if(el.stats._markup !== statsMarkup){
-      // Keep a running charging effect when text or percentages change.
-      /* Reading animations makes the browser recalculate every style, so it only happens while an effect is running (charging). */
-      const phases=new Map(),running=v.charging||el.stats._fx;
-      if(running)for(const animation of el.stats.getAnimations({subtree:true})){
-        if(animation.animationName){const times=phases.get(animation.animationName)||[];times.push(animation.currentTime);phases.set(animation.animationName,times);}
-      }
-      el.stats.innerHTML=statsMarkup;el.stats._markup=statsMarkup;el.stats._fx=!!v.charging;
-      if(running)for(const animation of el.stats.getAnimations({subtree:true})){
-        const times=phases.get(animation.animationName);if(times?.length){const time=times.shift();if(time!==null)animation.currentTime=time;}
-      }
-    }
+    energyTilePaint(el.stats, statsMarkup, v.charging);
     this._renderVehicle(v);
     this._watchChanges(v);
 
-    /* information */
-    const tiles = [];
-    for (const id of c.info_order.filter(id=>(c.info||[]).includes(id))) {
-      const it = INFO_ITEMS[id]; if (!it) continue;
-      if (id === "charger_limit") { const ct = this._clTile(v); if (ct) tiles.push(ct); continue; }
-      if ((id === "fuel_level" || id === "fuel_volume") && !hasFuel(this._hass, c)) continue;
-      if (id === "charge_plan") {
-        if (!this._planHas()) continue;
-        const on = this._planOn(), a = this._planTime("charge_schedule_start"), b = this._planTime("charge_schedule_end");
-        tiles.push(`<div class="tile" data-plan role="button" tabindex="0">${ico("plan")}<div><div class="v">${esc(this._planVal(on, a, b, this._planFull()))}</div><div class="l">${esc(T("Charge plan"))}</div></div>${on ? '<i class="cpd"></i>' : ""}</div>`);
-        continue;
-      }
-      const { v: n, stale } = it[3] === null ? { v: null } : this._nl(it[0]);
-      const s = this._s(it[0]);
-      if (s === null && n === null) continue;
-      const val = it[3] === null ? (s === null ? "--" : stateText(s)) : n === null ? "--" : `${this._fmtNum(n, it[3])} ${this._unit(it[0])}`.trim();
-      tiles.push(`<div class="tile" data-ent="${esc(this._id(it[0]))}" role="button" tabindex="0">${ico(it[2])}<div><div class="v">${esc(val)}</div><div class="l">${esc(T(it[1]))}</div></div></div>`);
-    }
-    for (const x of c.info_custom || []) {
-      const o = this._eobj(x.entity), n = o ? parseFloat(o.state) : NaN;
-      const val = !o || BAD.includes(o.state) ? "--" : Number.isFinite(n) ? `${this._fmtNum(n, 1)} ${o.attributes?.unit_of_measurement || x.unit || ""}`.trim() : stateText(o.state);
-      tiles.push(`<div class="tile" data-ent="${esc(x.entity)}" role="button" tabindex="0"${x.tap_action ? ` data-tap="${esc(JSON.stringify(x.tap_action))}"` : ""}${x.hold_action ? ` data-hold="${esc(JSON.stringify(x.hold_action))}"` : ""}>${ico(x.icon || "info")}<div><div class="v">${esc(val)}</div><div class="l">${esc(x.label || o?.attributes?.friendly_name || x.entity)}</div></div></div>`);
-    }
+    /* information tiles: markup in source/companion-info-tiles.js; the card passes its values and lookups in */
+    const tiles = infoTilesMarkup(c, {
+      hasFuel: () => hasFuel(this._hass, c), chargerLimitTile: () => this._clTile(v),
+      plan: () => { if (!this._planHas()) return null; const on = this._planOn(); return { on, text: this._planVal(on, this._planTime("charge_schedule_start"), this._planTime("charge_schedule_end"), this._planFull()) }; },
+      numeric: (id) => this._nl(id), str: (id) => this._s(id), fmtNum: (n, d) => this._fmtNum(n, d), unit: (id) => this._unit(id), entityId: (id) => this._id(id), entity: (id) => this._eobj(id) });
     /* diagnostics: indicator icons over the image, only when there is something to see */
     const hidSec = new Set(c.hidden), items = this._diagItems(), all = false; /* only warnings are drawn; the full list is in the Diagnostics sheet (top button) */
     const rank = { bad: 0, warn: 1, na: 2, ok: 3 }, dvis = items.filter((x) => all || x.on), grp = new Map();
@@ -3687,8 +3390,7 @@ class DeepalS05Card extends HTMLElement {
     }
     if (dgOn) el.tells.innerHTML = "";
     el.tells.toggleAttribute("hidden", dgOn || !shown.length);
-    el.info.innerHTML = tiles.join("");
-    el.info.toggleAttribute("data-off", !tiles.length || hidSec.has("info"));
+    infoTilesPaint(el.info, tiles, hidSec.has("info"));
     this._scSoon();
     /* the block of indicators at the bottom of the card is gone: warnings show as a number on the Diagnostics button and the full list opens from it */
     el.diag.innerHTML = ""; el.diag.toggleAttribute("data-empty-diag", true);
@@ -3732,7 +3434,7 @@ class DeepalS05Card extends HTMLElement {
       el.box.className = "box confirm lk";
       if (!this._planEl || !el.box.contains(this._planEl)) {
         el.box.innerHTML = sheetHd("plan", T("Charge plan"), "");
-        const d = document.createElement("div"); d.className = "cpp"; el.box.appendChild(d); this._planEl = d; this._planPaint();
+        const d = document.createElement("div"); d.className = "cpp"; el.box.appendChild(d); this._charging().showPlan(d);
       }
       el.sheet.classList.add("show");
     } else if (this._enSheet) {
@@ -3765,18 +3467,7 @@ class DeepalS05Card extends HTMLElement {
       }
       el.sheet.classList.add("show");
     } else if (this._stSheet) {
-      /* sensor statistics: same popup style as the other sheets; data from the Home Assistant long-term statistics */
-      if (!this._stEl || !el.box.contains(this._stEl) || this._stEl.dataset.id !== this._stSheet) {
-        const id = this._stSheet, o = this._eobj(id), info = Object.values(INFO_ITEMS).find((x) => this._id(x[0]) === id), rg = id === "__range";
-        el.box.className = "box wide nfp stp-sheet";
-        el.box.innerHTML = sheetHd(rg ? "gauge" : info ? info[2] : "info", rg ? T("Range") : info ? T(info[1]) : (o?.attributes?.friendly_name || id));
-        if (!rg) el.box.querySelector(".hd [data-close]")?.insertAdjacentHTML("beforebegin", `<button class="x" data-stmore aria-label="${esc(T("More details"))}" title="${esc(T("More details"))}">${ico("info")}</button>`);
-        else { this._rgInfo = false; this._rgTemp = false; el.box.querySelector(".hd [data-close]")?.insertAdjacentHTML("beforebegin", `<button class="x" data-rginfo aria-pressed="false" aria-label="${esc(T("How it is calculated"))}" title="${esc(T("How it is calculated"))}">${ico("info")}</button>`); }
-        const d = document.createElement("div"); d.className = "stpanel"; d.dataset.id = id; d.innerHTML = loaderHtml(info ? info[2] : "gauge");
-        el.box.appendChild(d); this._stEl = d; this._stRange = this._stRange || "7"; this._statLoad(d, id);
-      } else if (this._stSeen !== this._eobj(this._stSheet)?.state) {
-        this._stSeen = this._eobj(this._stSheet)?.state; this._statLoad(this._stEl, this._stSheet); /* a new reading while the window is open: refresh in place, without the loader */
-      }
+      this._stats().render(el.box, this._stSheet); /* sensor statistics: same popup style as the other sheets */
       el.sheet.classList.add("show");
     } else {
       el.sheet.classList.remove("show");
@@ -3788,7 +3479,7 @@ class DeepalS05Card extends HTMLElement {
   /* ───── tap / long press on sensors ───── */
   _bindPress() {
     const root = this._el.card; let st = null;
-    root.addEventListener("click", (e) => { const b = e.target.closest("[data-cl-resume]"); if (!b) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; b.disabled = true; Promise.resolve(this._hass.companionRequest("charger_limit_resume")).catch(() => {}).finally(() => { this._clAt = 0; this._clFetch(true); }); });
+    root.addEventListener("click", (e) => { const b = e.target.closest("[data-cl-resume]"); if (!b) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; b.disabled = true; this._charging().resumeNow(); });
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-seats]")) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; this._view = "seats"; this._force(); });
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-plan]")) return; e.stopPropagation(); this._planSheet = true; this._planDraft = null; this._force(); });
     root.addEventListener("click", (e) => { const t = e.target.closest("[data-cl-tile]"); if (!t || t.dataset.clTile !== "stopped") return; e.stopPropagation(); this._clAsk(); });
@@ -3885,206 +3576,48 @@ class DeepalS05Card extends HTMLElement {
     box.addEventListener("pointerdown", () => { dragged = false; }, true);
     box.addEventListener("dragstart", (e) => { if (e.target.closest?.(".hd,.vtop")) e.preventDefault(); }); /* a native text drag would cancel the gesture */
   }
-  _statable(id) { const o = id && this._eobj(id); return !!o && /^sensor\./.test(id) && o.state !== "" && Number.isFinite(Number(o.state)) && !!o.attributes?.unit_of_measurement; }
-  async _statFetch(id, period, start) {
-    const key = id + "|" + period + "|" + Math.floor(start / 3600000), now = Date.now();
-    this._stCache ||= new Map();
-    const hit = this._stCache.get(key); if (hit && now - hit.t < 300000) return hit.v;
-    const h = this._rawHass || this._hass;
-    const r = await h.callWS({ type: "recorder/statistics_during_period", start_time: new Date(start).toISOString(), end_time: new Date(now).toISOString(), statistic_ids: [id], period, types: ["mean", "min", "max", "state", "change"] });
-    let v = (r && r[id]) || [];
-    if (!v.length) v = await this._statHist(h, id, period, start, now); /* sensor without a state class: no long-term statistics */
-    this._stCache.set(key, { t: now, v }); if (this._stCache.size > 24) this._stCache.delete(this._stCache.keys().next().value); /* bounded */
-    return v;
+  /* Statistics sheet: owned by CompanionStats (source/companion-stats.js). The card keeps only which sheet is open (_stSheet). */
+  _stats() {
+    if (Object.hasOwn(this, "_statsPart") && this._statsPart) return this._statsPart; /* own instance only: an object derived from a card never shares the card's statistics */
+    return this._statsPart = new CompanionStats({ hass: () => this._hass, rawHass: () => this._rawHass, config: () => this._c, entity: (id) => this._eobj(id),
+      entityId: (key) => this._id(key), fmtNum: (v, d) => this._fmtNum(v, d), batteryKwh: () => this._battKwh(), more: (id) => { this._closeSheet(); return this._act({ action: "more-info" }, id); } });
   }
-  /* Recent history for sensors that have no long-term statistics: the same rows as the statistics (start, mean, min, max, h:1), at most 30 days and only what the recorder still keeps. */
-  async _statHist(h, id, period, start, now) {
-    const from = Math.max(start, now - 30 * 864e5), hourly = period === "hour";
-    const r = await h.callWS({ type: "history/history_during_period", start_time: new Date(from).toISOString(), end_time: new Date(now).toISOString(), entity_ids: [id], include_start_time_state: true, significant_changes_only: false, minimal_response: true, no_attributes: true });
-    const b = new Map();
-    for (const x of (r && r[id]) || []) {
-      const t = x && (typeof (x.lu ?? x.lc) === "number" ? (x.lu ?? x.lc) * 1000 : Date.parse(x.last_updated ?? x.last_changed)), n = x && (x.s !== undefined ? x.s : x.state);
-      if (!Number.isFinite(t) || n === "" || n === null || n === "unknown" || n === "unavailable" || !Number.isFinite(Number(n))) continue;
-      const k = hourly ? Math.floor(t / 36e5) * 36e5 : new Date(t).setHours(0, 0, 0, 0), e = b.get(k) || { start: k, sum: 0, n: 0, min: Infinity, max: -Infinity, h: 1 };
-      e.sum += Number(n); e.n++; e.min = Math.min(e.min, Number(n)); e.max = Math.max(e.max, Number(n)); b.set(k, e);
-    }
-    return [...b.values()].sort((x, y) => x.start - y.start).map((e) => ({ start: e.start, mean: e.sum / e.n, min: e.min, max: e.max, h: 1 }));
+  _statable(id) { return statsAvailable(id, id && this._eobj(id)); }
+  /* Charging Costs, Charge Assignment Prompt and Refuelling strip: each owns its state in its own module (companion-charge-cost.js,
+     companion-charge-prompt.js, companion-refuel.js); the card passes only these explicit dependencies. Backend prompts stay in the bridge (_compChargePrompt, _compRefuelPrompt). */
+  _featureDeps() {
+    return { hass: () => this._hass, rawHass: () => this._rawHass, config: () => this._c, el: () => this._el, owner: () => this._companion,
+      generation: () => this._compGeneration, connected: () => this.isConnected, toast: (text, kind) => this._toast(text, kind), shadow: () => this.shadowRoot,
+      reload: () => this._loadRemote(), force: () => this._force() };
   }
-  async _statLoad(d, id) {
-    if (id === "__range") return this._rangeLoad(d);
-    const o = this._eobj(id), a = o?.attributes || {}, unit = a.unit_of_measurement || "", kind = a.device_class === "distance" || (a.state_class === "total_increasing" && /km|mi/.test(unit)) ? "dist" : /fuel/.test(id) ? "fuel" : "gen";
-    const range = this._stRange, f = haFmt(this._rawHass || this._hass), day = 86400000, now = Date.now();
-    const dec = Number.isInteger(Number(o?.state)) ? 0 : 1, nf = (n, x = dec) => n == null || !Number.isFinite(n) ? "—" : this._fmtNum(n, x);
-    const ms = new Date(); ms.setDate(1); ms.setHours(0, 0, 0, 0);
-    try {
-      const period = range === "365" ? "month" : range === "7" && kind !== "dist" ? "hour" : "day";
-      const start = range === "365" ? now - 365 * day : Math.min(now - Number(range) * day, kind !== "gen" ? ms.getTime() : Infinity);
-      /* Home Assistant adds the current hour to its statistics only after it ends, so for a distance the km since the last statistics row are added from the live odometer. */
-      const cur = Number(o?.state), t0 = new Date(); t0.setHours(0, 0, 0, 0);
-      const live = (list, from) => {
-        const L = list[list.length - 1];
-        if (kind !== "dist" || !L || L.state == null || !Number.isFinite(cur) || !(cur > L.state)) return list;
-        const extra = cur - L.state, prev = list[list.length - 2];
-        if (L.start < from) return [...list, { start: from, change: extra, state: cur }];
-        const base = L.change != null ? Math.max(0, L.change) : prev && prev.state != null ? Math.max(0, L.state - prev.state) : 0;
-        return [...list.slice(0, -1), { ...L, change: base + extra, state: cur }];
-      };
-      this._stSeen = o?.state;
-      const rows = live(await this._statFetch(id, period, start), period === "month" ? ms.getTime() : t0.getTime());
-      if (this._stEl !== d) return;
-      const daily = kind === "dist" ? (period === "day" && start <= now - 30 * day ? rows : live(await this._statFetch(id, "day", Math.min(now - 30 * day, ms.getTime())), t0.getTime())) : rows; /* the "30 days" figures always use 30 days of data, whichever tab is open */
-      if (this._stEl !== d) return;
-      const val = (r) => r.mean ?? r.state ?? null;
-      const chg = (list) => list.map((r, i) => r.change != null ? Math.max(0, r.change) : (i && r.state != null && list[i - 1].state != null ? Math.max(0, r.state - list[i - 1].state) : null));
-      const inRange = rows.filter((r) => r.start >= now - Number(range === "365" ? 365 : range) * day - day);
-      let pts = [], bars = null, kv = [];
-      const kvb = (l, v, sub = "") => `<div class="stk" title="${esc(T(l))}"><div class="sv"><b>${v}</b>${sub ? `<i>${esc(sub)}</i>` : ""}</div><small>${esc(T(l))}</small></div>`;
-      if (kind === "dist") {
-        const c = chg(inRange); bars = inRange.map((r, i) => [r.start, c[i] || 0]);
-        const dc = chg(daily), dd = daily.map((r, i) => [r.start, dc[i] || 0]);
-        const sumSince = (t) => dd.filter(([s]) => s >= t).reduce((x, [, v]) => x + v, 0);
-        const today = new Date(); today.setHours(0, 0, 0, 0); const wk = new Date(today); wk.setDate(today.getDate() - ((today.getDay() + 6) % 7));
-        const month = dd.filter(([s]) => s >= ms.getTime()), best = month.reduce((b, x) => x[1] > b[1] ? x : b, [0, 0]);
-        const last30 = dd.filter(([s]) => s >= now - 30 * day), tot30 = last30.reduce((x, [, v]) => x + v, 0), driven = last30.filter(([, v]) => v > 0).length;
-        kv = [kvb("Today", nf(sumSince(today.getTime()), 1) + " " + unit), kvb("This week", nf(sumSince(wk.getTime()), 0) + " " + unit), kvb("This month", nf(sumSince(ms.getTime()), 0) + " " + unit),
-          kvb("Average per day", nf(tot30 / 30, 1) + " " + unit, T("30 days")), kvb("Average per week", nf(tot30 / 30 * 7, 0) + " " + unit, T("30 days")),
-          kvb("Most this month", best[1] > 0 ? nf(best[1], 0) + " " + unit : "—", best[1] > 0 ? f.dm(best[0]) : ""), kvb("Days driven", String(driven), T("30 days"))];
-      } else {
-        pts = inRange.map((r) => [r.start, val(r), r.min, r.max]).filter((p) => p[1] != null);
-        const vs = pts.map((p) => p[1]);
-        if (kind === "fuel") {
-          /* Hourly rows, not daily means: a refuel is a step between two steady readings; the gauge overshoots and glitches (0/100) while filling, so only steady hours (min and max within 2) count. */
-          const hr = await this._statFetch(id, "hour", now - 365 * day);
-          if (this._stEl !== d) return;
-          const stb = hr.filter((r) => { const m = val(r); return m != null && (r.max ?? m) - (r.min ?? m) <= 2; });
-          const fills = [], drops = [];
-          for (let i = 1; i < stb.length; i++) {
-            const dl = val(stb[i]) - val(stb[i - 1]);
-            if (dl > 3) fills.push({ t: (hr.find((r) => r.start > stb[i - 1].start) || stb[i]).start, up: dl });
-            else if (dl < 0) drops.push([stb[i].start, -dl]);
-          }
-          const used = (t) => drops.filter(([s]) => s >= t).reduce((x, [, v]) => x + v, 0), lastFill = fills[fills.length - 1];
-          kv = [kvb("Used, last 7 days", nf(used(now - 7 * day), 1) + " " + unit), kvb("Used, last 30 days", nf(used(now - 30 * day), 1) + " " + unit), kvb("Used this month", nf(used(ms.getTime()), 1) + " " + unit),
-            kvb("Average per day", nf(used(now - 30 * day) / 30, 2) + " " + unit, T("30 days")), kvb("Last refuel", lastFill ? f.dm(lastFill.t) : "—", lastFill ? "+" + nf(lastFill.up, 0) + " " + unit : "")];
-        } else if (vs.length) {
-          const mins = pts.map((p) => p[2] ?? p[1]), maxs = pts.map((p) => p[3] ?? p[1]), lo = Math.min(...mins), hi = Math.max(...maxs);
-          const at = (arr, v) => pts[arr.indexOf(v)]?.[0];
-          kv = [kvb("Average", nf(vs.reduce((x, y) => x + y, 0) / vs.length, 1) + " " + unit), kvb("Lowest", nf(lo, 1) + " " + unit, at(mins, lo) ? f.dm(at(mins, lo)) : ""), kvb("Highest", nf(hi, 1) + " " + unit, at(maxs, hi) ? f.dm(at(maxs, hi)) : "")];
-        }
-      }
-      const empty = kind === "dist" ? !bars.length : !pts.length;
-      const tabs = [["7", "7 days"], ["30", "30 days"], ["365", "12 months"]].map(([k, l]) => `<button class="${range === k ? "on" : ""}" data-strange="${k}" aria-pressed="${range === k}">${esc(T(l))}</button>`).join("");
-      const upd = o?.last_changed ? f.wdh(new Date(o.last_changed).getTime()) : "";
-      d.innerHTML = `<div class="sth"><div><b>${esc(nf(Number(o?.state)))}</b><span>${esc(unit)}</span></div><small>${esc(T("Updated"))} ${esc(upd)}</small></div>
-        <div class="seg sttabs">${tabs}</div>
-        <div class="stc">${empty ? `<p class="hint">${esc(T("No statistics yet. Home Assistant keeps them only for sensors with a state class."))}</p>` : this._statSvg(kind, bars, pts, range, unit, f)}</div>
-        <p class="stread" aria-live="polite">${esc(T("Tap the chart to see the values at that moment."))}</p>
-        <div class="stg">${kv.join("")}</div>
-        <p class="hint stnote">${esc(rows.length && rows[0].h ? T("No long-term statistics for this sensor. Showing the last {0} days of history.", Math.max(1, Math.round((now - rows[0].start) / day))) : T("Home Assistant keeps statistics on your own server, so they last over time."))}</p>`;
-    } catch (e) {
-      if (this._stEl === d) d.innerHTML = `<p class="hint">${esc(T("Could not load the statistics."))} ${esc(tError(e?.message || ""))}</p>`;
-    }
+  _refuelPart() {
+    if (Object.hasOwn(this, "_refuel") && this._refuel) return this._refuel;
+    return this._refuel = new CompanionRefuel({ ...this._featureDeps(), prompt: () => this._compRefuelPrompt, setPrompt: (value) => { this._compRefuelPrompt = value; },
+      preview: () => !!this._isCompanionPreview, openFuelHistory: () => {
+        this._compOpenCosts = true; this._compOpenFuel = true;
+        const tab = this._enSheet ? this._enEl?.querySelector('[data-en-mode="costs"]') : null;
+        if (tab) { tab.click(); return; } /* the sheet is already open: switch to its costs tab; the refuellings scroll into view there */
+        this._enSheet = true; this._force(); } });
   }
-  /* Range window: only what the card does not already show. The car's own range figure is a fixed factor of the battery level, so the real range is worked out from the kilometres driven and the battery used (Home Assistant statistics). */
-  async _rangeLoad(d) {
-    const day = 86400000, H = 3600000, now = Date.now(), f = haFmt(this._rawHass || this._hass), nf = (n, x = 0) => n == null || !Number.isFinite(n) ? "—" : this._fmtNum(n, x);
-    const range = ["30","365"].includes(this._stRange) ? this._stRange : "7", span = range === "365" ? 365 : 30, fuel = hasFuel(this._hass, this._c);
-    this._stSeen = this._eobj("__range")?.state; /* the range window has no sensor of its own: keep the render check from reloading it again */
-    const ids = ["sensor.remaining_range", "sensor.battery_level", "sensor.fuel_level", "sensor.outside_temperature", "sensor.total_odometer"].map((k) => this._id(k));
-    try {
-      const rows = await Promise.all(ids.map((id, i) => i === 2 && !fuel ? [] : this._statFetch(id, "hour", now - span * day).catch(() => [])));
-      if (this._stEl !== d) return;
-      const val = (r) => r.mean ?? r.state ?? null, M = rows.slice(0, 4).map((l) => new Map(l.map((r) => [r.start, val(r)]).filter((x) => x[1] != null)));
-      const [ev, soc, fv, tp] = M, odo = rows[4], socR = new Map(rows[1].map((r) => [r.start, r]));
-      const chg = new Map(); odo.forEach((r, i) => { const c = r.change != null ? r.change : (i && r.state != null && odo[i - 1].state != null ? r.state - odo[i - 1].state : null); if (c != null && c >= 0 && c < 400) chg.set(r.start, c); });
-      const mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
-      /* electric range over time (the petrol range is not mixed in) */
-      const tot = [...ev.keys()].sort((a, b) => a - b).filter((h) => ev.get(h) > 0).map((h) => [h, ev.get(h)]);
-      /* per day: km driven and battery used (sum of the hourly drops, charging ignored) */
-      const days = new Map(), hs = [...soc.keys()].sort((a, b) => a - b);
-      for (let i = 1; i < hs.length; i++) {
-        if (hs[i] - hs[i - 1] !== H) continue;
-        const dd = new Date(hs[i]).setHours(0, 0, 0, 0), e = days.get(dd) || { km: 0, used: 0, t: [], fuel: 0 }, ds = soc.get(hs[i]) - soc.get(hs[i - 1]);
-        if (ds < 0 && ds > -60) e.used -= ds;
-        if (fuel && fv.get(hs[i]) > 0 && fv.get(hs[i - 1]) > 0) { const dv = fv.get(hs[i]) - fv.get(hs[i - 1]); if (dv < -0.5 && dv > -30) e.fuel -= dv; } /* fuel level drops in %; a refuel is a rise and a 0 reading is a glitch */
-        e.km += chg.get(hs[i]) || 0; if (tp.has(hs[i])) e.t.push(tp.get(hs[i])); days.set(dd, e);
-      }
-      const drv = [...days.entries()].filter(([, e]) => e.km >= 5).map(([t, e]) => ({ t, km: e.km, fuel: e.fuel, used: e.used })).filter((x) => x.t >= now - Number(range) * day - day), kmF = drv.reduce((x, y) => x + y.km, 0), fSum = drv.reduce((x, y) => x + y.fuel, 0), tankL = (() => { const v = Number(this._eobj(this._id("sensor.fuel_volume"))?.state), l = Number(this._eobj(ids[2])?.state); return v > 0 && l >= 10 ? v / l * 100 : null; })(), lPer100 = fuel && tankL && kmF >= 20 ? fSum / 100 * tankL / kmF * 100 : null;
-      /* hybrids: a day with petrol used is left out, the engine drove part of those km and the battery did not */ /* trips = runs of consecutive hours with distance. Battery used = highest level in the first hour minus lowest level in the last hour (exact, unlike the difference of hourly means); charging inside a run, or a run that used petrol, is flagged */
-      const petrolAt = (h) => fuel && fv.get(h) > 0 && fv.get(h - H) > 0 && fv.get(h) - fv.get(h - H) < -0.5 && fv.get(h) - fv.get(h - H) > -30, hrs = [...chg.keys()].filter((h) => chg.get(h) >= 0.2).sort((a, b) => a - b), trips = [];
-      for (let i = 0; i < hrs.length;) {
-        let j = i; while (j + 1 < hrs.length && hrs[j + 1] - hrs[j] === H) j++;
-        const a = hrs[i], z = hrs[j]; let km = 0, rise = false, pet = petrolAt(z + H); const tt = [];
-        for (let h = a; h <= z; h += H) { km += chg.get(h) || 0; if (tp.has(h)) tt.push(tp.get(h)); if (petrolAt(h)) pet = true; if (h > a && soc.has(h) && soc.has(h - H) && soc.get(h) - soc.get(h - H) > 1) rise = true; }
-        /* known limit: a rise is only looked for after the first hour of a run, so a car that drove and then charged inside its first hour counts the charge as battery used (rare; checking the first hour would also drop every morning trip that follows an overnight charge) */ /* the highest / lowest level of an hour; the odd 0 reading the car sends (a glitch) is replaced by the hourly mean */
-        const hiL = (r) => !r ? null : (r.max != null && (r.mean == null || r.max <= r.mean + 40) ? r.max : r.mean), loL = (r) => !r ? 1e9 : (r.min != null && r.min > 0 && (r.mean == null || r.min >= r.mean - 40) ? r.min : (r.mean ?? 1e9));
-        const s0 = hiL(socR.get(a)), s1 = Math.min(loL(socR.get(z)), chg.get(z + H) >= 0.2 ? 1e9 : loL(socR.get(z + H))); /* the battery level often arrives later than the odometer: the quiet hour after the trip is included */
-        /* a trip starting at 99 % or more is left out: after a charge the car shows 100 % and falls to about 95 % within the hour, which is not driving */ if (!rise && s0 != null && s0 < 99 && s1 < 1e9 && s0 >= s1 && km >= 1) trips.push({ t: new Date(a).setHours(0, 0, 0, 0), km, used: s0 - s1, end: s1, pet, temp: mean(tt) });
-        i = j + 1;
-      }
-      /* real range: battery-only trips (short ones too, they add up), not at a low level (the engine helps there); the totals must be large enough that the 1 % steps of the battery level do not matter */
-      const ok = trips.filter((x) => x.end >= 15 && !x.pet).map((x) => ({ t: x.t, per: x.km / x.used, temp: x.temp, km: x.km, used: x.used }));
-      const allT = trips.filter((x) => x.t >= now - Number(range) * day - day), kmA = allT.reduce((x, y) => x + y.km, 0), bPer100 = kmA >= 20 ? allT.reduce((x, y) => x + y.used, 0) / kmA * 100 : null;
-      const from = now - Number(range) * day, sel = ok.filter((x) => x.t >= from - day);
-      const sum = (a, k) => a.reduce((x, y) => x + y[k], 0), per = sum(sel, "used") >= 5 && sum(sel, "km") >= 8 ? sum(sel, "km") / sum(sel, "used") : null;
-      const lastEv = ev.get(hs[hs.length - 1]), lastSoc = soc.get(hs[hs.length - 1]), carPer = lastEv > 0 && lastSoc >= 20 ? lastEv / lastSoc : null;
-      const kvb = (l, v, sub = "") => `<div class="stk" title="${esc(T(l))}"><div class="sv"><b>${v}</b>${sub ? `<i>${esc(sub)}</i>` : ""}</div><small>${esc(T(l))}</small></div>`;
-      const tips = [], kvr = (l, v, tip, sub = "") => (tips.push([l, tip]), `<div class="stk" title="${esc(T(tip))}"><b>${v}</b>${sub ? `<i>${esc(sub)}</i>` : ""}<small>${esc(T(l))}</small></div>`), share = per != null && carPer ? per / carPer * 100 : null;
-      const kv = [kvr("Efficiency", share == null ? "—" : nf(share, 0) + "%", "Your real range compared with what the car shows: 100% means you get exactly what the dashboard promises"), kvr("Per 1% battery", per == null ? "—" : nf(per, 2) + " km", "Kilometres you really drive per 1% of battery")];
-      if (bPer100 != null) { const kw = this._battKwh(); kv.push(kvr("Per 100 km", kw > 0 ? nf(bPer100 / 100 * kw, 1) + " kWh" : nf(bPer100, 0) + "%", fuel ? "Battery and petrol used per 100 km of all your driving" : "Battery used per 100 km of all your driving", fuel && lPer100 != null ? "+ " + nf(lPer100, 1) + " L" : "")); }
-      let pts = tot.filter((p) => p[0] >= from).map((p) => [p[0], p[1]]), fpts = fuel ? [...fv.keys()].sort((a, b) => a - b).filter((h) => h >= from && fv.get(h) > 0).map((h) => [h, fv.get(h)]) : [];
-      if (range === "365") { const dn = (a) => { const g = new Map(); a.forEach(([t, v]) => { const k = new Date(t).setHours(0, 0, 0, 0), e = g.get(k) || [0, 0]; e[0] += v; e[1]++; g.set(k, e); }); return [...g.entries()].sort((a, b) => a[0] - b[0]).map(([t, e]) => [t, e[0] / e[1]]); }; pts = dn(pts); fpts = dn(fpts); } /* a year: one point per day */
-      const bands = [["< 5°", -99, 5], ["5–12°", 5, 12], ["12–20°", 12, 20], ["20–28°", 20, 28], ["> 28°", 28, 99]], curT = Number(this._eobj(ids[3])?.state);
-      const bv = bands.map(([l, a, b]) => { const g = sel.filter((x) => x.temp != null && x.temp >= a && x.temp < b); return { l, v: g.length && sum(g, "used") >= 5 && sum(g, "km") >= 8 ? sum(g, "km") / sum(g, "used") * 100 : null, now: Number.isFinite(curT) && curT >= a && curT < b }; });
-      const mx = Math.max(1, ...bv.map((b) => b.v || 0));
-      const bars = bv.filter((b) => b.v != null).length > 1 ? `<button class="rgtog" data-rgtemp aria-expanded="${!!this._rgTemp}"><span>${esc(T("Real range by outside temperature"))}</span>${ico(this._rgTemp ? "chevu" : "chevd")}</button><div class="rgtemp"${this._rgTemp ? "" : " hidden"}><div class="rgt">${bv.map((b) => `<div class="r${b.now ? " now" : ""}"><span>${esc(b.l)}</span><div class="b"><i style="width:${b.v == null ? 0 : Math.round(b.v / mx * 100)}%"></i></div><b>${b.v == null ? "—" : nf(b.v, 0)}</b></div>`).join("")}</div></div>` : "";
-      const tabs = [["7", "7 days"], ["30", "30 days"], ["365", "12 months"]].map(([k, l]) => `<button class="${range === k ? "on" : ""}" data-strange="${k}" aria-pressed="${range === k}">${esc(T(l))}</button>`).join("");
-      const note = per == null ? T("Not enough driving yet. The real range appears after a few trips that use at least 5% of the battery.") : T("Based on {0} battery-only trips ({1} km). Trips with the engine running and trips at a low battery level are left out. The car's own figure is simply the battery level times a fixed factor.", String(sel.length), nf(sel.reduce((x, y) => x + y.km, 0), 0));
-      d.innerHTML = `<div class="sth"><div><b>${esc(nf(per == null ? null : per * 100, 0))}</b><span>km</span></div><small>${esc(T("Real range on a full battery (est.)"))}</small></div>
-        <div class="seg sttabs">${tabs}</div>
-        <div class="stc">${pts.length ? (fpts.length > 1 ? `<div class="rgl"><span><i></i>${esc(T("Electric range"))}</span><span><i class="p"></i>${esc(T("Petrol tank"))} %</span></div>` : "") + this._statSvg("gen", [], pts, range, "km", f, fpts) : `<p class="hint">${esc(T("No statistics yet. Home Assistant keeps them only for sensors with a state class."))}</p>`}</div>
-        <p class="stread" aria-live="polite">${esc(T("Tap the chart to see the values at that moment."))}</p>
-        <div class="stg rg${kv.length}">${kv.join("")}</div>${bars}
-        <div class="rginfo"${per == null ? ' data-keep="1"' : this._rgInfo ? "" : " hidden"}><span>${esc(note)}</span>${tips.map(([l, tp]) => `<span><b>${esc(T(l))}</b> · ${esc(T(tp))}</span>`).join("")}</div>`;
-        d.closest?.(".box")?.querySelector("[data-rginfo]")?.setAttribute("aria-pressed", String(!!this._rgInfo));
-    } catch (e) {
-      if (this._stEl === d) d.innerHTML = `<p class="hint">${esc(T("Could not load the statistics."))} ${esc(tError(e?.message || ""))}</p>`;
-    }
+  _renderRefuelPrompt() { this._refuelPart().render(); } /* bridge adapter: a new backend refuelling paints at once */
+  _chargePromptPart() {
+    if (Object.hasOwn(this, "_chargePrompt") && this._chargePrompt) return this._chargePrompt;
+    return this._chargePrompt = new CompanionChargePrompt({ ...this._featureDeps(), prompt: () => this._compChargePrompt, clearPrompt: () => { this._compChargePrompt = null; },
+      preview: () => !!this._isCompanionPreview, previewMode: () => this._previewMode, previewDone: () => { this._previewChargePromptDone = true; },
+      openCosts: () => { this._compOpenCosts = true; this._enSheet = true; this._force(); } });
   }
-  _statSvg(kind, bars, pts, range, unit, f, extra) {
-    const W = 340, H = 150, L = 34, R = 6, T0 = 10, B = 22, pw = W - L - R, ph = H - T0 - B;
-    const longSpan = kind === "dist" || (pts.length > 1 && pts[pts.length - 1][0] - pts[0][0] > 200 * 864e5), lab = (t) => range === "365" && longSpan ? new Intl.DateTimeFormat(I18N.numLocale(), { month: "short" }).format(new Date(t)) : range === "7" && kind !== "dist" ? new Intl.DateTimeFormat(I18N.numLocale(), { weekday: "short", ...(f.timeZone ? { timeZone: f.timeZone } : {}) }).format(new Date(t)) : f.dm(t);
-    let svg = "", data = [];
-    if (kind === "dist") {
-      const mx = Math.max(1, ...bars.map((b) => b[1])), bw = pw / Math.max(bars.length, 1);
-      const top = Math.ceil(mx / 10) * 10 || 10;
-      [0, .5, 1].forEach((g) => { const y = T0 + ph - g * ph; svg += `<line class="gl" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text class="ax" x="${L - 4}" y="${y + 3}" text-anchor="end">${Math.round(top * g)}</text>`; });
-      bars.forEach(([t, v], i) => { const h = v / top * ph, x = L + i * bw + bw * .15; svg += `<rect class="bar${v > 0 ? "" : " z"}" x="${x.toFixed(1)}" y="${(T0 + ph - Math.max(h, 1.5)).toFixed(1)}" width="${(bw * .7).toFixed(1)}" height="${Math.max(h, 1.5).toFixed(1)}" rx="${Math.min(3, bw * .3).toFixed(1)}" data-i="${i}"/>`; data.push([t, v]); });
-      const step = Math.max(1, Math.ceil(bars.length / 6));
-      bars.forEach(([t], i) => { if (i % step === 0) svg += `<text class="ax" x="${(L + i * bw + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(lab(t))}</text>`; });
-    } else {
-      const band = kind !== "fuel", lo = Math.min(...pts.map((p) => band ? p[2] ?? p[1] : p[1])), hi = Math.max(...pts.map((p) => band ? p[3] ?? p[1] : p[1])), /* fuel: the hourly mean only, so a one-off 0 reading does not stretch the scale */ pad = (hi - lo) * .1 || 1, y0 = lo - pad, y1 = hi + pad;
-      const t0 = pts[0][0], t1 = pts[pts.length - 1][0] || t0 + 1, X = (t) => L + (t1 === t0 ? pw / 2 : (t - t0) / (t1 - t0) * pw), Y = (v) => T0 + ph - (v - y0) / (y1 - y0) * ph;
-      [0, .5, 1].forEach((g) => { const v = y0 + (y1 - y0) * g, y = Y(v); svg += `<line class="gl" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text class="ax" x="${L - 4}" y="${y + 3}" text-anchor="end">${this._fmtNum(v, Math.abs(y1 - y0) < 10 ? 1 : 0)}</text>`; });
-      if (kind !== "fuel" && pts.some((p) => p[2] != null)) svg += `<path class="band" d="M${pts.map((p) => X(p[0]).toFixed(1) + " " + Y(p[3] ?? p[1]).toFixed(1)).join("L")}L${pts.slice().reverse().map((p) => X(p[0]).toFixed(1) + " " + Y(p[2] ?? p[1]).toFixed(1)).join("L")}Z"/>`;
-      const line = pts.map((p) => X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join("L");
-      svg += `<path class="area" d="M${line}L${X(t1).toFixed(1)} ${T0 + ph}L${X(t0).toFixed(1)} ${T0 + ph}Z"/><path class="ln" d="M${line}"/>`;
-      if (extra && extra.length > 1) svg += `<path class="ln2" d="M${extra.map((p) => X(Math.min(t1, Math.max(t0, p[0]))).toFixed(1) + " " + (T0 + ph - Math.min(100, Math.max(0, p[1])) / 100 * ph).toFixed(1)).join("L")}"/>`; /* petrol tank level, 0-100 % over the chart height */
-      data = pts.map((p) => [p[0], p[1], X(p[0])]);
-      const n = 5; for (let i = 0; i < n; i++) { const t = t0 + (t1 - t0) * i / (n - 1); svg += `<text class="ax" x="${X(t).toFixed(1)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === n - 1 ? "end" : "middle"}">${esc(lab(t))}</text>`; }
-      svg += `<line class="cur" y1="${T0}" y2="${T0 + ph}" visibility="hidden"/><circle class="dot" r="4" visibility="hidden"/>`;
-      this._stY = Y;
-    }
-    this._stData = { kind, data, L, pw, W, unit, lab: (t) => kind === "dist" || range !== "7" ? f.dm(t, true) : f.wdh(t) };
-    return `<svg class="stsvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(T("Chart"))}">${svg}</svg>`;
+  _renderChargePrompt() { this._chargePromptPart().render(); } /* bridge adapter: a new backend prompt paints at once */
+  _chargeCostPart() {
+    if (Object.hasOwn(this, "_chargeCost") && this._chargeCost) return this._chargeCost;
+    return this._chargeCost = new CompanionChargeCost({ ...this._featureDeps(), num: (id) => this._n(id), str: (id) => this._s(id),
+      demo: () => !!this._isCompanionPreview && this._previewMode !== "live", live: () => !this._previewSourceHass || this._previewMode === "live" });
   }
-  _statPick(e) {
-    const svg = e.target.closest?.(".stsvg"), sd = this._stData; if (!svg || !sd || !sd.data.length) return;
-    const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * sd.W; let i;
-    if (sd.kind === "dist") { i = Math.min(sd.data.length - 1, Math.max(0, Math.floor((x - sd.L) / (sd.pw / sd.data.length)))); svg.querySelectorAll(".bar").forEach((b) => b.classList.toggle("sel", Number(b.dataset.i) === i)); }
-    else { i = sd.data.reduce((b, p, k) => Math.abs(p[2] - x) < Math.abs(sd.data[b][2] - x) ? k : b, 0); const p = sd.data[i], cur = svg.querySelector(".cur"), dot = svg.querySelector(".dot"); cur.setAttribute("x1", p[2]); cur.setAttribute("x2", p[2]); cur.setAttribute("visibility", "visible"); dot.setAttribute("cx", p[2]); dot.setAttribute("cy", this._stY(p[1])); dot.setAttribute("visibility", "visible"); }
-    const p = sd.data[i], rd = this._stEl?.querySelector(".stread"); if (rd) rd.textContent = `${sd.lab(p[0])} · ${this._fmtNum(p[1], 1)} ${sd.unit}`;
-  }
+  /* Compatibility for tests and older callers. */
+  get _stEl() { return this._statsPart?.el || null; }
+  get _stCache() { return this._statsPart?.cache || null; }
+  set _stCache(v) { this._stats().cache = v; }
+  _statLoad(d, id) { return this._stats().load(d, id); }
+  _statFetch(id, period, start) { return this._stats().fetch(id, period, start); }
   _cfgOf(t, k) { try { return t.dataset[k] ? JSON.parse(t.dataset[k]) : null; } catch (_) { return null; } }
   _battKwh() { const o = Number(this._c.battery_kwh); return o > 0 ? o : autoKwh(this._hass, this._c); }
   _hasFuel() { return hasFuel(this._hass, this._c); }
@@ -4128,111 +3661,8 @@ class DeepalS05Card extends HTMLElement {
       if (next) { img.dataset.i = String(n); img.src = next; } else img.style.visibility = "hidden";
     });
   }
-  _pkInit() {
-    const p = this._el.pkp, IW = 92, r = this._el.pkr;
-    const user = () => { this._pkUser = true; clearTimeout(this._pkUT); this._pkUT = setTimeout(() => { this._pkUser = false; }, 2500); };
-    r.addEventListener("input", () => {
-      if (!this._pk) return;
-      const i = Number(r.value); user(); this._pkIdx = i; this._pkPaint(i);
-      clearTimeout(this._pkT); this._pkT = setTimeout(() => this._pkSettle(i), 350);
-    });
-    const idx = () => (this._pk ? Math.max(0, Math.min(this._pk.vals.length - 1, Math.round(p.scrollLeft / IW))) : 0);
-    p.addEventListener("scroll", () => {
-      if (!this._pk) return;
-      this._pkWheel();
-      const i = idx();
-      if (i !== this._pkIdx) { this._pkIdx = i; this._pkPaint(i); }
-      if (this._pkProg) return;
-      clearTimeout(this._pkT);
-      this._pkT = setTimeout(() => this._pkSettle(i), 220);
-    }, { passive: true });
-    ["pointerdown", "touchstart", "wheel"].forEach((ev) => p.addEventListener(ev, user, { passive: true }));
-    p.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); p.scrollBy({ left: Math.sign(e.deltaY) * IW, behavior: "smooth" }); } }, { passive: false });
-    UI.drag(p, { th: 4, start: (e) => { p.style.scrollSnapType = "none"; p.setPointerCapture(e.pointerId); }, end: () => { p.style.scrollSnapType = ""; p.scrollTo({ left: idx() * IW, behavior: "smooth" }); } });
-    p.addEventListener("click", (e) => {
-      const n = e.target.closest(".pn"); if (!n) return;
-      user(); this._pkProg = false; p.scrollTo({ left: Number(n.dataset.i) * IW, behavior: "smooth" });
-    });
-  }
-  _pkWheel() {
-    if (this._pkRaf || !this._pkItems) return;
-    this._pkRaf = requestAnimationFrame(() => {
-      this._pkRaf = 0;
-      const p = this._el.pkp, x = p.scrollLeft / 92;
-      this._pkItems.forEach((n0, k) => {
-        const n = n0.firstChild, f = k - x, a = Math.abs(f); if (a > 3.2) { n.style.transform = "none"; n.style.opacity = "0"; return; } /* the transform goes on the inner span: the snap points (.pn) stay still */
-        n.style.transform = `perspective(260px) rotateY(${(-f * 36).toFixed(1)}deg) scale(${Math.max(0.62, 1 - a * 0.14).toFixed(3)})`;
-        n.style.opacity = String(Math.max(0, 1 - Math.max(0, a - 1.2) * 0.5).toFixed(2));
-      });
-    });
-  }
-  _pkSetup(o) {
-    const a = o.attributes || {}, min = Number(a.min ?? 16), max = Number(a.max ?? 32), step = Number(a.step || 0.5), key = `${min}|${max}|${step}`;
-    if (this._pkKey === key) return;
-    const dec = (String(step).split(".")[1] || "").length, vals = [];
-    for (let x = min; x <= max + step / 100; x += step) vals.push(Number(x.toFixed(dec)));
-    this._pk = { vals, dec }; this._pkKey = key; this._pkIdx = -1;
-    this._el.pkp.innerHTML = vals.map((x, i) => `<div class="pn" data-i="${i}"><span>${x.toFixed(dec)}</span></div>`).join("");
-    this._pkItems = [...this._el.pkp.children]; this._pkWheel();
-    this._el.pkr.max = String(vals.length - 1);
-    const ticks = [0, 0.25, 0.5, 0.75, 1].map((q) => vals[Math.round(q * (vals.length - 1))]);
-    this._el.pktk.innerHTML = ticks.map((x) => `<span>${Math.round(x)}°</span>`).join("");
-  }
-  _pkPaint(i) {
-    const { vals, dec } = this._pk;
-    this._pkItems.forEach((n, k) => { n.classList.toggle("act2", k === i); n.classList.toggle("near", Math.abs(k - i) === 1); });
-    this._airTone(vals[i]);
-    this._el.pkv.textContent = vals[i].toFixed(dec); this._el.pkr.value = String(i);
-    this._el.pkr.style.setProperty("--pf", `${(i / Math.max(1, vals.length - 1)) * 100}%`);
-    this._el.pk.classList.toggle("cold", vals[i] <= 20); this._el.pk.classList.toggle("hot", vals[i] >= 26);
-  }
-  _pkScroll(i, smooth) {
-    this._pkProg = true; this._el.pkp.scrollTo({ left: i * 92, behavior: smooth ? "smooth" : "auto" });
-    clearTimeout(this._pkPT); this._pkPT = setTimeout(() => { this._pkProg = false; }, smooth ? 450 : 150);
-  }
-  _pkSettle(i) {
-    this._pkUser = false;
-    const o = this._tgt(); if (!o || !this._pk) return;
-    const v = this._pk.vals[i], cur = parseFloat(o.state);
-    if (Number.isFinite(cur) && Math.abs(cur - v) < 0.001) return;
-    if (this._needTempConfirm()) { this._tpend = v; return this._askTemp(v); }
-    return this._applyTemp(v);
-  }
-
-  /* One-line quick preconditioning in the climate view: temperature (Cool / Comfort / Hot), duration, Start (Stop while a Companion session runs) */
-  _pqSync(root) {
-    const q = root.querySelector("#pqx"); if (!q) return;
-    const ok = !!(this._hass && this._hass.companionRequest); q.hidden = !ok; if (!ok) return;
-    const t = this._pqT, d = this._pqD, info = this._pcInfo || {}, busy = !!this._pqBusy || !!info.starting, run = !!info.running && !busy;
-    const left = run && info.hasEnd && this._pcRem && this._pcRem.rem != null ? Math.max(0, this._pcRem.rem - (Date.now() - this._pcRem.at) / 1000) : null;
-    const mmss = left == null ? "" : String(Math.floor(left / 60)).padStart(2, "0") + ":" + String(Math.floor(left % 60)).padStart(2, "0");
-    const nm = { 18: "Cool", 21: "Comfort", 24: "Hot" }, name = t ? T(nm[t] || "") + " " + t + "°" : "";
-    let html;
-    if (busy) html = `<span class="pqm"><span class="sp"></span>${esc(T("Starting"))}…</span>`;
-    else if (info.stopping) html = `<span class="pqm"><span class="sp"></span>${esc(T("Stopping"))}…</span>`;
-    else if (!run && this._climateIsOn()) html = `<span class="pqm">${esc(T("Running"))}</span>`; /* climate is on but not started by Companion: nothing to stop here */
-    else if (run) html = `<span class="pqm">${esc(T("Running"))}${mmss ? " · <b>" + mmss + "</b>" : ""}</span><button type="button" class="pqg stop" data-pq-go aria-label="${esc(T("Stop preconditioning"))}">${esc(T("Stop"))}</button>`;
-    else if (!t) html = [18, 21, 24].map((v) => `<button type="button" data-pq-t="${v}" aria-label="${esc(T("Preconditioning"))}: ${esc(T(nm[v]))} ${v}°">${esc(T(nm[v]))} ${v}°</button>`).join("");
-    else if (!d) html = `<button type="button" class="pqc" data-pq-back aria-label="${esc(T("Change"))}">${esc(name)} <i>✕</i></button>` + [5, 10, 15].map((v) => `<button type="button" data-pq-d="${v}">${v} ${esc(T("min"))}</button>`).join("");
-    else html = `<button type="button" class="pqc" data-pq-back aria-label="${esc(T("Change"))}">${esc(name)} · ${d} ${esc(T("min"))} <i>✕</i></button><button type="button" class="pqg" data-pq-go aria-label="${esc(T("Start preconditioning"))}">${esc(T("Start"))}</button>`;
-    const body = q.querySelector("[data-pq-body]");
-    if (body && body.dataset.h !== html) { body.dataset.h = html; body.innerHTML = html; }
-    if ((run && left != null) || busy) { if (!this._pqTk) this._pqTk = setInterval(() => { if (!this._el || !this._el.vclim || !this.isConnected) { clearInterval(this._pqTk); this._pqTk = null; return; } this._pqSync(this._el.vclim); }, 1000); }
-    else if (this._pqTk) { clearInterval(this._pqTk); this._pqTk = null; }
-  }
-  async _pqGo() {
-    const h = this._hass; if (this._pqBusy || !h || !h.companionRequest) return;
-    const stop = !!(this._pcInfo && this._pcInfo.running);
-    if (this._isCompanionPreview && this._previewMode !== "live") return; /* previews never send commands */
-    this._pqBusy = true; this._pqSync(this._el.vclim);
-    try {
-      await h.companionRequest(stop ? "precondition_stop" : "precondition_start", stop ? {} : { temperature: this._pqT ?? 21, duration: this._pqD ?? 10 }); if (!stop) { this._pqT = null; this._pqD = null; }
-      this._toast(T(stop ? "Stop preconditioning" : "Start preconditioning"), "ok");
-    } catch (e) { this._toast(tError(e && e.message) || T("Not confirmed by the vehicle"), "error"); }
-    this._pqBusy = false; this._pqPollN = 0;
-    const poll = () => { this._pqPoll = null; if (!this.isConnected || this._pqPollN++ > 12) return; this._pcAt = 0; this._pcFetch(true); if (this._el && this._el.vclim) this._pqSync(this._el.vclim); this._pqPoll = setTimeout(poll, 2500); };
-    clearTimeout(this._pqPoll); poll();
-  }
+  /* temperature wheel and quick preconditioning: CompanionClimate (source/companion-climate.js) */
+  _pqSync(root) { this._climate.quickSync(root); }
   /* state of the heating/ventilation buttons (and of the layers when we show the seats) */
   _seatSync(root, layers) {
     for (const [id, key, , , , , layer] of INT_SPOTS) {
@@ -4250,7 +3680,7 @@ class DeepalS05Card extends HTMLElement {
     const el = this._el, c = this._c, view = this._view === "seats" || this._view === "climate" ? this._view : "iso";
     el.vsheet.classList.toggle("show", this._vsheetOpen());
     this.shadowRoot.getElementById("vtitle").textContent = view === "iso" ? "Car View" : view === "climate" ? "Climate" : "Seats & steering wheel";
-    if (!this._vsheetOpen()) { this._pkIdx = -1; this._lastV = undefined; return; }
+    if (!this._vsheetOpen()) { this._climate.pkIdx = -1; this._lastV = undefined; return; }
     el.vtabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.vv === view));
     el.vgi.classList.toggle("off", view !== "iso"); el.vgc.classList.toggle("off", view !== "climate"); el.vgs.classList.toggle("off", view !== "seats");
     /* transition effect: only the tab selection slides; the content changes plainly (soft fade) */
@@ -4262,7 +3692,7 @@ class DeepalS05Card extends HTMLElement {
       }
       this._lastV = view;
     }
-    if (view !== "climate") this._pkIdx = -1;
+    if (view !== "climate") this._climate.pkIdx = -1;
     if (view === "iso") {
       this._isoRender(v);
     } else if (view === "seats") {
@@ -4283,14 +3713,7 @@ class DeepalS05Card extends HTMLElement {
       el.vtctl.innerHTML = "";
       const no = this._tgt();
       el.pk.hidden = !no;
-      if (no) {
-        this._pkSetup(no);
-        const val = this._tpend ?? parseFloat(no.state);
-        if (Number.isFinite(val) && !this._pkUser && this._pk) {
-          let best = 0, bd = Infinity; this._pk.vals.forEach((x, i) => { const d = Math.abs(x - val); if (d < bd) { bd = d; best = i; } });
-          if (best !== this._pkIdx) { this._pkIdx = best; this._pkPaint(best); this._pkScroll(best, false); }
-        }
-      }
+      if (no) this._climate.wheelSync(no);
     }
   }
 }
@@ -4311,11 +3734,14 @@ function loadEnergy() {
     const bad = () => { _enP = null; res(false); };
     if (Eg() && Eg().init) return ok();
     const sc = document.createElement("script");
-    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261128-07`; sc.async = true; sc.onload = ok; sc.onerror = bad;
+    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261201-01`; sc.async = true; sc.onload = ok; sc.onerror = bad;
     document.head.appendChild(sc);
   }));
 }
 
+/* Settings window (DeepalS05Settings, SETTINGS_TAG) and the card editor. Moved verbatim from card.js; the build
+ * inserts this file where the classes stood, before the bridge modules that extend them. Configuration, defaults, keys
+ * and persistence stay with their owners in card.js and the bridge. */
 class DeepalS05Settings extends HTMLElement {
   connectedCallback() { I18N.watch(this.shadowRoot); }
   disconnectedCallback() { this._tro?.disconnect(); this._tro = null; }
@@ -4439,7 +3865,7 @@ class DeepalS05Settings extends HTMLElement {
       <h4>Sections</h4>
       <p class="hint">${T("Drag the sections into the order you want and hide the ones you don’t need.")}</p>
       ${(DESIGN_UNUSED[c.companion_design] || []).length ? `<p class="hint">${T("Greyed-out sections aren’t used by this design. Your choices are kept.")}</p>` : ""}
-      ${this._orderList(SECTIONS, c.order, [...c.hidden], (i) => SECTION_LABELS[i], "sec", DESIGN_UNUSED[c.companion_design] || [])}
+      ${this._orderList(SECTIONS, hasFuel(this._hass, c) ? c.order : c.order.filter((x) => x !== "refuel"), [...c.hidden], (i) => SECTION_LABELS[i], "sec", DESIGN_UNUSED[c.companion_design] || [])}
       <h4>On the image</h4>
       ${this._tiles([...HERO_SHOW_OPTS.map(([k, l]) => ["data-hs", k, esc(I18N.t(l, [])), (c.hero_show || []).includes(k)]), ["data-tgl", "show_customize", "Settings button", c.show_customize !== false]])}
       <h4>Top-right buttons</h4>
@@ -4526,7 +3952,7 @@ class DeepalS05Settings extends HTMLElement {
     const opts = [["", T("Automatic (last profile used in this browser)")], ...rows.map((r) => [r.vehicle_id + "|" + r.view_id, r.label])];
     const cur = pin.view_id ? pin.vehicle_id + "|" + pin.view_id : "";
     const mk = (attr, val, list) => `<select ${attr}${admin ? "" : " disabled"}>${list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(val) ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
-    const designs = [["", T("Card profile default")], ["mobile", T("Mobile")], ["tablet", T("Tablet")], ["energy", T("Energy")], ["minimal", T("Minimal")], ["cockpit", T("Modern Cockpit")], ["ultra", T("Ultra minimal")]];
+    const designs = [["", T("Use profile design")], ["mobile", T("Mobile")], ["tablet", T("Tablet")], ["energy", T("Energy")], ["minimal", T("Minimal")], ["cockpit", T("Modern Cockpit")], ["ultra", T("Ultra minimal")]];
     return `<h4>${T("Card page")}</h4><p class="hint">${T("This page always uses the profile and design chosen here, whatever is chosen elsewhere.")}</p>
       <label class="field inline">${T("Card profile")} ${mk("data-card-page-view", cur, opts)}</label>
       <label class="field inline">${T("Design")} ${mk("data-card-page-design", dsg, designs)}</label>
@@ -4699,6 +4125,10 @@ class DeepalS05Settings extends HTMLElement {
       ${this._orow("Recent charges checked for the reminder", this._stp("charge_prompt_recent", c.charge_prompt_recent, 1, ""), "How many recent charges the reminder checks, so missed ones are still offered. 1–20, default 10.")}
       <h4>Charge detection</h4>
       ${this._orow("Ignore one-off battery jumps above (%)", this._stp("charge_spike_jump", c.charge_spike_jump, 1, "%"), "A single reading this many percent above the rest is ignored until the next one confirms it. 5–50, default 20.")}
+      ${hasFuel(this._hass, c) ? `<h4>Refuelling</h4>
+      <div class="wtiles">${this._tileWide("data-tgl", "refuel_detection", "Refuelling detection", "Spots petrol fill-ups and asks for the litres and cost on the card. Turning it off keeps saved refuellings.", c.refuel_detection !== false, ico("fuel"))}</div>
+      ${this._opt("Measure refuelling with", `<div class="wtiles two">${this._tileWide("data-sset", "refuel_source|volume", "Fuel volume (default)", "Litres straight from the fuel volume sensor.", c.refuel_source !== "level", ico("fuel"))}${this._tileWide("data-sset", "refuel_source|level", "Fuel level", "Litres calculated from the fuel level (%) and tank size.", c.refuel_source === "level", ico("fuel"))}</div>`, "No fuel volume sensor? Choose Fuel level. Saved refuellings stay when you switch.")}
+      ${this._orow("Fuel tank capacity (L)", this._stp("fuel_tank_l", c.fuel_tank_l, 1, "L"), "Used only with Fuel level. 20–120 L, default 51.")}` : ""}
       <h4>Charging curve</h4>
       ${this._orow("A pause longer than this starts a new charge (min)", this._stp("charge_curve_gap", c.charge_curve_gap, 1, "min"), "In the live curve, a pause shorter than this keeps one charge; a longer pause starts a new one. 1–120, default 15.")}
       ${this._orow("Refresh the charging curve every (min)", this._stp("charge_curve_refresh", c.charge_curve_refresh, 1, "min"), "While charging, the curve moves to the current time this often, even without new car data. 1–60, default 5.")}
@@ -4854,7 +4284,7 @@ class DeepalS05Settings extends HTMLElement {
       if (d.mv) {
         const [kind, id, dir] = d.mv.split("|");
         const key=this._sortKey(kind),arr=[...c[key]],custom=kind==='info_custom';
-        if(kind==='sec'){const movable=arr.filter(x=>x!=='status'),a=movable.indexOf(id),b=a+Number(dir);if(a<0||b<0||b>=movable.length)return;[movable[a],movable[b]]=[movable[b],movable[a]];return this._emit({order:keepStatus(movable)});}
+        if(kind==='sec'){const movable=arr.filter(x=>x!=='status'&&(x!=='refuel'||hasFuel(this._hass,c))),a=movable.indexOf(id),b=a+Number(dir);if(a<0||b<0||b>=movable.length)return;[movable[a],movable[b]]=[movable[b],movable[a]];return this._emit({order:keepStatus([...movable,...arr.filter(x=>x==='refuel'&&!movable.includes(x))])});}
         const visible=kind==='info'?[...t.closest('.list').querySelectorAll('.row')].map(row=>row.querySelector('[data-mv]').dataset.mv.split('|')[1]):null;
         const i=custom?Number(id):arr.indexOf(id),j=visible?arr.indexOf(visible[visible.indexOf(id)+Number(dir)]):i+Number(dir);
         if (i < 0 || j < 0 || j >= arr.length) return;
@@ -5052,6 +4482,7 @@ DeepalS05Card.prototype.setConfig = function(config) {
   this._compUnsubscribe?.();this._compUnsubscribe=null;
   this._compGeneration=(this._compGeneration||0)+1;
   this._compChargePrompt=null;this.shadowRoot.querySelector('.charge-assignment-prompt')?.remove();
+  this._compRefuelPrompt=null;this.shadowRoot.querySelector('.fuel-strip')?.remove();
   this._compFetching=false;this._compAgain=false;this._compSaving=false;this._compDirty=false;
   this._local={};this._remoteErr=false;this._compLastLoaded=false;this._hview=null;
   this._companion = { vehicle_id: config.vehicle_id, view_id: config.view_id };
@@ -5084,7 +4515,8 @@ DeepalS05Card.prototype._loadRemote = async function() {
     this._companion={vehicle_id:owner.vehicle_id,view_id:response.view_id};
     this._compViewName=response.view_name;
     this._compChargePrompt=response.charge_prompt||null;this._renderChargePrompt?.();
-    const signature = JSON.stringify({...response,charge_prompt:undefined});
+    this._compRefuelPrompt=response.refuel_prompt||null;this._renderRefuelPrompt?.();
+    const signature = JSON.stringify({...response,charge_prompt:undefined,refuel_prompt:undefined});
     // Local unsaved edits are never replaced by a subscription response.
     if (!this._compSaving && !this._compDirty && signature !== this._compConfigSignature) {
       this._compConfigSignature = signature;
@@ -5143,7 +4575,7 @@ DeepalS05Card.prototype._doSaveYaml = async function() {
     this._compDirty = Object.keys(this._local).length > 0;
     this._yaml = {...response.config,type:"custom:deepal-companion-card",...this._companion};
     this._c = mergeConfig(this._yaml, this._local);
-    this._compConfigSignature = JSON.stringify({...response,charge_prompt:undefined});
+    this._compConfigSignature = JSON.stringify({...response,charge_prompt:undefined,refuel_prompt:undefined});
     this._remoteErr = false;
   } catch (error) {
     if(generation!==this._compGeneration)return;
@@ -5306,7 +4738,7 @@ const settingsLayout=DeepalS05Settings.prototype._tabLayout;
 DeepalS05Settings.prototype._tabLayout=function(config){
   if(this.mode==="app")return settingsLayout.call(this,config);
   const lang=this._hass?.locale?.language||"en";
-  return '<h4>'+ico('sliders')+esc(T("Card design"))+'</h4>'+this._opt(T("Design"),this._sel("companion_design",config.companion_design||"",[["",T("Card profile default")],["mobile",T("Mobile")],["tablet",T("Tablet")],["energy",T("Energy")],["minimal",T("Minimal")],["cockpit",T("Modern Cockpit")],["ultra",T("Ultra minimal")]]))+this._opt(T("Maximum width (px)"),this._num("companion_width",config.companion_width||0,"1"),T("0 = automatic; otherwise 280–1600 px."))+settingsLayout.call(this,config);
+  return '<h4>'+ico('sliders')+esc(T("Card design"))+'</h4>'+this._opt(T("Design"),this._sel("companion_design",config.companion_design||"",[["",T("Use profile design")],["mobile",T("Mobile")],["tablet",T("Tablet")],["energy",T("Energy")],["minimal",T("Minimal")],["cockpit",T("Modern Cockpit")],["ultra",T("Ultra minimal")]]))+this._opt(T("Maximum width (px)"),this._num("companion_width",config.companion_width||0,"1"),T("0 = automatic; otherwise 280–1600 px."))+settingsLayout.call(this,config);
 };
 DeepalS05Settings.prototype._bind=function(){
   settingsBind.call(this);
@@ -5597,6 +5029,43 @@ const companionDesign = (config={},name="") => {
   const kind=["mobile","tablet","energy","minimal","cockpit","ultra"].includes(config.companion_design)?config.companion_design:/tablet/i.test(name)?"tablet":/energy/i.test(name)?"energy":"mobile";
   return {kind,width:Number(config.companion_width)>0?Math.min(1600,Math.max(280,Number(config.companion_width))):{mobile:480,tablet:960,energy:720,minimal:720,cockpit:760,ultra:560}[kind]};
 };
+/* Refuelling strip and fuel history (companion-refuel.js); the Energy sheet adds the same text to its own styles. */
+const companionFuelCss=`
+.fuel-strip,.fh-x{--fuel-warn:light-dark(#a85a06,#ffcb66);--fuel-ok:light-dark(#0b7a4b,#4ade80)}
+.fp-pump{color:var(--fuel-ok)}
+.fp-chip{flex:none;padding:3px 8px;border-radius:999px;border:1px solid rgba(var(--ds-warn,250,204,21),.35);background:rgba(var(--ds-warn,250,204,21),.1);color:var(--fuel-warn);font-size:11px;font-weight:600;white-space:nowrap}
+.fp-row{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1fr) 44px;gap:8px;align-items:stretch}
+.fp-in{display:flex;align-items:center;min-width:0;min-height:44px;box-sizing:border-box;padding:0 10px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft,rgba(127,127,127,.08))}
+.fp-in input{flex:1;min-width:0;width:100%;border:0;background:transparent;color:var(--ds-fg);font:inherit;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;outline:0;padding:0}
+.fp-in:focus-within{border-color:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.6)}
+.fp-in input::placeholder{color:var(--ds-fg2);font-weight:400;font-size:13px}.fp-in span{flex:none;color:var(--ds-fg2);font-size:12px;margin-left:4px}
+.fp-in.bad{border-color:rgba(var(--ds-bad,248,113,113),.6)}.fp-row.busy .fp-in{opacity:.55}
+.fp-in.when{grid-column:1/-1}.fp-in.when input{font-size:13px;font-weight:500;color-scheme:light dark}
+.fp-ok{box-sizing:border-box;width:44px;min-height:44px;display:grid;place-items:center;padding:0;border:1px solid rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.35);border-radius:10px;background:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.14);color:var(--fuel-ok);cursor:pointer}.fp-ok .i{--is:20px;width:20px;height:20px;stroke-width:2.2}.fp-ok:disabled{opacity:.4;cursor:default}.fp-row.busy .fp-ok:disabled{opacity:1}
+.fp-foot{display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-size:11px;color:var(--ds-fg2);font-variant-numeric:tabular-nums}.fp-foot>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fp-foot b{flex:none;color:var(--fuel-ok);font-weight:600}.fp-foot .err{color:rgb(var(--ds-bad,248,113,113));white-space:normal;text-align:right}
+.fp-spin{width:16px;height:16px;border-radius:50%;border:2px solid rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.3);border-top-color:var(--fuel-ok);animation:fpsp .8s linear infinite}@keyframes fpsp{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.fp-spin{animation-duration:2.4s}}
+.fp-links{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin-top:6px}.fp-links button{min-height:32px;border:0;background:transparent;color:var(--ds-fg2);padding:0;font:inherit;font-size:12px;cursor:pointer}.fp-links button.danger{color:rgb(var(--ds-bad,248,113,113))}
+.fuel-strip{grid-column:1/-1;box-sizing:border-box;padding:0 10px;border:1px solid rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.3);border-radius:14px;background:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.06)}
+.fs-head{display:flex;align-items:center;gap:10px;min-height:48px;width:100%;padding:0;border:0;background:none;color:var(--ds-fg);font:inherit;text-align:left;cursor:pointer}
+.fs-head .fs-ic{position:relative;flex:none;display:grid;place-items:center}.fs-head .fs-ic .i{--is:20px;width:20px;height:20px}
+.fs-ic em{position:absolute;top:-7px;right:-9px;min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border-radius:8px;background:rgb(var(--ds-warn,250,204,21));color:#000;font-size:10px;line-height:16px;font-weight:700;font-style:normal;text-align:center}
+.fs-t{min-width:0;flex:1;display:flex;flex-direction:column}.fs-t b{font-size:13px}.fs-t small{font-size:11px;color:var(--ds-fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.fs-head .chev{--is:16px;width:16px;height:16px;color:var(--ds-fg2);transition:transform .2s}.fuel-strip.open .chev{transform:rotate(90deg)}
+.fuel-strip .fs-body{padding:10px 0;border-top:1px solid var(--ds-line)}
+@container (max-width:360px){.fs-head .fp-chip{display:none}} /* narrow cards: the pump badge and the title already say it */
+.fuel-strip.saved{border-color:rgba(var(--ds-ok,52,211,153),.35);background:rgba(var(--ds-ok,52,211,153),.06)}.fuel-strip.saved .fs-ic{color:rgb(var(--ds-ok,52,211,153))}.fuel-strip.saved .fs-head{cursor:default}
+.fh-x{display:flex;flex-direction:column;gap:10px}
+.fh-row{display:grid;grid-template-columns:38px minmax(0,1fr) auto 44px;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--ds-line)}
+.fh-ic{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.12);color:var(--fuel-ok)}.fh-ic .i{--is:20px;width:20px;height:20px}
+.fh-m{min-width:0}.fh-m b{display:block;font-size:13px}.fh-m small{display:block;font-size:11px;color:var(--ds-fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.fh-v{text-align:right;font-variant-numeric:tabular-nums}.fh-v b{display:block;font-size:14px}.fh-v small{font-size:11px;color:var(--ds-fg2)}
+.fh-mk{display:inline-block;margin-left:4px;padding:0 5px;border-radius:6px;font-size:10px;line-height:16px;border:1px solid var(--ds-line);color:var(--ds-fg2)}.fh-mk.c{border-color:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.4);color:var(--fuel-ok)}
+.fh-pend{padding:3px 8px;border-radius:999px;border:1px solid rgba(var(--ds-warn,250,204,21),.35);background:rgba(var(--ds-warn,250,204,21),.1);color:var(--fuel-warn);font-size:11px;font-weight:600;white-space:nowrap}
+.fh-ed{width:44px;height:44px;border:0;background:none;color:var(--ds-fg2);display:grid;place-items:center;cursor:pointer}.fh-ed .i{--is:18px;width:18px;height:18px}.fh-ed[aria-expanded=true]{color:var(--fuel-ok)}
+.fh-edit{padding:10px 0 12px;border-bottom:1px solid var(--ds-line)}
+.fh-note{font-size:12px;line-height:1.5;color:var(--ds-fg2);margin:0}.fh-note[role=alert]{color:rgb(var(--ds-bad,248,113,113))}.fh-note button{margin-left:8px;min-height:32px;border:1px solid var(--ds-line);border-radius:8px;background:none;color:var(--ds-fg);font:inherit;font-size:12px;padding:2px 10px;cursor:pointer}
+`;
 const companionDesignCss = `
 :host{width:100%;margin-inline:auto;container-type:inline-size}
 ha-card[data-companion-design]{position:relative}
@@ -5791,7 +5260,7 @@ const dzMarkup=(card,kind,d)=>{
   if(kind==="ultra"){
     const lockTap=card._s("lock.doors")!==null?' data-dz-lock role="button" tabindex="0" aria-label="'+esc(T(st.text))+'"':' aria-label="'+esc(T(st.text))+'"';
     const m=(pct,rgb,icon,label,cls)=>'<span class="u-m '+cls+'" style="--rg:'+rgb+'"'+tap+' title="'+esc(label)+'">'+ico(icon)+(pct===null||pct===undefined?"--":Math.round(pct)+"%")+'</span>';
-    const items=(d.charging?[]:dzInfo(card).slice(0,2)).map(x=>'<span class="u-i" data-ent="'+esc(x.ent)+'"'+(x.tap?' data-tap="'+esc(JSON.stringify(x.tap))+'"':"")+(x.hold?' data-hold="'+esc(JSON.stringify(x.hold))+'"':"")+' role="button" tabindex="0" title="'+esc(x.label)+'" aria-label="'+esc(x.label+": "+x.val)+'">'+esc(x.val)+'</span>').join("");
+    const items=(d.charging?[]:dzInfo(card).slice(0,2)).map(x=>'<span class="u-i" '+(x.plan?'data-plan':'data-ent="'+esc(x.ent)+'"')+(x.tap?' data-tap="'+esc(JSON.stringify(x.tap))+'"':"")+(x.hold?' data-hold="'+esc(JSON.stringify(x.hold))+'"':"")+' role="button" tabindex="0" title="'+esc(x.label)+'" aria-label="'+esc(x.label+": "+x.val)+'">'+esc(x.val)+'</span>').join("");
     const chg=d.charging?'<span class="u-chg">'+ico("bolt")+(d.left?esc(T("{0} left",d.left)):esc(T("Charging now")))+'</span>':"";
     return '<span class="u-dot" style="--st-c:'+st.rgb+(stale?";opacity:.45":"")+'"></span><span class="n">'+esc(card._el.nm?.textContent||c.name||"Deepal S05")+'</span><span class="u-lock" style="--st-c:'+st.rgb+'"'+lockTap+'>'+ico(st.icon)+'</span><span class="sep s1"></span>'
       +'<span class="big">'+num(d.total)+'<small>km</small></span><span class="sep"></span>'
@@ -5820,127 +5289,787 @@ const dzPaint=(card,kind)=>{
     dz.addEventListener("click",event=>{if(event.target.closest("[data-dz-gear]"))card._openDashboard();else if(event.target.closest("[data-dz-lock]")){card._lockSheet=true;card._force();}});
     host.append(dz);
   }
-  dz.className="dz "+(kind==="minimal"?"dz-min":kind==="ultra"?"dz-ul":"dz-cp");
+  const cls="dz "+(kind==="minimal"?"dz-min":kind==="ultra"?"dz-ul":"dz-cp");if(dz.className!==cls)dz.className=cls;
+  /* card._dv is a new object on every effective base render (mapped entities, minute, language, theme, pending commands, _force),
+     so the same object and kind mean the markup inputs are unchanged and the string build is skipped */
+  if(dz._dv===d&&dz._kind===kind)return;dz._dv=d;dz._kind=kind;
   const html=dzMarkup(card,kind,d);if(dz._html!==html){dz.innerHTML=html;dz._html=html;}
 };
-const designRender=DeepalS05Card.prototype._render;
-DeepalS05Card.prototype._render=function(...args){
-  const result=designRender.apply(this,args);if(!this._c||!this._el?.card)return result;
+/* Design component (see CARD_COMPONENT_ORDER in card.js). Legacy: still reads and writes card fields directly. */
+function companionDesignUpdate(){
+  if(!this._c||!this._el?.card)return;
   const design=companionDesign(this._pageDesign?{...this._c,companion_design:this._pageDesign}:this._c,this._compViewName);
-  this.style.maxWidth=design.width+"px";this._el.card.dataset.companionDesign=design.kind;
+  /* write only real changes: rewriting equal values queued attribute mutations and style checks on every unrelated HA update */
+  const maxWidth=design.width+"px";if(this.style.maxWidth!==maxWidth)this.style.maxWidth=maxWidth;if(this._el.card.dataset.companionDesign!==design.kind)this._el.card.dataset.companionDesign=design.kind;
   if(!this.shadowRoot.querySelector("style[data-companion-design]")){
-    const style=document.createElement("style");style.dataset.companionDesign="";style.textContent=companionDesignCss;this.shadowRoot.append(style);
+    const style=document.createElement("style");style.dataset.companionDesign="";style.textContent=companionDesignCss+companionFuelCss;this.shadowRoot.append(style);
   }
-  this.shadowRoot.querySelectorAll('[role=dialog]').forEach(node=>node.setAttribute("aria-modal","false"));
+  this.shadowRoot.querySelectorAll('[role=dialog]:not([aria-modal=false])').forEach(node=>node.setAttribute("aria-modal","false"));
   if(!this._el.card.querySelector(".companion-cost-launch")){
     const button=document.createElement("button");button.className="companion-cost-launch";
     const lang=this._hass?.locale?.language||"en";
-    button.innerHTML='<span class="cost-icon" aria-hidden="true">€</span><span class="cost-label"><b>'+esc(T("Charging costs"))+'</b><small>'+esc(T("Sessions & prices"))+'</small></span>'+ico("chevr");
+    button.innerHTML='<span class="cost-icon" aria-hidden="true">'+esc(currencySymbol(this._hass?.config?.currency,lang))+'</span><span class="cost-label"><b>'+esc(T("Charging costs"))+'</b><small>'+esc(T("Sessions & prices"))+'</small></span>'+ico("chevr");
     button.addEventListener("click",()=>{const tab=this._enEl?.querySelector('[data-en-mode="costs"]');if(tab){tab.click();return;}this._compOpenCosts=true;this._enSheet=true;this._force();});
     const foot=this._el.card.querySelector(":scope>.foot");if(foot)foot.before(button);else this._el.card.append(button); /* the Settings gear sits inside the image now, so it is not a direct child of the card */
   }
   const costs=this._el.card.querySelector('.companion-cost-launch');this._el.costs=costs;
   costs.style.order=String(this._c.order.indexOf('costs'));costs.toggleAttribute('data-off',this._c.hidden.includes('costs'));
   dzPaint(this,design.kind);
-  return result;
-};
-const designConnected=DeepalS05Card.prototype.connectedCallback,designDisconnected=DeepalS05Card.prototype.disconnectedCallback;
-DeepalS05Card.prototype.connectedCallback=function(){
-  designConnected.call(this);
-  if(this._c&&this._el)this._paintNotificationLink();
-  this._compOutside=event=>{if(this._popupBox()&&!event.composedPath().includes(this))this._closeTop();};
-  document.addEventListener("pointerdown",this._compOutside,true);
-};
-DeepalS05Card.prototype.disconnectedCallback=function(){
-  document.removeEventListener("pointerdown",this._compOutside,true);this._compOutside=null;
-  designDisconnected.call(this);
-};
+}
+function companionDesignDestroy(card){if(card._compOutside)document.removeEventListener("pointerdown",card._compOutside,true);card._compOutside=null;}
+registerCardComponent({id:"design",update:card=>companionDesignUpdate.call(card),
+  mount(card){
+    if(card._c&&card._el)card._paintNotificationLink();
+    companionDesignDestroy(card); /* never two outside-click listeners */
+    card._compOutside=event=>{if(card._popupBox()&&!event.composedPath().includes(card))card._closeTop();};
+    document.addEventListener("pointerdown",card._compOutside,true);
+  },
+  destroy:companionDesignDestroy});
 const designKey=DeepalS05Card.prototype._key;
 DeepalS05Card.prototype._key=function(event){return designKey.call(this,event);};/* Tab must reach the card's focus trap too */
 
-/* The archive, rather than a raw battery jump, owns charging assignment prompts. */
-const chargePromptRender=DeepalS05Card.prototype._render;
-DeepalS05Card.prototype._render=function(...args){const result=chargePromptRender.apply(this,args);this._renderChargePrompt();return result;};
-DeepalS05Card.prototype._renderChargePrompt=function(){
-  if(!this._el?.card)return;
-  let node=this._el.card.querySelector('.charge-assignment-prompt');
-  const prompt=this._compChargePrompt;
-  const demo=this._isCompanionPreview&&this._previewMode==='charge-detected';
-  if((this._isCompanionPreview&&!demo)||!prompt||this._c.hidden.includes('reminder')){node?.remove();return;}
+/* Security Controls: the Doors (lock) sheet presentation. Stateless: the card keeps the lock confirmation state (_lockAsk),
+ * the shared confirm timer, the pending commands and the command dispatcher (_lockPick → _run / _onAction), so this module
+ * never sends a command and holds no state. Inputs: the lock entity state, whether a lock command is pending, the vehicle
+ * status text and line, and the open question ("lock"/"unlock") if any. */
+function lockSheetMarkup({ state, pending, statusText, statusSub, ask: question }) {
+  const s = state, p = pending, locked = s === "locked", unl = s === "unlocked";
+  const text = p ? statusText : locked ? T("Locked") : unl ? T("Unlocked") : s ? s : T("Unavailable");
+  const rgb = p || unl ? "var(--ds-warn)" : locked ? "var(--ds-ac)" : "var(--ds-bad)";
+  const sub = p ? T("Waiting for confirmation from the vehicle") : statusSub;
+  const off = !!p || !(locked || unl);
+  const ask = question && !p ? question : null; /* the question opens below the switch inside this window: no second popup */
+  const seg = (k, ic, lb, on) => `<button data-lk="${k}" class="${on ? "on" : ""} ${k === "unlock" ? "w" : ""}"${off || ask ? " disabled" : ""}>${ico(ic)}<span>${esc(lb)}</span></button>`;
+  const cf = ask ? CONFIRM_TEXT[ask] : null;
+  const askBox = cf ? `<div class="lkask ${ask === "unlock" ? "w" : ""}" role="group" aria-label="${esc(T(cf[0]))}"><b>${esc(T(cf[0]))}</b><p>${esc(T(cf[1]))}</p><div class="lkbtn"><button data-lk="no">${esc(T("Cancel"))}</button><button data-lk="yes" class="go">${esc(T(ask === "unlock" ? "Unlock" : "Lock"))}</button></div></div>` : `<p class="lkh">${esc(T("Tap the other side to change"))}</p>`;
+  return `${sheetHd(unl ? "unlock" : "lock", T("Doors"))}<div class="lkb ${String(rgb).includes("warn") ? "w" : String(rgb).includes("bad") ? "b" : ""}"><div class="lkt">${esc(text)}</div><div class="lks">${esc(sub)}</div></div>
+      <div class="lksw">${seg("lock", "lock", T("Lock"), ask ? ask === "lock" : locked)}${seg("unlock", "unlock", T("Unlock"), ask ? ask === "unlock" : unl)}</div>
+      ${askBox}`;
+}
+
+/* Statistics sheet for one card: chart of a sensor from the Home Assistant long-term statistics (raw history when a sensor has none), and the range window.
+   One instance per card. It owns the open panel, the chosen period, the request cache (5 minutes, at most 24 entries) and the chart readout.
+   The card passes its dependencies in (deps) and keeps only which sheet is open (_stSheet); stale answers are dropped when the panel has changed. */
+function statsAvailable(id, o) { return !!o && /^sensor\./.test(id) && o.state !== "" && Number.isFinite(Number(o.state)) && !!o.attributes?.unit_of_measurement; }
+class CompanionStats {
+  constructor(deps) { this.deps = deps; this.id = null; this.el = null; this.range = undefined; this.seen = undefined; this.cache = null; this.data = null; this.y = null; this.rgInfo = false; this.rgTemp = false; }
+  /* Called by the card render while this sheet is open: build the panel once per sensor, refresh it in place on a new reading. */
+  render(box, id) {
+    this.id = id;
+    /* sensor statistics: same popup style as the other sheets; data from the Home Assistant long-term statistics */
+    if (!this.el || !box.contains(this.el) || this.el.dataset.id !== id) {
+      const o = this.deps.entity(id), info = Object.values(INFO_ITEMS).find((x) => this.deps.entityId(x[0]) === id), rg = id === "__range";
+      box.className = "box wide nfp stp-sheet";
+      box.innerHTML = sheetHd(rg ? "gauge" : info ? info[2] : "info", rg ? T("Range") : info ? T(info[1]) : (o?.attributes?.friendly_name || id));
+      if (!rg) box.querySelector(".hd [data-close]")?.insertAdjacentHTML("beforebegin", `<button class="x" data-stmore aria-label="${esc(T("More details"))}" title="${esc(T("More details"))}">${ico("info")}</button>`);
+      else { this.rgInfo = false; this.rgTemp = false; box.querySelector(".hd [data-close]")?.insertAdjacentHTML("beforebegin", `<button class="x" data-rginfo aria-pressed="false" aria-label="${esc(T("How it is calculated"))}" title="${esc(T("How it is calculated"))}">${ico("info")}</button>`); }
+      const d = document.createElement("div"); d.className = "stpanel"; d.dataset.id = id; d.innerHTML = loaderHtml(info ? info[2] : "gauge");
+      box.appendChild(d); this.el = d; this.range = this.range || "7"; this.load(d, id);
+    } else if (this.seen !== this.deps.entity(id)?.state) {
+      this.seen = this.deps.entity(id)?.state; this.load(this.el, id); /* a new reading while the window is open: refresh in place, without the loader */
+    }
+  }
+  /* Clicks inside the sheet; true when the click belonged to the statistics. */
+  click(e) {
+    { const gi = e.target.closest("[data-rginfo]"), gt = e.target.closest("[data-rgtemp]"), sp = this.el;
+      if (gi && sp) { this.rgInfo = !this.rgInfo; gi.setAttribute("aria-pressed", String(this.rgInfo)); const b = sp.querySelector(".rginfo"); if (b) b.hidden = !this.rgInfo && !b.dataset.keep; return true; }
+      if (gt && sp) { this.rgTemp = !this.rgTemp; gt.setAttribute("aria-expanded", String(this.rgTemp)); const b = sp.querySelector(".rgtemp"); if (b) b.hidden = !this.rgTemp; gt.querySelector(".i")?.replaceWith(Object.assign(document.createElement("span"), { innerHTML: ico(this.rgTemp ? "chevu" : "chevd") }).firstElementChild); return true; } }
+    if (e.target.closest("[data-stmore]")) { this.deps.more(this.id); return true; }
+    { const rb = e.target.closest("[data-strange]"); if (rb && this.el) { this.range = rb.dataset.strange; this.el.innerHTML = loaderHtml("gauge"); this.load(this.el, this.id); return true; } }
+    if (e.target.closest?.(".stsvg")) { this.pick(e); return true; }
+    return false;
+  }
+  /* The sheet closed: answers still in flight are ignored, because they check the panel they were started for. */
+  close() { this.el = null; }
+  async fetch(id, period, start) {
+    const key = id + "|" + period + "|" + Math.floor(start / 3600000), now = Date.now();
+    this.cache ||= new Map();
+    const hit = this.cache.get(key); if (hit && now - hit.t < 300000) return hit.v;
+    const h = this.deps.rawHass() || this.deps.hass();
+    const r = await h.callWS({ type: "recorder/statistics_during_period", start_time: new Date(start).toISOString(), end_time: new Date(now).toISOString(), statistic_ids: [id], period, types: ["mean", "min", "max", "state", "change"] });
+    let v = (r && r[id]) || [];
+    if (!v.length) v = await this.hist(h, id, period, start, now); /* sensor without a state class: no long-term statistics */
+    this.cache.set(key, { t: now, v }); if (this.cache.size > 24) this.cache.delete(this.cache.keys().next().value); /* bounded */
+    return v;
+  }
+  /* Recent history for sensors that have no long-term statistics: the same rows as the statistics (start, mean, min, max, h:1), at most 30 days and only what the recorder still keeps. */
+  async hist(h, id, period, start, now) {
+    const from = Math.max(start, now - 30 * 864e5), hourly = period === "hour";
+    const r = await h.callWS({ type: "history/history_during_period", start_time: new Date(from).toISOString(), end_time: new Date(now).toISOString(), entity_ids: [id], include_start_time_state: true, significant_changes_only: false, minimal_response: true, no_attributes: true });
+    const b = new Map();
+    for (const x of (r && r[id]) || []) {
+      const t = x && (typeof (x.lu ?? x.lc) === "number" ? (x.lu ?? x.lc) * 1000 : Date.parse(x.last_updated ?? x.last_changed)), n = x && (x.s !== undefined ? x.s : x.state);
+      if (!Number.isFinite(t) || n === "" || n === null || n === "unknown" || n === "unavailable" || !Number.isFinite(Number(n))) continue;
+      const k = hourly ? Math.floor(t / 36e5) * 36e5 : new Date(t).setHours(0, 0, 0, 0), e = b.get(k) || { start: k, sum: 0, n: 0, min: Infinity, max: -Infinity, h: 1 };
+      e.sum += Number(n); e.n++; e.min = Math.min(e.min, Number(n)); e.max = Math.max(e.max, Number(n)); b.set(k, e);
+    }
+    return [...b.values()].sort((x, y) => x.start - y.start).map((e) => ({ start: e.start, mean: e.sum / e.n, min: e.min, max: e.max, h: 1 }));
+  }
+  async load(d, id) {
+    if (id === "__range") return this.rangeLoad(d);
+    const o = this.deps.entity(id), a = o?.attributes || {}, unit = a.unit_of_measurement || "", kind = a.device_class === "distance" || (a.state_class === "total_increasing" && /km|mi/.test(unit)) ? "dist" : /fuel/.test(id) ? "fuel" : "gen";
+    const range = this.range, f = haFmt(this.deps.rawHass() || this.deps.hass()), day = 86400000, now = Date.now();
+    const dec = Number.isInteger(Number(o?.state)) ? 0 : 1, nf = (n, x = dec) => n == null || !Number.isFinite(n) ? "—" : this.deps.fmtNum(n, x);
+    const ms = new Date(); ms.setDate(1); ms.setHours(0, 0, 0, 0);
+    try {
+      const period = range === "365" ? "month" : range === "7" && kind !== "dist" ? "hour" : "day";
+      const start = range === "365" ? now - 365 * day : Math.min(now - Number(range) * day, kind !== "gen" ? ms.getTime() : Infinity);
+      /* Home Assistant adds the current hour to its statistics only after it ends, so for a distance the km since the last statistics row are added from the live odometer. */
+      const cur = Number(o?.state), t0 = new Date(); t0.setHours(0, 0, 0, 0);
+      const live = (list, from) => {
+        const L = list[list.length - 1];
+        if (kind !== "dist" || !L || L.state == null || !Number.isFinite(cur) || !(cur > L.state)) return list;
+        const extra = cur - L.state, prev = list[list.length - 2];
+        if (L.start < from) return [...list, { start: from, change: extra, state: cur }];
+        const base = L.change != null ? Math.max(0, L.change) : prev && prev.state != null ? Math.max(0, L.state - prev.state) : 0;
+        return [...list.slice(0, -1), { ...L, change: base + extra, state: cur }];
+      };
+      this.seen = o?.state;
+      const rows = live(await this.fetch(id, period, start), period === "month" ? ms.getTime() : t0.getTime());
+      if (this.el !== d) return;
+      const daily = kind === "dist" ? (period === "day" && start <= now - 30 * day ? rows : live(await this.fetch(id, "day", Math.min(now - 30 * day, ms.getTime())), t0.getTime())) : rows; /* the "30 days" figures always use 30 days of data, whichever tab is open */
+      if (this.el !== d) return;
+      const val = (r) => r.mean ?? r.state ?? null;
+      const chg = (list) => list.map((r, i) => r.change != null ? Math.max(0, r.change) : (i && r.state != null && list[i - 1].state != null ? Math.max(0, r.state - list[i - 1].state) : null));
+      const inRange = rows.filter((r) => r.start >= now - Number(range === "365" ? 365 : range) * day - day);
+      let pts = [], bars = null, kv = [];
+      const kvb = (l, v, sub = "") => `<div class="stk" title="${esc(T(l))}"><div class="sv"><b>${v}</b>${sub ? `<i>${esc(sub)}</i>` : ""}</div><small>${esc(T(l))}</small></div>`;
+      if (kind === "dist") {
+        const c = chg(inRange); bars = inRange.map((r, i) => [r.start, c[i] || 0]);
+        const dc = chg(daily), dd = daily.map((r, i) => [r.start, dc[i] || 0]);
+        const sumSince = (t) => dd.filter(([s]) => s >= t).reduce((x, [, v]) => x + v, 0);
+        const today = new Date(); today.setHours(0, 0, 0, 0); const wk = new Date(today); wk.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+        const month = dd.filter(([s]) => s >= ms.getTime()), best = month.reduce((b, x) => x[1] > b[1] ? x : b, [0, 0]);
+        const last30 = dd.filter(([s]) => s >= now - 30 * day), tot30 = last30.reduce((x, [, v]) => x + v, 0), driven = last30.filter(([, v]) => v > 0).length;
+        kv = [kvb("Today", nf(sumSince(today.getTime()), 1) + " " + unit), kvb("This week", nf(sumSince(wk.getTime()), 0) + " " + unit), kvb("This month", nf(sumSince(ms.getTime()), 0) + " " + unit),
+          kvb("Average per day", nf(tot30 / 30, 1) + " " + unit, T("30 days")), kvb("Average per week", nf(tot30 / 30 * 7, 0) + " " + unit, T("30 days")),
+          kvb("Most this month", best[1] > 0 ? nf(best[1], 0) + " " + unit : "—", best[1] > 0 ? f.dm(best[0]) : ""), kvb("Days driven", String(driven), T("30 days"))];
+      } else {
+        pts = inRange.map((r) => [r.start, val(r), r.min, r.max]).filter((p) => p[1] != null);
+        const vs = pts.map((p) => p[1]);
+        if (kind === "fuel") {
+          /* Hourly rows, not daily means: a refuel is a step between two steady readings; the gauge overshoots and glitches (0/100) while filling, so only steady hours (min and max within 2) count. */
+          const hr = await this.fetch(id, "hour", now - 365 * day);
+          if (this.el !== d) return;
+          const stb = hr.filter((r) => { const m = val(r); return m != null && (r.max ?? m) - (r.min ?? m) <= 2; });
+          const fills = [], drops = [];
+          for (let i = 1; i < stb.length; i++) {
+            const dl = val(stb[i]) - val(stb[i - 1]);
+            if (dl > 3) fills.push({ t: (hr.find((r) => r.start > stb[i - 1].start) || stb[i]).start, up: dl });
+            else if (dl < 0) drops.push([stb[i].start, -dl]);
+          }
+          const used = (t) => drops.filter(([s]) => s >= t).reduce((x, [, v]) => x + v, 0), lastFill = fills[fills.length - 1];
+          kv = [kvb("Used, last 7 days", nf(used(now - 7 * day), 1) + " " + unit), kvb("Used, last 30 days", nf(used(now - 30 * day), 1) + " " + unit), kvb("Used this month", nf(used(ms.getTime()), 1) + " " + unit),
+            kvb("Average per day", nf(used(now - 30 * day) / 30, 2) + " " + unit, T("30 days")), kvb("Last refuel", lastFill ? f.dm(lastFill.t) : "—", lastFill ? "+" + nf(lastFill.up, 0) + " " + unit : "")];
+        } else if (vs.length) {
+          const mins = pts.map((p) => p[2] ?? p[1]), maxs = pts.map((p) => p[3] ?? p[1]), lo = Math.min(...mins), hi = Math.max(...maxs);
+          const at = (arr, v) => pts[arr.indexOf(v)]?.[0];
+          kv = [kvb("Average", nf(vs.reduce((x, y) => x + y, 0) / vs.length, 1) + " " + unit), kvb("Lowest", nf(lo, 1) + " " + unit, at(mins, lo) ? f.dm(at(mins, lo)) : ""), kvb("Highest", nf(hi, 1) + " " + unit, at(maxs, hi) ? f.dm(at(maxs, hi)) : "")];
+        }
+      }
+      const empty = kind === "dist" ? !bars.length : !pts.length;
+      const tabs = [["7", "7 days"], ["30", "30 days"], ["365", "12 months"]].map(([k, l]) => `<button class="${range === k ? "on" : ""}" data-strange="${k}" aria-pressed="${range === k}">${esc(T(l))}</button>`).join("");
+      const upd = o?.last_changed ? f.wdh(new Date(o.last_changed).getTime()) : "";
+      d.innerHTML = `<div class="sth"><div><b>${esc(nf(Number(o?.state)))}</b><span>${esc(unit)}</span></div><small>${esc(T("Updated"))} ${esc(upd)}</small></div>
+        <div class="seg sttabs">${tabs}</div>
+        <div class="stc">${empty ? `<p class="hint">${esc(T("No statistics yet. Home Assistant keeps them only for sensors with a state class."))}</p>` : this.chart(kind, bars, pts, range, unit, f)}</div>
+        <p class="stread" aria-live="polite">${esc(T("Tap the chart to see the values at that moment."))}</p>
+        <div class="stg">${kv.join("")}</div>
+        <p class="hint stnote">${esc(rows.length && rows[0].h ? T("No long-term statistics for this sensor. Showing the last {0} days of history.", Math.max(1, Math.round((now - rows[0].start) / day))) : T("Home Assistant keeps statistics on your own server, so they last over time."))}</p>`;
+    } catch (e) {
+      if (this.el === d) d.innerHTML = `<p class="hint">${esc(T("Could not load the statistics."))} ${esc(tError(e?.message || ""))}</p>`;
+    }
+  }
+  /* Range window: only what the card does not already show. The car's own range figure is a fixed factor of the battery level, so the real range is worked out from the kilometres driven and the battery used (Home Assistant statistics). */
+  async rangeLoad(d) {
+    const day = 86400000, H = 3600000, now = Date.now(), f = haFmt(this.deps.rawHass() || this.deps.hass()), nf = (n, x = 0) => n == null || !Number.isFinite(n) ? "—" : this.deps.fmtNum(n, x);
+    const range = ["30","365"].includes(this.range) ? this.range : "7", span = range === "365" ? 365 : 30, fuel = hasFuel(this.deps.hass(), this.deps.config());
+    this.seen = this.deps.entity("__range")?.state; /* the range window has no sensor of its own: keep the render check from reloading it again */
+    const ids = ["sensor.remaining_range", "sensor.battery_level", "sensor.fuel_level", "sensor.outside_temperature", "sensor.total_odometer"].map((k) => this.deps.entityId(k));
+    try {
+      const rows = await Promise.all(ids.map((id, i) => i === 2 && !fuel ? [] : this.fetch(id, "hour", now - span * day).catch(() => [])));
+      if (this.el !== d) return;
+      const val = (r) => r.mean ?? r.state ?? null, M = rows.slice(0, 4).map((l) => new Map(l.map((r) => [r.start, val(r)]).filter((x) => x[1] != null)));
+      const [ev, soc, fv, tp] = M, odo = rows[4], socR = new Map(rows[1].map((r) => [r.start, r]));
+      const chg = new Map(); odo.forEach((r, i) => { const c = r.change != null ? r.change : (i && r.state != null && odo[i - 1].state != null ? r.state - odo[i - 1].state : null); if (c != null && c >= 0 && c < 400) chg.set(r.start, c); });
+      const mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+      /* electric range over time (the petrol range is not mixed in) */
+      const tot = [...ev.keys()].sort((a, b) => a - b).filter((h) => ev.get(h) > 0).map((h) => [h, ev.get(h)]);
+      /* per day: km driven and battery used (sum of the hourly drops, charging ignored) */
+      const days = new Map(), hs = [...soc.keys()].sort((a, b) => a - b);
+      for (let i = 1; i < hs.length; i++) {
+        if (hs[i] - hs[i - 1] !== H) continue;
+        const dd = new Date(hs[i]).setHours(0, 0, 0, 0), e = days.get(dd) || { km: 0, used: 0, t: [], fuel: 0 }, ds = soc.get(hs[i]) - soc.get(hs[i - 1]);
+        if (ds < 0 && ds > -60) e.used -= ds;
+        if (fuel && fv.get(hs[i]) > 0 && fv.get(hs[i - 1]) > 0) { const dv = fv.get(hs[i]) - fv.get(hs[i - 1]); if (dv < -0.5 && dv > -30) e.fuel -= dv; } /* fuel level drops in %; a refuel is a rise and a 0 reading is a glitch */
+        e.km += chg.get(hs[i]) || 0; if (tp.has(hs[i])) e.t.push(tp.get(hs[i])); days.set(dd, e);
+      }
+      const drv = [...days.entries()].filter(([, e]) => e.km >= 5).map(([t, e]) => ({ t, km: e.km, fuel: e.fuel, used: e.used })).filter((x) => x.t >= now - Number(range) * day - day), kmF = drv.reduce((x, y) => x + y.km, 0), fSum = drv.reduce((x, y) => x + y.fuel, 0), tankL = (() => { const v = Number(this.deps.entity(this.deps.entityId("sensor.fuel_volume"))?.state), l = Number(this.deps.entity(ids[2])?.state); return v > 0 && l >= 10 ? v / l * 100 : null; })(), lPer100 = fuel && tankL && kmF >= 20 ? fSum / 100 * tankL / kmF * 100 : null;
+      /* hybrids: a day with petrol used is left out, the engine drove part of those km and the battery did not */ /* trips = runs of consecutive hours with distance. Battery used = highest level in the first hour minus lowest level in the last hour (exact, unlike the difference of hourly means); charging inside a run, or a run that used petrol, is flagged */
+      const petrolAt = (h) => fuel && fv.get(h) > 0 && fv.get(h - H) > 0 && fv.get(h) - fv.get(h - H) < -0.5 && fv.get(h) - fv.get(h - H) > -30, hrs = [...chg.keys()].filter((h) => chg.get(h) >= 0.2).sort((a, b) => a - b), trips = [];
+      for (let i = 0; i < hrs.length;) {
+        let j = i; while (j + 1 < hrs.length && hrs[j + 1] - hrs[j] === H) j++;
+        const a = hrs[i], z = hrs[j]; let km = 0, rise = false, pet = petrolAt(z + H); const tt = [];
+        for (let h = a; h <= z; h += H) { km += chg.get(h) || 0; if (tp.has(h)) tt.push(tp.get(h)); if (petrolAt(h)) pet = true; if (h > a && soc.has(h) && soc.has(h - H) && soc.get(h) - soc.get(h - H) > 1) rise = true; }
+        /* known limit: a rise is only looked for after the first hour of a run, so a car that drove and then charged inside its first hour counts the charge as battery used (rare; checking the first hour would also drop every morning trip that follows an overnight charge) */ /* the highest / lowest level of an hour; the odd 0 reading the car sends (a glitch) is replaced by the hourly mean */
+        const hiL = (r) => !r ? null : (r.max != null && (r.mean == null || r.max <= r.mean + 40) ? r.max : r.mean), loL = (r) => !r ? 1e9 : (r.min != null && r.min > 0 && (r.mean == null || r.min >= r.mean - 40) ? r.min : (r.mean ?? 1e9));
+        const s0 = hiL(socR.get(a)), s1 = Math.min(loL(socR.get(z)), chg.get(z + H) >= 0.2 ? 1e9 : loL(socR.get(z + H))); /* the battery level often arrives later than the odometer: the quiet hour after the trip is included */
+        /* a trip starting at 99 % or more is left out: after a charge the car shows 100 % and falls to about 95 % within the hour, which is not driving */ if (!rise && s0 != null && s0 < 99 && s1 < 1e9 && s0 >= s1 && km >= 1) trips.push({ t: new Date(a).setHours(0, 0, 0, 0), km, used: s0 - s1, end: s1, pet, temp: mean(tt) });
+        i = j + 1;
+      }
+      /* real range: battery-only trips (short ones too, they add up), not at a low level (the engine helps there); the totals must be large enough that the 1 % steps of the battery level do not matter */
+      const ok = trips.filter((x) => x.end >= 15 && !x.pet).map((x) => ({ t: x.t, per: x.km / x.used, temp: x.temp, km: x.km, used: x.used }));
+      const allT = trips.filter((x) => x.t >= now - Number(range) * day - day), kmA = allT.reduce((x, y) => x + y.km, 0), bPer100 = kmA >= 20 ? allT.reduce((x, y) => x + y.used, 0) / kmA * 100 : null;
+      const from = now - Number(range) * day, sel = ok.filter((x) => x.t >= from - day);
+      const sum = (a, k) => a.reduce((x, y) => x + y[k], 0), per = sum(sel, "used") >= 5 && sum(sel, "km") >= 8 ? sum(sel, "km") / sum(sel, "used") : null;
+      const lastEv = ev.get(hs[hs.length - 1]), lastSoc = soc.get(hs[hs.length - 1]), carPer = lastEv > 0 && lastSoc >= 20 ? lastEv / lastSoc : null;
+      const kvb = (l, v, sub = "") => `<div class="stk" title="${esc(T(l))}"><div class="sv"><b>${v}</b>${sub ? `<i>${esc(sub)}</i>` : ""}</div><small>${esc(T(l))}</small></div>`;
+      const tips = [], kvr = (l, v, tip, sub = "") => (tips.push([l, tip]), `<div class="stk" title="${esc(T(tip))}"><b>${v}</b>${sub ? `<i>${esc(sub)}</i>` : ""}<small>${esc(T(l))}</small></div>`), share = per != null && carPer ? per / carPer * 100 : null;
+      const kv = [kvr("Efficiency", share == null ? "—" : nf(share, 0) + "%", "Your real range compared with what the car shows: 100% means you get exactly what the dashboard promises"), kvr("Per 1% battery", per == null ? "—" : nf(per, 2) + " km", "Kilometres you really drive per 1% of battery")];
+      if (bPer100 != null) { const kw = this.deps.batteryKwh(); kv.push(kvr("Per 100 km", kw > 0 ? nf(bPer100 / 100 * kw, 1) + " kWh" : nf(bPer100, 0) + "%", fuel ? "Battery and petrol used per 100 km of all your driving" : "Battery used per 100 km of all your driving", fuel && lPer100 != null ? "+ " + nf(lPer100, 1) + " L" : "")); }
+      let pts = tot.filter((p) => p[0] >= from).map((p) => [p[0], p[1]]), fpts = fuel ? [...fv.keys()].sort((a, b) => a - b).filter((h) => h >= from && fv.get(h) > 0).map((h) => [h, fv.get(h)]) : [];
+      if (range === "365") { const dn = (a) => { const g = new Map(); a.forEach(([t, v]) => { const k = new Date(t).setHours(0, 0, 0, 0), e = g.get(k) || [0, 0]; e[0] += v; e[1]++; g.set(k, e); }); return [...g.entries()].sort((a, b) => a[0] - b[0]).map(([t, e]) => [t, e[0] / e[1]]); }; pts = dn(pts); fpts = dn(fpts); } /* a year: one point per day */
+      const bands = [["< 5°", -99, 5], ["5–12°", 5, 12], ["12–20°", 12, 20], ["20–28°", 20, 28], ["> 28°", 28, 99]], curT = Number(this.deps.entity(ids[3])?.state);
+      const bv = bands.map(([l, a, b]) => { const g = sel.filter((x) => x.temp != null && x.temp >= a && x.temp < b); return { l, v: g.length && sum(g, "used") >= 5 && sum(g, "km") >= 8 ? sum(g, "km") / sum(g, "used") * 100 : null, now: Number.isFinite(curT) && curT >= a && curT < b }; });
+      const mx = Math.max(1, ...bv.map((b) => b.v || 0));
+      const bars = bv.filter((b) => b.v != null).length > 1 ? `<button class="rgtog" data-rgtemp aria-expanded="${!!this.rgTemp}"><span>${esc(T("Real range by outside temperature"))}</span>${ico(this.rgTemp ? "chevu" : "chevd")}</button><div class="rgtemp"${this.rgTemp ? "" : " hidden"}><div class="rgt">${bv.map((b) => `<div class="r${b.now ? " now" : ""}"><span>${esc(b.l)}</span><div class="b"><i style="width:${b.v == null ? 0 : Math.round(b.v / mx * 100)}%"></i></div><b>${b.v == null ? "—" : nf(b.v, 0)}</b></div>`).join("")}</div></div>` : "";
+      const tabs = [["7", "7 days"], ["30", "30 days"], ["365", "12 months"]].map(([k, l]) => `<button class="${range === k ? "on" : ""}" data-strange="${k}" aria-pressed="${range === k}">${esc(T(l))}</button>`).join("");
+      const note = per == null ? T("Not enough driving yet. The real range appears after a few trips that use at least 5% of the battery.") : T("Based on {0} battery-only trips ({1} km). Trips with the engine running and trips at a low battery level are left out. The car's own figure is simply the battery level times a fixed factor.", String(sel.length), nf(sel.reduce((x, y) => x + y.km, 0), 0));
+      d.innerHTML = `<div class="sth"><div><b>${esc(nf(per == null ? null : per * 100, 0))}</b><span>km</span></div><small>${esc(T("Real range on a full battery (est.)"))}</small></div>
+        <div class="seg sttabs">${tabs}</div>
+        <div class="stc">${pts.length ? (fpts.length > 1 ? `<div class="rgl"><span><i></i>${esc(T("Electric range"))}</span><span><i class="p"></i>${esc(T("Petrol tank"))} %</span></div>` : "") + this.chart("gen", [], pts, range, "km", f, fpts) : `<p class="hint">${esc(T("No statistics yet. Home Assistant keeps them only for sensors with a state class."))}</p>`}</div>
+        <p class="stread" aria-live="polite">${esc(T("Tap the chart to see the values at that moment."))}</p>
+        <div class="stg rg${kv.length}">${kv.join("")}</div>${bars}
+        <div class="rginfo"${per == null ? ' data-keep="1"' : this.rgInfo ? "" : " hidden"}><span>${esc(note)}</span>${tips.map(([l, tp]) => `<span><b>${esc(T(l))}</b> · ${esc(T(tp))}</span>`).join("")}</div>`;
+        d.closest?.(".box")?.querySelector("[data-rginfo]")?.setAttribute("aria-pressed", String(!!this.rgInfo));
+    } catch (e) {
+      if (this.el === d) d.innerHTML = `<p class="hint">${esc(T("Could not load the statistics."))} ${esc(tError(e?.message || ""))}</p>`;
+    }
+  }
+  chart(kind, bars, pts, range, unit, f, extra) {
+    const W = 340, H = 150, L = 34, R = 6, T0 = 10, B = 22, pw = W - L - R, ph = H - T0 - B;
+    const longSpan = kind === "dist" || (pts.length > 1 && pts[pts.length - 1][0] - pts[0][0] > 200 * 864e5), lab = (t) => range === "365" && longSpan ? new Intl.DateTimeFormat(I18N.numLocale(), { month: "short" }).format(new Date(t)) : range === "7" && kind !== "dist" ? new Intl.DateTimeFormat(I18N.numLocale(), { weekday: "short", ...(f.timeZone ? { timeZone: f.timeZone } : {}) }).format(new Date(t)) : f.dm(t);
+    let svg = "", data = [];
+    if (kind === "dist") {
+      const mx = Math.max(1, ...bars.map((b) => b[1])), bw = pw / Math.max(bars.length, 1);
+      const top = Math.ceil(mx / 10) * 10 || 10;
+      [0, .5, 1].forEach((g) => { const y = T0 + ph - g * ph; svg += `<line class="gl" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text class="ax" x="${L - 4}" y="${y + 3}" text-anchor="end">${Math.round(top * g)}</text>`; });
+      bars.forEach(([t, v], i) => { const h = v / top * ph, x = L + i * bw + bw * .15; svg += `<rect class="bar${v > 0 ? "" : " z"}" x="${x.toFixed(1)}" y="${(T0 + ph - Math.max(h, 1.5)).toFixed(1)}" width="${(bw * .7).toFixed(1)}" height="${Math.max(h, 1.5).toFixed(1)}" rx="${Math.min(3, bw * .3).toFixed(1)}" data-i="${i}"/>`; data.push([t, v]); });
+      const step = Math.max(1, Math.ceil(bars.length / 6));
+      bars.forEach(([t], i) => { if (i % step === 0) svg += `<text class="ax" x="${(L + i * bw + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(lab(t))}</text>`; });
+    } else {
+      const band = kind !== "fuel", lo = Math.min(...pts.map((p) => band ? p[2] ?? p[1] : p[1])), hi = Math.max(...pts.map((p) => band ? p[3] ?? p[1] : p[1])), /* fuel: the hourly mean only, so a one-off 0 reading does not stretch the scale */ pad = (hi - lo) * .1 || 1, y0 = lo - pad, y1 = hi + pad;
+      const t0 = pts[0][0], t1 = pts[pts.length - 1][0] || t0 + 1, X = (t) => L + (t1 === t0 ? pw / 2 : (t - t0) / (t1 - t0) * pw), Y = (v) => T0 + ph - (v - y0) / (y1 - y0) * ph;
+      [0, .5, 1].forEach((g) => { const v = y0 + (y1 - y0) * g, y = Y(v); svg += `<line class="gl" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text class="ax" x="${L - 4}" y="${y + 3}" text-anchor="end">${this.deps.fmtNum(v, Math.abs(y1 - y0) < 10 ? 1 : 0)}</text>`; });
+      if (kind !== "fuel" && pts.some((p) => p[2] != null)) svg += `<path class="band" d="M${pts.map((p) => X(p[0]).toFixed(1) + " " + Y(p[3] ?? p[1]).toFixed(1)).join("L")}L${pts.slice().reverse().map((p) => X(p[0]).toFixed(1) + " " + Y(p[2] ?? p[1]).toFixed(1)).join("L")}Z"/>`;
+      const line = pts.map((p) => X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join("L");
+      svg += `<path class="area" d="M${line}L${X(t1).toFixed(1)} ${T0 + ph}L${X(t0).toFixed(1)} ${T0 + ph}Z"/><path class="ln" d="M${line}"/>`;
+      if (extra && extra.length > 1) svg += `<path class="ln2" d="M${extra.map((p) => X(Math.min(t1, Math.max(t0, p[0]))).toFixed(1) + " " + (T0 + ph - Math.min(100, Math.max(0, p[1])) / 100 * ph).toFixed(1)).join("L")}"/>`; /* petrol tank level, 0-100 % over the chart height */
+      data = pts.map((p) => [p[0], p[1], X(p[0])]);
+      const n = 5; for (let i = 0; i < n; i++) { const t = t0 + (t1 - t0) * i / (n - 1); svg += `<text class="ax" x="${X(t).toFixed(1)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === n - 1 ? "end" : "middle"}">${esc(lab(t))}</text>`; }
+      svg += `<line class="cur" y1="${T0}" y2="${T0 + ph}" visibility="hidden"/><circle class="dot" r="4" visibility="hidden"/>`;
+      this.y = Y;
+    }
+    this.data = { kind, data, L, pw, W, unit, lab: (t) => kind === "dist" || range !== "7" ? f.dm(t, true) : f.wdh(t) };
+    return `<svg class="stsvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(T("Chart"))}">${svg}</svg>`;
+  }
+  pick(e) {
+    const svg = e.target.closest?.(".stsvg"), sd = this.data; if (!svg || !sd || !sd.data.length) return;
+    const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * sd.W; let i;
+    if (sd.kind === "dist") { i = Math.min(sd.data.length - 1, Math.max(0, Math.floor((x - sd.L) / (sd.pw / sd.data.length)))); svg.querySelectorAll(".bar").forEach((b) => b.classList.toggle("sel", Number(b.dataset.i) === i)); }
+    else { i = sd.data.reduce((b, p, k) => Math.abs(p[2] - x) < Math.abs(sd.data[b][2] - x) ? k : b, 0); const p = sd.data[i], cur = svg.querySelector(".cur"), dot = svg.querySelector(".dot"); cur.setAttribute("x1", p[2]); cur.setAttribute("x2", p[2]); cur.setAttribute("visibility", "visible"); dot.setAttribute("cx", p[2]); dot.setAttribute("cy", this.y(p[1])); dot.setAttribute("visibility", "visible"); }
+    const p = sd.data[i], rd = this.el?.querySelector(".stread"); if (rd) rd.textContent = `${sd.lab(p[0])} · ${this.deps.fmtNum(p[1], 1)} ${sd.unit}`;
+  }
+}
+
+/* Charging controls for one card: the charge plan (Deepal schedule switch with start/end time and Until full) and the
+   charger limit status (row, tile, Charge anyway). One instance per card. It owns the plan sheet panel, the unsaved plan draft
+   and the charger-limit fetch state (every 15 s while the limit is on, every 5 minutes while it is off; one request at a time).
+   The card passes its dependencies in (deps); it keeps which sheet is open (_planSheet), the shared confirm sheet (_clAsk) and
+   thin adapters. The Energy tile reads clCurrent()/clDemo() and the plan button through those adapters. */
+class CompanionCharging {
+  constructor(deps) { this.deps = deps; this.planEl = null; this.draft = null; this.busy = false; this.clInfo = undefined; this.clAt = undefined; this.clBusy = false; }
+  /* The plan sheet opened in this box: paint it (the draft starts from the car's values). */
+  showPlan(d) { this.planEl = d; this.planPaint(); }
+  closePlan() { this.planEl = null; this.draft = null; }
+  /* The Charge anyway button in the charging block: ask the backend, then read the limit again at once. */
+  resumeNow() { Promise.resolve(this.deps.hass().companionRequest("charger_limit_resume")).catch(() => {}).finally(() => { this.clAt = 0; this.clFetch(true); }); }
+  /* Charge plan: the Deepal Alternative schedule entities (switch + start/end time) */
+  planHas() { return !!this.deps.obj("switch.charge_schedule") && !!this.deps.obj("time.charge_schedule_start") && !!this.deps.obj("time.charge_schedule_end"); }
+  planOn() { return this.deps.s("switch.charge_schedule") === "on"; }
+  planFullHas() { return !!this.deps.obj("switch.charge_schedule_to_full"); }
+  planFull() { return this.planFullHas() && this.deps.s("switch.charge_schedule_to_full") === "on"; }
+  /* Deepal Alternative marks a plan saved in the Deepal app or on the car (S05 PHEV) as not controllable: the car rejects changing it from Home Assistant. A missing attribute (BEV, older versions) means controllable. */
+  planLocked() { return (this.deps.obj("switch.charge_schedule") || {}).attributes?.controllable === false; }
+  planVal(on, a, b, full) { return on && a && (full || b) ? (full ? T("From {0}", a) : `${a}–${b}`) : T("Off"); }
+  planTime(k) { const v = this.deps.s("time." + k); return v ? String(v).slice(0, 5) : ""; }
+  planBtn() {
+    if (!this.planHas() || this.deps.config().plan_button === false) return "";
+    const on = this.planOn();
+    return `<button class="cpb${on ? " on" : ""}" data-plan aria-label="${esc(T("Charge plan"))}" title="${esc(T("Charge plan"))}">${ico("plan")}${on ? '<i class="cpd"></i>' : ""}</button>`;
+  }
+  planSub(q) { return q.on ? (q.full ? T("Charging from {0} until full", q.start || "--:--") : T("Charging {0}–{1}", q.start || "--:--", q.end || "--:--")) : T("Off"); }
+  /* The Deepal app refuses a plan whose end is less than 30 minutes after its start (across midnight too). */
+  planGap(a, b) { const m = (t) => { const [h, n] = String(t).split(":").map(Number); return h * 60 + n; }; return ((m(b) - m(a)) % 1440 + 1440) % 1440; }
+  /* Save stays off until something differs from what the car has now (switch, start, end or Until full). */
+  planChanged(q) { const full = this.planFull(); return q.on !== this.planOn() || q.start !== this.planTime("charge_schedule_start") || !!q.full !== full || (!q.full && q.end !== this.planTime("charge_schedule_end")); }
+  planSyncSave() { const sv = this.planEl?.querySelector("[data-plan-save]"); if (sv) sv.disabled = !!this.busy || this.planLocked() || !this.planOk(this.draft) || !this.planChanged(this.draft); }
+  planOk(q) { return !!q.start && (!!q.full || (!!q.end && this.planGap(q.start, q.end) >= 30)); }
+  async planPaint() {
+    const d = this.planEl; if (!d) return;
+    if (this.deps.style() === undefined) { /* the time fields and labels are the preconditioning panel's own, so its stylesheet is reused */
+      d.innerHTML = loaderHtml("plan");
+      await this.deps.loadStyle();
+      if (this.planEl !== d) return;
+    }
+    const q = this.draft || (this.draft = { on: this.planOn(), start: this.planTime("charge_schedule_start"), end: this.planTime("charge_schedule_end"), full: this.planFull() });
+    const hasFull = this.planFullHas();
+    const lk = this.planLocked(), dis = lk ? " disabled" : "", ptz = (this.deps.obj("time.charge_schedule_start") || {}).attributes?.time_zone;
+    const fld = (label, k) => `<div class="f cpc"><div class="lab"><span>${esc(T(label))}</span></div><input type="time" data-plan-t="${k}" aria-label="${esc(T(label))}" value="${esc(q[k])}"${dis}></div>`;
+    /* End: a small "Until full" pill sits on the End card; when on, the time field becomes "Until full / No cutoff" */
+    const pill = hasFull ? `<button type="button" class="cpfp${q.full ? " on" : ""}" data-plan-full aria-pressed="${q.full ? "true" : "false"}" aria-label="${esc(T("Charge until full"))}" title="${esc(T("No end time: the car charges until the battery is full."))}"${dis}>${esc(T("Until full"))}</button>` : "";
+    const endCard = `<div class="f cpc"><div class="lab"><span>${esc(T("End"))}</span>${pill}</div>${q.full ? `<div class="cpfb"><b>${ico("battery")}<em>${esc(T("Until full"))}</em></b><span>${esc(T("No cutoff"))}</span></div>` : `<input type="time" data-plan-t="end" aria-label="${esc(T("End"))}" value="${esc(q.end)}"${dis}>`}</div>`;
+    d.innerHTML = `<style>${this.deps.style()}</style>${lk ? `<p class="lkh" data-plan-locked>${esc(T("This plan was set in the Deepal app or in the car. Turn it off there first, then set it here."))}</p>` : ""}<button class="cpr${q.on ? " on" : ""}" data-plan-sw role="switch" aria-checked="${q.on}"${dis}><span>${esc(T("Scheduled charging"))}<small data-plan-sub>${esc(this.planSub(q))}</small></span><i class="sw ${q.on ? "on" : ""}"></i></button>
+      <div class="pc cpq"><div class="two">${fld("Start", "start")}${endCard}</div></div>
+      <button class="cpsave" data-plan-save${lk || this.busy || !this.planOk(q) || !this.planChanged(q) ? " disabled" : ""}>${esc(T("Save plan"))}</button>${ptz ? `<p class="cptz">${esc(T("Car time zone"))} ${esc(ptz)}</p>` : ""}`;
+    const fb = d.querySelector("[data-plan-full]");
+    if (fb) fb.addEventListener("click", () => { this.draft.full = !this.draft.full; this.planPaint(); d.querySelector("[data-plan-full]")?.focus({ preventScroll: true }); });
+    d.querySelectorAll("[data-plan-t]").forEach((i) => i.addEventListener("input", () => { this.draft[i.dataset.planT] = i.value; this.planSyncSave(); const sub = d.querySelector("[data-plan-sub]"); if (sub) sub.textContent = this.planSub(this.draft); }));
+  }
+  async planAct(b) {
+    const q = this.draft; if (!q || this.busy || this.planLocked()) return;
+    if (b.hasAttribute("data-plan-sw")) { /* update the nodes in place so the scroll position and a focused time field survive */
+      q.on = !q.on; b.classList.toggle("on", q.on); b.setAttribute("aria-checked", String(q.on));
+      const sw = b.querySelector(".sw"); if (sw) sw.classList.toggle("on", q.on);
+      const sub = b.querySelector("[data-plan-sub]"); if (sub) sub.textContent = this.planSub(q);
+      this.planSyncSave();
+      return;
+    }
+    const full = !!q.full && this.planFullHas(), tm = /^\d\d:\d\d$/;
+    if (!tm.test(q.start) || (!full && !tm.test(q.end))) return this.deps.toast(T(full ? "Choose a start time." : "Choose a start and end time."), "error");
+    if (!full && this.planGap(q.start, q.end) < 30) return this.deps.toast(T("The end time must be at least 30 minutes after the start time."), "error");
+    /* The car service always needs an end time; with "until full" the switch replaces it, so use one the app would accept. */
+    const old = this.planTime("charge_schedule_end"), m = (t) => { const [h, n] = t.split(":").map(Number); return h * 60 + n; };
+    const plus8 = (() => { const v = (m(q.start) + 480) % 1440; return String(Math.floor(v / 60)).padStart(2, "0") + ":" + String(v % 60).padStart(2, "0"); })();
+    const end = tm.test(q.end) && this.planGap(q.start, q.end) >= 30 ? q.end : (tm.test(old) && this.planGap(q.start, old) >= 30 ? old : plus8);
+    this.deps.closeSheet(); /* the window closes at once; a failure shows as a toast */
+    try {
+      await this.deps.hass().callService("deepal", "set_charge_schedule", { start_time: q.start, end_time: end, enabled: !!q.on });
+      if (this.planFullHas() && full !== this.planFull()) await this.deps.hass().callService("switch", full ? "turn_on" : "turn_off", { entity_id: this.deps.id("switch.charge_schedule_to_full") });
+    } catch (err) { this.deps.failToast(err); }
+  }
+  /* Charger limit status for the charging block: asked now and then while the car is plugged in (the limit itself runs in the backend). */
+  clFetch(force) {
+    const h = this.deps.hass();
+    if (!h || !h.companionRequest || this.deps.preview() || this.clBusy || document.hidden) return;
+    if (!force && Date.now() - (this.clAt || 0) < (this.clInfo && this.clInfo.mode === "off" ? 300000 : 15000)) return; /* a limit that is off is only looked at again every 5 minutes (a reopened card asks at once) */
+    this.clBusy = true; this.clAt = Date.now();
+    h.companionRequest("charger_limit_get").then((r) => {
+      const info = { phase: r.phase || "off", target: Number(r.target) || 0, target_full: !!r.target_full, mode: (r.config || {}).mode || "off", power_w: typeof r.power_w === "number" ? r.power_w : null, energy_kwh: typeof r.energy_kwh === "number" ? r.energy_kwh : null };
+      const changed = JSON.stringify(info) !== JSON.stringify(this.clInfo || {}); this.clInfo = info; if (changed) this.deps.force();
+    }).catch(() => {}).finally(() => { this.clBusy = false; });
+  }
+  /* The limit row: what it is doing, the time the target is reached (the same estimate as the Target figure) and, while it holds the charger stopped, a Charge anyway button. */
+  clDemo() { return this.deps.preview() && /^limit-/.test(this.deps.previewMode() || "") ? this.deps.previewMode() : ""; } /* the settings preview can show the limit without a charger */
+  /* The limit as the card shows it: live data from the backend, or the settings demo values (limit-wait: 7.2 kW, limit-stop: 12.4 kWh). */
+  clCurrent() { const demo = this.clDemo(); this.clFetch(); return demo ? { phase: demo === "limit-stop" ? "stopped" : "waiting", target: 80, mode: "live", power_w: 7200, energy_kwh: 12.4 } : this.clInfo; }
+  /* The reading that goes after the status: the power while it waits (3.2 kW, 850 W), the energy once it has stopped (12.4 kWh). Empty when there is none. */
+  clNum(i) {
+    if (i.phase === "waiting" && typeof i.power_w === "number") return i.power_w >= 1000 ? `${this.deps.fmtNum(i.power_w / 1000, 1)} kW` : `${this.deps.fmtNum(i.power_w)} W`;
+    if (i.phase === "stopped" && typeof i.energy_kwh === "number") return `${this.deps.fmtNum(i.energy_kwh, 1)} kWh`;
+    return "";
+  }
+  clRow(tg) {
+    const i = this.clCurrent(); if (!i || i.mode === "off" || i.phase === "off") return "";
+    const admin = !(this.deps.hass() && this.deps.hass().user && this.deps.hass().user.is_admin === false), g = i.target, num = this.clNum(i), tail = num ? ` · ${num}` : "";
+    const eta = tg && tg.eta && !tg.reached ? ` · ≈${UI.clock(tg.eta)}` : "";
+    const rows = { waiting: [T("Limit {0}%", g) + eta + tail, "ok"], stopped: [T("Stopped at {0}%", g) + tail, "ok"], paused: [T("Limit paused until you plug in again"), "warn"], would_stop: [T("Dry run: would have stopped at {0}%", g), "info"], failed: [T("Could not stop the charger"), "bad"], unavailable: [T("Charger not available"), "warn"], no_target: [T(i.target_full || g >= 100 ? "Target is 100%, nothing to stop" : "No charging target set"), "warn"] };
+    const r = rows[i.phase]; if (!r) return "";
+    const btn = admin && i.phase === "stopped" ? `<button class="cg-lbtn" data-cl-resume>${esc(T("Charge anyway"))}</button>` : "";
+    return `<div class="cg-lim ${r[1]}">${ico("bolt")}<span>${esc(r[0])}</span>${btn}</div>`;
+  }
+  /* The charger limit as one info tile (same tile as Odometer / Charge plan). Only while the limit is on; the value is the state, the target time is appended while it waits. Same data as the row above: the settings demo uses the limit-wait and limit-stop preview states. */
+  clTile(v) {
+    const i = this.clCurrent();
+    if (!i || i.mode === "off" || i.phase === "off") return "";
+    const g = i.target, tg = UI.chargeTarget(v.battery, v.charging, this.deps.s("sensor.remaining_charge_time_h_mm"), g), num = this.clNum(i);
+    const eta = tg && tg.eta && !tg.reached ? ` · ≈${UI.clock(tg.eta)}` : "";
+    const vals = { waiting: `${g}%${eta}`, stopped: T("Stopped"), paused: T("Paused"), would_stop: T("Dry run"), failed: T("Failed"), unavailable: T("Unavailable"), no_target: T(i.target_full || g >= 100 ? "Target 100%" : "No target") };
+    const val = vals[i.phase]; if (val === undefined) return "";
+    return `<div class="tile" data-cl-tile="${esc(i.phase)}" role="button" tabindex="0" title="${esc(T("Charger limit"))}">${ico("bolt")}<div><div class="v">${esc(val)}${num ? `<small>${esc(num)}</small>` : ""}</div><div class="l">${esc(T("Charger limit"))}</div></div></div>`;
+  }
+  clResume() {
+    const h = this.deps.hass();
+    if (this.deps.preview() || !h || !h.companionRequest) return;
+    Promise.resolve(h.companionRequest("charger_limit_resume")).catch(() => {}).finally(() => { this.clAt = 0; this.clFetch(true); });
+  }
+}
+
+/* Energy tile for one card: the battery/fuel tile in the stats row (ring or half gauge, ranges, SOC and fuel %, charge-limit tick and
+   Limit pill, charging roll), its exclusive styles and the animation-keeping write of the stats row. Pure functions: the card passes
+   its values in (energyTileMarkup) and the charger limit comes from Charging Controls as limitOn; the plan button is its markup.
+   Function declarations, so the card stylesheet can include energyTileCss() although this file comes later in the bundle. */
+function energyTileCss() {
+  return `.gauge { position:absolute; right:-35px; bottom:-35px; width: 150px; height: 150px; pointer-events:none; }
+.gauge svg { width:100%; height:100%; overflow:visible; }
+.gauge circle { fill:none; stroke-linecap:round; } .gauge .tr { stroke: var(--ds-line); } .gauge line.tg { stroke:rgb(var(--ds-info)); stroke-width:1.4; stroke-linecap:butt; } .gauge line.tg.off { stroke:var(--ds-fg2); }
+.gauge .ev { stroke: rgb(var(--ds-ev)); filter: drop-shadow(0 0 4px rgba(var(--ds-ev), .5)); transition: stroke-dasharray .8s ease; }
+.gauge .fu { stroke: rgb(var(--ds-fu)); transition: stroke-dasharray .8s ease; }
+.gauge .c { position:absolute; inset:0; display:grid; place-items:center; font-size:29px; font-weight:700; letter-spacing:-.03em; color: var(--ds-fg); }
+.gauge .c { display:flex; flex-direction:column; justify-content:center; align-items:center; line-height:1.05; }
+.gauge .c .gf { display:inline-flex; align-items:center; gap:2px; font-size:15px; font-weight:700; letter-spacing:-.02em; margin-top:2px; } .gauge .c .gf svg.i { width:14px; height:14px; transform:none; overflow:visible; }
+.gauge .c small { font-size:12px; font-weight:500; color: var(--ds-fg2); }
+.gauge .c .lim { margin-top:2px; font-size:10.5px; font-weight:500; letter-spacing:0; line-height:1.2; color: var(--ds-fg2); white-space:nowrap; } .gauge .c .lim b { font-weight:700; color: var(--ds-fg); opacity:.85; } /* charge limit under the fuel percentage: quiet text, the value a little stronger */
+.gauge .c.hl { padding-bottom:16px; box-sizing:border-box; } .t2.batt { position:relative; } .t2.batt .lim-pill { position:absolute; left:12px; bottom:10px; padding:2px 8px; border-radius:999px; background:rgba(var(--ds-ac),.16); color:var(--ds-fg); font-size:11px; font-weight:500; line-height:1.3; white-space:nowrap; pointer-events:none; z-index:2; } /* with the limit line the stack sits higher, so the last line stays inside the tile */
+.t2.batt[data-eui=gauge] { container-type:inline-size; } .t2.batt[data-eui=gauge] > .lg:not(.hv) { display:none; }
+.hg { position:relative; width:100%; margin-top:6px; pointer-events:none; }
+.t2 .lg.hv { flex-direction:row; justify-content:space-between; gap:6px; margin-top:6px; }
+@container (min-width: 250px) { .t2.batt[data-eui=gauge] > .lg:not(.hv) { display:flex; } .t2 .lg.hv { display:none; } .hg { position:absolute; right:-4px; bottom:6px; width:68%; margin:0; } }
+.hg svg { display:block; width:100%; overflow:visible; }
+.hg > svg path { fill:none; stroke-width:12; stroke-linecap:round; } .hg .tr { stroke: var(--ds-line); } .hg .ev { stroke: rgb(var(--ds-ev)); filter: drop-shadow(0 0 4px rgba(var(--ds-ev), .5)); transition: stroke-dasharray .8s ease; } .hg .fu { stroke: rgb(var(--ds-fu)); transition: stroke-dasharray .8s ease; }
+.hg .fg { stroke: rgb(var(--ds-ev)); opacity:.28; } .hg .fp { stroke: rgb(var(--ds-ev)); filter: drop-shadow(0 0 3px rgba(var(--ds-ev), .9)); animation: ds-chgflow 2.4s cubic-bezier(.45,.05,.55,.95) infinite, ds-chgfade 2.4s linear infinite; }
+.hg .c { position:absolute; left:0; right:0; bottom:0; display:flex; flex-direction:column; align-items:center; line-height:1.05; font-size:clamp(19px, 12.5cqw, 28px); font-weight:700; letter-spacing:-.03em; color: var(--ds-fg); }
+.hg .c small { font-size:12px; font-weight:500; color: var(--ds-fg2); }
+.hg .c .gf { display:inline-flex; align-items:center; gap:2px; font-size:clamp(12px, 7cqw, 15px); font-weight:700; letter-spacing:-.02em; margin-top:2px; } .hg .c .gf svg.i { width:14px; height:14px; transform:none; overflow:visible; }
+@media (prefers-reduced-motion: reduce) { .hg .fp { animation:none; opacity:0; } }
+`;
+}
+/* The tile markup. m: bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging, leftTxt, remaining (charge time left), chargeTarget,
+   limitOn, energyUi, energySheet, chgRoll, batteryId, planButton. */
+function energyTileMarkup(m) {
+  const { bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging, leftTxt, remaining, chargeTarget, limitOn, energyUi, energySheet, chgRoll: rollOn, batteryId, planButton } = m;
+  const num = (n) => (n === null ? "--" : Math.round(n)), cl = (x) => (x === null ? 0 : Math.min(100, Math.max(0, x)));
+  const chgSub = "";
+  /* Circle: the percentage corresponds to the VISIBLE arc (from the bottom edge of the tile to the right edge), not the whole circle */
+  const GD = 40, GS = 1.5, arc = (r) => { const rp = r * GS, a = (x) => (x * 180) / Math.PI; return [180 - a(Math.asin(Math.min(1, GD / rp))) - 4, 360 - a(Math.acos(Math.min(1, GD / rp))) + 4]; };
+  const [o0, o1] = arc(44), [i0, i1] = arc(33), at = (a0, a1, p) => a0 + ((a1 - a0) * cl(p)) / 100, f1 = (x) => x.toFixed(1);
+  const oEnd = at(o0, o1, bat);
+  const clOn = limitOn; /* the limit is on only in live mode: when it is off there is no tick and no pill */
+  const tgState = UI.chargeTarget(bat, charging, remaining, chargeTarget), tgMark = tgState && tgState.goal < 100 ? (() => { const a = at(o0, o1, tgState.goal) * Math.PI / 180, ln = (cls) => `<line class="${cls}" x1="${f1(50 + 41.0 * Math.cos(a))}" y1="${f1(50 + 41.0 * Math.sin(a))}" x2="${f1(50 + 47.0 * Math.cos(a))}" y2="${f1(50 + 47.0 * Math.sin(a))}"/>`; return ln(clOn ? "tg" : "tg off"); })() : ""; /* live limit: info colour; off or dry run: a muted tick, so the target still shows */ /* the limit tick is a plain white notch inside the battery band (ring r 44, stroke 8.5: band 39.75 to 48.25), from radius 41.0 to 47.0 so it keeps about 1.25 units of clearance on each edge; no halo or outline, and it never reaches the plan clock. A 100 % limit is the end of the ring itself (at the tile edge), so it gets no tick */
+  const limPill = tgState && clOn && tgState.goal < 100 ? `<span class="lim-pill">${esc(T("Limit {0}%", tgState.goal))}</span>` : ""; /* shown only while the limit is on; bottom-left of the tile */
+  const flow = charging && bat !== null && bat < 99.5 ? `<circle class="fg" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(o1 - oEnd)} 360" stroke-dashoffset="-${f1(oEnd)}"/><circle class="fp" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="25 360" style="--fs:-${f1(oEnd)};--fe:-${f1(Math.max(oEnd, o1 - 25))}"/>` : "";
+  const hgR = fu ? 88 : 82, hgD = (r) => `M${100 - r} 100A${r} ${r} 0 0 1 ${100 + r} 100`, hgEnd = cl(bat) * 3.6;
+  const hgArc = (r, p, cls) => `<path class="tr" d="${hgD(r)}" pathLength="360"/><path class="${cls}" d="${hgD(r)}" pathLength="360" stroke-dasharray="${f1(cl(p) * 3.6)} 360"/>`;
+  const hgFlow = charging && bat !== null && bat < 99.5 ? `<path class="fg" d="${hgD(hgR)}" pathLength="360" stroke-dasharray="${f1(360 - hgEnd)} 360" stroke-dashoffset="-${f1(hgEnd)}"/><path class="fp" d="${hgD(hgR)}" pathLength="360" stroke-dasharray="25 360" style="--fs:-${f1(hgEnd)};--fe:-${f1(Math.max(hgEnd, 335))}"/>` : "";
+  const halfGauge = energyUi === "gauge" ? `<div class="lg"><span style="color:rgb(${evRgb})">${ico("bolt")}<b>${num(range)}</b><small>km</small></span>${fu ? `<span style="color:rgb(${fuRgb})">${ico("fuel")}<b>${num(fuel)}</b><small>km</small></span>` : ""}</div><div class="hg"><svg viewBox="0 0 200 106" aria-hidden="true">${hgArc(hgR, bat === null ? 0 : bat, "ev")}${hgFlow}${fu ? hgArc(66, fuelPct === null ? 0 : fuelPct, "fu") : ""}</svg><div class="c"><span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${fu ? `<span class="gf" style="color:rgb(${fuRgb})">${ico("fuel")}${fuelPct === null ? "--" : Math.round(cl(fuelPct))}<small>%</small></span>` : ""}</div></div><div class="lg hv"><span style="color:rgb(${evRgb})">${ico("bolt")}<b>${num(range)}</b><small>km</small></span>${fu ? `<span style="color:rgb(${fuRgb})">${ico("fuel")}<b>${num(fuel)}</b><small>km</small></span>` : ""}</div>` : "";
+  /* the Energy tile rolls through its lines while charging: Charging now · time left · charging target (when set) */
+  const rollTarget = tgState ? (tgState.reached ? T("Target reached") : tgState.goal >= 100 ? (tgState.eta ? T("Full at {0}", UI.clock(tgState.eta)) : T("Target") + " 100%") : (tgState.eta ? T("{0}% at ~{1}", tgState.goal, UI.clock(tgState.eta)) : T("Target") + " " + tgState.goal + "%")) : null;
+  const rollLines = [T("Charging now")].concat(rollOn !== false && leftTxt ? [T("{0} left", leftTxt)] : [], rollOn !== false && rollTarget ? [rollTarget] : []);
+  const rollMarkup = (lines) => lines.length < 2 ? `<b>${esc(lines[0])}</b>` : lines.length === 2 ? `<span class="cw" style="--d:0s"><b class="cf cf1">${esc(lines[0])}</b><b class="cf cf2">${esc(lines[1])}</b></span>` : `<span class="cw3"><span class="rl3">${[...lines, lines[0]].map((x) => `<b>${esc(x)}</b>`).join("")}</span></span>`;
+  const chgRoll = charging ? rollMarkup(rollLines) : "";
+  return `<div class="t2w"><div class="t2 batt"${energyUi === "gauge" ? " data-eui=\"gauge\"" : ""} data-ent="${esc(batteryId)}"${energySheet !== false ? ` data-energy="1" data-hold="${esc(JSON.stringify({ action: "more-info", entity: batteryId }))}"` : ""} role="button" tabindex="0">
+        <div class="tt">${esc(fu ? T("Energy") : T("Battery"))}</div>
+        ${charging ? `<div class="ts chg">${chgRoll}${chgSub ? `<br><span class="sub">${chgSub}</span>` : ""}</div>` : ""}
+        ${energyUi === "gauge" ? halfGauge : `<div class="lg"><span style="color:rgb(${evRgb})">${ico("bolt")}<b>${num(range)}</b><small>km</small></span>${fu ? `<span style="color:rgb(${fuRgb})">${ico("fuel")}<b>${num(fuel)}</b><small>km</small></span>` : ""}</div>
+        <div class="gauge"><svg viewBox="0 0 100 100" aria-hidden="true">
+          <circle class="tr" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(o1 - o0)} 360" stroke-dashoffset="-${f1(o0)}"/><circle class="ev" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(oEnd - o0)} 360" stroke-dashoffset="-${f1(o0)}"/>${flow}${tgMark}
+          ${fu ? `<circle class="tr" cx="50" cy="50" r="33" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(i1 - i0)} 360" stroke-dashoffset="-${f1(i0)}"/><circle class="fu" cx="50" cy="50" r="33" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(at(i0, i1, fuelPct) - i0)} 360" stroke-dashoffset="-${f1(i0)}"/>` : ""}</svg>
+          <div class="c"><span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${fu ? `<span class="gf" style="color:rgb(${fuRgb})">${fuelPct === null ? "--" : Math.round(cl(fuelPct))}<small>%</small></span>` : ""}</div></div>${limPill}`}</div>${planButton}</div>`;
+}
+/* Writes the stats row only when its markup changed, keeping a running charging effect at its current point (the climate tile shares the row). */
+function energyTilePaint(host, markup, charging) {
+  if(host._markup !== markup){
+    // Keep a running charging effect when text or percentages change.
+    /* Reading animations makes the browser recalculate every style, so it only happens while an effect is running (charging). */
+    const phases=new Map(),running=charging||host._fx;
+    if(running)for(const animation of host.getAnimations({subtree:true})){
+      if(animation.animationName){const times=phases.get(animation.animationName)||[];times.push(animation.currentTime);phases.set(animation.animationName,times);}
+    }
+    host.innerHTML=markup;host._markup=markup;host._fx=!!charging;
+    if(running)for(const animation of host.getAnimations({subtree:true})){
+      const times=phases.get(animation.animationName);if(times?.length){const time=times.shift();if(time!==null)animation.currentTime=time;}
+    }
+  }
+}
+
+/* The archive, rather than a raw battery jump, owns charging assignment prompts. Charge Assignment Prompt component: owns its
+   strip, its interactions and the request in flight. The prompt record is backend data held by the bridge (card._compChargePrompt);
+   the card passes explicit dependencies (_chargePromptPart in card.js). */
+function CompanionChargePrompt(deps){this.d=deps;this.busy=false;}
+registerCardComponent({id:"charge-prompt",update:card=>card._chargePromptPart().render()});
+CompanionChargePrompt.prototype.render=function(){
+  if(!this.d.el()?.card)return;
+  let node=this.d.el().card.querySelector('.charge-assignment-prompt');
+  const prompt=this.d.prompt();
+  const preview=this.d.preview(),demo=preview&&this.d.previewMode()==='charge-detected';
+  if((preview&&!demo)||!prompt||this.d.config().hidden.includes('reminder')){node?.remove();return;}
   if(!node){
     node=document.createElement('section');node.className='charge-assignment-prompt';
     node.addEventListener('change',()=>{const button=node.querySelector('[data-charge-prompt=assign]');if(button)button.disabled=!node.querySelector('select').value;});
     node.addEventListener('click',async event=>{
       const button=event.target.closest('[data-charge-prompt]');if(!button)return;
-      const action=button.dataset.chargePrompt,record=this._compChargePrompt,generation=this._compGeneration;if(!record)return;
-      if(this._isCompanionPreview){
-        if(this._previewMode!=='charge-detected')return;
-        if(action==='costs'){this._toast('Demo: open Sessions to enter a charging cost. No data was changed.','ok');return;}
+      const action=button.dataset.chargePrompt,record=this.d.prompt(),generation=this.d.generation();if(!record||this.busy)return;
+      if(this.d.preview()){
+        if(this.d.previewMode()!=='charge-detected')return;
+        if(action==='costs'){this.d.toast('Demo: open Sessions to enter a charging cost. No data was changed.','ok');return;}
         if(action==='assign'&&!node.querySelector('select').value)return;
-        this._previewChargePromptDone=true;this._compChargePrompt=null;this._renderChargePrompt();
-        this._toast(action==='assign'?'Demo: profile assigned. No costs were saved.':'Demo: reminder dismissed. Change the preview state to test again.','ok');return;
+        this.d.previewDone();this.d.clearPrompt();this.render();
+        this.d.toast(action==='assign'?'Demo: profile assigned. No costs were saved.':'Demo: reminder dismissed. Change the preview state to test again.','ok');return;
       }
-      if(action==='costs'){this._compOpenCosts=true;this._enSheet=true;this._force();return;}
-      node.querySelectorAll('button').forEach(item=>item.disabled=true);
+      if(action==='costs'){this.d.openCosts();return;}
+      node.querySelectorAll('button').forEach(item=>item.disabled=true);this.busy=true;
       try{
         if(action==='assign'){
           const profile=node.querySelector('select').value;if(!profile)throw Error(T('Choose a charging profile.'));
-          await companionRequest(this._rawHass,this._companion,'charge_profile_assign',{session_id:record.id,profile_id:profile});
-        }else if(action==='dismiss')await companionRequest(this._rawHass,this._companion,'charge_prompt_dismiss',{session_id:record.id});
-        if(generation!==this._compGeneration)return;this._compChargePrompt=null;this._renderChargePrompt();await this._loadRemote();
-      }catch(error){if(generation!==this._compGeneration)return;node.querySelectorAll('button').forEach(item=>item.disabled=false);this._toast(tError(error.message||String(error)),'error');await this._loadRemote();}
+          await companionRequest(this.d.rawHass(),this.d.owner(),'charge_profile_assign',{session_id:record.id,profile_id:profile});
+        }else if(action==='dismiss')await companionRequest(this.d.rawHass(),this.d.owner(),'charge_prompt_dismiss',{session_id:record.id});
+        this.busy=false;if(generation!==this.d.generation())return;this.d.clearPrompt();this.render();await this.d.reload();
+      }catch(error){this.busy=false;if(generation!==this.d.generation())return;node.querySelectorAll('button').forEach(item=>item.disabled=false);this.d.toast(tError(error.message||String(error)),'error');await this.d.reload();}
     });
-    if(this._el.costs)this._el.costs.before(node);else this._el.hero.parentNode.append(node); /* the Settings gear lives inside the image, so it is no longer a place to insert next to */
+    if(this.d.el().costs)this.d.el().costs.before(node);else this.d.el().hero.parentNode.append(node); /* the Settings gear lives inside the image, so it is no longer a place to insert next to */
   }
-  node.style.order=String(this._c.order.indexOf('reminder'));
+  node.style.order=String(this.d.config().order.indexOf('reminder'));
   const signature=JSON.stringify(prompt);if(node.dataset.signature===signature)return;node.dataset.signature=signature;
-  const admin=this._rawHass?.user?.is_admin,selected=node.querySelector('select')?.value||(admin?prompt.profiles.find(profile=>profile.default)?.id:'')||'';
-  node.innerHTML='<div class="charge-prompt-title">'+ico('plug')+'<b>'+esc(T('Charging detected'))+'</b><span>+'+esc(new Intl.NumberFormat(this._hass?.locale?.language||'en',{maximumFractionDigits:0}).format(prompt.gain))+'%</span></div><p>'+esc(T('Assign a charging profile or enter the cost.'))+'</p>'+(admin?'<div class="charge-prompt-profile"><select aria-label="'+esc(T('Charging profile'))+'"><option value="">'+esc(T('Choose a charging profile'))+'</option>'+prompt.profiles.map(profile=>'<option value="'+esc(profile.id)+'">'+esc(profile.name||profile.id)+(profile.free?' · '+esc(T('Free')):profile.price!=null?' · '+esc(String(profile.price))+' €/kWh':'')+'</option>').join('')+'</select><button data-charge-prompt="assign" disabled>'+esc(T('Assign'))+'</button></div>':'')+'<div class="charge-prompt-actions"><button data-charge-prompt="costs">'+esc(T('Charging costs'))+' ›</button><button data-charge-prompt="dismiss">'+esc(T('Dismiss until next charge'))+'</button></div>';
-  if(admin){const select=node.querySelector('select');select.value=selected;node.querySelector('[data-charge-prompt=assign]').disabled=!select.value;window.__DEEPAL_COMPANION_UI.enhanceChoices(node,this._hass);}
+  const admin=this.d.rawHass()?.user?.is_admin,selected=node.querySelector('select')?.value||(admin?prompt.profiles.find(profile=>profile.default)?.id:'')||'';
+  node.innerHTML='<div class="charge-prompt-title">'+ico('plug')+'<b>'+esc(T('Charging detected'))+'</b><span>+'+esc(new Intl.NumberFormat(this.d.hass()?.locale?.language||'en',{maximumFractionDigits:0}).format(prompt.gain))+'%</span></div><p>'+esc(T('Assign a charging profile or enter the cost.'))+'</p>'+(admin?'<div class="charge-prompt-profile"><select aria-label="'+esc(T('Charging profile'))+'"><option value="">'+esc(T('Choose a charging profile'))+'</option>'+prompt.profiles.map(profile=>'<option value="'+esc(profile.id)+'">'+esc(profile.name||profile.id)+(profile.free?' · '+esc(T('Free')):profile.price!=null?' · '+esc(String(profile.price))+' '+esc(currencySymbol(this.d.hass()?.config?.currency,this.d.hass()?.locale?.language||'en'))+'/kWh':'')+'</option>').join('')+'</select><button data-charge-prompt="assign" disabled>'+esc(T('Assign'))+'</button></div>':'')+'<div class="charge-prompt-actions"><button data-charge-prompt="costs">'+esc(T('Charging costs'))+' ›</button><button data-charge-prompt="dismiss">'+esc(T('Dismiss until next charge'))+'</button></div>';
+  if(admin){const select=node.querySelector('select');select.value=selected;node.querySelector('[data-charge-prompt=assign]').disabled=!select.value;window.__DEEPAL_COMPANION_UI.enhanceChoices(node,this.d.hass());}
+};
+
+/* Petrol refuelling of a plug-in hybrid: the card strip (a Layout section) and the fuel part of the Charging costs tab.
+   The backend detects refuels and stores them (refuel.py); this module only shows them and sends what the user enters.
+   The price per litre shown while typing is a preview; the total paid is what is saved. */
+const FUEL=window.__DEEPAL_COMPANION_FUEL={
+  css:companionFuelCss, /* defined next to the charging reminder styles in companion-design.js */
+  /* "31,4", "31.4", "1.234,5" or "1,234.5" -> number; "" -> null; anything else -> NaN */
+  parse(text){
+    let s=String(text??'').trim().replace(/[\s  ']/g,'');if(!s)return null;
+    const comma=s.lastIndexOf(','),dot=s.lastIndexOf('.');
+    if(comma>=0&&dot>=0){const decimal=comma>dot?',':'.';s=s.split(decimal===','?'.':',').join('').replace(',','.');}
+    else if(comma>=0)s=s.replace(',','.');
+    return /^\d+(\.\d+)?$/.test(s)||/^\.\d+$/.test(s)?Number(s):NaN;
+  },
+  fmt(hass,currency){
+    const lang=hass?.locale?.language||'en',cur=currency||hass?.config?.currency||'EUR',f=haFmt(hass);
+    const money=(value,digits)=>{try{return new Intl.NumberFormat(lang,{style:'currency',currency:cur,...(digits?{minimumFractionDigits:digits,maximumFractionDigits:digits}:{})}).format(value);}catch(_){return new Intl.NumberFormat(lang,{maximumFractionDigits:digits||2}).format(value)+' '+cur;}};
+    let symbol=cur;try{symbol=new Intl.NumberFormat(lang,{style:'currency',currency:cur}).formatToParts(0).find(p=>p.type==='currency')?.value||cur;}catch(_){}
+    return {lang,money,symbol,
+      price:value=>Number.isFinite(value)?money(value,3)+'/L':'–/L',
+      litres:value=>new Intl.NumberFormat(lang,{maximumFractionDigits:1,minimumFractionDigits:1}).format(value)+' L',
+      input:(value,digits=2)=>Number.isFinite(value)?new Intl.NumberFormat(lang,{maximumFractionDigits:digits,useGrouping:false}).format(value):'',
+      when:t=>f.dm(t)+' · '+f.hm(t),day:t=>f.dm(t),f};
+  },
+  quantityNote(row,fm){
+    if(row.source==='manual')return T('Entered by hand');
+    const range=Number.isFinite(row.volume_before)&&Number.isFinite(row.volume_after)?' · '+fm.input(row.volume_before,1)+' → '+fm.input(row.volume_after,1)+' L':'';
+    return (row.litres_corrected!=null?T('Corrected'):'≈ '+(row.source==='fuel_percent'?T('from fuel level'):T('Sensor estimate')))+range; /* fuel_percent: litres from the fuel level (%) and the tank capacity */
+  },
+  /* The inline fields: [Litres added][Total paid][✓] and the line below them. */
+  editorHtml(row,fm,opts={}){
+    const litres=row?row.litres:null,total=row&&row.total!=null?row.total:null;
+    const when=opts.when!=null?'<label class="fp-in when"><input data-fp="t" type="datetime-local" aria-label="'+esc(T('Date and time'))+'" value="'+esc(opts.when)+'"></label>':'';
+    return '<div class="fp-row">'+when+'<label class="fp-in"><input data-fp="litres" inputmode="decimal" autocomplete="off" enterkeyhint="next" aria-label="'+esc(T('Litres added'))+'" placeholder="'+esc(T('Litres'))+'" value="'+esc(fm.input(litres,2))+'"><span>L</span></label><label class="fp-in"><input data-fp="total" inputmode="decimal" autocomplete="off" enterkeyhint="done" aria-label="'+esc(T('Total paid'))+'" placeholder="'+esc(T('Total paid'))+'" value="'+esc(fm.input(total,2))+'"><span>'+esc(fm.symbol)+'</span></label><button type="button" class="fp-ok" data-fp="save" aria-label="'+esc(T('Save refuelling'))+'" title="'+esc(T('Save refuelling'))+'" disabled>'+ico('check')+'</button></div><div class="fp-foot"><span>'+esc(row?FUEL.quantityNote(row,fm):T('Entered by hand'))+'</span><b class="fp-price">–/L</b></div>';
+  },
+  /* Read and check the fields; update the price preview and the ✓ button. */
+  read(box,fm){
+    const get=name=>box.querySelector('[data-fp='+name+']'),litres=FUEL.parse(get('litres')?.value),total=FUEL.parse(get('total')?.value);
+    const okLitres=Number.isFinite(litres)&&litres>0&&litres<=250,okTotal=Number.isFinite(total)&&total>=0&&total<=100000;
+    get('litres')?.parentElement.classList.toggle('bad',litres!==null&&!okLitres);get('total')?.parentElement.classList.toggle('bad',total!==null&&!okTotal);
+    const price=box.querySelector('.fp-price');if(price)price.textContent=okLitres&&okTotal?fm.price(total/litres):'–/L';
+    const when=get('t'),t=when?FUEL.parseInput(when.value,fm.f.timeZone):null,okWhen=!when||(Number.isFinite(t)&&t<=Date.now()+300000);
+    when?.parentElement.classList.toggle('bad',!okWhen);
+    /* litres alone may be corrected and a cost may be cleared back to unknown; ✓ waits for a real change */
+    const values={litres,total:okTotal?total:null,t},valid=okLitres&&(total===null||okTotal)&&okWhen;
+    const ready=valid&&!box._fpBusy&&(!box._fpRow||Object.keys(FUEL.changes(box._fpRow,values)).length>0),button=get('save');if(button&&!box._fpBusy)button.disabled=!ready;
+    return {...values,ready};
+  },
+  busy(box,on){box._fpBusy=on;box.querySelector('.fp-row')?.classList.toggle('busy',on);box.querySelectorAll('input').forEach(n=>n.disabled=on);const b=box.querySelector('[data-fp=save]');if(b){b.disabled=on;b.innerHTML=on?'<span class="fp-spin" role="progressbar" aria-label="'+esc(T('Saving'))+'"></span>':ico('check');}},
+  error(box,message){const foot=box.querySelector('.fp-foot');if(!foot)return;foot.querySelector('.err')?.remove();if(message){const n=document.createElement('span');n.className='err';n.setAttribute('role','alert');n.textContent=message;foot.querySelector('.fp-price').before(n);}},
+  /* The date and time field shows Home Assistant's time zone, like every other time on the card. */
+  zoneParts(t,tz){return Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).formatToParts(new Date(t)).map(p=>[p.type,p.value]));},
+  localInput(t,tz){if(!tz){const d=new Date(t-new Date(t).getTimezoneOffset()*60000);return d.toISOString().slice(0,16);}const p=FUEL.zoneParts(t,tz);return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute;},
+  parseInput(value,tz){const m=/^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(value||'');if(!m)return NaN;if(!tz)return new Date(value).getTime();const target=Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5]);let guess=target;for(let i=0;i<3;i++){const p=FUEL.zoneParts(guess,tz);guess+=target-Date.UTC(+p.year,p.month-1,+p.day,+p.hour,+p.minute);}return guess;},
+  request(card,op,data){return card._hass?.companionRequest?card._hass.companionRequest(op,data):companionRequest(card._rawHass,card._companion,op,data);},
+  /* Save quantity and total of a record; resolves with the saved row, throws with a readable message. */
+  /* What differs from the saved record, compared with what the fields showed (two decimals): an untouched estimate is
+     never sent as a correction, so saving only a cost keeps the quantity marked as the sensor estimate. */
+  changes(row,values){
+    const out={},near=(a,b)=>Math.abs(a-b)<.005,shown=v=>Math.round(v*100)/100;
+    if(Number.isFinite(values.litres)&&!near(values.litres,shown(row.litres)))out.litres=values.litres;
+    if((values.total==null)!==(row.total==null)||(values.total!=null&&!near(values.total,shown(row.total))))out.total=values.total??null;
+    if(Number.isFinite(values.t)&&Math.abs(values.t-row.t)>=60000)out.t=values.t;
+    return out;
+  },
+  async save(card,row,values){
+    return (await FUEL.request(card,'refuel_save',{id:row.id,revision:row.revision,changes:FUEL.changes(row,values)})).row;
+  },
+};
+
+/* ── The card strip: one compact line per car, a count when several wait, inline fields when opened ── */
+/* Refuelling component: owns the pending-refuel strip, its inline editor (typed litres and total are kept across updates),
+   the save/dismiss requests and the fold timer after a confirmed save. The pending list is backend data held by the bridge
+   (card._compRefuelPrompt); the card passes explicit dependencies (_refuelPart in card.js). */
+function CompanionRefuel(deps){this.d=deps;this.timer=0;
+  /* FUEL.request reads these three names; this narrow object is the only card-shaped value the component hands out */
+  this.api={get _hass(){return deps.hass();},get _rawHass(){return deps.rawHass();},get _companion(){return deps.owner();}};}
+registerCardComponent({id:"refuel",update:card=>card._refuelPart().render(),destroy:card=>card._refuel?.destroy()});
+CompanionRefuel.prototype.destroy=function(){clearTimeout(this.timer);this.timer=0;};
+CompanionRefuel.prototype.render=function(){
+  if(!this.d.el()?.card||!this.d.config())return;
+  let node=this.d.el().card.querySelector(':scope > .fuel-strip');
+  const prompt=this.d.prompt(),rows=prompt?.rows||[];
+  if(node?._fpSaved)return; /* the short "saved" state folds by itself */
+  if(this.d.preview()||!rows.length||this.d.config().hidden.includes('refuel')||!hasFuel(this.d.hass(),this.d.config())){node?.remove();return;}
+  const row=rows[0],count=prompt.count||rows.length,admin=this.d.rawHass()?.user?.is_admin!==false;
+  if(!node){
+    node=document.createElement('section');node.className='fuel-strip';
+    node.addEventListener('input',()=>FUEL.read(node,FUEL.fmt(this.d.hass())));
+    node.addEventListener('keydown',event=>{if(event.key==='Enter'&&event.target.matches('input')){event.preventDefault();node.querySelector('[data-fp=save]')?.click();}});
+    node.addEventListener('click',event=>this.click(node,event));
+    if(this.d.el().costs)this.d.el().costs.before(node);else this.d.el().hero.parentNode.append(node);
+  }
+  node.style.order=String(this.d.config().order.indexOf('refuel'));
+  if(node._fpBusy||(node.classList.contains('open')&&node.dataset.id===row.id&&node.contains(this.d.shadow().activeElement)))return; /* never replace what the user is typing */
+  const signature=JSON.stringify([row,count,admin,this.d.hass()?.locale,this.d.hass()?.config?.currency]);if(node.dataset.signature===signature)return;node.dataset.signature=signature;
+  const keepOpen=node.classList.contains('open')&&node.dataset.id===row.id,typed=keepOpen?[...node.querySelectorAll('input')].map(n=>n.value):null;
+  node.dataset.id=row.id;
+  const fm=FUEL.fmt(this.d.hass()),title=count>1?T('{0} refuellings detected',count):T('Refuelling detected');
+  node.innerHTML='<button type="button" class="fs-head" data-fs="toggle" aria-expanded="false"'+(admin?'':' disabled')+'><span class="fs-ic fp-pump">'+ico('fuel')+(count>1?'<em>'+count+'</em>':'')+'</span><span class="fs-t"><b>'+esc(title)+'</b><small>'+esc(fm.when(row.t)+' · ≈ '+fm.litres(row.litres))+'</small></span><span class="fp-chip">'+esc(T('Cost pending'))+'</span>'+(admin?ico('chevr','chev'):'')+'</button><div class="fs-body" hidden>'+FUEL.editorHtml(row,fm)+'<div class="fp-links"><button type="button" data-fs="history">'+esc(T('Fuel history'))+' ›</button><button type="button" data-fs="dismiss">'+esc(T('Not a refuelling'))+'</button></div></div>';
+  node._fpRow=row;
+  if(keepOpen){this.open(node,true);node.querySelectorAll('input').forEach((n,i)=>{if(typed[i]!=null)n.value=typed[i];});}
+  FUEL.read(node,fm);
+};
+CompanionRefuel.prototype.open=function(node,open){node.classList.toggle('open',open);node.querySelector('.fs-head')?.setAttribute('aria-expanded',String(open));const body=node.querySelector('.fs-body');if(body)body.hidden=!open;};
+CompanionRefuel.prototype.click=async function(node,event){
+  const button=event.target.closest('[data-fs],[data-fp=save]');if(!button||node._fpBusy)return;
+  const action=button.dataset.fs||'save',row=(this.d.prompt()?.rows||[]).find(r=>r.id===node.dataset.id),generation=this.d.generation();
+  if(action==='toggle'){const open=!node.classList.contains('open');this.open(node,open);if(open){const total=node.querySelector('[data-fp=total]');total?.focus({preventScroll:true});}return;}
+  if(action==='history'){
+    this.d.openFuelHistory();return;
+  }
+  if(!row)return;
+  const fm=FUEL.fmt(this.d.hass());
+  if(action==='dismiss'){
+    if(button.dataset.confirm!=='1'){button.dataset.confirm='1';button.classList.add('danger');button.textContent=T('Tap again to dismiss');return;}
+    FUEL.busy(node,true);
+    try{await FUEL.request(this.api,'refuel_remove',{id:row.id,action:'dismiss',revision:row.revision});if(generation!==this.d.generation())return;node.remove();this.d.setPrompt(null);await this.d.reload();}
+    catch(error){FUEL.busy(node,false);FUEL.error(node,tError(error.message||String(error)));}
+    return;
+  }
+  const values=FUEL.read(node,fm);if(!values.ready)return;
+  FUEL.busy(node,true);FUEL.error(node,'');
+  try{
+    const saved=await FUEL.save(this.api,row,values);if(generation!==this.d.generation())return;
+    /* success only after the backend confirmed it; then the strip folds and the next pending one follows */
+    node._fpSaved=true;node._fpBusy=false;node.classList.remove('open');node.classList.add('saved');
+    node.innerHTML='<div class="fs-head" role="status"><span class="fs-ic">'+ico('check')+'</span><span class="fs-t"><b>'+esc(T('Refuelling saved'))+'</b><small>'+esc([fm.litres(saved.litres),saved.total!=null?fm.money(saved.total):T('Cost pending'),saved.price_per_litre!=null?fm.price(saved.price_per_litre):''].filter(Boolean).join(' · '))+'</small></span></div>';
+    clearTimeout(this.timer);this.timer=setTimeout(()=>{this.timer=0;node._fpSaved=false;if(generation!==this.d.generation())return;node.remove();const pending=this.d.prompt();this.d.setPrompt({...pending,rows:(pending?.rows||[]).filter(r=>r.id!==row.id),count:Math.max(0,(pending?.count||1)-1)});this.render();this.d.reload();},2600);
+  }catch(error){if(generation!==this.d.generation())return;FUEL.busy(node,false);FUEL.read(node,fm);FUEL.error(node,T('Could not save. Try again.')+' '+tError(error.message||String(error)));}
+};
+
+/* ── Fuel in the costs tab: the month's refuellings under the one-timeline chart (energy bundle, charging-cost-view.js) ── */
+/* the history's month per host (card or panel): owned here, not stored on the host; the costs tab navigator writes it */
+const FUEL_VIEWS=new WeakMap();
+FUEL.view=host=>{let v=FUEL_VIEWS.get(host);if(!v)FUEL_VIEWS.set(host,v={month:null});return v;};
+FUEL.resetView=host=>FUEL_VIEWS.delete(host);
+FUEL.monthStart=(F,t)=>{if(!F.timeZone){const d=new Date(t);return new Date(d.getFullYear(),d.getMonth(),1).getTime();}const day=Number(new Intl.DateTimeFormat('en-CA',{day:'numeric',timeZone:F.timeZone}).format(new Date(t)));return F.dayStart(t,-(day-1));};
+/* one month of refuellings from the backend, or null for an electric car, an older backend or a starting car; {error:true} when the read failed on a car with fuel (the costs tab then shows no total and no cost per km: electricity alone is never presented as the car's cost) */
+FUEL.loadMonth=async(card,month,next)=>{try{const data=await FUEL.request(card,'refuel_list',{start_time:month/1000,end_time:next/1000});return data?.available?data:null;}catch(_){return (card._hasFuel?card._hasFuel():card._c?.powertrain==='phev')?{error:true}:null;}};
+FUEL.mountHistory=async function(body,card,ctx={}){
+  if(!body||!card)return;
+  const hass=card._hass,F=haFmt(hass),now=Date.now(),state=FUEL.view(card);
+  const openFuel=!!card._compOpenFuel;card._compOpenFuel=false; /* "Fuel history" from the card strip: bring the refuellings into view */
+  const monthStart=t=>FUEL.monthStart(F,t);
+  const month=state.month&&state.month<=now?state.month:monthStart(now),next=monthStart(month+32*86400000);
+  const data=ctx.data||await FUEL.loadMonth(card,month,next); /* null: an electric car, an older backend or a starting car; charging stays as it is */
+  if(!data||data.error||!body.isConnected)return;
+  body.querySelectorAll('.fh-x').forEach(n=>n.remove());
+  const fm=FUEL.fmt(hass,data.currency),admin=hass?.user?.is_admin!==false,box=document.createElement('div');box.className='fh-x';
+  const sum=data.summary||{};
+  const fuelLine=sum.count?[sum.count+' × '+fm.litres(sum.litres||0),sum.average_price!=null?fm.price(sum.average_price):''].filter(Boolean).join(' · '):'';
+  const acts=(admin?'<button type="button" class="cc-button fh-plus" data-fh="add">'+ico('plus')+esc(T('Add refuelling'))+'</button>':'')+(ctx.actions||'');
+  /* ctx.merge (costs tab): one "This month" list, the caller's rows ({t, html}, display only) mixed with the refuellings by date, newest first */
+  const merge=ctx.merge,items=merge?[...data.rows.map(row=>({t:row.t,html:FUEL.rowHtml(row,fm,admin).replace('<div class="fh-row"','<div class="fh-row" role="listitem"')})),...(merge.rows||[])].sort((a,b)=>b.t-a.t):null;
+  const head=merge?(items.length?'<div class="fh-hd"><b>'+esc(merge.title)+'</b>'+(merge.note?'<small>'+esc(merge.note(items.length))+'</small>':'')+'</div>':'')
+    :'<div class="fh-hd"><b>'+esc(T('Refuellings'))+'</b>'+(fuelLine?'<small>'+esc(fuelLine)+'</small>':'')+(sum.unpriced_count?'<span class="fh-pend">'+esc(T('{0} unpriced',sum.unpriced_count))+'</span>':'')+'</div>';
+  box.innerHTML='<section class="fh-fuel" aria-label="'+esc(merge?merge.title:T('Fuel history'))+'">'+head
+    +'<p class="fh-note" data-fh-status hidden></p><div class="fh-list"'+(merge?' role="list"':'')+'>'+(merge?items.map(r=>r.html).join(''):data.rows.length?data.rows.map(row=>FUEL.rowHtml(row,fm,admin)).join(''):'<p class="fh-note">'+esc(T('No refuellings this month.'))+'</p>')+'</div>'
+    +(acts?'<div class="fh-acts">'+acts+'</div>':'')+(admin?'<div class="fh-new"></div>':'')+'</section>';
+  const style=document.createElement('style');style.textContent=companionFuelCss;box.prepend(style);
+  if(ctx.host)ctx.host.replaceChildren(box);else body.prepend(box);
+  if(openFuel)box.scrollIntoView?.({block:'nearest'});
+  const rows=new Map(data.rows.map(r=>[r.id,r])),status=box.querySelector('[data-fh-status]');
+  const say=(text,alert,undo)=>{status.hidden=!text;status.textContent=text||'';status.setAttribute('role',alert?'alert':'status');if(undo){const b=document.createElement('button');b.type='button';b.dataset.fhUndo=undo;b.textContent=T('Undo');status.append(b);}};
+  const reload=ctx.reload||(()=>FUEL.mountHistory(body,card,{...ctx,data:null}));
+  box.addEventListener('input',e=>{const ed=e.target.closest('.fh-edit');if(ed)FUEL.read(ed,fm);});
+  box.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('.fh-edit input')){e.preventDefault();e.target.closest('.fh-edit').querySelector('[data-fp=save]')?.click();}});
+  box.addEventListener('click',async e=>{
+    const b=e.target.closest('button');if(!b||b.disabled)return;
+    if(b.dataset.fhUndo){try{await FUEL.request(card,'refuel_remove',{id:b.dataset.fhUndo,action:'restore',revision:Number(b.dataset.revision)});reload();}catch(error){say(tError(error.message||String(error)),true);}return;}
+    if(b.dataset.fh==='add'){const host=box.querySelector('.fh-new');if(host.firstChild){host.replaceChildren();return;}host.innerHTML='<div class="fh-edit" data-new="1">'+FUEL.editorHtml(null,fm,{when:FUEL.localInput(Date.now(),fm.f.timeZone)})+'</div>';FUEL.read(host.firstChild,fm);host.querySelector('[data-fp=litres]').focus();return;}
+    const edit=b.closest('.fh-edit'),line=b.closest('.fh-row');
+    if(b.dataset.fhEdit){const id=b.dataset.fhEdit,open=[...box.querySelectorAll('.fh-edit[data-id]')].find(n=>n.dataset.id===id);box.querySelectorAll('.fh-edit[data-id]').forEach(n=>n.remove());box.querySelectorAll('[data-fh-edit]').forEach(n=>n.setAttribute('aria-expanded','false'));if(open)return;const row=rows.get(id),node=document.createElement('div');node.className='fh-edit';node.dataset.id=id;node.innerHTML=FUEL.editorHtml(row,fm,{when:FUEL.localInput(row.t,fm.f.timeZone)})+'<div class="fp-links">'+(row.litres_corrected!=null?'<button type="button" data-fh-act="estimate">'+esc(T('Restore estimate'))+' ('+esc(fm.litres(row.litres_estimated))+')</button>':'')+(row.source!=='manual'?'<button type="button" data-fh-act="dismiss">'+esc(T('Not a refuelling'))+'</button>':'')+'<button type="button" data-fh-act="delete">'+esc(T('Delete'))+'</button></div>';node._fpRow=row;line.after(node);b.setAttribute('aria-expanded','true');FUEL.read(node,fm);node.querySelector('[data-fp=total]').focus({preventScroll:true});return;}
+    if(!edit||edit._fpBusy)return;
+    const row=rows.get(edit.dataset.id);
+    if(b.dataset.fhAct){
+      const act=b.dataset.fhAct;
+      if(act!=='estimate'&&b.dataset.confirm!=='1'){b.dataset.confirm='1';b.classList.add('danger');b.textContent=act==='delete'?T('Tap again to delete'):T('Tap again to dismiss');return;}
+      FUEL.busy(edit,true);
+      try{let done=null;if(act==='estimate')await FUEL.request(card,'refuel_save',{id:row.id,revision:row.revision,changes:{litres:null}});else done=(await FUEL.request(card,'refuel_remove',{id:row.id,action:act,revision:row.revision})).row;
+        await reload();if(done){const n=body.querySelector('.fh-x [data-fh-status]');if(n){n.hidden=false;n.textContent=act==='delete'?T('Refuelling deleted.'):T('Refuelling dismissed.');const u=document.createElement('button');u.type='button';u.dataset.fhUndo=row.id;u.dataset.revision=String(done.revision);u.textContent=T('Undo');n.append(u);}}
+      }catch(error){FUEL.busy(edit,false);FUEL.error(edit,tError(error.message||String(error)));}
+      return;
+    }
+    if(b.dataset.fp!=='save')return;
+    const values=FUEL.read(edit,fm);if(!values.ready)return;
+    FUEL.busy(edit,true);FUEL.error(edit,'');
+    try{
+      if(edit.dataset.new){
+        const made=await FUEL.request(card,'refuel_create',{t:values.t,litres:values.litres,total:values.total,force:edit.dataset.force==='1'});
+        if(made.overlap){FUEL.busy(edit,false);FUEL.read(edit,fm);edit.dataset.force='1';const o=made.overlap;say(T('A detected refuelling on {0} is close to this time. Complete it instead, or tap ✓ again to add a separate one.',fm.when(o.t)));const go=document.createElement('button');go.type='button';go.textContent=T('Complete it');go.addEventListener('click',async()=>{state.month=monthStart(o.t);await reload();[...body.querySelectorAll('[data-fh-edit]')].find(n=>n.dataset.fhEdit===o.id)?.click();const ed=[...body.querySelectorAll('.fh-edit[data-id]')].find(n=>n.dataset.id===o.id);if(ed){ed.querySelector('[data-fp=litres]').value=fm.input(values.litres,2);ed.querySelector('[data-fp=total]').value=fm.input(values.total,2);FUEL.read(ed,fm);}});status.append(go);return;}
+        state.month=monthStart(values.t);
+      }else{
+        await FUEL.save(card,row,values);
+      }
+      await reload();const n=body.querySelector('.fh-x [data-fh-status]');if(n){n.hidden=false;n.textContent=T('Refuelling saved');}
+      card._loadRemote?.(); /* the card strip follows at once */
+    }catch(error){FUEL.busy(edit,false);FUEL.read(edit,fm);FUEL.error(edit,T('Could not save. Try again.')+' '+tError(error.message||String(error)));}
+  });
+};
+FUEL.rowHtml=function(row,fm,admin){
+  const mark=row.source==='manual'?'<span class="fh-mk">'+esc(T('manual'))+'</span>':row.litres_corrected!=null?'<span class="fh-mk c">'+esc(T('corrected'))+'</span>':'<span class="fh-mk">≈ '+esc(row.source==='fuel_percent'?T('from fuel level'):T('estimate'))+'</span>';
+  const value=row.total!=null?'<b>'+esc(fm.money(row.total))+'</b>'+(row.price_per_litre!=null?'<small>'+esc(fm.price(row.price_per_litre))+'</small>':''):'<span class="fh-pend">'+esc(T('Cost pending'))+'</span>';
+  return '<div class="fh-row" data-refuel="'+esc(row.id)+'"><span class="fh-ic">'+ico('fuel')+'</span><div class="fh-m"><b>'+esc(fm.when(row.t))+'</b><small>'+(['sensor','fuel_percent'].includes(row.quantity_source)?'≈ ':'')+esc(fm.litres(row.litres))+' '+mark+'</small></div><div class="fh-v">'+value+'</div>'+(admin?'<button type="button" class="fh-ed" data-fh-edit="'+esc(row.id)+'" aria-expanded="false" aria-label="'+esc(T('Edit refuelling'))+'" title="'+esc(T('Edit refuelling'))+'">'+ico('pen')+'</button>':'<span></span>')+'</div>';
 };
 
 /* Optional, lazy charging-current chart. Never sends vehicle commands. */
-const curveRender=DeepalS05Card.prototype._render;
-DeepalS05Card.prototype._render=function(...args){
-  const result=curveRender.apply(this,args);
-  if(!this._c||!this._el?.card)return result;
+/* Charging curve component (see CARD_COMPONENT_ORDER in card.js). Legacy: still reads and writes card fields directly. */
+function companionCurveUpdate(){
+  if(!this._c||!this._el?.card)return;
   const enabled=!this._c.hidden.includes('curve');
   const flowing=this._n('sensor.ac_charge_current')>.5||this._n('sensor.dc_charge_current')>.5||this._n('sensor.charge_current')>.5;
   // One zero reading in the middle of a charge must not remove and reload the curve: keep it for a minute after the last current.
   // The simulated preview follows its switch at once.
   if(flowing)this._curveSeen=Date.now();
   const charging=flowing||(!!this._curveSeen&&(!this._previewSourceHass||this._previewMode==='live')&&(this._s('binary_sensor.charging')==='on'||Date.now()-this._curveSeen<60000));
-  if(!enabled||!charging){this._chargingCurve?.destroy();this._chargingCurve=null;this._curveLoad=null;this._el.card.querySelector(':scope > .charging-curve-block')?.remove();return result;}
-  if(this._chargingCurve){this._chargingCurve.update();return result;}
+  if(!enabled||!charging){this._chargingCurve?.destroy();this._chargingCurve=null;this._curveLoad=null;this._el.card.querySelector(':scope > .charging-curve-block')?.remove();return;}
+  if(this._chargingCurve){this._chargingCurve.update();return;}
   if(!this._curveLoad){
     const token={};this._curveLoad=token;
-    import('/deepal_companion/frontend/charging-curve.js?v=2.0.1-b5&rev=20261128-07').then(module=>{
+    import('/deepal_companion/frontend/charging-curve.js?v=2.0.1-b6&rev=20261201-01').then(module=>{
       if(this._curveLoad!==token||!this.isConnected)return;
       this._curveLoad=null;this._chargingCurve=module.mountCurve(this);this._chargingCurve.update();
     }).catch(()=>{if(this._curveLoad===token){this._curveLoad=null;this._toast('Charging curve could not be loaded.','error');}});
   }
-  return result;
-};
-const curveDisconnected=DeepalS05Card.prototype.disconnectedCallback;
-DeepalS05Card.prototype.disconnectedCallback=function(){this._curveLoad=null;this._chargingCurve?.destroy();this._chargingCurve=null;curveDisconnected.call(this);};
+}
+registerCardComponent({id:"charge-curve",update:card=>companionCurveUpdate.call(card),
+  destroy(card){card._curveLoad=null;card._chargingCurve?.destroy();card._chargingCurve=null;}});
 
 /* Live cost of the running charge. Frontend only: reads sessions_page and costs_get, and the only write is the Companion charging settings.
    The block appears with the charging curve (or in the charge area) while charging, and never together with the end-of-charge prompt. */
 const CC_CURRENT_SENSORS=['sensor.ac_charge_current','sensor.dc_charge_current','sensor.charge_current'];
 const CC_DEMO_PROFILES=[{id:'home',name:'Home',price:.25,free:false,efficiency:90},{id:'free',name:'Free',price:null,free:true,efficiency:90}];
-const ccRender=DeepalS05Card.prototype._render;
-DeepalS05Card.prototype._render=function(...args){
-  const result=ccRender.apply(this,args);
-  try{this._renderChargeCost();}catch(error){console.error('Deepal Companion charge cost',error);}
-  return result;
-};
-const ccDisconnected=DeepalS05Card.prototype.disconnectedCallback;
-DeepalS05Card.prototype.disconnectedCallback=function(){this._ccDestroy();ccDisconnected.call(this);};
-DeepalS05Card.prototype._ccDestroy=function(){
-  const state=this._cc;if(state){state.dead=true;clearTimeout(state.timer);clearTimeout(state.leaveTimer);}
-  const chip=this._el?.charge?.querySelector('[data-cg-cost]');if(chip)chip.innerHTML='';
-  this._cc=null;this._ccSeen=0;
-  this._el?.card?.querySelector('.charge-cost-live')?.remove();
+/* Charging Costs component: owns its state (row, profiles, locations, request flags, editor choice, timers) and the hold-over
+   time after the current stops. The card passes explicit dependencies (see _chargeCostPart in card.js); the backend stays the
+   only owner of costs, profiles and receipts. */
+function CompanionChargeCost(deps){this.d=deps;this.state=null;this.seen=0;}
+registerCardComponent({id:"charge-cost",
+  update(card){try{card._chargeCostPart().update();}catch(error){console.error('Deepal Companion charge cost',error);}},
+  destroy:card=>card._chargeCost?.destroy()});
+CompanionChargeCost.prototype.destroy=function(){
+  const state=this.state;if(state){state.dead=true;clearTimeout(state.timer);clearTimeout(state.leaveTimer);}
+  const chip=this.d.el()?.charge?.querySelector('[data-cg-cost]');if(chip)chip.innerHTML='';
+  this.state=null;this.seen=0;
+  this.d.el()?.card?.querySelector('.charge-cost-live')?.remove();
 };
 /* The preview simulates a charge and a pair of locations; it never calls the backend. */
 function ccDemoRow(profile){
@@ -5949,56 +6078,57 @@ function ccDemoRow(profile){
     assignment:profile?{profile,energy:null,total:null}:null,pricing:{energy:profile?energy:null,cost,source:'battery',estimated:true,cost_estimated:!!(profile&&!profile.free&&cost!==null)}};
 }
 /* The settings preview shows the real charge cost while it shows live data; only the simulated modes use the demo. */
-DeepalS05Card.prototype._ccDemo=function(){return !!this._isCompanionPreview&&this._previewMode!=='live';};
-DeepalS05Card.prototype._renderChargeCost=function(){
-  const card=this._el?.card;if(!this._c||!card)return;
-  const demo=this._ccDemo();
-  let state=this._cc;
-  if(state&&state.generation!==this._compGeneration){this._ccDestroy();state=null;}
-  const flowing=CC_CURRENT_SENSORS.some(id=>this._n(id)>.5);
-  if(flowing)this._ccSeen=Date.now();
-  const charging=flowing||(!!this._ccSeen&&(!this._previewSourceHass||this._previewMode==='live')&&(this._s('binary_sensor.charging')==='on'||Date.now()-this._ccSeen<60000));
+CompanionChargeCost.prototype.demo=function(){return this.d.demo();};
+CompanionChargeCost.prototype.update=function(){
+  const card=this.d.el()?.card;if(!this.d.config()||!card)return;
+  if(!this.d.connected())return; /* destroy ran on disconnect: a detached card that still receives hass must not rebuild state or fetch; the first update after reconnect does */
+  const demo=this.demo();
+  let state=this.state;
+  if(state&&state.generation!==this.d.generation()){this.destroy();state=null;}
+  const flowing=CC_CURRENT_SENSORS.some(id=>this.d.num(id)>.5);
+  if(flowing)this.seen=Date.now();
+  const charging=flowing||(!!this.seen&&this.d.live()&&(this.d.str('binary_sensor.charging')==='on'||Date.now()-this.seen<60000));
   /* the end-of-charge prompt and this block are never visible together */
-  if(!charging||card.querySelector(':scope > .charge-assignment-prompt')){if(state&&!charging)this._ccDestroy();else card.querySelector('.charge-cost-live')?.remove();return;}
-  if(!state){state=this._cc={generation:this._compGeneration,row:null,profiles:null,locations:[],fetching:false,fetched:0,pct:null,editing:false,busy:false,choice:'',timer:0,dead:false,demoProfile:null};}
+  if(!charging||card.querySelector(':scope > .charge-assignment-prompt')){if(state&&!charging)this.destroy();else card.querySelector('.charge-cost-live')?.remove();return;}
+  if(!state){state=this.state={generation:this.d.generation(),row:null,profiles:null,locations:[],fetching:false,fetched:0,pct:null,editing:false,busy:false,choice:'',timer:0,dead:false,demoProfile:null};}
   if(demo)state.row=ccDemoRow(state.demoProfile);
-  else this._ccSchedule(state);
-  this._ccPaint(state,demo);
+  else this.schedule(state);
+  this.paint(state,demo);
 };
-DeepalS05Card.prototype._ccSchedule=function(state){
+CompanionChargeCost.prototype.schedule=function(state){
   if(state.fetching||state.dead)return;
-  const pct=Math.round(this._n('sensor.battery_level'));
+  const pct=Math.round(this.d.num('sensor.battery_level'));
   const due=!state.fetched||Date.now()-state.fetched>=60000||(Number.isFinite(pct)&&pct!==state.pct);
-  if(due)this._ccFetch(state,pct);
+  if(due)this.fetch(state,pct);
 };
-DeepalS05Card.prototype._ccFetch=async function(state,pct=Math.round(this._n('sensor.battery_level'))){
-  if(state.fetching||state.dead||!this._rawHass||!this._companion)return;
+CompanionChargeCost.prototype.fetch=async function(state,pct=Math.round(this.d.num('sensor.battery_level'))){
+  if(state.fetching||state.dead||!this.d.rawHass()||!this.d.owner())return;
   state.fetching=true;state.pct=Number.isFinite(pct)?pct:null;
-  const generation=this._compGeneration,admin=!!this._rawHass.user?.is_admin;
+  const generation=this.d.generation(),admin=!!this.d.rawHass().user?.is_admin;
   try{
-    const page=await companionRequest(this._rawHass,this._companion,'sessions_page',{sort:'newest',limit:1});
-    if(state.dead||generation!==this._compGeneration)return;
+    const page=await companionRequest(this.d.rawHass(),this.d.owner(),'sessions_page',{sort:'newest',limit:1});
+    if(state.dead||generation!==this.d.generation())return;
     const row=page?.rows?.[0];state.row=row&&row.live?row:null;state.locations=page?.locations||[];
     if(admin&&(!state.profiles||state.reloadProfiles)){
-      const costs=await companionRequest(this._rawHass,this._companion,'costs_get');
-      if(state.dead||generation!==this._compGeneration)return;
+      const costs=await companionRequest(this.d.rawHass(),this.d.owner(),'costs_get');
+      if(state.dead||generation!==this.d.generation())return;
       state.profiles=costs?.value?.profiles||[];state.reloadProfiles=false;
     }
   }catch(error){/* keep the last values; the next attempt is a minute away or follows a battery change */}
   finally{
     state.fetching=false;state.fetched=Date.now();clearTimeout(state.timer);
-    if(!state.dead)state.timer=setTimeout(()=>{if(!state.dead&&this._cc===state)this._renderChargeCost();},60000);
+    if(!state.dead)state.timer=setTimeout(()=>{if(!state.dead&&this.state===state)this.update();},60000);
   }
-  if(!state.dead&&generation===this._compGeneration)this._ccPaint(state,false);
+  if(!state.dead&&generation===this.d.generation())this.paint(state,false);
 };
 /* The cost chip in the charging block: the amount at a glance; for an admin it opens the location selector. */
-DeepalS05Card.prototype._ccChip=function(info){
-  const charge=this._el?.charge,slot=charge?.querySelector('[data-cg-cost]');if(!slot)return;
+CompanionChargeCost.prototype.chip=function(info){
+  const charge=this.d.el()?.charge,slot=charge?.querySelector('[data-cg-cost]');if(!slot)return;
   if(!charge._ccBound){
     charge._ccBound=true;
     charge.addEventListener('click',event=>{
-      const chip=event.target.closest('[data-cc-chip]'),state=this._cc;if(!chip||!state?.row||state.busy)return;
-      state.editing=!state.editing;state.choice='';this._ccPaint(state,this._ccDemo());
+      const chip=event.target.closest('[data-cc-chip]'),state=this.state;if(!chip||!state?.row||state.busy)return;
+      state.editing=!state.editing;state.choice='';this.paint(state,this.demo());
     });
   }
   if(!info){slot.innerHTML='';return;}
@@ -6006,14 +6136,15 @@ DeepalS05Card.prototype._ccChip=function(info){
   slot.setAttribute('aria-live','polite');
   slot.innerHTML='<'+tag+' class="cg-chip"'+attrs+'>'+ico('plug')+'<b data-cc-chip-amount>'+esc(info.amount)+'</b>'+(info.name?'<small>'+esc(info.name)+'</small>':'')+(info.admin?ico('mdi:pencil-outline'):'')+'</'+tag+'>';
 };
-DeepalS05Card.prototype._ccPaint=function(state,demo){
-  const card=this._el?.card;if(!card||state.dead)return;
+CompanionChargeCost.prototype.paint=function(state,demo){
+  const card=this.d.el()?.card;if(!card||state.dead)return;
   let node=card.querySelector('.charge-cost-live');
   const row=state.row;
-  if(!row){node?.remove();this._ccChip(null);return;}
-  const admin=!!this._rawHass?.user?.is_admin;
-  const lang=this._hass?.locale?.language||'en',currency=this._hass?.config?.currency||'EUR';
+  if(!row){node?.remove();this.chip(null);return;}
+  const admin=!!this.d.rawHass()?.user?.is_admin;
+  const lang=this.d.hass()?.locale?.language||'en',currency=this.d.hass()?.config?.currency||'EUR';
   const money=value=>{try{return new Intl.NumberFormat(lang,{style:'currency',currency}).format(value);}catch(error){return new Intl.NumberFormat(lang,{style:'currency',currency:'EUR'}).format(value);}};
+  const sign=currencySymbol(currency,lang);
   const number=new Intl.NumberFormat(lang,{maximumFractionDigits:1});
   const record=row.assignment,profile=record?.profile,pricing=row.pricing||{},assigned=!!profile?.id;
   const estimated=typeof pricing.cost_estimated==='boolean'?pricing.cost_estimated:pricing.estimated===true;
@@ -6024,14 +6155,14 @@ DeepalS05Card.prototype._ccPaint=function(state,demo){
   const parts=[];
   if(assigned){
     parts.push(profile.name||state.locations.find(item=>item.id===profile.id)?.name||profile.id);
-    if(!profile.free&&profile.price!=null)parts.push(String(profile.price)+' €/kWh');
+    if(!profile.free&&profile.price!=null)parts.push(String(profile.price)+' '+sign+'/kWh');
     if(pricing.energy!=null)parts.push((pricing.estimated===true?'≈ ':'')+number.format(pricing.energy)+' kWh');
   }
   const sub=assigned?parts.join(' · '):'';
-  this._ccChip({amount,name:assigned?parts[0]:'',admin});
+  this.chip({amount,name:assigned?parts[0]:'',admin});
   const slot=card.querySelector(':scope > .charging-curve-block [data-curve-cost]');
   /* with the curve: always a slim bar at its foot. Without it: a selector strip that shows while a location is being chosen and fades away once it is saved */
-  const showStrip=!!slot||(admin&&(state.editing||(!assigned&&this._c.charge_cost_selector!==false)));
+  const showStrip=!!slot||(admin&&(state.editing||(!assigned&&this.d.config().charge_cost_selector!==false)));
   const showPicker=admin&&(!slot||!assigned||state.editing);
   if(!showStrip){
     if(node&&!node.classList.contains('leaving')){
@@ -6042,26 +6173,26 @@ DeepalS05Card.prototype._ccPaint=function(state,demo){
   }
   if(node?.classList.contains('leaving')){node.classList.remove('leaving');clearTimeout(state.leaveTimer);}
   const profiles=demo?CC_DEMO_PROFILES:(state.profiles||state.locations);
-  const options=profiles.map(item=>({id:item.id,label:(item.name||item.id)+(item.free?' · '+T('Free'):item.price!=null?' · '+String(item.price)+' €/kWh':'')}));
+  const options=profiles.map(item=>({id:item.id,label:(item.name||item.id)+(item.free?' · '+T('Free'):item.price!=null?' · '+String(item.price)+' '+sign+'/kWh':'')}));
   const currentId=assigned&&profile.id!=='manual'?profile.id:'';
   const structure=JSON.stringify([admin,assigned,showPicker,state.busy,options,currentId]);
   if(!node){
     node=document.createElement('section');node.className='charge-cost-live';node.setAttribute('aria-label',T('This charge'));
-    node.addEventListener('change',event=>{if(event.target.matches('select')){state.choice=event.target.value;this._ccSyncSave(node);}});
+    node.addEventListener('change',event=>{if(event.target.matches('select')){state.choice=event.target.value;this.syncSave(node);}});
     node.addEventListener('click',event=>{
       const button=event.target.closest('[data-cc]');if(!button||button.disabled)return;
       const action=button.dataset.cc;
-      if(action==='change'){state.editing=true;state.choice='';this._ccPaint(state,this._ccDemo());}
-      else if(action==='cancel'){state.editing=false;state.choice='';this._ccPaint(state,this._ccDemo());}
-      else if(action==='save')this._ccSave(state,node);
+      if(action==='change'){state.editing=true;state.choice='';this.paint(state,this.demo());}
+      else if(action==='cancel'){state.editing=false;state.choice='';this.paint(state,this.demo());}
+      else if(action==='save')this.save(state,node);
     });
   }
   if(slot){if(node.parentNode!==slot)slot.append(node);node.style.order='';}
   else{
-    let anchor=this._el.charge;while(anchor&&anchor.parentNode!==card)anchor=anchor.parentNode;
+    let anchor=this.d.el().charge;while(anchor&&anchor.parentNode!==card)anchor=anchor.parentNode;
     if(anchor){if(node.parentNode!==card||node.previousElementSibling!==anchor)anchor.after(node);}
     else if(node.parentNode!==card)(card.querySelector(':scope > .foot'))?card.querySelector(':scope > .foot').before(node):card.append(node);
-    node.style.order=String(Math.max(0,this._c.order.indexOf('charge')));
+    node.style.order=String(Math.max(0,this.d.config().order.indexOf('charge')));
   }
   if(node.dataset.structure!==structure){
     node.dataset.structure=structure;
@@ -6072,7 +6203,7 @@ DeepalS05Card.prototype._ccPaint=function(state,demo){
         :(admin&&assigned?'<button type="button" class="cc-icon" data-cc="change" aria-label="'+esc(T('Change'))+'" title="'+esc(T('Change'))+'">'+ico('mdi:pencil-outline')+'</button>':''));
     if(showPicker){
       const select=node.querySelector('select');select.value=keep&&[...select.options].some(item=>item.value===keep)?keep:currentId;state.choice=select.value;
-      this._ccSyncSave(node);window.__DEEPAL_COMPANION_UI?.enhanceChoices(node,this._hass);
+      this.syncSave(node);window.__DEEPAL_COMPANION_UI?.enhanceChoices(node,this.d.hass());
     }
   }
   /* text-only updates keep focus and avoid redrawing the block */
@@ -6080,44 +6211,460 @@ DeepalS05Card.prototype._ccPaint=function(state,demo){
   if(amountNode.textContent!==amount)amountNode.textContent=amount;
   if(subNode.textContent!==sub)subNode.textContent=sub;
 };
-DeepalS05Card.prototype._ccSyncSave=function(node){
+CompanionChargeCost.prototype.syncSave=function(node){
   const select=node.querySelector('select'),save=node.querySelector('[data-cc=save]');if(!select||!save)return;
   const current=node.dataset.structure?JSON.parse(node.dataset.structure)[5]:'';
   save.disabled=!select.value||select.value===current||select.disabled;
 };
-DeepalS05Card.prototype._ccSave=async function(state,node){
+CompanionChargeCost.prototype.save=async function(state,node){
   const select=node.querySelector('select'),profileId=select?.value;
   if(!profileId||state.busy)return;
-  if(this._ccDemo()){
+  if(this.demo()){
     state.demoProfile=CC_DEMO_PROFILES.find(item=>item.id===profileId)||null;state.editing=false;state.choice='';
-    this._renderChargeCost();this._toast(T('Demo: location chosen. No costs were saved.'),'ok');return;
+    this.update();this.d.toast(T('Demo: location chosen. No costs were saved.'),'ok');return;
   }
-  const row=state.row,generation=this._compGeneration;if(!row)return;
-  state.busy=true;this._ccPaint(state,false);
+  const row=state.row,generation=this.d.generation();if(!row)return;
+  state.busy=true;this.paint(state,false);
   try{
     const record=row.assignment;
     if(!record){
-      await companionRequest(this._rawHass,this._companion,'charge_profile_assign',{session_id:row.id,profile_id:profileId});
+      await companionRequest(this.d.rawHass(),this.d.owner(),'charge_profile_assign',{session_id:row.id,profile_id:profileId});
     }else{
       /* a location correction replaces only the profile: a typed receipt (energy, total) is kept exactly as it is */
       const source=(state.profiles||[]).find(item=>item.id===profileId);
       if(!source)throw Error(T('Choose a charging profile.'));
       const key=String(Math.round(row.s/1000));
-      await companionRequest(this._rawHass,this._companion,'costs_set',{changes:{sessions:{[key]:{...record,profile:structuredClone(source)}}},expected_changes:{sessions:{[key]:record}}});
+      await companionRequest(this.d.rawHass(),this.d.owner(),'costs_set',{changes:{sessions:{[key]:{...record,profile:structuredClone(source)}}},expected_changes:{sessions:{[key]:record}}});
     }
-    if(state.dead||generation!==this._compGeneration)return;
+    if(state.dead||generation!==this.d.generation())return;
     state.editing=false;state.choice='';
   }catch(error){
-    if(state.dead||generation!==this._compGeneration)return;
+    if(state.dead||generation!==this.d.generation())return;
     state.busy=false;
-    if(/changed elsewhere/i.test(error.message||''))this._toast(T('Settings changed elsewhere and were reloaded. Please repeat your change.'),'error');
-    else this._toast(tError(error.message||String(error)),'error');
+    if(/changed elsewhere/i.test(error.message||''))this.d.toast(T('Settings changed elsewhere and were reloaded. Please repeat your change.'),'error');
+    else this.d.toast(tError(error.message||String(error)),'error');
     state.reloadProfiles=true;state.editing=false;state.choice='';
   }
-  if(state.dead||generation!==this._compGeneration)return;
+  if(state.dead||generation!==this.d.generation())return;
   state.busy=false;state.fetched=0;state.fetching=false;
-  await this._ccFetch(state);
+  await this.fetch(state);
 };
+
+/* Card-level Notifications component: the bell badge in the card header, the unread count for this Home Assistant user
+   (kept by the backend, so it follows the user across devices), the one-a-minute refresh while the page is visible and the
+   mark-seen call. The notification list, rules and panel stay in their own served modules; the card opens the popup and
+   passes explicit dependencies (_notificationPart in card.js). */
+function CompanionNotificationCard(deps){this.d=deps;this.unread=0;this.timer=0;this.busy=false;}
+CompanionNotificationCard.prototype.paint=function(){
+  const button=this.d.el()?.nfbell;if(!button)return;
+  button.hidden=(this.d.config().top_buttons_hidden||[]).includes('bell');
+  const n=button.hidden||this.d.preview()?0:this.unread||0,key=String(n);
+  if(button._drawn!==key){button._drawn=key;button.innerHTML=ico('chat')+(n?`<i class="bdg">${n>9?'9+':n}</i>`:'');button.title=T('Notifications')+(n?` · ${n}`:'');button.setAttribute('aria-label',button.title);}
+  /* only a connected card refreshes: a reply that lands after disconnect must not restart the timer on a removed card */
+  if(!button.hidden&&!this.timer&&this.d.connected()){this.check();this.timer=setInterval(()=>this.check(),60000);}
+};
+/* One small request a minute while the page is visible; never in the settings preview, never while the list is open. */
+CompanionNotificationCard.prototype.check=async function(mark){
+  if(this.d.preview())return;
+  const h=this.d.hass();if((!mark&&(document.hidden||this.d.sheetOpen()))||!h||!h.companionRequest||(h.user&&h.user.is_admin===false)||this.busy)return;
+  this.busy=true;
+  try{
+    const r=await h.companionRequest("notifications_unread",mark?{mark:true}:{}),n=Number(r&&r.unread)||0;
+    if(n!==this.unread){this.unread=n;this.paint();}
+  }catch(e){/* the badge is optional */}finally{this.busy=false;}
+};
+CompanionNotificationCard.prototype.markSeen=function(){
+  if(this.d.preview())return;
+  if(this.unread){this.unread=0;this.paint();}
+  this.busy=false;this.check(true);
+};
+CompanionNotificationCard.prototype.destroy=function(){clearInterval(this.timer);this.timer=0;};
+
+/* Information Tiles component: the tile markup of the Info section (built-in items from INFO_ITEMS in the configured order and
+   visibility, then the custom items) and its write into the section. Stateless: the card passes the configuration and these
+   lookups (deps): hasFuel(), chargerLimitTile(), plan() -> {on, text} | null, numeric(id) -> {v, stale}, str(id), fmtNum(n, d),
+   unit(id), entityId(id), entity(id). Taps and keys on the tiles (data-ent, data-plan, data-tap, data-hold) stay with the card's
+   shared handlers; INFO_ITEMS stays in card.js because Statistics and the settings use it too. */
+function infoTilesMarkup(c, deps) {
+  const tiles = [];
+  for (const id of c.info_order.filter(id=>(c.info||[]).includes(id))) {
+    const it = INFO_ITEMS[id]; if (!it) continue;
+    if (id === "charger_limit") { const ct = deps.chargerLimitTile(); if (ct) tiles.push(ct); continue; }
+    if ((id === "fuel_level" || id === "fuel_volume") && !deps.hasFuel()) continue;
+    if (id === "charge_plan") {
+      const plan = deps.plan(); if (!plan) continue;
+      tiles.push(`<div class="tile" data-plan role="button" tabindex="0">${ico("plan")}<div><div class="v">${esc(plan.text)}</div><div class="l">${esc(T("Charge plan"))}</div></div>${plan.on ? '<i class="cpd"></i>' : ""}</div>`);
+      continue;
+    }
+    const { v: n } = it[3] === null ? { v: null } : deps.numeric(it[0]);
+    const s = deps.str(it[0]);
+    if (s === null && n === null) continue;
+    const val = it[3] === null ? (s === null ? "--" : stateText(s)) : n === null ? "--" : `${deps.fmtNum(n, it[3])} ${deps.unit(it[0])}`.trim();
+    tiles.push(`<div class="tile" data-ent="${esc(deps.entityId(it[0]))}" role="button" tabindex="0">${ico(it[2])}<div><div class="v">${esc(val)}</div><div class="l">${esc(T(it[1]))}</div></div></div>`);
+  }
+  for (const x of c.info_custom || []) {
+    const o = deps.entity(x.entity), n = o ? parseFloat(o.state) : NaN;
+    const val = !o || BAD.includes(o.state) ? "--" : Number.isFinite(n) ? `${deps.fmtNum(n, 1)} ${o.attributes?.unit_of_measurement || x.unit || ""}`.trim() : stateText(o.state);
+    tiles.push(`<div class="tile" data-ent="${esc(x.entity)}" role="button" tabindex="0"${x.tap_action ? ` data-tap="${esc(JSON.stringify(x.tap_action))}"` : ""}${x.hold_action ? ` data-hold="${esc(JSON.stringify(x.hold_action))}"` : ""}>${ico(x.icon || "info")}<div><div class="v">${esc(val)}</div><div class="l">${esc(x.label || o?.attributes?.friendly_name || x.entity)}</div></div></div>`);
+  }
+  return tiles;
+}
+/* The section is hidden when it has no tiles or the user hid it. */
+function infoTilesPaint(host, tiles, hidden) {
+  host.innerHTML = tiles.join("");
+  host.toggleAttribute("data-off", !tiles.length || hidden);
+}
+
+/* Climate. Stateless presentation (airflow graphic and its colour, the climate sheet frame, the interior seat layer, the
+   seat/steering-wheel indicator) plus CompanionClimate: one instance per card owning the target-temperature draft, the
+   temperature wheel (state, listeners, animation frame, timers) and the quick-preconditioning line and its request state.
+   The card keeps the shared infrastructure: the confirm sheet (_askTemp/_needTempConfirm), the pending-command machinery
+   (_pending, power button), _climateIsOn, seats (_opt/_spot) and sheet routing; it passes them in as explicit callbacks.
+   Vehicle commands are sent only from a user action (wheel settle, step, Start/Stop): never on construction, render or reconnect. */
+/* the airflow graphic is the same for every card: built once */
+let CLIMATE_AIR_SVG = null;
+function climateAirSvgBuild() {
+  // middle vents: fan; side vents (dashboard slits): thin "natural" flow lines
+  const R = [
+    [[244, 170, 236, 195, 190, 218, 160, 233], [236, 172, 232, 200, 222, 232, 205, 250]],
+    [[270, 170, 284, 198, 320, 216, 350, 233], [262, 172, 268, 205, 285, 235, 300, 250]],
+  ];
+  const f = (n) => n.toFixed(1), P = (p) => `M${f(p[0])} ${f(p[1])}C${f(p[2])} ${f(p[3])} ${f(p[4])} ${f(p[5])} ${f(p[6])} ${f(p[7])}`;
+  const grad = (id, x0, y0, x1, y1) => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${f(x0)}" y1="${f(y0)}" x2="${f(x1)}" y2="${f(y1)}"><stop offset="0" style="stop-color:var(--a0)" stop-opacity=".95"/><stop offset=".55" style="stop-color:var(--a1)" stop-opacity=".6"/><stop offset="1" style="stop-color:var(--a2)" stop-opacity="0"/></linearGradient>`;
+  let defs = '<filter id="airb" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="2.2"/></filter><filter id="airb2" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation=".6"/></filter><filter id="airb3" x="-20%" y="-10%" width="140%" height="120%"><feGaussianBlur stdDeviation=".45"/></filter>', body = "";
+  R.forEach(([A, B], r) => {
+    const N = 9, x0 = (A[0] + B[0]) / 2, y0 = (A[1] + B[1]) / 2, x1 = (A[6] + B[6]) / 2, y1 = (A[7] + B[7]) / 2;
+    defs += grad("ag" + r, x0, y0, x1, y1);
+    const Br = `L${f(B[6])} ${f(B[7])}C${f(B[4])} ${f(B[5])} ${f(B[2])} ${f(B[3])} ${f(B[0])} ${f(B[1])}Z`;
+    body += `<path class="bg" d="${P(A)}${Br}" fill="url(#ag${r})" filter="url(#airb)" style="--d:${(-r * 0.7).toFixed(1)}s"/>`;
+    let st = "";
+    for (let k = 0; k < N; k++) {
+      const t = k / (N - 1), s = A.map((v, i) => v * (1 - t) + B[i] * t);
+      const edge = k === 0 || k === N - 1, w = edge ? 1 : 1.4 + ((k * 7 + r) % 3) * 0.5;
+      const dl = -(((k * 0.53 + r * 0.9) % 2.4)).toFixed(2), tt = (2.0 + ((k * 5 + r * 3) % 7) * 0.22).toFixed(2);
+      st += `<path class="st" d="${P(s)}" pathLength="100" stroke="url(#ag${r})" stroke-width="${w}" style="--w:${(3.4 + ((k * 3 + r) % 5) * 0.4).toFixed(2)}s;--d:${dl}s;--t:${tt}s"/>`;
+    }
+    body += `<g filter="url(#airb2)">${st}</g>`;
+  });
+  // side slits: right x 438–464 (left is a mirror), flow toward the passengers
+  // right slit: soft flow toward the passengers
+  const W = [[0, 78, -6, -16, -22], [4, 92, 5, -10, -26], [8, 70, -4, -18, -16], [12, 100, 6, -6, -24], [16, 84, -5, -14, -28], [20, 96, 4, -9, -20], [24, 74, -3, -17, -23], [27, 88, 5, -8, -30]];
+  const wisp = (p, k, side, w, da) => `<path class="st" d="${P(p)}" pathLength="100" stroke="url(#as${side})" stroke-width="${w}" stroke-dasharray="${da}" style="--w:${(3.2 + ((k * 3 + side) % 5) * 0.45).toFixed(2)}s;--d:${-(((k * 0.61 + side * 0.9) % 2.4)).toFixed(2)}s;--t:${(2.8 + ((k * 5 + side * 3) % 7) * 0.28).toFixed(2)}s"/>`;
+  defs += grad("as0", 451, 123, 430, 215) + grad("as1", 80, 122, 12, 200);
+  let st = "";
+  W.forEach(([dx, L, a, b, c], k) => { const x = 438 + dx; st += wisp([x, 123, x + a, 123 + L * 0.3, x + b, 123 + L * 0.65, x + c, 123 + L], k, 0, (0.7 + (k % 3) * 0.2).toFixed(2), k % 2 ? "78 22" : "64 36"); });
+  body += `<path class="bg" d="M438 123C436 150 424 175 412 200L440 200C450 175 464 150 465 123Z" fill="url(#as0)" filter="url(#airb)" style="opacity:.4"/><g filter="url(#airb3)">${st}</g>`;
+  // left slit: the air comes out BEHIND the steering wheel (the wheel's interior is hidden with a mask) and flows outward/downward
+  defs += '<mask id="wmask" maskUnits="userSpaceOnUse" x="0" y="0" width="510" height="285"><rect width="510" height="285" fill="#fff"/><ellipse cx="115" cy="137" rx="69" ry="63" fill="#000" filter="url(#airb3)"/></mask>';
+  st = "";
+  for (let k = 0; k < 9; k++) {
+    const sx = 70 + k * 4, ex = 6 + ((k * 7) % 5) * 7, ey = 160 + ((k * 11) % 6) * 9, ph = (k % 3) * 4;
+    st += wisp([sx, 121 + (k % 2), sx - 28, 123 + ph, ex + 24, ey - 48 - ph, ex, ey], k, 1, (0.7 + (k % 3) * 0.2).toFixed(2), k % 2 ? "78 22" : "62 38");
+  }
+  body += `<g mask="url(#wmask)"><path class="bg" d="M72 120C40 122 20 140 4 170L4 205C30 190 44 160 82 126Z" fill="url(#as1)" filter="url(#airb)" style="opacity:.45"/><g filter="url(#airb3)">${st}</g></g>`;
+  return `<svg class="air" viewBox="0 0 510 285" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>${defs}</defs>${body}</svg>`;
+}
+function climateAirSvg() { return CLIMATE_AIR_SVG || (CLIMATE_AIR_SVG = climateAirSvgBuild()); }
+// air colour by target temperature: < air_t1 blue, up to air_t2 yellow, above orange
+function climateAirTone(svg, cfg, v) {
+  if (!svg || !Number.isFinite(v)) return;
+  const t1 = Number(cfg.air_t1) || 22, t2 = Number(cfg.air_t2) || 24;
+  const hex2rgb = UI.hex2rgb;
+  const base = v < t1 ? cfg.air_c1 : v <= t2 ? cfg.air_c2 : cfg.air_c3, rgb = hex2rgb(base, v < t1 ? "142,197,255" : v <= t2 ? "255,204,61" : "255,122,46").split(",").map(Number);
+  const mix = (w) => `rgb(${rgb.map((x) => Math.round(x + (255 - x) * w)).join(",")})`, c = [mix(0.82), mix(0.4), mix(0)];
+  c.forEach((x, i) => svg.style.setProperty("--a" + i, x));
+}
+function climateSheetMarkup(c) {
+  return `<div class="dash" id="dash"><img class="b" alt="">${climateAirSvg()}<div class="dov" id="dov"></div></div>
+    <div id="vtctl"></div>
+    <div class="pk ${c.target_style === "bar" ? "bar" : ""}" id="pk"><div class="pt">Target</div>
+      <div class="pbar"><div class="pbv"><span id="pkv">--</span><small>°C</small></div><div class="ptr"><input type="range" id="pkr" min="0" max="0" step="1" aria-label="Target"></div><div class="ptk" id="pktk"></div></div>
+      <div class="pw"><div class="pp" id="pkp"></div><div class="pf l"></div><div class="pf r"></div><div class="pc"></div></div></div>
+    <div class="pqx" id="pqx" hidden><span class="pqi" aria-hidden="true">${ico("precond")}</span><div class="pqs" data-pq-body></div></div>`;
+}
+function climateSeatsMarkup(layerBase) {
+  const B = `${layerBase}interior/`;
+  const btns = INT_SPOTS.map(([id, , icon, name, x, y]) => `<button class="sbtn ${icon === "seatvent" ? "cool" : "hot"}" data-spot="${id}" style="left:${x}%;top:${y}%" aria-label="${esc(I18N.t(name, []))}" title="${esc(name)}">${ico(icon)}<span class="lvl"><i></i><i></i><i></i></span></button>`).join("");
+  return `<div class="ipane"><div class="ipi"><img data-l="base" src="${esc(B)}base.webp?r=2" alt="">${INT_LAYERS.map((n) => `<img class="l" data-l="${n}" src="${esc(B + n)}.webp?r=2" alt="">`).join("")}${btns}</div></div>`;
+}
+function climateSeatIndicator(c, level) {
+  const L = level, pick = (h, v) => (L(h) > 0 ? "h" : L(v) > 0 ? "v" : "");
+  const dr = pick("number.front_left_seat_heating_level", "number.front_left_seat_ventilation_level"), pa = pick("number.front_right_seat_heating_level", "number.front_right_seat_ventilation_level");
+  const items = [];
+  if (L("switch.steering_wheel_heating") > 0) items.push(["h", "steering", ""]);
+  if (dr) items.push([dr, dr === "h" ? "seatheat" : "seatvent", ""]);
+  if (pa) items.push([pa, pa === "h" ? "seatheat" : "seatvent", " m"]);
+  if (!items.length) return "";
+  const label = esc(T("Seats & steering wheel"));
+  return `<button class="cmf" data-seats style="--hc:${UI.hex2rgb(c.lvl_orange, "251,146,60")}" aria-label="${label}" title="${label}">${items.map(([k, i, m]) => `<span class="it ${k}${m}">${ico(i)}<span class="dt"></span></span>`).join("")}</button>`;
+}
+
+/* climate on/off service call for the power button: [domain, service, entity key, data?] or null (payload unchanged) */
+function climateServiceCall(o, cfg, turnOn) {
+  if (!o) return null;
+  const feat = o.attributes?.supported_features || 0;
+  const modes = o.attributes?.hvac_modes || [];
+  if (turnOn) {
+    if (feat & CLIMATE_TURN_ON) return ["climate", "turn_on", "climate.cabin_climate"];
+    const mode = cfg.climate_on_mode || ["auto", "heat_cool", "cool", "heat", "fan_only"].find((m) => modes.includes(m)) || modes.find((m) => m !== "off");
+    return mode ? ["climate", "set_hvac_mode", "climate.cabin_climate", { hvac_mode: mode }] : null;
+  }
+  if (feat & CLIMATE_TURN_OFF) return ["climate", "turn_off", "climate.cabin_climate"];
+  return modes.includes("off") ? ["climate", "set_hvac_mode", "climate.cabin_climate", { hvac_mode: "off" }] : null;
+}
+
+/* deps: hass(), obj(key), entityId(key), isOn(), el(), connected(), preview() -> { companion, mode }, force(),
+   toast(msg, type), failToast(err), askTemp(v), needConfirm(), airTone(v). No other access to the card. */
+class CompanionClimate {
+  constructor(deps) {
+    this.d = deps; this.gen = 0;
+    this.tpend = undefined; this.tTimer = 0; this.tTimer2 = 0;
+    this.pk = null; this.pkKey = null; this.pkIdx = -1; this.pkItems = null; this.pkRaf = 0; this.pkT = 0; this.pkUT = 0; this.pkPT = 0; this.pkUser = false; this.pkProg = false;
+    this.pqT = null; this.pqD = null; this.pqBusy = false; this.pqTk = null; this.pqPoll = null; this.pqPollN = 0;
+    this.pcInfo = null; this.pcBusy = false; this.pcAt = 0; this.pcRem = null;
+  }
+  /* timers, the interval and the animation frame end with the card; drafts (pqT/pqD) are kept for reconnect. Safe to repeat. */
+  destroy() {
+    this.gen++;
+    clearInterval(this.pqTk); this.pqTk = null; clearTimeout(this.pqPoll); this.pqPoll = null;
+    for (const t of ["pkT", "pkUT", "pkPT", "tTimer", "tTimer2"]) clearTimeout(this[t]);
+    if (this.pkRaf) { cancelAnimationFrame(this.pkRaf); this.pkRaf = 0; }
+  }
+  /* the hero DOM was rebuilt: the wheel must be filled again */
+  resetWheel() { this.pkKey = null; this.pkIdx = -1; }
+  /* Target temperature: directly from the climate entity (no helper) */
+  target() {
+    const a = this.d.obj("climate.cabin_climate")?.attributes;
+    if (!a || a.temperature == null) return null;
+    return { state: String(a.temperature), attributes: { min: a.min_temp, max: a.max_temp, step: a.target_temp_step } };
+  }
+  setTarget(v) { return this.d.hass().callService("climate", "set_temperature", { entity_id: this.d.entityId("climate.cabin_climate"), temperature: v }); }
+  async applyTemp(v) {
+    this.tpend = v; clearTimeout(this.tTimer2);
+    this.tTimer2 = setTimeout(() => { this.tpend = undefined; this.d.force(); }, 6000);
+    this.d.force();
+    try { await this.setTarget(v); }
+    catch (err) { this.tpend = undefined; this.d.failToast(err); }
+  }
+  step(dir) {
+    const o = this.target();
+    if (!o) return;
+    const a = o.attributes || {}, step = a.step || 0.5, min = a.min ?? 16, max = a.max ?? 32;
+    const cur = this.tpend ?? parseFloat(o.state);
+    if (!Number.isFinite(cur)) return;
+    this.tpend = Math.min(max, Math.max(min, Math.round((cur + dir * step) / step) * step));
+    clearTimeout(this.tTimer);
+    this.tTimer = setTimeout(() => {
+      const v = this.tpend;
+      if (this.d.needConfirm()) return this.d.askTemp(v);
+      this.applyTemp(v);
+    }, 800);
+    clearTimeout(this.tTimer2);
+    this.d.force();
+  }
+
+  /* ── temperature wheel ── */
+  wheelInit() {
+    const el = this.d.el(), p = el.pkp, IW = 92, r = el.pkr;
+    const user = () => { this.pkUser = true; clearTimeout(this.pkUT); this.pkUT = setTimeout(() => { this.pkUser = false; }, 2500); };
+    r.addEventListener("input", () => {
+      if (!this.pk) return;
+      const i = Number(r.value); user(); this.pkIdx = i; this.wheelPaint(i);
+      clearTimeout(this.pkT); this.pkT = setTimeout(() => this.wheelSettle(i), 350);
+    });
+    const idx = () => (this.pk ? Math.max(0, Math.min(this.pk.vals.length - 1, Math.round(p.scrollLeft / IW))) : 0);
+    p.addEventListener("scroll", () => {
+      if (!this.pk) return;
+      this.wheelFrame();
+      const i = idx();
+      if (i !== this.pkIdx) { this.pkIdx = i; this.wheelPaint(i); }
+      if (this.pkProg) return;
+      clearTimeout(this.pkT);
+      this.pkT = setTimeout(() => this.wheelSettle(i), 220);
+    }, { passive: true });
+    ["pointerdown", "touchstart", "wheel"].forEach((ev) => p.addEventListener(ev, user, { passive: true }));
+    p.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); p.scrollBy({ left: Math.sign(e.deltaY) * IW, behavior: "smooth" }); } }, { passive: false });
+    UI.drag(p, { th: 4, start: (e) => { p.style.scrollSnapType = "none"; p.setPointerCapture(e.pointerId); }, end: () => { p.style.scrollSnapType = ""; p.scrollTo({ left: idx() * IW, behavior: "smooth" }); } });
+    p.addEventListener("click", (e) => {
+      const n = e.target.closest(".pn"); if (!n) return;
+      user(); this.pkProg = false; p.scrollTo({ left: Number(n.dataset.i) * IW, behavior: "smooth" });
+    });
+  }
+  wheelFrame() {
+    if (this.pkRaf || !this.pkItems) return;
+    this.pkRaf = requestAnimationFrame(() => {
+      this.pkRaf = 0;
+      const p = this.d.el().pkp, x = p.scrollLeft / 92;
+      this.pkItems.forEach((n0, k) => {
+        const n = n0.firstChild, f = k - x, a = Math.abs(f); if (a > 3.2) { n.style.transform = "none"; n.style.opacity = "0"; return; } /* the transform goes on the inner span: the snap points (.pn) stay still */
+        n.style.transform = `perspective(260px) rotateY(${(-f * 36).toFixed(1)}deg) scale(${Math.max(0.62, 1 - a * 0.14).toFixed(3)})`;
+        n.style.opacity = String(Math.max(0, 1 - Math.max(0, a - 1.2) * 0.5).toFixed(2));
+      });
+    });
+  }
+  wheelSetup(o) {
+    const el = this.d.el(), a = o.attributes || {}, min = Number(a.min ?? 16), max = Number(a.max ?? 32), step = Number(a.step || 0.5), key = `${min}|${max}|${step}`;
+    if (this.pkKey === key) return;
+    const dec = (String(step).split(".")[1] || "").length, vals = [];
+    for (let x = min; x <= max + step / 100; x += step) vals.push(Number(x.toFixed(dec)));
+    this.pk = { vals, dec }; this.pkKey = key; this.pkIdx = -1;
+    el.pkp.innerHTML = vals.map((x, i) => `<div class="pn" data-i="${i}"><span>${x.toFixed(dec)}</span></div>`).join("");
+    this.pkItems = [...el.pkp.children]; this.wheelFrame();
+    el.pkr.max = String(vals.length - 1);
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map((q) => vals[Math.round(q * (vals.length - 1))]);
+    el.pktk.innerHTML = ticks.map((x) => `<span>${Math.round(x)}°</span>`).join("");
+  }
+  wheelPaint(i) {
+    const el = this.d.el(), { vals, dec } = this.pk;
+    this.pkItems.forEach((n, k) => { n.classList.toggle("act2", k === i); n.classList.toggle("near", Math.abs(k - i) === 1); });
+    this.d.airTone(vals[i]);
+    el.pkv.textContent = vals[i].toFixed(dec); el.pkr.value = String(i);
+    el.pkr.style.setProperty("--pf", `${(i / Math.max(1, vals.length - 1)) * 100}%`);
+    el.pk.classList.toggle("cold", vals[i] <= 20); el.pk.classList.toggle("hot", vals[i] >= 26);
+  }
+  wheelScroll(i, smooth) {
+    this.pkProg = true; this.d.el().pkp.scrollTo({ left: i * 92, behavior: smooth ? "smooth" : "auto" });
+    clearTimeout(this.pkPT); this.pkPT = setTimeout(() => { this.pkProg = false; }, smooth ? 450 : 150);
+  }
+  wheelSettle(i) {
+    this.pkUser = false;
+    const o = this.target(); if (!o || !this.pk) return;
+    const v = this.pk.vals[i], cur = parseFloat(o.state);
+    if (Number.isFinite(cur) && Math.abs(cur - v) < 0.001) return;
+    if (this.d.needConfirm()) { this.tpend = v; return this.d.askTemp(v); }
+    return this.applyTemp(v);
+  }
+  /* climate view render: fill the wheel and follow the entity unless the user is turning it */
+  wheelSync(o) {
+    this.wheelSetup(o);
+    const val = this.tpend ?? parseFloat(o.state);
+    if (Number.isFinite(val) && !this.pkUser && this.pk) {
+      let best = 0, bd = Infinity; this.pk.vals.forEach((x, i) => { const dd = Math.abs(x - val); if (dd < bd) { bd = dd; best = i; } });
+      if (best !== this.pkIdx) { this.pkIdx = best; this.wheelPaint(best); this.wheelScroll(best, false); }
+    }
+  }
+
+  /* ── preconditioning state (card button) and the quick line in the climate view ──
+     Light polling (60 s; 15 s while a Companion session is active; 5 s while running or starting); never in previews, while hidden or detached. */
+  fetch(force) {
+    const h = this.d.hass();
+    if (!h || !h.companionRequest || this.d.preview().companion || this.pcBusy || document.hidden || !this.d.connected()) return;
+    const every = this.pcInfo && (this.pcInfo.running || this.pcInfo.starting) ? 5000 : this.pcInfo && this.pcInfo.active ? 15000 : 60000;
+    if (!force && Date.now() - (this.pcAt || 0) < every) return;
+    this.pcBusy = true; this.pcAt = Date.now();
+    const gen = this.gen;
+    h.companionRequest("precondition_get").then((r) => {
+      if (gen !== this.gen) { this.pcAt = 0; return; } /* the card was detached meanwhile: drop the late answer, ask again on the next render */
+      const st = r.state || {}, cfg = r.config || {};
+      const info = { active: st.owner === "companion" && !!st.session_start && !!(r.climate && r.climate.on), scheduled: !!cfg.scheduling_enabled && (cfg.schedules || []).some((x) => x.enabled), running: st.status === "ACTIVE" || !!(r.climate && r.climate.on), starting: ["START_REQUESTED", "STARTING", "VERIFYING_START", "RETRYING_START"].includes(st.status), stopping: !!st.status && st.status !== "IDLE" && st.status !== "ACTIVE" && /STOP/.test(st.status), hasEnd: st.owner === "companion" && !!st.session_start && r.estimated_remaining != null };
+      this.pcRem = { rem: r.estimated_remaining, at: Date.now() };
+      const el = this.d.el(), changed = JSON.stringify(info) !== JSON.stringify(this.pcInfo || {}); if (!changed && el && el.vclim) this.quickSync(el.vclim);
+      this.pcInfo = info; if (changed) this.d.force();
+    }).catch(() => {}).finally(() => { this.pcBusy = false; });
+  }
+  /* quick-line taps: temperature, duration, back, Start/Stop */
+  quickTap(q) {
+    if (q.dataset.pqT) this.pqT = Number(q.dataset.pqT);
+    else if (q.dataset.pqD) this.pqD = Number(q.dataset.pqD);
+    else if (q.hasAttribute("data-pq-back")) { if (this.pqD) this.pqD = null; else this.pqT = null; }
+    else return this.quickGo();
+    this.quickSync(this.d.el().vclim);
+  }
+  /* One-line quick preconditioning: temperature (Cool / Comfort / Hot), duration, Start (Stop while a Companion session runs) */
+  quickSync(root) {
+    const q = root.querySelector("#pqx"); if (!q) return;
+    const h = this.d.hass(), ok = !!(h && h.companionRequest); q.hidden = !ok; if (!ok) return;
+    const t = this.pqT, d = this.pqD, info = this.pcInfo || {}, busy = !!this.pqBusy || !!info.starting, run = !!info.running && !busy;
+    const left = run && info.hasEnd && this.pcRem && this.pcRem.rem != null ? Math.max(0, this.pcRem.rem - (Date.now() - this.pcRem.at) / 1000) : null;
+    const mmss = left == null ? "" : String(Math.floor(left / 60)).padStart(2, "0") + ":" + String(Math.floor(left % 60)).padStart(2, "0");
+    const nm = { 18: "Cool", 21: "Comfort", 24: "Hot" }, name = t ? T(nm[t] || "") + " " + t + "°" : "";
+    let html;
+    if (busy) html = `<span class="pqm"><span class="sp"></span>${esc(T("Starting"))}…</span>`;
+    else if (info.stopping) html = `<span class="pqm"><span class="sp"></span>${esc(T("Stopping"))}…</span>`;
+    else if (!run && this.d.isOn()) html = `<span class="pqm">${esc(T("Running"))}</span>`; /* climate is on but not started by Companion: nothing to stop here */
+    else if (run) html = `<span class="pqm">${esc(T("Running"))}${mmss ? " · <b>" + mmss + "</b>" : ""}</span><button type="button" class="pqg stop" data-pq-go aria-label="${esc(T("Stop preconditioning"))}">${esc(T("Stop"))}</button>`;
+    else if (!t) html = [18, 21, 24].map((v) => `<button type="button" data-pq-t="${v}" aria-label="${esc(T("Preconditioning"))}: ${esc(T(nm[v]))} ${v}°">${esc(T(nm[v]))} ${v}°</button>`).join("");
+    else if (!d) html = `<button type="button" class="pqc" data-pq-back aria-label="${esc(T("Change"))}">${esc(name)} <i>✕</i></button>` + [5, 10, 15].map((v) => `<button type="button" data-pq-d="${v}">${v} ${esc(T("min"))}</button>`).join("");
+    else html = `<button type="button" class="pqc" data-pq-back aria-label="${esc(T("Change"))}">${esc(name)} · ${d} ${esc(T("min"))} <i>✕</i></button><button type="button" class="pqg" data-pq-go aria-label="${esc(T("Start preconditioning"))}">${esc(T("Start"))}</button>`;
+    const body = q.querySelector("[data-pq-body]");
+    if (body && body.dataset.h !== html) { body.dataset.h = html; body.innerHTML = html; }
+    if ((run && left != null) || busy) { if (!this.pqTk) this.pqTk = setInterval(() => { const e = this.d.el(); if (!e || !e.vclim || !this.d.connected()) { clearInterval(this.pqTk); this.pqTk = null; return; } this.quickSync(e.vclim); }, 1000); }
+    else if (this.pqTk) { clearInterval(this.pqTk); this.pqTk = null; }
+  }
+  async quickGo() {
+    const h = this.d.hass(); if (this.pqBusy || !h || !h.companionRequest) return;
+    const stop = !!(this.pcInfo && this.pcInfo.running), pv = this.d.preview();
+    if (pv.companion && pv.mode !== "live") return; /* previews never send commands */
+    this.pqBusy = true; this.quickSync(this.d.el().vclim);
+    try {
+      await h.companionRequest(stop ? "precondition_stop" : "precondition_start", stop ? {} : { temperature: this.pqT ?? 21, duration: this.pqD ?? 10 }); if (!stop) { this.pqT = null; this.pqD = null; }
+      this.d.toast(T(stop ? "Stop preconditioning" : "Start preconditioning"), "ok");
+    } catch (e) { this.d.toast(tError(e && e.message) || T("Not confirmed by the vehicle"), "error"); }
+    this.pqBusy = false; this.pqPollN = 0;
+    const poll = () => { this.pqPoll = null; if (!this.d.connected() || this.pqPollN++ > 12) return; this.pcAt = 0; this.fetch(true); const e = this.d.el(); if (e && e.vclim) this.quickSync(e.vclim); this.pqPoll = setTimeout(poll, 2500); };
+    clearTimeout(this.pqPoll); poll();
+  }
+}
+
+/* Vehicle Visualization — pure presentation geometry and window animation math (Part 8C).
+   Stateless: no card access, no DOM except the reveal gate's own box and images, no commands, no requests.
+   The card keeps layer lists (_isoLayers/_topLayers), image loading and retry (_lazyOn/_watchLayerImage), hero routing (_heroCv), mirroring,
+   lights and the render signature; it owns the window state (_winS) and the frame handle (_winRaf) and calls these helpers.
+   Approved geometry: never change these numbers, the clip formula or the glide rules to ease a refactor (AGENTS.md, vehicle asset freeze). */
+const WIN_SPEED = 100 / 1600; // how fast the drawn window glass moves: the real windows travel fully in about 1.5 s (measured from the opening sensor history)
+const WIN_REAR_TRAVEL = 0.64; // the rear glass does not go all the way down: at 100% about 64% of it is gone
+/* Window openings in the 3/4 view: per window and door state (c = door closed, o = door open), 21 columns of [x, top y, bottom y] of the glass in layer coordinates (750×500). A window that is open by a share is cut along these: the lowered glass stays in the lower part, the opening at the top is red. */
+const WIN_ISO = {"front_left":{"c":[[433,180,189],[437,175,201],[441,169,200],[445,163,199],[449,158,198],[453,154,198],[457,150,197],[461,146,196],[465,144,195],[469,142,195],[472,140,194],[476,139,194],[480,138,193],[484,137,192],[488,136,191],[492,136,191],[496,135,190],[500,135,189],[504,137,188],[508,157,188],[512,186,187]],"o":[[460,181,182],[467,177,183],[474,172,197],[481,167,197],[489,162,197],[496,158,197],[503,154,196],[510,151,196],[517,147,195],[524,145,195],[532,142,194],[539,140,194],[546,138,193],[553,137,193],[560,136,192],[567,134,191],[574,134,191],[582,132,190],[589,132,178],[596,131,154],[603,130,132]]},"front_right":{"c":[[267,178,178],[272,169,187],[277,165,186],[282,161,185],[287,158,184],[292,154,183],[297,151,183],[302,148,182],[307,145,181],[312,142,180],[317,140,180],[322,138,179],[327,136,178],[332,134,177],[337,133,177],[342,132,176],[347,131,167],[352,130,156],[357,129,147],[362,129,138],[367,128,130]],"o":[[204,162,166],[206,153,167],[208,145,167],[210,138,167],[212,132,167],[214,126,167],[216,121,166],[218,117,166],[220,119,166],[222,120,166],[224,121,166],[225,122,167],[227,123,168],[229,125,170],[231,127,173],[233,129,182],[235,132,183],[237,138,185],[239,145,181],[241,156,170],[243,166,168]]},"rear_left":{"c":[[510,134,135],[514,134,146],[517,133,155],[521,133,173],[524,133,185],[528,133,184],[532,133,184],[535,133,183],[539,133,182],[542,133,182],[546,133,181],[550,133,180],[553,133,180],[557,134,179],[560,134,178],[564,135,177],[568,141,176],[571,147,175],[575,155,174],[578,162,172],[582,170,170]],"o":[[539,185,185],[545,146,184],[550,133,183],[556,132,183],[562,132,183],[568,132,182],[574,131,182],[579,131,181],[585,130,180],[591,131,180],[596,130,179],[602,130,178],[608,130,178],[614,130,177],[620,130,176],[625,130,175],[631,130,174],[637,131,173],[642,131,172],[648,148,171],[654,169,170]]},"rear_right":{"c":[[357,173,175],[361,162,174],[364,154,174],[368,144,173],[372,136,173],[376,129,172],[380,128,172],[383,127,171],[387,127,171],[391,127,170],[394,127,169],[398,127,169],[402,127,168],[406,127,167],[410,127,166],[413,127,165],[417,127,164],[421,128,164],[424,128,163],[428,129,156],[432,129,135]],"o":[[315,152,154],[317,148,156],[320,142,158],[322,138,160],[325,132,162],[327,129,163],[330,124,165],[332,121,166],[335,121,168],[337,121,169],[340,122,170],[342,122,171],[344,122,172],[347,123,174],[349,123,168],[352,124,158],[354,124,152],[357,125,144],[359,126,139],[362,126,132],[364,127,128]]}};
+
+/* Clip of a window layer at a given opening share f (0–1): "open" keeps the band that is open (top), "glass" keeps the glass that is left (bottom).
+   The glass keeps its exact shape and slides straight down: the dark glass is the window shape moved down by the same distance everywhere, so below the moved top edge the glass is as it was. What the glass leaves free (also along the pillars) is the red opening. */
+function vehicleWinClip(pts, f, p, sd, part) {
+  const hm = Math.max(...pts.map((q) => q[2] - q[1])), d = f * hm;
+  /* Far rear window: the glass slides down along its front edge, so the opening appears at the back and not as a sliver at the front */
+  let s = 0;
+  if (p === "rear" && sd === "right") { const mn = Math.min(...pts.map((q) => q[1])), j = pts.findIndex((q) => q[1] <= mn + 2); if (j > 0 && pts[0][1] > pts[j][1]) s = (pts[j][0] - pts[0][0]) / (pts[0][1] - pts[j][1]) * d; }
+  const pc = (x, y) => `${(x / 7.5).toFixed(2)}% ${(y / 5).toFixed(2)}%`, n = pts.length;
+  const cut = pts.map(([x, t]) => pc(x - s, Math.min(500, t + d))), top = pts.map(([x]) => pc(x, 0));
+  return part === "open" ? `polygon(${[...top, pc(pts[n - 1][0], 500), pc(pts[n - 1][0] - s, 500), ...cut.slice().reverse()].join(",")})` : `polygon(${[...cut, pc(pts[n - 1][0] - s, 500), pc(pts[0][0] - s, 500)].join(",")})`;
+}
+/* Queue a new sensor value for one window ({cur, raw, q}). A new value in the direction it is already going just moves the goal further; a value the other way waits until the move in progress is finished.
+   Returns true when the card should run a frame (false with reduced motion: the glass jumps). */
+function vehicleWinQueue(w, raw, reduced) {
+  if (reduced) { w.cur = raw; w.q = []; return false; }
+  if (!w.q.length) { if (w.cur !== raw) w.q.push(raw); }
+  else {
+    const last = w.q[w.q.length - 1], prev = w.q.length > 1 ? w.q[w.q.length - 2] : w.cur, dir = Math.sign(last - prev);
+    if (dir !== 0 && Math.sign(raw - last) === dir) w.q[w.q.length - 1] = raw; else w.q.push(raw);
+    if (w.q.length > 6) w.q.splice(1, w.q.length - 6);
+  }
+  return true;
+}
+/* Advance every window by dt ms at WIN_SPEED; returns true while any window still moves. */
+function vehicleWinAdvance(states, dt) {
+  let moving = false;
+  for (const w of Object.values(states || {})) {
+    let room = dt * WIN_SPEED;
+    while (w.q.length && room > 0) {
+      const goal = w.q[0], far = goal - w.cur;
+      if (Math.abs(far) <= room) { w.cur = goal; room -= Math.abs(far); w.q.shift(); } else { w.cur += Math.sign(far) * room; room = 0; }
+    }
+    if (w.q.length) moving = true;
+  }
+  return moving;
+}
+/* The car is stacked from many layers. After a (re)build it stays hidden until every layer needed right now has arrived, then fades in once,
+   so it never shows half painted (a dark ghost). After 6 s it appears anyway, so a slow or failed layer can never hide it for good. */
+function vehicleCvGate(box, imgs) {
+  const need = imgs.filter((im) => im._on);
+  const done = () => need.every((im) => im.complete && im.naturalWidth > 0);
+  if (done()) { box.classList.remove("cv-loading"); return; }
+  box.classList.add("cv-loading");
+  let timer = null;
+  const reveal = () => { clearTimeout(timer); box.classList.remove("cv-loading"); need.forEach((im) => im.removeEventListener("load", check)); };
+  const check = () => { if (done()) reveal(); };
+  need.forEach((im) => im.addEventListener("load", check));
+  timer = setTimeout(reveal, 6000);
+}
 
 customElements.define(SETTINGS_TAG, DeepalS05Settings);
 customElements.define(EDITOR_TAG, DeepalS05CardEditor);

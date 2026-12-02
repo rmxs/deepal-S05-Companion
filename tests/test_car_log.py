@@ -346,6 +346,26 @@ class CarLogTests(unittest.TestCase):
         self.assertEqual(charging[0]["detail"], {"start_level": 30, "level": 70, "minutes": 60})
         self.assertEqual(charging[0]["session"], charging[1]["session"])
 
+    def test_refuel_records_appear_once_as_others_rows(self):
+        hass, runtime, log = build()
+        runtime.car_log = log
+        runtime.preconditioning = SimpleNamespace(history=[])
+        now = time.time()
+        record = {"id": "refuel-1", "t": (now - 3600) * 1000, "litres": 31.4, "total": None, "currency": "",
+                  "quantity_source": "sensor", "source": "sensor"}
+
+        async def db(op, *args):
+            return [record] if op == "refuels" else []
+        runtime.hub = SimpleNamespace(db=db)
+        runtime.vehicle = "v1"
+        runtime.has_fuel = lambda: True
+        rows = [r for r in asyncio.run(car_log.view(runtime))["rows"] if r["kind"] == "refuel"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["cat"], rows[0]["title"], rows[0]["detail"]),
+                         ("others", "Refuelling detected", {"litres": 31.4, "estimated": True}))
+        runtime.has_fuel = lambda: False  # an electric car shows no refuelling
+        self.assertFalse([r for r in asyncio.run(car_log.view(runtime))["rows"] if r["kind"] == "refuel"])
+
     def test_history_rows_skip_unavailable_and_baseline(self):
         t = 1000.0
         states = [(t, "off"), (t + 10, "unavailable"), (t + 20, "off"), (t + 30, "on"), (t + 40, "unknown"), (t + 700, "off"), (t + 5000, "on")]
