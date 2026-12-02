@@ -197,7 +197,7 @@ class DeepalCompanionPanel extends HTMLElement {
     const nav=[
       ["settings",this.t("Card Settings"),"mdi:card-account-details-outline"],
       ["notifications",this.t("Notifications"),"mdi:bell-outline"],
-      ["history",this.t("Charging sessions"),"mdi:history"],
+      ["history",this.t("Sessions"),"mdi:history"],
       ["chargers",this.t("Charging"),"mdi:ev-station"],
       ["preconditioning",this.t("Preconditioning"),"custom:preconditioning"],
       ["logs",this.t("Car logs"),"mdi:timeline-text-outline"],["health",this.t("Health"),"mdi:heart-pulse"]
