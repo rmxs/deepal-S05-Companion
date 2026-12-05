@@ -5,7 +5,7 @@ const assert = require("assert"), fs = require("fs"), path = require("path");
 (async () => {
   const code = fs.readFileSync(path.resolve(__dirname, "../source/ui/formatters.js"), "utf8");
   const lib = await import("data:text/javascript;base64," + Buffer.from(
-    code + "\nexport { haDateOnly, haNumberLocale, haNumber, haMoney, haFmt };\n").toString("base64"));
+    code + "\nexport { haDateOnly, haNumberLocale, haNumber, haMoney, haFmt, haDisplayZone };\n").toString("base64"));
   const hass = (language, { date = "language", time = "language", number = "language", currency = "EUR", tz = "Europe/Athens" } = {}) => ({
     locale: { language, date_format: date, time_format: time, number_format: number },
     config: { currency, time_zone: tz },
@@ -53,5 +53,16 @@ const assert = require("assert"), fs = require("fs"), path = require("path");
   assert(/£/.test(fmt.money(3, undefined, 2)));
   assert.strictEqual(fmt.num(1234, 0), "1,234");
   assert(fmt.timeZone === "Europe/Athens", "the operational time zone stays available");
+  /* CC-16: a real Home Assistant profile sends hass.locale.time_zone = "server" or "local" (a choice, not a zone name).
+     It used to reach Intl as a timeZone, which throws, so every date and time came out blank on the owner's phone. */
+  const at = Date.UTC(2026, 11, 4, 9, 5);
+  for (const choice of ["server", "local", "", undefined, "Not/AZone"]) {
+    const h = { locale: { language: "en", date_format: "DMY", time_format: "24", number_format: "language", time_zone: choice }, config: { currency: "EUR", time_zone: "Europe/Athens" } };
+    const f = lib.haFmt(h);
+    assert(/^\d{2}:\d{2}$/.test(f.hm(at)), `a time is shown for time_zone=${choice}: "${f.hm(at)}"`);
+    assert(/^\d{2}\/12\/2026$/.test(f.date(at)), `a date is shown for time_zone=${choice}: "${f.date(at)}"`);
+  }
+  assert.strictEqual(lib.haFmt({ locale: { language: "en", time_format: "24", time_zone: "server" }, config: { time_zone: "Europe/Athens" } }).hm(at), "11:05", "server uses the configured zone");
+  assert.strictEqual(lib.haDisplayZone({ locale: { time_zone: "local" }, config: { time_zone: "Europe/Athens" } }), undefined, "local uses the device zone");
   console.log("PASS: Home Assistant date, number and currency formatting");
 })().catch((error) => { console.error(error); process.exit(1); });

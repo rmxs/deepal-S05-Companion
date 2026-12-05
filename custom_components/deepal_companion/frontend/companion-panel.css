@@ -417,3 +417,6 @@ nav [data-mode=health].health-attention.health-warn::after{background:rgb(var(--
 /* Control Center: one fluid column that uses the real panel width (the legacy settings layout keeps its side columns). */
 main.control-layout{display:block;max-width:1600px;padding:0 14px 28px}
 @media(min-width:1000px){main.control-layout{padding:0 28px 32px}}
+/* Control Center route: no legacy bottom tab bar, so no reserved bottom band; the Control Center reserves its dock once. */
+:host([data-control-center]){padding-bottom:0!important}
+:host([data-control-center]) main.control-layout{padding-bottom:0}

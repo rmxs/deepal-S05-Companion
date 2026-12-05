@@ -57,6 +57,11 @@ module.exports = async page => {
         enabled: true, vehicle: { name: 'Deepal S05', powertrain: 'phev' }, mileage: 3137.9, awd: false, next_items: [],
         summary: { status: 'ok', item: 'general_service', name: 'Annual service', due_date: '2027-07-13', due_km: 20000, remaining_days: 221, remaining_km: 16862, progress: 0.14, attention: 0, counts: { due_soon: 0, due: 0, overdue: 0, setup_required: 0 } },
         counts: { due_soon: 0, due: 0, overdue: 0, setup_required: 0 },
+        /* the rest of the canonical page's snapshot, so the Maintenance sheet and its Record Service dialog can mount */
+        today: '2026-12-05', currency: 'EUR', severe_available: false, devices: [], history: [], history_total: 0, history_offset: 0,
+        config: { awd: false, driving: 'normal', initial: { mode: 'new', date: '2025-07-13', km: 0, completed: [] }, notify: { days: 30, km: 1000, soon: true, due: true, overdue: true, complete: false, devices: [] } },
+        categories: [{ id: 'general', name: 'General service' }], item_names: { general_service: 'Annual service' },
+        items: [{ id: 'general_service', name: 'Annual service', category: 'general', kinds: ['service'], status: 'ok', interval_km: 20000, interval_months: 24, factory_km: 20000, factory_months: 24, due_date: '2027-07-13', due_km: 20000, remaining_days: 221, remaining_km: 16862, last_date: null, last_km: null, custom: false, enabled: true, time_only: false }],
       }),
       refuel_list: () => ({ available: true, rows: [], summary: { count: 1, litres: 22, cost: null, unpriced_count: 1, average_price: null }, total: null }),
       /* Two free charges this month, one paid charge last month: the period must decide what is listed. */
@@ -108,17 +113,23 @@ module.exports = async page => {
 
   /* BUG-07: all-free charging is a confirmed state, not a missing cost. */
   const kpis = await read('.kpis');
-  assert.match(kpis, /Free charging/, 'an all-free period shows Free charging, not "No data"');
+  const energyText = await read('.w-energy');
+  assert.match(energyText, /100% free charging/, 'an all-free period is a confirmed free state, not "No data"');
+  assert.match(energyText, /€0\.00/, 'a confirmed all-free period costs zero, shown as money');
   /* The headline number of the analytical widget is that widget's own; the KPI row does not repeat it. */
   assert.match(await read('.w-energy .hero'), /24\.7/, 'the Energy widget headline is the backend period energy');
   assert.match(await read('.w-energy .hero'), /kWh/, 'the headline carries its unit');
   assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.w .w-ico').length`), 6, 'every widget carries its own identity icon');
-  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.w-notify .tile').length`), 3, 'the live notification rules are compact tiles');
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.w-notify .qa').length`), 1, 'Quick alerts show the configured rules (one here) as graphical tiles');
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.w-notify .qa [data-toggle^="rule:"]').length`), 1, 'every Quick alert tile has its own switch');
+  /* CC-23: the protection threshold is never presented as the current battery state. */
+  assert.equal(/at or below the protection level/.test(await read('.w-pre')), false, 'no battery warning while the battery is above the threshold');
+  /* CC-01: the desktop dock does not create blank space below the last card. */
+  assert.equal(await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('deepal-companion-panel')).paddingBottom)), 0, 'the panel host adds no bottom padding in the Control Center');
   assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.w-activity .dist i').length`), 3, 'the activity bar is drawn from the three real category counts');
   assert.equal(await page.evaluate(`getComputedStyle((${root()}).querySelector('.w-energy')).backgroundImage !== 'none'`), true, 'widgets are tinted surfaces, not identical flat cards');
   assert.equal(await read('.cc-page [data-page-title]'), 'Overview', 'the page heading names the destination');
-  assert.equal(/0 sessions priced/.test(kpis), false, 'free sessions are not counted as unpriced');
-  assert.match(kpis, /2 of 2 free/, 'the note explains the free sessions');
+  assert.equal(/0 sessions priced/.test(energyText), false, 'free sessions are not counted as unpriced');
   assert.equal(await page.evaluate(`(${root()}).querySelector('.kpi[data-k=fuel] b').textContent.trim()`), '—', 'an unknown fuel price is a dash, never 0 and never a blank value');
   /* The widget's own period segmented control drives the figures, and back again. */
   await click('[data-act="period:d30"]');
@@ -127,7 +138,7 @@ module.exports = async page => {
   await click('[data-act="period:month"]');
   await page.waitForFunction(() => /24\.7/.test(document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.w-energy .hero')?.textContent || ''));
   /* BUG-01: the maintenance summary and the Next service tile come from the same snapshot. */
-  assert.match(kpis, /Annual service/, 'the Next service KPI names the configured service');
+  assert.match(kpis, /221 days/, 'the Next service KPI uses the same maintenance snapshot (221 days)');
   assert.match(await read('.w-maint'), /Annual service/, 'the Maintenance widget names the same service');
   assert.match(await read('.w-maint'), /2027/, 'the Maintenance widget shows the configured due date');
   assert.equal(/Setup required/.test(await read('.w-maint')), false, 'a configured service is not reported as setup required');
@@ -136,7 +147,7 @@ module.exports = async page => {
   assert.equal(await page.evaluate(`(${root()}).querySelector('.w-charge .g-arc').getAttribute('stroke-dasharray')`), '97 100', 'the arc is proportional to the target');
   const arcStyle = await page.evaluate(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const arc = root.querySelector('.w-charge .g-arc'); return { stroke: getComputedStyle(arc).stroke, arcVar: getComputedStyle(arc).getPropertyValue('--cc-ac'), hostVar: getComputedStyle(root.host).getPropertyValue('--cc-ac'), dsAc: getComputedStyle(root.host).getPropertyValue('--ds-ac'), styleLen: root.querySelector('style')?.textContent.length, head: root.querySelector('style')?.textContent.slice(0, 420), display: getComputedStyle(root.host).display }; });
   assert.equal(arcStyle.stroke, 'rgb(52, 211, 153)', 'the arc uses the configured accent, not a grey ring: ' + JSON.stringify(arcStyle));
-  assert.equal(await page.evaluate(`(${root()}).querySelector('.w-charge .chip[data-tone]').closest('.charge-facts').querySelectorAll('.chip')[1].dataset.tone`), 'warn', 'an unavailable charger is a warning, not a critical error');
+  assert.equal(await page.evaluate(`[...(${root()}).querySelectorAll('.w-charge .chip[data-tone]')].find(chip => /unavailable/i.test(chip.textContent))?.dataset.tone`), 'warn', 'an unavailable charger is a warning, not a critical error');
   /* BUG-04: the widget reads the canonical state, not a derived "Working". */
   assert.match(await read('.w-pre'), /Stopped · Ready/, 'the preconditioning chip matches the Preconditioning page');
   assert.equal(/Working/.test(await read('.w-pre')), false, 'no invented working state');
@@ -188,24 +199,73 @@ module.exports = async page => {
     await wait(() => !document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
   };
   const closeSheet = async () => {
-    await click('.cc-veil [data-act="close"]');
+    await click('.cc-veil [data-act="dismiss"]');
     await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
   };
 
+  /* CC-23 and the rule switch: one write through notifications_set that keeps the other rules and their phones. */
+  await page.evaluate(() => { window.calls.length = 0; });
+  await click('[data-toggle="rule:charge_done"]');
+  await page.waitForFunction(() => window.calls.some(call => call.op === 'notifications_set'));
+  const ruleWrite = await page.evaluate(() => window.calls.find(call => call.op === 'notifications_set'));
+  const ruleValue = (ruleWrite.data || ruleWrite).value;
+  assert.equal(ruleValue.ui.events.charge_done.on, false, 'the rule preference is turned off');
+  assert.equal(ruleValue.rules.find(rule => rule.id === 'charge_done').enabled, false, 'the compiled rule follows the preference');
+  assert.deepEqual(ruleValue.rules.find(rule => rule.id === 'charge_done').devices, ['notify.mobile_app_phone'], 'the phones are kept');
+  await wait(() => { const input = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('[data-toggle="rule:charge_done"]'); return input && !input.disabled && input.checked === false; });
+  assert.match(await read('.w-notify'), /1 phone selected/, 'one phone is singular');
+
+  const canon = () => `(${root()}).querySelector('.cc-sheet .canon')?.shadowRoot`;
   await openSheet('open:alerts');
-  await page.waitForFunction(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .local-notifications'));
+  await page.waitForFunction(`!!(${canon()})?.querySelector('.local-notifications')`);
   await page.screenshot({ path: shot('cc-alert-center.png') });
   await closeSheet();
 
+  const writes = () => page.evaluate(() => window.calls.filter(call => /_set$|_save$|config_set|^set_/.test(call.op || '')).map(call => call.op));
   await openSheet('open:schedules');
   await page.waitForFunction(() => (document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet')?.textContent || '').includes('Morning'));
   await page.screenshot({ path: shot('cc-schedules.png') });
+  /* The schedule editor writes once, through precondition_set, only on Save. */
+  await click('.cc-sheet [data-act="sched-edit:s1"]');
+  await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet input[data-ed="name"]'));
+  await page.evaluate(() => { window.calls.length = 0; const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const input = root.querySelector('.cc-sheet input[data-ed="name"]'); input.value = 'Morning commute'; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); });
+  assert.deepEqual(await writes(), [], 'editing a draft writes nothing');
+  await click('.cc-sheet [data-act="sheet:apply"]');
+  await page.waitForFunction(() => window.calls.some(call => call.op === 'precondition_set'));
+  const schedWrite = await page.evaluate(() => { const call = window.calls.find(call => call.op === 'precondition_set'); return (call.data || call).value; });
+  assert.equal(schedWrite.schedules.find(item => item.id === 's1').name, 'Morning commute', 'the saved schedule carries the edit');
+  assert.equal(schedWrite.schedules.length, 1, 'no schedule is added or lost');
+  assert.equal(schedWrite.schedules[0].time, '07:30', 'untouched fields are kept');
+  await page.waitForFunction(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; return root.querySelector('.cc-veil').hidden || !root.querySelector('.cc-sheet input[data-ed="name"]'); });
+  if (!(await page.evaluate(`(${root()}).querySelector('.cc-veil').hidden`))) await closeSheet();
+
+  /* The charge target editor: graphical, and Cancel never writes. */
+  await openSheet('open:charge');
+  await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .gauge'));
+  await page.evaluate(() => { window.calls.length = 0; const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const range = root.querySelector('.cc-sheet input[data-ed="target"]'); range.value = '80'; range.dispatchEvent(new Event('input', { bubbles: true })); range.dispatchEvent(new Event('change', { bubbles: true })); });
+  assert.match(await read('.cc-sheet .gauge'), /80%/, 'the gauge follows the draft');
+  await page.screenshot({ path: shot('cc-charge-limit.png') });
+  await click('.cc-sheet [data-act="sheet:cancel"]');
+  await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
+  assert.deepEqual(await writes(), [], 'Cancel writes nothing');
+
+  /* CC-13/14: Charger Setup segments are equal and the target has its own editor. */
+  await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').open('charger-setup'));
+  await wait(() => !document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
+  await page.waitForFunction(`!!(${canon()})?.querySelector('.cl [data-f="mode"] button')`);
+  const segWidths = await page.evaluate(`[...(${canon()}).querySelectorAll('.cl [data-f="mode"] button')].map(b => Math.round(b.getBoundingClientRect().width))`);
+  assert.ok(Math.max(...segWidths) - Math.min(...segWidths) <= 1, 'the mode segments are equal: ' + segWidths);
+  assert.equal(await page.evaluate(`getComputedStyle((${canon()}).querySelector('.cl .cl-tile')).display`), 'none', 'Charger Setup does not repeat the charge target');
   await closeSheet();
 
-  await openSheet('open:charge');
-  await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .cl-ring'));
-  await page.screenshot({ path: shot('cc-charge-limit.png') });
-  await closeSheet();
+  /* CC-15: Record Service opens the canonical dialog inside the styled page root. */
+  await click('.w-maint [data-act="open:record"]');
+  await page.waitForFunction(`!!(${canon()})?.querySelector('dialog[open]')`, null, { timeout: 8000 });
+  const dialog = await page.evaluate(`(() => { const d = (${canon()}).querySelector('dialog[open]'); const box = d.getBoundingClientRect(); return { radius: parseFloat(getComputedStyle(d).borderTopLeftRadius), width: box.width, outline: getComputedStyle(d).outlineStyle }; })()`);
+  assert.ok(dialog.radius > 0 && dialog.width > 200, 'the Record Service dialog is styled: ' + JSON.stringify(dialog));
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(`!(${canon()})?.querySelector('dialog[open]')`);
+  if (!(await page.evaluate(`(${root()}).querySelector('.cc-veil').hidden`))) await closeSheet();
 
   /* BUG-03 and BUG-08: the Energy workspace is interactive and its list follows the selected period. */
   await page.evaluate(() => { window.calls.length = 0; });
@@ -244,7 +304,9 @@ module.exports = async page => {
   /* Settings is a categorized launcher: no field of its own, every entry opens an existing editor. */
   await click('[data-act="view:settings"]');
   await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.cat').length === 7);
-  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.act-tile').length`), 5, 'quick access shortcuts');
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.qchip').length`), 4, 'quick access shortcuts');
+  /* CC-12: every category icon exists (the old protection icon was not in MDI). */
+  assert.equal(await page.evaluate(`(${root()}).querySelector('.cat[data-cat="protection"] ha-icon').getAttribute('icon')`), 'mdi:shield-check-outline', 'the protection category uses an existing icon');
   assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.cc-body input,.cc-body select,.cc-body textarea').length`), 0, 'Settings opens editors, it does not repeat their fields');
   await page.screenshot({ path: shot('cc-desktop-settings.png'), fullPage: true });
 
@@ -267,7 +329,7 @@ module.exports = async page => {
   await click('[data-act="view:overview"]');
   await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.kpi[data-state="ready"]').length > 0);
   assert.equal(await page.evaluate(`getComputedStyle((${root()}).querySelector('.dock')).display !== 'none'`), true, 'the mobile navigation is shown');
-  assert.equal(await page.evaluate(`[...(${root()}).querySelectorAll('.kpis .kpi')].filter(node => getComputedStyle(node).display !== 'none').length`), 1, 'a phone shows only the Next service tile, not a row of repeated figures');
+  assert.equal(await page.evaluate(`[...(${root()}).querySelectorAll('.kpis .kpi')].filter(node => getComputedStyle(node).display !== 'none').length`), 2, 'a phone shows the two summary tiles of the target design (fuel, next service), never the energy figures again');
   assert.equal(await page.evaluate(() => { const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); return center.scrollWidth <= center.clientWidth + 1; }), true, 'no horizontal overflow on a phone');
   const clearance = await page.evaluate(() => {
     const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center');
@@ -275,14 +337,30 @@ module.exports = async page => {
     const last = root.shadowRoot.querySelector('.w-maint').getBoundingClientRect();
     return { dockTop: dock.top, bottom: root.getBoundingClientRect().bottom + window.scrollY, cardBottom: last.bottom + window.scrollY, padding: parseFloat(getComputedStyle(root.shadowRoot.querySelector('.cc')).paddingBottom) };
   });
-  assert.ok(clearance.padding >= 96, 'the scroll area keeps room for the dock');
+  assert.ok(clearance.padding >= 70, 'the scroll area keeps room for the dock: ' + clearance.padding);
+  /* CC-02: at the end of the page the last card ends above the dock. */
+  const endGap = await page.evaluate(async () => {
+    const panel = document.querySelector('deepal-companion-panel'); panel.scrollTop = 1e6; await new Promise(r => setTimeout(r, 150));
+    const root = panel.shadowRoot.querySelector('deepal-companion-control-center').shadowRoot;
+    return root.querySelector('.dock').getBoundingClientRect().top - root.querySelector('.w-maint').getBoundingClientRect().bottom;
+  });
+  assert.ok(endGap >= 8 && endGap <= 40, 'the last card clears the dock without a large blank gap: ' + endGap);
   await page.screenshot({ path: shot('cc-mobile-overview.png'), fullPage: true });
   await page.setViewportSize({ width: 844, height: 390 });
   assert.equal(await page.evaluate(() => { const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); return center.scrollWidth <= center.clientWidth + 1; }), true, 'no horizontal overflow in landscape');
   await page.screenshot({ path: shot('cc-mobile-landscape.png') });
   await page.setViewportSize({ width: 390, height: 844 });
+  /* CC-10/11: Settings always opens at its top; Overview returns to where it was. */
+  await page.evaluate(async () => { document.querySelector('deepal-companion-panel').scrollTop = 1e6; await new Promise(r => setTimeout(r, 100)); });
+  const overviewPos = await page.evaluate(() => document.querySelector('deepal-companion-panel').scrollTop);
   await click('[data-act="view:settings"]');
   await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.cat').length === 7);
+  assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').scrollTop), 0, 'Settings opens at the top');
+  await page.screenshot({ path: shot('cc-mobile-settings.png'), fullPage: true });
+  await click('[data-act="view:overview"]');
+  await page.waitForTimeout(200);
+  assert.ok(Math.abs(await page.evaluate(() => document.querySelector('deepal-companion-panel').scrollTop) - overviewPos) <= 2, 'Overview restores its scroll position');
+  await click('[data-act="view:settings"]');
   await page.screenshot({ path: shot('cc-mobile-settings.png'), fullPage: true });
   await page.setViewportSize({ width: 1440, height: 1050 });
 

@@ -1,4 +1,4 @@
-import {costHtml,costCss} from './cost-design.js?v=2.0.1-b6&rev=20261204-03';
+import {costHtml,costCss} from './cost-design.js?v=2.0.1-b6&rev=20261205-01';
 let templates;
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const iconNames={'bolt-lightning':'mdi:lightning-bolt',bolt:'mdi:lightning-bolt','charging-station':'mdi:ev-station',coins:'mdi:cash-multiple','grip-vertical':'mdi:view-grid-outline',list:'mdi:format-list-bulleted','chevron-down':'mdi:chevron-down',pen:'mdi:pencil-outline','location-dot':'mdi:map-marker-outline'};

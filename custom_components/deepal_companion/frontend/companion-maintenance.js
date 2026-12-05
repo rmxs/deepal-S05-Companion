@@ -104,7 +104,9 @@ export async function mountMaintenance(panel,stage){
     closeSheet();
     const dialog=document.createElement('dialog');dialog.className='mt-dialog';window.__DEEPAL_COMPANION_UI?.applyPalette?.(dialog,panel.config);
     dialog.innerHTML='<div class="mt"><div class="sheethd"><h2>'+escape(title)+'</h2><button type="button" data-close aria-label="'+escape(t('Close'))+'"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div class="stack" data-sheet-body>'+html+'</div><p class="err" data-err style="margin:12px 0 0" role="alert"></p></div>';
-    (panel.shadowRoot||document.body).append(dialog);dialog.showModal();sheet=dialog;
+    /* the dialog goes where this page's styles are (its own root), not always the panel's: inside the Control Center the page
+       lives in another shadow root, and a dialog outside it was an unstyled black box with the browser's white outline */
+    const home=host.getRootNode();(home instanceof ShadowRoot?home:(panel.shadowRoot||document.body)).append(dialog);dialog.showModal();sheet=dialog;
     dialog.addEventListener('cancel',e=>{e.preventDefault();closeSheet();});
     dialog.addEventListener('change',e=>rebuildSetup(e));
     dialog.addEventListener('click',e=>{if(e.target===dialog||e.target.closest('[data-close]')){closeSheet();return;}onClick(e);});
@@ -215,7 +217,7 @@ export async function mountMaintenance(panel,stage){
     if(!force&&next===lastSig&&body.querySelector('.jump'))return;  // the user-visible payload did not change
     lastSig=next;
     const open=[...body.querySelectorAll('details[open]')].map(d=>d.dataset.visit).filter(Boolean);
-    const box=scroller(),top=box?box.scrollTop:0,active=focusKey((panel.shadowRoot||document).activeElement);
+    const box=scroller(),top=box?box.scrollTop:0,active=focusKey((host.getRootNode()?.activeElement!==undefined?host.getRootNode():(panel.shadowRoot||document)).activeElement);
     body.innerHTML=html;
     for(const id of open)body.querySelector('details[data-visit="'+id+'"]')?.setAttribute('open','');
     if(box)box.scrollTop=top;

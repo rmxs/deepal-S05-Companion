@@ -347,11 +347,20 @@ function haMoney(hass, value, currency, digits) {
     catch (_) { return String(num) + " " + code; }
   }
 }
+/* Home Assistant's profile setting hass.locale.time_zone is a choice, not a zone: "server" (the configured zone) or
+   "local" (the browser's own zone). Passing it to Intl throws a RangeError, which left every date and time blank on a
+   real installation. Only a real IANA name is used as given; "local" uses the device zone (undefined). */
+function haDisplayZone(hass) {
+  const choice = hass?.locale?.time_zone, server = hass?.config?.time_zone || undefined;
+  if (!choice || choice === "server") return server;
+  if (choice === "local") return undefined;
+  try { new Intl.DateTimeFormat("en", { timeZone: choice }); return choice; } catch (_) { return server; }
+}
 function haFmt(hass) {
   const l = (hass && hass.locale) || {}, lang = l.language || (hass && hass.language) || "en", tf = l.time_format || "language", df = l.date_format || "language";
   /* Home Assistant's configured (operational) time zone drives daily aggregation and day boundaries; the effective
      frontend display time-zone preference, when Home Assistant exposes one, drives timestamp presentation only. */
-  const tz = hass?.config?.time_zone, displayTz = (l.time_zone && l.time_zone !== "") ? l.time_zone : tz;
+  const tz = hass?.config?.time_zone, displayTz = haDisplayZone(hass);
   const tl = tf === "system" ? undefined : lang, dl = df === "system" ? undefined : lang;
   const symbol = currencySymbol(hass?.config?.currency, lang);
   /* Regional presentation that does not depend on the operational time zone: a calendar date, a number and money. */
@@ -750,7 +759,7 @@ const I18N = {
     return new Promise((res) => {
       if (LANGS[code]) return res(true);
       const s = document.createElement("script");
-      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261204-03`; s.async = true;
+      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261205-01`; s.async = true;
       s.onload = () => res(!!LANGS[code]); s.onerror = () => res(false);
       document.head.appendChild(s);
     });
@@ -2532,7 +2541,7 @@ class DeepalS05Card extends HTMLElement {
       hass: () => this._hass, preview: () => this._isCompanionPreview, previewMode: () => this._previewMode, fmtNum: (v, d) => this._fmtNum(v, d),
       toast: (m, t) => this._toast(m, t), failToast: (e) => this._failToast(e), closeSheet: () => this._closeSheet(), force: () => this._force(),
       style: () => this._pcStyle, /* the preconditioning panel stylesheet is shared with that sheet, so the card loads and keeps it */
-      loadStyle: async () => { try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261204-03`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; } } });
+      loadStyle: async () => { try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261205-01`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; } } });
   }
   _planHas() { return this._charging().planHas(); }
   _planOn() { return this._charging().planOn(); }
@@ -2628,7 +2637,7 @@ class DeepalS05Card extends HTMLElement {
     if (h && h.user && h.user.is_admin === false) return fail("Notifications are only available to administrators.");
     try {
       const request = (op, data) => h.companionRequest(op, data);
-      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261204-03`), request("notifications_history", { limit: 5 })]);
+      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261205-01`), request("notifications_history", { limit: 5 })]);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._nfAct = mod.mountActivity(host, request, { loaderHtml, loaderCss:LOADER_CSS, format:haFmt, t: T, compact: true, unread: this._nfOpenUnread || 0 }, (m, err) => this._toast(m, err ? "error" : undefined),()=>this._hass);
@@ -2648,7 +2657,7 @@ class DeepalS05Card extends HTMLElement {
     const gone = () => this._pcEl !== d, h = this._hass;
     if (!h || !h.companionRequest) { d.innerHTML = `<p class="hint">${esc(T("Preconditioning needs the Deepal Companion integration."))}</p>`; return; }
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261204-03`);
+      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261205-01`);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._pcAct = mod.mountPrecondition(host, { request: (op, data) => h.companionRequest(op, data), t: T, loaderHtml, loaderCss: LOADER_CSS, mode: "quick", admin: !!(this._rawHass || this._hass)?.user?.is_admin, onMore: (section) => this._openPreconditionSettings(section),
@@ -3827,7 +3836,7 @@ function loadEnergy() {
     const bad = () => { _enP = null; res(false); };
     if (Eg() && Eg().init) return ok();
     const sc = document.createElement("script");
-    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261204-03`; sc.async = true; sc.onload = ok; sc.onerror = bad;
+    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261205-01`; sc.async = true; sc.onload = ok; sc.onerror = bad;
     document.head.appendChild(sc);
   }));
 }
@@ -4963,6 +4972,7 @@ window.__DEEPAL_COMPANION_UI = {
   normalize: config => mergeConfig(config, {}),
   resolveId,
   format: hass => haFmt(hass),
+  displayZone: hass => haDisplayZone(hass),
   /* Page-level regional presentation, always from the effective Home Assistant settings (never a Companion setting). */
   dateOnly: (iso, hass, long) => haDateOnly(iso, hass, long),
   money: (hass, value, currency, digits) => haMoney(hass, value, currency, digits),
@@ -6145,7 +6155,7 @@ function companionCurveUpdate(){
   if(this._chargingCurve){this._chargingCurve.update();return;}
   if(!this._curveLoad){
     const token={};this._curveLoad=token;
-    import('/deepal_companion/frontend/charging-curve.js?v=2.0.1-b6&rev=20261204-03').then(module=>{
+    import('/deepal_companion/frontend/charging-curve.js?v=2.0.1-b6&rev=20261205-01').then(module=>{
       if(this._curveLoad!==token||!this.isConnected)return;
       this._curveLoad=null;this._chargingCurve=module.mountCurve(this);this._chargingCurve.update();
     }).catch(()=>{if(this._curveLoad===token){this._curveLoad=null;this._toast('Charging curve could not be loaded.','error');}});

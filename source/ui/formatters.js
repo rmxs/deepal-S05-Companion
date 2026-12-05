@@ -60,11 +60,20 @@ function haMoney(hass, value, currency, digits) {
     catch (_) { return String(num) + " " + code; }
   }
 }
+/* Home Assistant's profile setting hass.locale.time_zone is a choice, not a zone: "server" (the configured zone) or
+   "local" (the browser's own zone). Passing it to Intl throws a RangeError, which left every date and time blank on a
+   real installation. Only a real IANA name is used as given; "local" uses the device zone (undefined). */
+function haDisplayZone(hass) {
+  const choice = hass?.locale?.time_zone, server = hass?.config?.time_zone || undefined;
+  if (!choice || choice === "server") return server;
+  if (choice === "local") return undefined;
+  try { new Intl.DateTimeFormat("en", { timeZone: choice }); return choice; } catch (_) { return server; }
+}
 function haFmt(hass) {
   const l = (hass && hass.locale) || {}, lang = l.language || (hass && hass.language) || "en", tf = l.time_format || "language", df = l.date_format || "language";
   /* Home Assistant's configured (operational) time zone drives daily aggregation and day boundaries; the effective
      frontend display time-zone preference, when Home Assistant exposes one, drives timestamp presentation only. */
-  const tz = hass?.config?.time_zone, displayTz = (l.time_zone && l.time_zone !== "") ? l.time_zone : tz;
+  const tz = hass?.config?.time_zone, displayTz = haDisplayZone(hass);
   const tl = tf === "system" ? undefined : lang, dl = df === "system" ? undefined : lang;
   const symbol = currencySymbol(hass?.config?.currency, lang);
   /* Regional presentation that does not depend on the operational time zone: a calendar date, a number and money. */

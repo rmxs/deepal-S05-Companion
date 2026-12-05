@@ -52,7 +52,8 @@ const styles=`
 .tl-node ha-icon{--mdc-icon-size:16px}
 .tl-card{display:grid;gap:1px;padding:3px 0 0;border:0;border-radius:0;background:none;color:var(--ds-fg);font:inherit;text-align:left;width:100%;box-sizing:border-box;min-width:0}
 /* a timeline entry never moves when it is pressed or opened; only its details expand downwards */
-button.tl-card{cursor:pointer;scale:none;transform:none;transition:none}
+/* the panel's shared press feedback (:where(button):not(:disabled):active{scale}) outranks a plain class, so it is cancelled explicitly */
+button.tl-card,button.tl-card:active,button.tl-card:not(:disabled):active{cursor:pointer;scale:none!important;transform:none!important;transition:none;-webkit-tap-highlight-color:transparent}
 .carlog-tile{scale:none;transform:none}
 .tl-top{display:flex;align-items:baseline;gap:8px}
 .tl-top strong{flex:1;min-width:0}
@@ -65,13 +66,13 @@ button.tl-card[aria-expanded=true] .tl-chev{transform:rotate(180deg)}
 .tl-item.important .tl-card,.tl-item.critical .tl-card{padding-left:8px;border-left:2px solid rgb(var(--ds-warn))}
 .tl-item.critical .tl-card{border-left-color:rgb(var(--ds-bad))}
 .tl-item.important .tl-card strong,.tl-item.critical .tl-card strong{font-weight:600}
-.tl-steps{list-style:none;margin:6px 0 2px;padding:2px 0 0 16px;display:grid}
+.tl-steps{list-style:none;margin:6px 0 2px;padding:2px 0 0;display:grid}
 .tl-steps[hidden]{display:none}
 /* the child list stays next to its group: a short time, the dot rail, then the text, not a column pushed to the middle */
-.tl-steps li{display:grid;grid-template-columns:max-content 16px minmax(0,1fr);column-gap:8px;padding:4px 0;font-size:12.5px;color:var(--ds-fg)}
-.tl-steps time{font-size:12px;color:var(--ds-fg2);font-variant-numeric:tabular-nums;white-space:nowrap;padding-top:2px}
+.tl-steps li{display:grid;grid-template-columns:12px minmax(0,1fr) max-content;column-gap:8px;padding:4px 0;font-size:12.5px;color:var(--ds-fg)}
+.tl-steps time{font-size:12px;color:var(--ds-fg2);font-variant-numeric:tabular-nums;white-space:nowrap;padding-top:2px;text-align:right}
 .tl-dot{position:relative;display:block}
-.tl-dot::before{content:"";position:absolute;left:3px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--ds-card);border:2px solid rgb(var(--tone,var(--ds-info)))}
+.tl-dot::before{content:"";position:absolute;left:1px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--ds-card);border:2px solid rgb(var(--tone,var(--ds-info)))}
 .tl-dot::after{content:"";position:absolute;left:50%;top:17px;bottom:-17px;width:2px;margin-left:-1px;border-radius:1px;background:var(--ds-line)}
 .tl-steps li:last-child .tl-dot::after{display:none}
 .tl-steps li:first-child .tl-dot::before{background:rgb(var(--tone,var(--ds-info)))}
@@ -94,7 +95,8 @@ function panelFormat(hass){
   if(formatCache&&formatCache.hass===hass)return formatCache.out;
   let f=null;try{f=window.__DEEPAL_COMPANION_UI?.format?.(hass)||null;}catch(_){f=null;}
   const locale=(hass&&hass.locale&&hass.locale.language)||'en';
-  const zone=(hass&&hass.locale&&hass.locale.time_zone)||(hass&&hass.config&&hass.config.time_zone)||undefined;
+  /* hass.locale.time_zone is the "server"/"local" choice, never a zone name: resolve it, or Intl throws and every time is blank */
+  const zone=window.__DEEPAL_COMPANION_UI?.displayZone?window.__DEEPAL_COMPANION_UI.displayZone(hass):((hass&&hass.config&&hass.config.time_zone)||undefined);
   const intl=(opts,ms)=>{try{return new Intl.DateTimeFormat(locale,{...opts,...(zone?{timeZone:zone}:{})}).format(new Date(ms));}catch(_){return '';}};
   const wrap=(fn,fallback)=>(value,...rest)=>{let out='';try{out=fn?fn(value,...rest)||'':'';}catch(_){out='';}return !out||out==='—'?fallback(value,...rest)||'':out;};
   /* the same names the shared formatter uses, so a caller never asks for a function this object does not have */
@@ -227,7 +229,8 @@ export async function mountCarLog(panel,stage){
       const li=document.createElement('li'),body=el('span',null,title(r)),sub=detail(r),dot=el('span','tl-dot');
       li.style.setProperty('--tone',stepTone(r));dot.setAttribute('aria-hidden','true');
       if(sub)body.append(el('small',null,sub));
-      li.append(el('time',null,(r.poll?'≈ ':'')+F().hm(r.time*1000,true)),dot,body);list.append(li);
+      const hm=F().hm(r.time*1000,true),time=el('time',null,hm?(r.poll?'≈ ':'')+hm:'');if(hm)time.dateTime=new Date(r.time*1000).toISOString();
+      li.append(dot,body,time);list.append(li);
     }
     return list;
   }
