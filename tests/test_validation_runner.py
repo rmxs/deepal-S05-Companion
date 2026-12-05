@@ -4,6 +4,7 @@ Selection tests read the real repository; they never change it. Git and snapshot
 execution tests use small temporary registries whose commands are short Python one-liners or a mocked runner.
 Run: python -m unittest discover -s tests -p test_validation_runner.py
 """
+import hashlib
 import contextlib
 import importlib.util
 import io
@@ -1709,7 +1710,9 @@ class FileCacheTests(unittest.TestCase):
     def test_verified_scan_detects_a_same_size_rewrite_with_the_old_time(self):
         before = V.scanned_files(self.repo, self.registry)["a.txt"]           # first scan: hashed, then cached by stamp
         self.rewrite("BBBB\n")
-        self.assertEqual(V.scanned_files(self.repo, self.registry)["a.txt"], before)
+        # The cheap path may or may not notice: on Windows st_ctime is the creation time and stays the same, on Linux
+        # and macOS it is the inode change time and moves with the rewrite. Only the verified scan is guaranteed.
+        self.assertIn(V.scanned_files(self.repo, self.registry)["a.txt"], (before, hashlib.sha256(b"BBBB\n").hexdigest()))
         self.assertNotEqual(V.scanned_files(self.repo, self.registry, verify=True)["a.txt"], before)
         self.assertEqual(V.scanned_files(self.repo, self.registry)["a.txt"],
                          V.scanned_files(self.repo, self.registry, verify=True)["a.txt"])
