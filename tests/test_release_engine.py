@@ -73,25 +73,67 @@ def git(repo, *args, check=True):
     return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=check).stdout
 
 
+def _copy_repo(source, target):
+    """Copy a repository template for one test. Files under .git/objects are immutable once written (a commit adds
+    new loose objects and a push adds new files), so they are hardlinked; everything a test may edit is copied."""
+    import shutil
+
+    def copy(src, dst):
+        text = str(src).replace("\\", "/")
+        if "/.git/objects/" in text or "/origin.git/objects/" in text:
+            try:
+                os.link(src, dst)
+                return dst
+            except OSError:
+                pass
+        return shutil.copy2(src, dst)
+    shutil.copytree(source, target, copy_function=copy)
+
+
 @unittest.skipUnless(ENGINE.exists(), "local-only tooling: .claude/release.py is not in this checkout")
 class ReleaseEngineTests(unittest.TestCase):
+    _template = None
+
+    @classmethod
+    def _build_template(cls):
+        """The base repository (bare origin with the base commit pushed, work tree with the 1.0.0-b2 edits) is built once with Git
+        and copied for every test: the copy needs one `git remote set-url` instead of about twenty process starts."""
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="deepal-release-tpl-"))
+        origin, repo = tmp / "origin.git", tmp / "work"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "rel", str(origin)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "rel", str(repo)], check=True)
+        for k, v in (("user.name", "rmxs"), ("user.email", "rmxs@example.invalid"), ("core.autocrlf", "false"),
+                     ("commit.gpgsign", "false")):
+            git(repo, "config", k, v)
+        git(repo, "remote", "add", "origin", str(origin))
+        helper = cls("test_valid_plan_is_a_dry_run")
+        helper.repo = repo
+        helper.write_version("1.0.0-b1", "Old")
+        helper.write("scripts/validate.py", "print('v')\n")
+        helper.write(".github/workflows/validate.yml", "jobs:\n  tests:\n    steps:\n      - run: python scripts/validate.py\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "base")
+        git(repo, "push", "-q", "origin", "rel")
+        helper.write_version("1.0.0-b2", "Fixes")
+        cls._template = tmp
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls._template:
+            import shutil, stat
+            shutil.rmtree(cls._template, onerror=lambda f, p, e: (os.chmod(p, stat.S_IWRITE), f(p)))
+            cls._template = None
+
     def setUp(self):
+        import shutil
+        if ReleaseEngineTests._template is None:
+            ReleaseEngineTests._build_template()
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="deepal-release-"))
         self.origin = self.tmp / "origin.git"
         self.repo = self.tmp / "work"
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "rel", str(self.origin)], check=True)
-        subprocess.run(["git", "init", "-q", "-b", "rel", str(self.repo)], check=True)
-        for k, v in (("user.name", "rmxs"), ("user.email", "rmxs@example.invalid"), ("core.autocrlf", "false"),
-                     ("commit.gpgsign", "false")):
-            git(self.repo, "config", k, v)
-        git(self.repo, "remote", "add", "origin", str(self.origin))
-        self.write_version("1.0.0-b1", "Old")
-        self.write("scripts/validate.py", "print('v')\n")
-        self.write(".github/workflows/validate.yml", "jobs:\n  tests:\n    steps:\n      - run: python scripts/validate.py\n")
-        git(self.repo, "add", "-A")
-        git(self.repo, "commit", "-q", "-m", "base")
-        git(self.repo, "push", "-q", "origin", "rel")
-        self.write_version("1.0.0-b2", "Fixes")
+        _copy_repo(ReleaseEngineTests._template / "origin.git", self.origin)
+        _copy_repo(ReleaseEngineTests._template / "work", self.repo)
+        git(self.repo, "remote", "set-url", "origin", str(self.origin))
         self.files = [f"{COMP}/const.py", f"{COMP}/manifest.json", "package.json", "package-lock.json",
                       f"{COMP}/frontend/companion-card.js", f"{COMP}/frontend/companion-card.js.gz", "CHANGELOG.md"]
         self.state = self.tmp / "gh.json"
@@ -258,6 +300,201 @@ class ReleaseEngineTests(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertEqual([c[:2] for c in self.gh_calls()].count(["release", "create"]), 1)
 
+    # ------------------------------------------------------------------ staging of approved deletions (release recovery)
+    def tracked(self):
+        """A tracked file to delete and a tracked file that stays modified but unapproved; committed and pushed."""
+        self.write("docs/old.html", "old\n")
+        self.write("docs/other.txt", "other\n")
+        git(self.repo, "add", "docs/old.html", "docs/other.txt")
+        git(self.repo, "commit", "-q", "-m", "docs")
+        git(self.repo, "push", "-q", "origin", "rel")
+
+    def committed_changes(self, sha):
+        lines = git(self.repo, "diff-tree", "--no-commit-id", "--name-status", "-r", sha).splitlines()
+        return sorted(tuple(l.split("\t")) for l in lines)
+
+    def run_release(self, files):
+        pid, _ = self.plan(files=files)
+        rc, out = self.execute(pid)
+        self.assertEqual(rc, 0, out)
+        return git(self.repo, "rev-parse", "HEAD").strip()
+
+    def test_release_stages_modified_new_deleted_and_leaves_unrelated_unstaged(self):
+        self.tracked()
+        (self.repo / "docs/old.html").unlink()                      # tracked file deleted on disk, deletion not staged
+        self.write("docs/new.md", "new\n")                           # new approved file
+        self.write("docs/other.txt", "changed but not approved\n")   # unrelated modification
+        self.write("scratch.txt", "untracked and not approved\n")
+        files = self.files + ["docs/old.html", "docs/new.md"]
+        sha = self.run_release(files)
+        changes = {path: status for status, path in self.committed_changes(sha)}
+        self.assertEqual(changes["docs/old.html"], "D")
+        self.assertEqual(changes["docs/new.md"], "A")
+        self.assertEqual(changes[f"{COMP}/const.py"], "M")
+        self.assertEqual(sorted(changes), sorted(files))
+        self.assertEqual(git(self.repo, "diff", "--cached", "--name-only"), "")
+        status = git(self.repo, "status", "--porcelain")
+        self.assertIn(" M docs/other.txt", status)
+        self.assertIn("?? scratch.txt", status)
+
+    def test_already_staged_deletion_is_idempotent(self):
+        self.tracked()
+        git(self.repo, "rm", "-q", "docs/old.html")                  # deletion already staged and gone from disk
+        self.assertIn("D  docs/old.html", git(self.repo, "status", "--porcelain"))
+        sha = self.run_release(self.files + ["docs/old.html"])
+        self.assertIn(("D", "docs/old.html"), self.committed_changes(sha))
+        self.assertEqual(git(self.repo, "diff", "--cached", "--name-only"), "")
+
+    def test_missing_or_unexpected_paths_fail_safely(self):
+        self.tracked()
+        before = self.snapshot()
+        _, out = self.plan(files=self.files + ["docs/ghost.md"], expect=1)   # neither on disk nor tracked
+        self.assertIn("neither on disk nor tracked", out)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(git(self.repo, "diff", "--cached", "--name-only"), "")
+        _, out = self.plan(files=self.files + ["docs/*.md"], expect=2)       # globs stay refused
+        self.assertIn("explicit repository paths", out)
+        self.write("docs/other.txt", "staged change\n")
+        git(self.repo, "add", "docs/other.txt")                               # an unapproved staged file still blocks
+        _, out = self.plan(expect=1)
+        self.assertIn("already staged that are not approved", out)
+
+    def test_replan_of_identical_tree_keeps_passed_validation_and_changed_tree_does_not(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("release_engine", ENGINE)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        marker = self.tmp / "validator-ran"
+        self.env["DEEPAL_RELEASE_VALIDATE"] = json.dumps([sys.executable, "-c", f"open({str(marker)!r}, 'w').write('x')"])
+        pid, _ = self.plan()
+        plan_file = pathlib.Path(git(self.repo, "rev-parse", "--absolute-git-dir").strip()) / "deepal-release" / "plan-1.0.0-b2.json"
+        plan = json.loads(plan_file.read_text(encoding="utf-8"))
+        plan["progress"] = {"validated": mod.fingerprint(self.repo)}          # what a passed validation records
+        plan_file.write_text(json.dumps(plan), encoding="utf-8")
+        pid2, _ = self.plan()                                                 # re-plan the identical tree
+        self.assertEqual(pid2, pid)
+        self.assertEqual(json.loads(plan_file.read_text(encoding="utf-8")).get("progress"), plan["progress"])
+        rc, out = self.execute(pid2)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("local validation already passed for this exact tree", out)
+        self.assertFalse(marker.exists(), "the validator must not run again for an identical tree")
+
+    def test_changed_tree_drops_recorded_validation(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("release_engine", ENGINE)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        pid, _ = self.plan()
+        plan_file = pathlib.Path(git(self.repo, "rev-parse", "--absolute-git-dir").strip()) / "deepal-release" / "plan-1.0.0-b2.json"
+        plan = json.loads(plan_file.read_text(encoding="utf-8"))
+        plan["progress"] = {"validated": mod.fingerprint(self.repo)}
+        plan_file.write_text(json.dumps(plan), encoding="utf-8")
+        self.write("CHANGELOG.md", (self.repo / "CHANGELOG.md").read_text(encoding="utf-8").replace("- change", "- changed again"))
+        self.plan()
+        self.assertNotIn("progress", json.loads(plan_file.read_text(encoding="utf-8")))
+
+    # ------------------------------------------------------------------ corrective follow-up after a red CI, notes, reconcile, preflight
+    def red_candidate(self):
+        """Execute a release whose CI is red: the candidate is committed and pushed, nothing is released."""
+        self.gh_state(ci="fail:hacs")
+        pid, _ = self.plan()
+        rc, out = self.execute(pid)
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn(["release", "create"], [c[:2] for c in self.gh_calls()])
+        return pid, git(self.repo, "rev-parse", "HEAD").strip()
+
+    def fix_changelog(self):
+        self.write("CHANGELOG.md", (self.repo / "CHANGELOG.md").read_text(encoding="utf-8").replace("- change\n", "- change\n- ci fix\n", 1))
+
+    def test_corrective_commit_becomes_the_release_target(self):
+        pid, red = self.red_candidate()
+        self.fix_changelog()
+        self.gh_state(ci="success")
+        pid2, out = self.plan(files=["CHANGELOG.md"])
+        self.assertIn("CORRECTIVE (new commit)", out)
+        self.assertNotEqual(pid2, pid)
+        rc, out = self.execute(pid)                      # the old approval names the old candidate and is refused
+        self.assertEqual(rc, 2, out)
+        rc, out = self.execute(pid2)
+        self.assertEqual(rc, 0, out)
+        new = git(self.repo, "rev-parse", "HEAD").strip()
+        self.assertNotEqual(new, red)
+        self.assertEqual(git(self.repo, "rev-parse", f"{new}^").strip(), red)            # history kept, one corrective commit
+        self.assertEqual(git(self.repo, "diff-tree", "--no-commit-id", "--name-only", "-r", new).split(), ["CHANGELOG.md"])
+        self.assertEqual(git(self.origin, "rev-parse", "v1.0.0-b2").strip(), new)        # released against the final SHA
+        self.assertEqual(git(self.origin, "rev-parse", "refs/heads/rel").strip(), new)
+        self.assertIn("ci fix", json.loads(self.state.read_text())["releases"]["v1.0.0-b2"]["body"])
+
+    def test_corrective_commit_never_releases_while_ci_is_red(self):
+        _, red = self.red_candidate()
+        self.fix_changelog()
+        pid2, _ = self.plan(files=["CHANGELOG.md"])
+        rc, out = self.execute(pid2)                     # CI of the corrective SHA is still red: no release
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn(["release", "create"], [c[:2] for c in self.gh_calls()])
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD~1").strip(), red)
+
+    def test_already_made_corrective_commit_can_be_adopted(self):
+        pid, red = self.red_candidate()
+        self.fix_changelog()
+        git(self.repo, "add", "CHANGELOG.md")
+        git(self.repo, "commit", "-q", "-m", "Fix navigation label")
+        fix = git(self.repo, "rev-parse", "HEAD").strip()
+        self.gh_state(ci="success")
+        rc, out = self.engine("plan", "--version", "1.0.0-b2", "--summary", "fixes")        # an unmarked re-plan is refused
+        self.assertNotEqual(rc, 0, out)
+        rc, out = self.engine("plan", "--version", "1.0.0-b2", "--summary", "fixes", "--adopt")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("CORRECTIVE (adopted commit)", out)
+        pid2 = next(l.split(": ")[1] for l in out.splitlines() if l.startswith("PLAN_ID"))
+        rc, out = self.execute(pid2)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), fix)                  # no extra commit
+        self.assertEqual(git(self.origin, "rev-parse", "v1.0.0-b2").strip(), fix)
+
+    def test_github_notes_replace_the_changelog_section_only_in_the_release(self):
+        notes = self.tmp / "notes.md"
+        notes.write_text("Short public notes.\n", encoding="utf-8")
+        rc, out = self.engine("plan", "--version", "1.0.0-b2", "--summary", "fixes", "--github-notes", str(notes), "--files", *self.files)
+        self.assertEqual(rc, 0, out)
+        pid = next(l.split(": ")[1] for l in out.splitlines() if l.startswith("PLAN_ID"))
+        rc, out = self.execute(pid)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(json.loads(self.state.read_text())["releases"]["v1.0.0-b2"]["body"].strip(), "Short public notes.")
+        self.assertIn("- change", (self.repo / "CHANGELOG.md").read_text(encoding="utf-8"))
+
+    def test_reconcile_records_a_release_finished_by_hand(self):
+        pid, red = self.red_candidate()
+        self.fix_changelog()
+        git(self.repo, "add", "CHANGELOG.md")
+        git(self.repo, "commit", "-q", "-m", "Fix navigation label")
+        fix = git(self.repo, "rev-parse", "HEAD").strip()
+        git(self.repo, "push", "-q", "origin", "rel")
+        git(self.origin, "tag", "v1.0.0-b2", fix)
+        rc, out = self.engine("reconcile", "--version", "1.0.0-b2")                         # no published release yet: nothing recorded
+        self.assertEqual(rc, 1, out)
+        self.gh_state(ci="success", releases={"v1.0.0-b2": {"tagName": "v1.0.0-b2", "name": "1.0.0-b2", "isDraft": False,
+                      "isPrerelease": True, "author": {"login": "rmxs"}, "url": "https://x/v1.0.0-b2", "body": "hand written"}})
+        rc, out = self.engine("reconcile", "--version", "1.0.0-b2")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.engine("status", "--version", "1.0.0-b2")
+        self.assertIn("STATE: released", out)
+        self.assertIn(fix, out)
+
+    def test_staging_preflight_uses_an_isolated_index(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("release_engine_pf", ENGINE)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.tracked()
+        git(self.repo, "rm", "-q", "docs/old.html")
+        before = git(self.repo, "status", "--porcelain")
+        mod.staging_preflight(self.repo, self.files + ["docs/old.html"])
+        self.assertEqual(git(self.repo, "status", "--porcelain"), before)                   # real index untouched
+        with self.assertRaises(mod.Stop):
+            mod.staging_preflight(self.repo, self.files + ["docs/ghost.md"])
+        self.assertEqual(git(self.repo, "status", "--porcelain"), before)
+
     def test_concurrent_run_is_locked_out(self):
         pid, _ = self.plan()
         lock = pathlib.Path(git(self.repo, "rev-parse", "--absolute-git-dir").strip()) / "deepal-release" / "lock"
@@ -277,6 +514,56 @@ class ReleaseEngineTests(unittest.TestCase):
         self.assertIn("--latest", create)
         self.assertNotIn("--prerelease", create)
         self.assertIn("PRERELEASE: no (latest)", out)
+
+
+    # ------------------------------------------------------------------ read freshness and fixture isolation
+    def engine_module(self, tag):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(tag, ENGINE)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_git_answers_are_read_fresh_after_another_process_changes_the_repository(self):
+        mod = self.engine_module("release_engine_reads")
+        head = mod.git(self.repo, "rev-parse", "HEAD")
+        self.assertEqual(mod.git(self.repo, "rev-parse", "HEAD"), head)   # a repeated location-stable read may be cached
+        subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "external"], cwd=self.repo, check=True)
+        fresh = mod.git(self.repo, "rev-parse", "HEAD")
+        self.assertNotEqual(fresh, head, "a separate git process moved HEAD: never a cached answer")
+        self.assertEqual(fresh.strip(), git(self.repo, "rev-parse", "HEAD").strip())
+        self.write("docs/external.txt", "x\n")
+        subprocess.run(["git", "add", "docs/external.txt"], cwd=self.repo, check=True)
+        self.assertIn("docs/external.txt", mod.changed_files(self.repo))  # the index is read fresh too
+        self.assertEqual(mod.git(self.repo, "rev-parse", "--absolute-git-dir"),
+                         mod.git(self.repo, "rev-parse", "--absolute-git-dir"))  # location answers stay cacheable
+
+    def test_plan_made_before_an_external_commit_is_refused(self):
+        pid, _ = self.plan()
+        subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "external"], cwd=self.repo, check=True)
+        head = git(self.repo, "rev-parse", "HEAD")
+        rc, out = self.execute(pid)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("HEAD moved", out)
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)   # nothing staged, committed, pushed or published
+        self.assertEqual(git(self.repo, "diff", "--cached", "--name-only"), "")
+        self.assertNotIn(["release", "create"], [c[:2] for c in self.gh_calls()])
+
+    def test_shared_object_templates_survive_maintenance_in_one_test_repository(self):
+        """The template's object files are hardlinked into every test repository. Git only ever adds an object file or
+        unlinks it (a commit writes new loose objects, repack writes new packs and removes the old ones); it never
+        rewrites one in place. Prove that maintenance in one copy cannot change another copy of the same template."""
+        other = self.tmp / "other"
+        _copy_repo(ReleaseEngineTests._template / "origin.git", other / "origin.git")
+        _copy_repo(ReleaseEngineTests._template / "work", other / "work")
+        base = git(self.repo, "rev-parse", "HEAD").strip()
+        for repo in (self.repo, self.origin):
+            subprocess.run(["git", "repack", "-a", "-d"], cwd=repo, check=True)
+            subprocess.run(["git", "prune", "--expire=now"], cwd=repo, check=True)
+        git(other / "work", "remote", "set-url", "origin", str(other / "origin.git"))
+        for repo in (self.repo, self.origin, other / "work", other / "origin.git"):
+            self.assertEqual(git(repo, "cat-file", "-t", base).strip(), "commit", str(repo))
+        self.assertEqual(git(other / "work", "rev-parse", "HEAD").strip(), base)
 
 
 if __name__ == "__main__":

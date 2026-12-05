@@ -13,9 +13,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-test.txt
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
       - run: python -m pip install -r requirements-test.txt
       - run: python -m unittest discover -s tests -v
       - run: python scripts/validate.py --check-registry
@@ -77,6 +81,7 @@ jobs:
         run: |
           node tests/test_advanced_conditions.cjs
           node tests/test_session_strings_translated.cjs
+          npm run test:formatters
       - name: Frontend pages that start their own browser
         run: |
           node tests/test_charge_plan_full.cjs

@@ -151,14 +151,19 @@ function model(raw, now, cap, t0in, nDays = DAYS_BACK, liveOk = true, timezone) 
   for (let i = 0; i < nDays; i++) { const s = energyDayStart(i,timezone,t0); days.push({ t: s, key: dayKey(s,timezone), km: 0, kwh: 0, n: 0 }); }
   /* A drive that crosses local midnight (HA time zone, DST-safe through energyDayStart) is split at every day boundary by
      the timestamped odometer samples: each day gets at(odo, end of part) - at(odo, start of part), so the parts add up to
-     the drive's distance. Fallback: a drive without any odometer sample strictly inside it cannot be placed in time and keeps
-     the old behaviour (the whole distance on the day it started). */
+     the drive's distance. A drive without any odometer sample strictly inside it is shared by elapsed time instead
+     (distance conserved) and the days it touches are marked kmEstimated; an invalid or reversed time range stays whole on
+     its start day. */
   drv.forEach((d) => {
     const first = days.find((y) => y.key === dayKey(d.s,timezone));
-    if (dayKey(d.s,timezone) === dayKey(d.e,timezone) || !odo.some((p) => p[0] > d.s && p[0] < d.e)) { if (first) first.km += d.km; return; }
+    const valid = Number.isFinite(d.s) && Number.isFinite(d.e) && d.e > d.s && Number.isFinite(d.km);
+    if (!valid || dayKey(d.s,timezone) === dayKey(d.e,timezone)) { if (first) first.km += d.km; return; }
+    const measured = odo.some((p) => p[0] > d.s && p[0] < d.e);
     for (const x of days) {
       const from = Math.max(d.s, x.t), to = Math.min(d.e, energyDayStart(1,timezone,x.t));
-      if (to > from) x.km += Math.max(0, at(odo, to) - at(odo, from));
+      if (to <= from) continue;
+      if (measured) x.km += Math.max(0, at(odo, to) - at(odo, from));
+      else { x.km += d.km * (to - from) / (d.e - d.s); x.kmEstimated = true; }
     }
   });
   chg.forEach((g) => { const x = days.find((y) => y.key === dayKey(g.s,timezone)); if (x) { x.n++; if (g.kwh) x.kwh += g.kwh; } });
@@ -525,14 +530,15 @@ class ChargingCosts {
     }catch(_){if(gen!==this.historyGen)return false;this.historyError=true;this.dayTotals=null;return true;}
     if(gen!==this.historyGen)return false;
     this.historyError=false;this.dayTotals=totals;
-    for(const g of m.chg){const row=EN.matchBackendRow(g,records);if(row){g.pricing=row.pricing;g.assignment=row.assignment;if(Number.isFinite(row.active_ms))g.active_ms=row.active_ms;else delete g.active_ms;}}
+    for(const g of m.chg){const row=EN.matchBackendRow(g,records);if(row){g.pricing=row.pricing;g.assignment=row.assignment;if(Number.isFinite(row.active_ms))g.active_ms=row.active_ms;else delete g.active_ms;}else{delete g.pricing;delete g.assignment;delete g.active_ms;}/* no authoritative backend row any more: an earlier price is never shown as current */}
     return true;
   }
   result(g){return backendResult(g,this.record(g));}
-  money(v){const lang=this.card._hass?.locale?.language||"en",currency=this.card._hass?.config?.currency||"EUR";try{return new Intl.NumberFormat(lang,{style:"currency",currency}).format(v);}catch(_){return new Intl.NumberFormat(lang,{style:"currency",currency:"EUR"}).format(v);}}
+  numLocale(hass){try{return K?.haFmt?.(hass)?.numberLocale||hass?.locale?.language||"en";}catch(_){return hass?.locale?.language||"en";}} /* the card's Home Assistant number-format preference */
+  money(v){const nums=this.numLocale(this.card._hass),currency=this.card._hass?.config?.currency||"EUR";try{return new Intl.NumberFormat(nums,{style:"currency",currency}).format(v);}catch(_){return new Intl.NumberFormat(nums,{style:"currency",currency:"EUR"}).format(v);}}
   unit(){return EN.currencySymbol(this.card._hass?.config?.currency,this.card._hass?.locale?.language||"en");}
-  rate(v){const n=Number(v);if(v===""||v==null||!Number.isFinite(n))return "";return new Intl.NumberFormat(this.card._hass?.locale?.language||"en",{minimumFractionDigits:2,maximumFractionDigits:6}).format(n)+" "+this.unit()+"/kWh";} /* the whole saved tariff (the input takes any step), never cut to fewer decimals */
-  number(v){return new Intl.NumberFormat(this.card._hass?.locale?.language||"en",{maximumFractionDigits:2}).format(v);}
+  rate(v){const n=Number(v);if(v===""||v==null||!Number.isFinite(n))return "";return new Intl.NumberFormat(this.numLocale(this.card._hass),{minimumFractionDigits:2,maximumFractionDigits:6}).format(n)+" "+this.unit()+"/kWh";} /* the whole saved tariff (the input takes any step), never cut to fewer decimals */
+  number(v){return new Intl.NumberFormat(this.numLocale(this.card._hass),{maximumFractionDigits:2}).format(v);}
   /* charger side and battery side are different numbers: the session row names the battery side next to the charger side when both are known, and says "added to battery (estimated)" when only the battery side is (never a silent substitute) */
   energyNote(r,g){
     const battery=Number.isFinite(g?.kwh)&&g.kwh>0?g.kwh:null; /* the backend's pricing.energy is the charger side; g.kwh is the battery side from the battery level */
@@ -556,7 +562,7 @@ class ChargingCosts {
     const completed=m.chg.filter(g=>!g.live),results=completed.map(g=>this.result(g)),known=results.filter(r=>r.cost!==null),total=known.reduce((n,r)=>n+r.cost,0);
     const canEdit=this.card._hass?.user?.is_admin!==false;/* the backend only lets administrators save costs */
     const top=document.createElement("div");top.className="cc-added cc-summary";
-    top.innerHTML='<div><small>'+esc(T("Charging cost"))+'</small><b>'+(known.length?(known.every(r=>r.free)?esc(T("Free charging")):(known.length<completed.length?"≥ ":"")+esc(this.money(total))):"—")+'</b><small>'+known.length+"/"+completed.length+" "+esc(T("sessions priced"))+(known.some(r=>r.costEstimated)?" · ≈":"")+'</small></div>'+(canEdit?'<button class="cc-button" data-cc="profiles">'+esc(T("Charging profiles"))+' ⚙</button>':'');
+    top.innerHTML='<div><small>'+esc(T("Charging cost"))+'</small><b>'+(known.length?(known.every(r=>r.free)?(known.length<completed.length?"—":esc(T("Free charging"))):(known.length<completed.length&&!total?"—":(known.length<completed.length?"≥ ":"")+esc(this.money(total)))):"—")+'</b><small>'+known.length+"/"+completed.length+" "+esc(T("sessions priced"))+(known.some(r=>r.costEstimated)?" · ≈":"")+'</small></div>'+(canEdit?'<button class="cc-button" data-cc="profiles">'+esc(T("Charging profiles"))+' ⚙</button>':'');
     const totals=b.querySelector(".en-tot");if(totals)totals.after(top);else b.prepend(top);
     if(this.historyError){const note=document.createElement("p");note.className="cc-added en-load-error";note.setAttribute("role","status");note.textContent=T("Charging costs could not be loaded.");top.after(note);}
     /* the Per day details name their day (data-dx), never matched by position: the day's charging cost as the backend
@@ -724,7 +730,7 @@ class ChargingCosts {
       const g=this.model?.chg.find(row=>String(row.s)===button.dataset.start);if(!g)return;
       button.disabled=true;
       try{
-        const module=await import('/deepal_companion/frontend/charging-curve.js?v=2.0.1-b6&rev=20261201-01');if(!this.host.isConnected)return;
+        const module=await import('/deepal_companion/frontend/charging-curve.js?v=2.0.1-b6&rev=20261204-03');if(!this.host.isConnected)return;
         this.curveDialog?.remove();
         this.curveDialog=module.openCurveDialog(this.host.getRootNode(),this.card._hass,async()=>{
           if(g.id&&!String(g.id).startsWith('recorder_')){const data=await this.card._hass.companionRequest('session_curve',{session_id:g.id});return {...data,mode:data.mode||(typeof g.dc==='boolean'?(g.dc?'DC':'AC'):null)};}
@@ -767,7 +773,7 @@ const LOAD = () => K.loaderHtml("bolt");
 function renderEnergyGraph(m,ctx){
   const clean=series=>series.filter((p,i)=>!(p[1]<=0&&((series[i-1]?.[1]??0)>5||(series[i+1]?.[1]??0)>5))); /* a single 0 % reading between real values is a car glitch, not an empty battery */
   m={...m,batt:clean(m.batt),fuel:clean(m.fuel)};
-  const f=(n)=>new Intl.NumberFormat(ctx.lang,{maximumFractionDigits:1}).format(n),fu=m.fuel.length>0&&ctx.hasFuel;
+  const nl=ctx.fmt?.numberLocale||ctx.lang,f=(n)=>new Intl.NumberFormat(nl,{maximumFractionDigits:1}).format(n),fu=m.fuel.length>0&&ctx.hasFuel;
   const W=Math.max(300,Math.min(1440,Number(ctx.chartWidth)||340)),H=W>700?300:W>420?245:215,L=36,R=12,top=26,ph=H-82,bottom=top+ph,track=bottom+17,pw=W-L-R;
   const t0=ctx.zoomRange?.start??m.t0,span=(ctx.zoomRange?.end??energyDayStart(m.nDays,m.timezone,m.t0))-t0,tEnd=Math.min(m.now,t0+span),X=t=>L+(Math.min(Math.max(t,t0),t0+span)-t0)/span*pw;
   const values=m.batt.map(p=>p[1]).concat(fu?m.fuel.map(p=>p[1]):[]),lo=values.length?Math.min(...values):50,ymin=Math.max(0,Math.min(60,Math.floor((lo-5)/10)*10)),Y=v=>top+(100-Math.min(100,Math.max(ymin,v)))/(100-ymin)*ph;
@@ -823,7 +829,7 @@ function perDayTable(m, ctx, f, lbl) {
     const fuelUsed = fuelRate && d.fuel > 0, fuelMark = fu && (fuelUsed || !!r) ? `<i class="en-fdot" role="img" title="${esc(T("Petrol"))}" aria-label="${esc(T("Petrol"))}"></i>` : "";
     const chg = d.n ? `<span class="ok">${d.kwh > 0 ? esc(f(d.kwh, 1)) + " <small>kWh</small>" : "✓"}</span>` : dash;
     const cons = b !== null ? `<span class="en-cn"><b>${esc(f(b, 1))} <small>${esc(unit)}</small></b>${batteryPer100 && d.batteryUsed > 0 ? `<small>${esc(T("{0} kWh total", f(d.batteryUsed, 1)))}</small>` : ""}</span>` : dash;
-    h += `<div class="en-tb b${isToday ? " td" : ""}" role="row" data-day="${esc(d.key)}"><span class="d" role="cell"><span class="en-dn">${esc(lbl(d.t))}${fuelMark}</span>${wd ? `<em>${esc(wd)}</em>` : ""}</span><span role="cell" class="${d.km > 0 ? "" : "z"}">${d.km > 0 ? esc(f(d.km, d.km < 10 ? 1 : 0)) : "–"}</span><span role="cell" class="bu">${cons}</span><span role="cell" class="en-ch">${chg}</span>`;
+    h += `<div class="en-tb b${isToday ? " td" : ""}" role="row" data-day="${esc(d.key)}"><span class="d" role="cell"><span class="en-dn">${esc(lbl(d.t))}${fuelMark}</span>${wd ? `<em>${esc(wd)}</em>` : ""}</span><span role="cell" class="${d.km > 0 ? "" : "z"}">${d.km > 0 ? (d.kmEstimated ? "≈ " : "") + esc(f(d.km, d.km < 10 ? 1 : 0)) : "–"}</span><span role="cell" class="bu">${cons}</span><span role="cell" class="en-ch">${chg}</span>`;
     /* bottom tier: battery start → end, trips and driving time, the charge pill (its cost is added by ChargingCosts.decorate through data-dx; a
        missing value is simply left out, never 0) and, on a plug-in hybrid, the fuel line */
     const nextT = (m.days.find((x) => x.t > d.t) || {}).t ?? d.t + 864e5, endT = Math.min(nextT, now);
@@ -853,7 +859,7 @@ function perDayTable(m, ctx, f, lbl) {
   return h;
 }
 function view(m, ctx) {
-  const { lang, cap, st, hasFuel, now } = ctx, f = (n, d) => new Intl.NumberFormat(lang, { maximumFractionDigits: d, minimumFractionDigits: d }).format(n);
+  const { lang, cap, st, hasFuel, now } = ctx, nl = ctx.fmt?.numberLocale || lang, f = (n, d) => new Intl.NumberFormat(nl, { maximumFractionDigits: d, minimumFractionDigits: d }).format(n);
   const hm = (t) => ctx.fmt.hm(t);
   const wd = (t) => ctx.fmt.dm(t);
   const lbl = (t) => { const key=ctx.fmt.dayStart(t);return key===ctx.fmt.dayStart(now)?T("Today"):key===ctx.fmt.dayStart(now,-1)?T("Yesterday"):wd(t); };
@@ -962,15 +968,20 @@ function renderChargingChart(sessions,lang="en",now=Date.now(),options={}){
   if(!sessions.some(row=>!row.live&&row.s<=now))return '<section class="cc-charts cc-chart-empty"><div class="cc-chart-heading">'+esc(heading)+'</div><p class="cc-hint">'+esc(T("No completed charging sessions available for this chart yet."))+'</p></section>';
   const zone=options.fmt?.timeZone,days=[];let batteryOnly=false;
   for(let i=count-1;i>=0;i--){const t=energyDayStart(-i,zone,now);days.push({t,energy:0,cost:0,missing:0});}
+  const inWindow=[];
   for(const row of sessions){
     if(row.live||row.s>now)continue;
-    const t=energyDayStart(0,zone,row.s);const day=days.find(x=>x.t===t);if(!day)continue;
-    /* the charger side where the backend has it; else the battery side (labelled in the note under the chart, never silently the same thing) */
-    const side=Number.isFinite(row.pricing?.energy),energy=side?row.pricing.energy:row.kwh;
-    if(Number.isFinite(energy)&&energy>0){day.energy+=energy;if(!side)batteryOnly=true;}
+    const t=energyDayStart(0,zone,row.s);const day=days.find(x=>x.t===t);if(day)inWindow.push({row,day});
+  }
+  /* one basis for the whole chart: the charger side only when the backend has it for every session shown, else the battery side for all of them (never a day that adds the two together); the note under the chart names the basis */
+  const chargerBasis=inWindow.length>0&&inWindow.every(({row})=>Number.isFinite(row.pricing?.energy));
+  batteryOnly=!chargerBasis;
+  for(const {row,day} of inWindow){
+    const energy=chargerBasis?row.pricing.energy:row.kwh;
+    if(Number.isFinite(energy)&&energy>0)day.energy+=energy;
     if(Number.isFinite(row.pricing?.cost))day.cost+=row.pricing.cost;else day.missing++;
   }
-  const fmt=new Intl.NumberFormat(lang,{maximumFractionDigits:2});
+  const numLocale=options.fmt?.numberLocale||lang,fmt=new Intl.NumberFormat(numLocale,{maximumFractionDigits:2});
   const chart=(key,label,unit,color)=>{
     const max=Math.max(1,...days.map(d=>d[key])),bars=days.map((d,i)=>{
       const slot=300/count,gap=Math.min(2.5,Math.max(1,slot*.16)),height=d[key]>0?Math.max(3,d[key]/max*80):0,x=30+i*slot+gap/2,y=100-height; /* wide bars with a small gap; a value is never thinner than 3 units */
@@ -978,7 +989,7 @@ function renderChargingChart(sessions,lang="en",now=Date.now(),options={}){
     }).join("");
     return '<div class="cc-chart"><b>'+esc(label)+'</b><svg viewBox="0 0 340 133" role="img" tabindex="0" aria-label="'+esc(label)+'"><title>'+esc(label+' · '+count+" days")+'</title><line x1="27" y1="100" x2="331" y2="100" stroke="currentColor" opacity=".2"/><text x="27" y="14" fill="currentColor" font-size="9">'+esc(fmt.format(max)+' '+unit)+'</text>'+bars+'<text x="30" y="128" fill="currentColor" font-size="9">'+esc(shortDate(days[0].t))+'</text><text x="327" y="128" text-anchor="end" fill="currentColor" font-size="9">'+esc(shortDate(now))+'</text></svg></div>';
   };
-  return '<section class="cc-charts" data-cc-series="'+esc(JSON.stringify(days))+'" data-cc-lang="'+esc(lang)+'" data-cc-unit="'+esc(unit)+'"><div class="cc-chart-heading">'+esc(heading)+'</div><div class="cc-chart-grid">'+chart("energy",T("Charged energy"),"kWh","var(--energy-charge)")+chart("cost",T("Charging cost"),unit,"var(--energy-charge)")+'</div><div class="cc-chart-tip" role="tooltip" hidden></div><small>'+esc(T("Energy may be estimated. Amber dots mark unpriced sessions; they are left out of the cost bars."))+(batteryOnly?' '+esc(T("Sessions without a charger reading count the energy added to the battery (estimated).")):"")+'</small></section>';
+  return '<section class="cc-charts" data-cc-series="'+esc(JSON.stringify(days))+'" data-cc-lang="'+esc(lang)+'" data-cc-unit="'+esc(unit)+'"><div class="cc-chart-heading">'+esc(heading)+'</div><div class="cc-chart-grid">'+chart("energy",T("Charged energy"),"kWh","var(--energy-charge)")+chart("cost",T("Charging cost"),unit,"var(--energy-charge)")+'</div><div class="cc-chart-tip" role="tooltip" hidden></div><small>'+esc(T("Energy may be estimated. Amber dots mark unpriced sessions; they are left out of the cost bars."))+(batteryOnly?' '+esc(T("When any session has no charger reading, every session counts the energy added to the battery (estimated).")):"")+'</small></section>';
 }
 EN.renderChargingChart=renderChargingChart;
 EN.currencySymbol=(currency,lang="en")=>{try{const code=String(currency||"EUR").toUpperCase();return new Intl.NumberFormat(lang,{style:"currency",currency:code}).formatToParts(0).find(p=>p.type==="currency")?.value||code;}catch(_){return "EUR";}};
@@ -986,7 +997,7 @@ EN.bindChargingChart=(host,haFormat=null)=>{
   for(const root of host.querySelectorAll(".cc-charts")){
     if(!root.dataset.ccSeries)continue;
     if(root._ccBound)continue;root._ccBound=true;
-    const days=JSON.parse(root.dataset.ccSeries),lang=root.dataset.ccLang||"en",format=new Intl.NumberFormat(lang,{maximumFractionDigits:2}),tip=root.querySelector(".cc-chart-tip");let index=days.length-1;
+    const days=JSON.parse(root.dataset.ccSeries),lang=root.dataset.ccLang||"en",numLocale=haFormat?.numberLocale||lang,format=new Intl.NumberFormat(numLocale,{maximumFractionDigits:2}),tip=root.querySelector(".cc-chart-tip");let index=days.length-1;
     const show=(svg,i)=>{index=Math.max(0,Math.min(days.length-1,i));const day=days[index];if(!day)return;
       tip.textContent=(haFormat?.date?haFormat.date(day.t):"—")+" · "+format.format(day.energy)+" kWh · "+format.format(day.cost)+" "+(root.dataset.ccUnit||"")+(day.missing?" · "+day.missing+" "+T("unpriced"):"");tip.hidden=false;
     };
@@ -1103,7 +1114,7 @@ EN.panel = (d, card, options = {}) => {
   /* tap/drag on the chart: vertical line and the values at that moment */
   const bind = (m, ctx) => {
     const b = body(), svg = b && b.querySelector("svg.en-ch"), tip = b && b.querySelector(".en-tip"), cur = svg && svg.querySelector(".en-cur"); if (!svg || !tip || !cur) return;
-    const t0 = Number(svg.dataset.t0), span = Number(svg.dataset.span), ymin = Number(svg.dataset.ymin), VW = Number(svg.dataset.width)||340, left=Number(svg.dataset.left)||10, right=Number(svg.dataset.right)||10, top=Number(svg.dataset.top)||12, ph=Number(svg.dataset.height)||96, plotWidth=VW-left-right, f0 = (n) => new Intl.NumberFormat(ctx.lang, { maximumFractionDigits: 0 }).format(n);
+    const t0 = Number(svg.dataset.t0), span = Number(svg.dataset.span), ymin = Number(svg.dataset.ymin), VW = Number(svg.dataset.width)||340, left=Number(svg.dataset.left)||10, right=Number(svg.dataset.right)||10, top=Number(svg.dataset.top)||12, ph=Number(svg.dataset.height)||96, plotWidth=VW-left-right, nl=ctx.fmt?.numberLocale||ctx.lang, f0 = (n) => new Intl.NumberFormat(nl, { maximumFractionDigits: 0 }).format(n);
     const fmt = { format: (t) => K.haFmt(get()).wdh(t) };
     const show = (t) => {
       if(t0>m.now){tip.hidden=true;return;}t = Math.min(m.now,t0+span, Math.max(t0, t)); selT = t;

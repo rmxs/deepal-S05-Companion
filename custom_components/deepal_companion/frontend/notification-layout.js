@@ -141,7 +141,7 @@ export function arrangeNotifications(root){
   const matrix=q('.alert-row').parentElement.parentElement.parentElement;matrix.classList.add('notification-matrix');
   for(const row of qa('.alert-row')){row.parentElement.classList.add('notification-alert-grid');row.parentElement.parentElement.classList.add('notification-category');}
   const master=q('#master-panel-toggle');master.setAttribute('aria-label','Enable notifications');
-  const alert=q('#master-toggle');alert.setAttribute('aria-label','Enable this alert');const alertSwitch=alert.closest('label').parentElement;alertSwitch.classList.add('design-alert-switch');alertSwitch.querySelector('span').textContent='Alert enabled';
+  const alert=q('#master-toggle');alert.setAttribute('aria-label','Enable this alert');const alertSwitch=alert.closest('label').parentElement;alertSwitch.classList.add('design-alert-switch');alertSwitch.querySelector('span').textContent=window.__DEEPAL_COMPANION_UI?.t?window.__DEEPAL_COMPANION_UI.t('Alert enabled'):'Alert enabled';
   const grid=q('#card-body>.grid'),[timing,priority,message]=grid.children;grid.className='notification-editor-grid';timing.classList.add('notification-timing');
   for(const node of [timing,priority,message]){node.classList.remove('justify-between');node.firstElementChild.querySelector('span').classList.add('notification-section-heading');node.firstElementChild.lastElementChild.remove();}
   timing.firstElementChild.querySelector('span').lastChild.textContent=' Timing & conditions';

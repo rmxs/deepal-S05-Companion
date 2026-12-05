@@ -1,7 +1,7 @@
 """Constants for Deepal Companion."""
 DOMAIN = "deepal_companion"
 VERSION = "2.0.1-b6"
-FRONTEND_REVISION = "20261201-01"
+FRONTEND_REVISION = "20261204-03"
 FRONTEND_VERSION = VERSION + "&rev=" + FRONTEND_REVISION
 SIGNAL = f"{DOMAIN}_updated"
 PLAN_SIGNAL = f"{DOMAIN}_plan_updated"
@@ -70,7 +70,7 @@ def vehicle_entity(runtime, logical):
 # of these from before they were shared; Database.config() falls back to the oldest copy until a vehicle value is saved.
 VIEW_LOOK_KEYS = ("car_color", "iso_wheels", "hero_style", "hero_sky", "car_side", "image_path", "images")
 SHARED_KEYS = frozenset({
-    "prefix", "entities", "powertrain", "battery_kwh", "fuel_max",
+    "prefix", "entities", "powertrain", "drive", "battery_kwh", "fuel_max",
     "charge_prompt_min_gain", "charge_prompt_recent", "charge_spike_jump",
     "refuel_detection",  # petrol refuelling detection of a plug-in hybrid (refuel.py)
     "refuel_source",  # the one fuel source of refuelling detection: "volume" (litres, default) or "level" (fuel level % x tank)

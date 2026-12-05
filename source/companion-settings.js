@@ -111,10 +111,10 @@ class DeepalS05Settings extends HTMLElement {
   _infoHtml(c) {
     const has = (k) => this._hass?.states?.[resolveId(this._hass, c, k)];
     const nod = (k) => { const st = has(k)?.state; return st === "unknown" || st === "unavailable" ? ` <small class="nod">No data</small>` : ""; };
-    const order=c.info_order.filter(i=>(i==="charger_limit"||has(INFO_ITEMS[i][0]))&&((i!=="fuel_level"&&i!=="fuel_volume")||hasFuel(this._hass,c)));
-    const iRows=order.map((id,i)=>`<div class="row" data-dk="info"><i class="grip" aria-hidden="true" title="${T('Drag to reorder')}"></i><b class="pos" aria-hidden="true">${i+1}</b>${ico(INFO_ITEMS[id][2])}<span>${esc(INFO_ITEMS[id][1])}${nod(INFO_ITEMS[id][0])}</span>
+    const order=c.info_order.filter(i=>(i==="charger_limit"||i==="next_service"||has(INFO_ITEMS[i][0]))&&((i!=="fuel_level"&&i!=="fuel_volume")||hasFuel(this._hass,c)));
+    const iRows=order.map((id,i)=>`<div class="row" data-dk="info"><i class="grip" aria-hidden="true" title="${T('Drag to reorder')}"></i><b class="pos" aria-hidden="true">${i+1}</b>${ico(INFO_ITEMS[id][2])}<span>${esc(T(INFO_ITEMS[id][1]))}${nod(INFO_ITEMS[id][0])}</span>
       <button class="mv" data-mv="info|${id}|-1" ${i===0?'disabled':''} aria-label="Up">${ico('up')}</button><button class="mv" data-mv="info|${id}|1" ${i===order.length-1?'disabled':''} aria-label="Down">${ico('down')}</button>
-      <button class="swb" data-info="${id}" aria-label="Show ${esc(INFO_ITEMS[id][1])}" aria-pressed="${c.info.includes(id)}"><i class="sw ${c.info.includes(id)?'on':''}"></i></button></div>`).join('');
+      <button class="swb" data-info="${id}" aria-label="${esc(T(c.info.includes(id) ? 'Hide {0}' : 'Show {0}', T(INFO_ITEMS[id][1])))}" aria-pressed="${c.info.includes(id)}"><i class="sw ${c.info.includes(id)?'on':''}"></i></button></div>`).join('');
     return `<h4>Info</h4>
       <div class="list cols">${iRows}</div>
       ${this._customRows(c.info_custom, "info_custom")}${this._addForm("info_custom")}`;
@@ -285,6 +285,7 @@ class DeepalS05Settings extends HTMLElement {
       <datalist id="dl-pfx">${pfxCandidates(this._hass).map((p) => `<option value="${esc(p)}"></option>`).join("")}</datalist>
       ${(() => { const e = effPrefix(this._hass, c); return e !== c.prefix ? `<p class="hint">${T("Prefix {0} not found; using {1} automatically. Edit the field to save it.", `<code>${esc(c.prefix)}</code>`, `<code>${esc(e)}</code>`)}</p>` : ""; })()}
       ${this._opt("Vehicle type", this._seg("powertrain", c.powertrain || "auto", [["auto", "Automatic"], ["phev", "Plug-in hybrid"], ["ev", "Electric"]]), "“Automatic” detects the type from the fuel sensors.")}
+      ${this._opt("Drivetrain", this._seg("drive", c.drive || "2wd", [["2wd", "Two-wheel drive"], ["awd", "Four-wheel drive (AWD)"]]), "Used by the maintenance schedule: the front gear oil of an AWD electric car.")}
       ${this._orow("Battery capacity (kWh)", `<input type="number" step="0.1" data-set="battery_kwh" data-num value="${Number(c.battery_kwh) > 0 ? esc(c.battery_kwh) : ""}" placeholder="${autoKwh(this._hass, c)}">`, T("Automatic: 18.4 kWh (plug-in hybrid) or 68.8 kWh (electric). Enter a value only to change it."))}
       <div class="cvrow"><div class="cvbox"><span>Car colour</span><div class="swd" role="radiogroup" title="${esc(T("Used by the Car View image (vehicle popup and, if you choose it, the hero)."))}">${CAR_COLORS.map(([k, n, hex]) => `<button data-sset="car_color|${k}" class="${k === cc ? "on" : ""}" style="background:${hex}" title="${esc(T(n))}" aria-label="${esc(T(n))}"></button>`).join("")}</div></div>
         <label class="cvbox"><span>Wheels (Car View)</span>${this._sel("iso_wheels", ["cover", "open", "pro"].includes(c.iso_wheels) ? c.iso_wheels : "cover", [["cover", "20″ with covers"], ["open", "20″ without covers"], ["pro", "18″ Pro"]])}</label></div>

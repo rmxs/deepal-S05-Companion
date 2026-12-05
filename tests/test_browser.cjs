@@ -4,7 +4,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 function runStandalone(name){require('child_process').execFileSync(process.execPath,[require('path').join(__dirname,name)],{stdio:'inherit'});}
 async function runModule(page,name){try{await require("./"+name)(page);}catch(error){error.message="["+name+"] "+error.message;throw error;}}
 const base=path.resolve(__dirname,"../custom_components/deepal_companion/frontend");
-const original=fs.readFileSync(path.resolve(__dirname,"../source/card.js"),"utf8"),built=fs.readFileSync(base+"/companion-card.js","utf8");
+const original=fs.readFileSync(path.resolve(__dirname,"../source/card.js"),"utf8").replace(/\r\n/g,"\n"),built=fs.readFileSync(base+"/companion-card.js","utf8");
 // The retained rendering/settings code must be byte-identical after namespace substitution.
 function normalize(s){return s.replaceAll("deepal-s05-card","deepal-companion-card").replaceAll("deepal-s05-settings","deepal-companion-settings").replaceAll("__DEEPAL_S05_","__DEEPAL_COMPANION_");}
 for(const [a,b]of [["const SKY_PH","class DeepalS05Card"],["class DeepalS05Settings","/* ───────────────────────── HA editor"],["  _applyTop()","  disconnectedCallback()"],["  _build()","const normPath"]]){
@@ -262,12 +262,15 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   if(process.env.PRECOND_NOTIFY_LINK_ONLY){await require('./test_preconditioning_notify_link.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.PROFILE_CREATE_ONLY){await require('./test_panel_profile_create.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.PANEL_RECOVERY_ONLY){await require('./test_panel_recovery.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
+  if(process.env.CONTROL_CENTER_ONLY){await require('./test_control_center.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.PRECOND_HERO_ONLY){await require('./test_precondition_hero.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.CHARGE_TARGET_ONLY){await require('./test_charge_target.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.UPDATE_RATE_ONLY){await require('./test_update_rate_box.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.NOTIFY_LANGUAGE_ONLY){await require('./test_notification_language.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
+  if(process.env.POPUP_DISMISS_ONLY){await require('./test_popup_dismiss.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.NOTIFY_MOBILE_ONLY){await require('./test_notification_mobile.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.NOTIFY_PERSISTENCE_ONLY){await require('./test_notification_persistence.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
+  if(process.env.NOTIFY_MAINT_ONLY){await require('./test_notification_maintenance.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.NOTIFY_RECOMMENDED_ONLY){await require('./test_notifications_recommended.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.REFUEL_ONLY){await require('./test_refuelling_card.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.CHARGING_BLOCKS_ONLY){await require('./test_charging_blocks.cjs')(page);await require('./test_charge_reminder.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
@@ -438,7 +441,9 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   await runModule(page,"test_dashboard_add.cjs");
   await runModule(page,"test_local_notifications.cjs");
   await runModule(page,"test_notification_persistence.cjs");
+  await runModule(page,"test_notification_maintenance.cjs");
   await runModule(page,"test_notification_mobile.cjs");
+  await runModule(page,"test_popup_dismiss.cjs");
   await runModule(page,"test_notification_language.cjs");
   await runModule(page,"test_update_rate_box.cjs");
   await runModule(page,"test_stat_history.cjs");

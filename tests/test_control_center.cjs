@@ -1,0 +1,318 @@
+const assert = require('assert');
+const path = require('path');
+const shot = name => path.join(__dirname, '..', 'screenshots', name);
+/* Focused regression for the additive Control Center and its stabilisation work:
+   - the legacy panel keeps its default landing page and every destination;
+   - the Overview shows the backend's own figures, the canonical preconditioning state and the Car logs grouping;
+   - free charging is not shown as a missing cost, and a period's session list matches its own totals;
+   - the shared switches have a visible track and thumb and save through the one authoritative operation;
+   - dates survive a Home Assistant hass object that offers no time zone (the blank-date regression);
+   - every editor is the existing canonical module, and each overlay closes back to the Overview.
+   Run: CONTROL_CENTER_ONLY=1 node tests/test_browser.cjs */
+module.exports = async page => {
+  const now = Date.now();
+  await page.evaluate(nowMs => {
+    const cc = (window.ccState = {
+      precondition: {
+        scheduling_enabled: true,
+        schedules: [{ id: 's1', name: 'Morning', enabled: true, repeat: 'weekdays', days: [0, 1, 2, 3, 4], time: '07:30', mode: 'ready_by', duration: 15, temperature: 21.5 }],
+        battery: { enabled: true, min_soc: 45, block_start: true, auto_stop: true, while_charging: true, max_age: 1800 },
+        notify: { devices: [] },
+      },
+    });
+    const snapshot = () => ({
+      config: structuredClone(cc.precondition), state: { status: 'IDLE' }, climate: { on: false, target: 22 }, battery: { soc: 64, blocked: null },
+      upcoming: [{ id: 's1', next_start: Math.round(nowMs / 1000) + 3600, next_stop: null, last: null }],
+      comfort_options: null, history: [], estimated_remaining: null, max_minutes: 30, now: nowMs / 1000, recipients: [],
+    });
+    const charger = () => ({
+      config: { mode: 'live', device_id: 'charger-1', control: 'switch.wallbox', on_stops: true, power: null, energy: null, profile: 'auto', stop_option: null, start_option: null, start_button: null, status: null },
+      phase: 'unavailable', target: 97, soc: 62, plugged: false, charging: false, control: { entity: 'switch.wallbox', state: 'unavailable', name: 'Wallbox' }, device: 'EV Charger',
+      failed: null, failed_reason: null, last: null, engaged: false, now: nowMs / 1000, power_w: null, energy_kwh: null, target_full: false, control_guess: false, command: null, test: null,
+      devices: [{ id: 'charger-1', name: 'Wallbox' }], entities: [], all_controls: [], power_sensors: [], energy_sensors: [],
+    });
+    const seconds = offset => Math.round(nowMs / 1000) - offset;
+    window.pageMocks = {
+      health_get: () => ({ status: 'ok', version: '2.0.1-b6', checked: nowMs / 1000, counts: { ok: 20, warning: 0, error: 0, info: 0 }, checks: Array.from({ length: 20 }, (_, index) => ({ id: 'check-' + index, status: 'ok', title: 'Check ' + index, detail: 'Fine' })), sensors: { counts: { ok: 12 }, rows: [] } }),
+      precondition_get: snapshot,
+      precondition_set: payload => { Object.assign(cc.precondition, payload.value || {}); return snapshot(); },
+      charger_limit_get: charger,
+      charger_limit_set: () => charger(),
+      plan_debug_get: () => ({ available: true, pending: false, plans: [{ id: 'plan-1', start: '23:00', end: '07:00', days: [0, 1, 2, 3, 4] }], active: [], shown: 'plan-1', switch: null, mismatch: false, log: [], retention_days: 30, now: nowMs / 1000 }),
+      /* The owner's car logs: several changes of one parking session, one whole charge, one other event. */
+      car_log_get: () => ({
+        ready: true, status: {}, more: false, next_before: null, active: [], since: 0, retention_days: 30, now: nowMs / 1000,
+        counts: { security: 78, charging: 9, others: 7 },
+        rows: [
+          { time: seconds(900), cat: 'charging', kind: 'charging_end', session: 'c1', title: 'Charging ended', detail: { level: 80, start_level: 42, minutes: 74, kwh: 12.4 }, sev: 'info' },
+          { time: seconds(3600), cat: 'charging', kind: 'charging_start', session: 'c1', title: 'Charging started', detail: { level: 42 }, sev: 'info' },
+          { time: seconds(7200), cat: 'security', kind: 'locked', session: 'p1', title: 'Doors locked', detail: { minutes: 3 }, sev: 'info' },
+          { time: seconds(7300), cat: 'security', kind: 'trunk_closed', session: 'p1', title: 'Trunk closed', detail: {}, sev: 'info' },
+          { time: seconds(7400), cat: 'security', kind: 'door_closed', session: 'p1', title: 'Front left door closed', detail: {}, sev: 'info' },
+          { time: seconds(8000), cat: 'others', kind: 'key_battery', session: 'o1', title: 'Key battery low', detail: {}, sev: 'important' },
+        ],
+      }),
+      /* The annual service is set up with delivery mileage 0: a real zero, never "setup required". */
+      maintenance_get: () => ({
+        enabled: true, vehicle: { name: 'Deepal S05', powertrain: 'phev' }, mileage: 3137.9, awd: false, next_items: [],
+        summary: { status: 'ok', item: 'general_service', name: 'Annual service', due_date: '2027-07-13', due_km: 20000, remaining_days: 221, remaining_km: 16862, progress: 0.14, attention: 0, counts: { due_soon: 0, due: 0, overdue: 0, setup_required: 0 } },
+        counts: { due_soon: 0, due: 0, overdue: 0, setup_required: 0 },
+      }),
+      refuel_list: () => ({ available: true, rows: [], summary: { count: 1, litres: 22, cost: null, unpriced_count: 1, average_price: null }, total: null }),
+      /* Two free charges this month, one paid charge last month: the period must decide what is listed. */
+      /* This month and the rolling 30 days carry different totals, so a period change is visible in the figures. */
+      charging_dashboard: (data = {}) => ({
+        total: 12, priced: 10, unpriced: 2, energy: 37.1, cost: 12.4, battery_estimated: 2,
+        period: { sessions: 2, energy: new Date(data.start_time).getDate() === 1 ? 24.7 : 31.5, cost: null, unpriced: 0, paid_sessions: 0, paid_energy: 0, free_sessions: 2, free_energy: 24.7, battery_estimated: 2, charger_energy: 24.7, battery_energy: 0, energy_mixed: false },
+        chart_rows: [nowMs - 86400000 * 2, nowMs - 86400000].map((s, index) => ({ s, pricing: { energy: 12 + index, cost: null, charger_energy: 12 + index, battery_energy: 0, energy_mixed: false }, split: { free: 12 + index, paid: 0, unpriced: 0 } })),
+      }),
+      sessions_page: (data = {}) => ({
+        rows: [
+          { s: nowMs - 86400000, dc: false, kwh: 12, pricing: { energy: 11.8, cost: null, free: true, source: 'charger' }, assignment: { profile: { name: 'Home' } } },
+          { s: nowMs - 86400000 * 2, dc: true, kwh: 13, pricing: { energy: 12.9, cost: null, free: true, source: 'charger' }, assignment: {} },
+          { s: nowMs - 86400000 * 40, dc: false, kwh: 20, pricing: { energy: 19.6, cost: 7.2, free: false, source: 'charger' }, assignment: {} },
+        ],
+        next_before: null, has_more: false, sort: data.sort || 'newest', locations: [{ id: 'home', name: 'Home' }],
+      }),
+    };
+    window.localNotifications = {
+      enabled: false,
+      rules: [{ id: 'charge_done', name: 'Charging complete', condition: 'x', message: 'y', enabled: true, devices: ['notify.mobile_app_phone'], quiet: { enabled: true, from: '22:00', to: '07:00', mode: 'silent' } }],
+      live_charging: { enabled: false, devices: [], min_interval: 300, battery_step: 5, show_timer: true, max_age: 1800 },
+      live_climate: { enabled: false, devices: [] },
+      live_open: { enabled: false, devices: [] },
+      ui: { quiet: { on: true, from: '22:00', to: '07:00', mode: 'silent' } },
+    };
+    window.calls.length = 0; window.serviceCalls.length = 0;
+  }, now);
+
+  const root = () => "document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot";
+  const read = selector => page.evaluate(`(${root()}).querySelector(${JSON.stringify(selector)})?.textContent?.trim() || ''`);
+  const click = selector => page.evaluate(`(${root()}).querySelector(${JSON.stringify(selector)}).click()`);
+  const wait = (body, arg) => page.waitForFunction(body, arg);
+
+  /* The legacy panel keeps its default landing page; the Control Center is one extra route. */
+  assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').mode), 'settings', 'the default landing page stays the legacy Card Settings page');
+  await page.evaluate(() => { window.calls.length = 0; return document.querySelector('deepal-companion-panel').navigateMode('control-center'); });
+  await wait(() => !!document.querySelector('deepal-companion-panel').controlCenter);
+  await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.kpi[data-state="ready"]').length > 0);
+  await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.chart .c-bar'));
+  assert.equal(await page.evaluate(() => location.hash), '#control-center');
+
+  /* Bounded summary reads only: no history recovery, no backup, no vehicle command. */
+  const ops = await page.evaluate(() => window.calls.filter(call => call.type === 'deepal_companion/request').map(call => call.op));
+  for (const forbidden of ['sessions_import', 'backup', 'export', 'sessions_deleted', 'history', 'session_curve', 'precondition_start', 'precondition_stop', 'charger_limit_test']) assert.equal(ops.includes(forbidden), false, 'opening the Overview must not call ' + forbidden);
+  assert.equal(ops.includes('car_log_get'), true, 'the activity preview uses the bounded car log view');
+  assert.equal(await page.evaluate(() => window.serviceCalls.length), 0, 'the Overview sends no vehicle command');
+  assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelectorAll('nav [data-mode]').length), 0, 'the Control Center does not show the legacy tab bar');
+
+  /* BUG-07: all-free charging is a confirmed state, not a missing cost. */
+  const kpis = await read('.kpis');
+  assert.match(kpis, /Free charging/, 'an all-free period shows Free charging, not "No data"');
+  /* The headline number of the analytical widget is that widget's own; the KPI row does not repeat it. */
+  assert.match(await read('.w-energy .hero'), /24\.7/, 'the Energy widget headline is the backend period energy');
+  assert.match(await read('.w-energy .hero'), /kWh/, 'the headline carries its unit');
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.w .w-ico').length`), 6, 'every widget carries its own identity icon');
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.w-notify .tile').length`), 3, 'the live notification rules are compact tiles');
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.w-activity .dist i').length`), 3, 'the activity bar is drawn from the three real category counts');
+  assert.equal(await page.evaluate(`getComputedStyle((${root()}).querySelector('.w-energy')).backgroundImage !== 'none'`), true, 'widgets are tinted surfaces, not identical flat cards');
+  assert.equal(await read('.cc-page [data-page-title]'), 'Overview', 'the page heading names the destination');
+  assert.equal(/0 sessions priced/.test(kpis), false, 'free sessions are not counted as unpriced');
+  assert.match(kpis, /2 of 2 free/, 'the note explains the free sessions');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('.kpi[data-k=fuel] b').textContent.trim()`), '—', 'an unknown fuel price is a dash, never 0 and never a blank value');
+  /* The widget's own period segmented control drives the figures, and back again. */
+  await click('[data-act="period:d30"]');
+  await page.waitForFunction(() => /31\.5/.test(document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.w-energy .hero')?.textContent || ''));
+  assert.equal(await page.evaluate(`(${root()}).querySelector('[data-act="period:d30"]').getAttribute('aria-pressed')`), 'true', 'the chosen period is the pressed segment');
+  await click('[data-act="period:month"]');
+  await page.waitForFunction(() => /24\.7/.test(document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.w-energy .hero')?.textContent || ''));
+  /* BUG-01: the maintenance summary and the Next service tile come from the same snapshot. */
+  assert.match(kpis, /Annual service/, 'the Next service KPI names the configured service');
+  assert.match(await read('.w-maint'), /Annual service/, 'the Maintenance widget names the same service');
+  assert.match(await read('.w-maint'), /2027/, 'the Maintenance widget shows the configured due date');
+  assert.equal(/Setup required/.test(await read('.w-maint')), false, 'a configured service is not reported as setup required');
+  /* BUG-11: the target arc is drawn with the accent, independently of the charger being unavailable. */
+  assert.match(await read('.w-charge'), /97%/, 'the gauge shows the configured target');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('.w-charge .g-arc').getAttribute('stroke-dasharray')`), '97 100', 'the arc is proportional to the target');
+  const arcStyle = await page.evaluate(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const arc = root.querySelector('.w-charge .g-arc'); return { stroke: getComputedStyle(arc).stroke, arcVar: getComputedStyle(arc).getPropertyValue('--cc-ac'), hostVar: getComputedStyle(root.host).getPropertyValue('--cc-ac'), dsAc: getComputedStyle(root.host).getPropertyValue('--ds-ac'), styleLen: root.querySelector('style')?.textContent.length, head: root.querySelector('style')?.textContent.slice(0, 420), display: getComputedStyle(root.host).display }; });
+  assert.equal(arcStyle.stroke, 'rgb(52, 211, 153)', 'the arc uses the configured accent, not a grey ring: ' + JSON.stringify(arcStyle));
+  assert.equal(await page.evaluate(`(${root()}).querySelector('.w-charge .chip[data-tone]').closest('.charge-facts').querySelectorAll('.chip')[1].dataset.tone`), 'warn', 'an unavailable charger is a warning, not a critical error');
+  /* BUG-04: the widget reads the canonical state, not a derived "Working". */
+  assert.match(await read('.w-pre'), /Stopped · Ready/, 'the preconditioning chip matches the Preconditioning page');
+  assert.equal(/Working/.test(await read('.w-pre')), false, 'no invented working state');
+  assert.match(await read('.w-pre'), /45%/, 'battery protection shows its configured threshold');
+  /* BUG-09: the preview uses the Car logs grouping, not one row per door. */
+  const activity = await read('.w-activity');
+  assert.match(activity, /Charging ended at 80%/, 'a charge is one grouped entry');
+  assert.match(activity, /Parked & secured/, 'a parking session is one grouped entry');
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.w-activity .ev-row').length`), 3, 'three meaningful groups, not six raw changes');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('.w-activity .ev-stamp')?.textContent?.replace(/[^0-9]/g, '').length > 5`), true, 'a grouped entry carries a real timestamp');
+  /* BUG-05: the switch has a visible track and a thumb, and the accent is present at all. */
+  const toggle = await page.evaluate(() => {
+    const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot;
+    const input = root.querySelector('[data-toggle="notif-master"]');
+    const track = input.nextElementSibling, box = track.getBoundingClientRect();
+    return { width: box.width, height: box.height, background: getComputedStyle(track).backgroundColor, thumb: getComputedStyle(track, '::after').width, accent: getComputedStyle(root.host).getPropertyValue('--cc-ac').trim() };
+  });
+  assert.equal(toggle.width, 44, 'the switch track is 44px wide');
+  assert.equal(toggle.height, 24, 'the switch track is 24px high');
+  assert.match(toggle.thumb, /20px/, 'the thumb is visible');
+  assert.notEqual(toggle.background, 'rgba(0, 0, 0, 0)', 'the off track is visible, not transparent');
+  assert.match(toggle.accent, /rgb\(/, 'the accent colour resolves');
+  await page.screenshot({ path: shot('cc-desktop-overview.png'), fullPage: true });
+
+  /* Inline control: one authoritative write that keeps the stored rules. */
+  await click('[data-toggle="notif-master"]');
+  await page.waitForFunction(() => window.localNotifications.enabled === true);
+  assert.equal(await page.evaluate(() => window.localNotifications.rules.length), 1, 'turning notifications on keeps the stored rule preferences');
+  await wait(() => { const input = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('[data-toggle="notif-master"]'); return input && input.checked && !input.disabled; });
+  await click('[data-toggle="sched-master"]');
+  await page.waitForFunction(() => window.ccState.precondition.scheduling_enabled === false);
+  await wait(() => { const input = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('[data-toggle="sched-master"]'); return input && !input.disabled && input.checked === false; });
+  await page.evaluate(() => { window.calls.length = 0; });
+
+  /* BUG-06: a hass object without a time zone (the blank-date case) still shows dates and times. */
+  await page.evaluate(() => { window.__ccTimeZone = window.testHass.config.time_zone; delete window.testHass.config.time_zone; document.querySelector('deepal-companion-panel')._sessionFormat = null; });
+  await page.evaluate(async () => { await document.querySelector('deepal-companion-panel').controlCenter.refresh(); });
+  await wait(() => !document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.w-activity .sk'));
+  const stamp = await read('.w-activity .ev-stamp');
+  assert.match(stamp, /\d/, 'the activity timestamp is not empty without a time zone');
+  assert.equal(/^\s*[·.]\s*$/.test(stamp), false, 'no orphan separator instead of a timestamp');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('.w-energy .w-title p').textContent.trim().length > 3`), true, 'the Energy Insights subtitle has a real range');
+  await page.evaluate(() => { window.testHass.config.time_zone = window.__ccTimeZone; document.querySelector('deepal-companion-panel')._sessionFormat = null; });
+  await page.evaluate(async () => { await document.querySelector('deepal-companion-panel').controlCenter.refresh(); });
+
+  /* Every overlay mounts the existing canonical editor, never a second form. */
+  const openSheet = async action => {
+    await click('[data-act="' + action + '"]');
+    await wait(() => !document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
+  };
+  const closeSheet = async () => {
+    await click('.cc-veil [data-act="close"]');
+    await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
+  };
+
+  await openSheet('open:alerts');
+  await page.waitForFunction(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .local-notifications'));
+  await page.screenshot({ path: shot('cc-alert-center.png') });
+  await closeSheet();
+
+  await openSheet('open:schedules');
+  await page.waitForFunction(() => (document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet')?.textContent || '').includes('Morning'));
+  await page.screenshot({ path: shot('cc-schedules.png') });
+  await closeSheet();
+
+  await openSheet('open:charge');
+  await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .cl-ring'));
+  await page.screenshot({ path: shot('cc-charge-limit.png') });
+  await closeSheet();
+
+  /* BUG-03 and BUG-08: the Energy workspace is interactive and its list follows the selected period. */
+  await page.evaluate(() => { window.calls.length = 0; });
+  await openSheet('open:energy');
+  await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .en-list')).catch(async error => {
+    console.error('ENERGY SHEET:', JSON.stringify(await page.evaluate(() => { const panel = document.querySelector('deepal-companion-panel'); return { body: panel.shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .sh-body')?.innerHTML?.slice(0, 300), message: panel.message, errors: panel.controlCenter?.errors }; })));
+    throw error;
+  });
+  await page.waitForFunction(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.cc-sheet .en-row').length > 0).catch(async error => {
+    console.error('ENERGY ROWS:', JSON.stringify(await page.evaluate(() => { const panel = document.querySelector('deepal-companion-panel'); const center = panel.shadowRoot.querySelector('deepal-companion-control-center'); return { energy: center.energy && { loading: center.energy.loading, error: center.energy.error, rows: center.energy.rows?.length, more: center.energy.more }, html: center.shadowRoot.querySelector('.cc-sheet .en-list')?.innerHTML?.slice(0, 300), calls: window.calls.filter(c => c.op === 'sessions_page').length }; })));
+    throw error;
+  });
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.cc-sheet .en-row').length`), 2, 'only this period\'s two charges are listed, not last month\'s paid one');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('.cc-sheet .en-row').tagName`), 'BUTTON', 'a session row is a real control');
+  assert.equal(await page.evaluate(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const row = root.querySelector('.cc-sheet .en-row'); const box = row.getBoundingClientRect(); const hit = root.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2); return !!hit && (hit === row || row.contains(hit)); }), true, 'nothing invisible sits over the session row');
+  /* the period selector is a real control: the chosen period drives the figures */
+  const pick = (selector, value) => page.evaluate(([selector, value]) => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const select = root.querySelector(selector); select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); }, [selector, value]);
+  await click('.cc-sheet [data-eact="period"][data-value="d30"]');
+  await page.waitForFunction(() => (document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .en-kpis')?.textContent || '').includes('31.5'));
+  assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-eact="period"][data-value="d30"]').getAttribute('aria-pressed')), 'true', 'the period control keeps the chosen value');
+  /* the sorting selector is a real control too */
+  await pick('.cc-sheet [data-eact="sort"]', 'oldest');
+  await page.waitForFunction(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').energy?.sort === 'oldest');
+  assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-eact="sort"]').value), 'oldest', 'the sorting control keeps the chosen value');
+  assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .err')), null, 'no error banner from a working filter');
+  await page.screenshot({ path: shot('cc-energy.png') });
+  /* a session row opens the existing Sessions page, where its editor lives */
+  await page.waitForFunction(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.cc-sheet .en-row').length > 0);
+  await page.evaluate(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; root.querySelector('.cc-sheet .en-row').click(); });
+  await page.waitForFunction(() => document.querySelector('deepal-companion-panel').mode === 'history');
+  assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelectorAll('nav [data-mode]').length), 9, 'the legacy panel is back with its eight destinations plus the Control Center entry');
+  assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').mode), 'history', 'the Sessions page, not a reduced imitation');
+  await page.evaluate(() => document.querySelector('deepal-companion-panel').navigateMode('control-center'));
+  await wait(() => !!document.querySelector('deepal-companion-panel').controlCenter);
+
+  /* Settings is a categorized launcher: no field of its own, every entry opens an existing editor. */
+  await click('[data-act="view:settings"]');
+  await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.cat').length === 7);
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.act-tile').length`), 5, 'quick access shortcuts');
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.cc-body input,.cc-body select,.cc-body textarea').length`), 0, 'Settings opens editors, it does not repeat their fields');
+  await page.screenshot({ path: shot('cc-desktop-settings.png'), fullPage: true });
+
+  /* The accent follows the configured theme colour in both schemes (never a fixed green). */
+  const accent = () => page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').style.getPropertyValue('--ds-ac'));
+  assert.equal(await accent(), '52,211,153', 'the selected (default) accent is applied');
+  await page.evaluate(() => { const panel = document.querySelector('deepal-companion-panel'); window.__ccSavedConfig = panel.config; window.__ccSavedThemes = window.testHass.themes; panel.config = { ...panel.config, accent_color: 'blue' }; panel.shadowRoot.querySelector('deepal-companion-control-center').paint(); });
+  assert.equal(await accent(), '0,145,255', 'a dark-theme blue accent is applied');
+  await click('[data-act="view:overview"]');
+  assert.equal(await page.evaluate(() => { const arc = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.w-charge .g-arc'); return arc ? getComputedStyle(arc).stroke : ''; }), 'rgb(0, 145, 255)', 'the gauge follows the accent too');
+  await page.screenshot({ path: shot('cc-accent-blue.png'), fullPage: true });
+  await click('[data-act="view:settings"]');
+  await page.evaluate(() => { window.testHass.themes = { darkMode: false }; const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); center.panel.hass = window.testHass; center.paint(); });
+  assert.equal(await accent(), '0,92,190', 'a light-theme blue accent is applied');
+  await page.screenshot({ path: shot('cc-light-settings.png'), fullPage: true });
+  await page.evaluate(() => { const panel = document.querySelector('deepal-companion-panel'); panel.config = window.__ccSavedConfig; window.testHass.themes = window.__ccSavedThemes || { darkMode: true }; const center = panel.shadowRoot.querySelector('deepal-companion-control-center'); center.panel.hass = window.testHass; center.paint(); });
+
+  /* Mobile: one scroll region, no repeated energy figures, dock never covers the last card. */
+  await page.setViewportSize({ width: 390, height: 844 });
+  await click('[data-act="view:overview"]');
+  await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.kpi[data-state="ready"]').length > 0);
+  assert.equal(await page.evaluate(`getComputedStyle((${root()}).querySelector('.dock')).display !== 'none'`), true, 'the mobile navigation is shown');
+  assert.equal(await page.evaluate(`[...(${root()}).querySelectorAll('.kpis .kpi')].filter(node => getComputedStyle(node).display !== 'none').length`), 1, 'a phone shows only the Next service tile, not a row of repeated figures');
+  assert.equal(await page.evaluate(() => { const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); return center.scrollWidth <= center.clientWidth + 1; }), true, 'no horizontal overflow on a phone');
+  const clearance = await page.evaluate(() => {
+    const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center');
+    const dock = root.shadowRoot.querySelector('.dock').getBoundingClientRect();
+    const last = root.shadowRoot.querySelector('.w-maint').getBoundingClientRect();
+    return { dockTop: dock.top, bottom: root.getBoundingClientRect().bottom + window.scrollY, cardBottom: last.bottom + window.scrollY, padding: parseFloat(getComputedStyle(root.shadowRoot.querySelector('.cc')).paddingBottom) };
+  });
+  assert.ok(clearance.padding >= 96, 'the scroll area keeps room for the dock');
+  await page.screenshot({ path: shot('cc-mobile-overview.png'), fullPage: true });
+  await page.setViewportSize({ width: 844, height: 390 });
+  assert.equal(await page.evaluate(() => { const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); return center.scrollWidth <= center.clientWidth + 1; }), true, 'no horizontal overflow in landscape');
+  await page.screenshot({ path: shot('cc-mobile-landscape.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await click('[data-act="view:settings"]');
+  await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.cat').length === 7);
+  await page.screenshot({ path: shot('cc-mobile-settings.png'), fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 1050 });
+
+  /* BUG-02: the classic Car logs timeline is left-aligned and never moves when an entry is opened. */
+  await page.evaluate(() => document.querySelector('deepal-companion-panel').navigateMode('logs'));
+  await page.waitForFunction(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('.carlog .tl-card')).catch(async error => {
+    console.error('CAR LOGS:', JSON.stringify(await page.evaluate(() => { const panel = document.querySelector('deepal-companion-panel'); return { text: panel.shadowRoot.querySelector('.carlog')?.textContent?.slice(0, 300), mode: panel.mode, message: panel.message }; })));
+    throw error;
+  });
+  const timeline = await page.evaluate(() => {
+    const root = document.querySelector('deepal-companion-panel').shadowRoot;
+    const card = root.querySelector('.carlog .tl-card'), node = root.querySelector('.carlog .tl-item .tl-node');
+    const before = card.getBoundingClientRect().left;
+    card.click();
+    const after = card.getBoundingClientRect().left;
+    const steps = card.querySelector('.tl-steps');
+    return { before, after, moved: Math.abs(after - before), indent: steps ? parseFloat(getComputedStyle(steps).paddingLeft) : null, scale: getComputedStyle(card).scale, nodeLeft: node.getBoundingClientRect().left, cardLeft: card.getBoundingClientRect().left };
+  });
+  assert.equal(timeline.moved, 0, 'opening a timeline entry does not move it horizontally');
+  assert.equal(timeline.scale, 'none', 'no press-scale effect on a timeline entry');
+  assert.ok(timeline.indent !== null && timeline.indent <= 24, 'the change list is indented by at most 24px, not pushed to the middle: ' + timeline.indent);
+  assert.ok(timeline.cardLeft > timeline.nodeLeft && timeline.cardLeft - timeline.nodeLeft <= 44, 'the event icon stays on the left rail, the text right beside it');
+  await page.screenshot({ path: shot('cc-car-logs.png'), fullPage: true });
+  await page.evaluate(() => document.querySelector('deepal-companion-panel').navigateMode('control-center'));
+  await wait(() => !!document.querySelector('deepal-companion-panel').controlCenter);
+
+  /* Return path: the legacy panel comes back unchanged. */
+  await click('[data-act="legacy"]');
+  await page.waitForFunction(() => document.querySelector('deepal-companion-panel').mode === 'settings');
+  await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelectorAll('nav [data-mode]').length === 9);
+  assert.equal(await page.evaluate(() => location.hash), '#card', 'the legacy Settings route keeps the address it always wrote');
+  assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelectorAll('deepal-companion-card').length), 1, 'the card preview and the legacy page are intact');
+};

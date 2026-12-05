@@ -12,12 +12,12 @@ const FUEL=window.__DEEPAL_COMPANION_FUEL={
     return /^\d+(\.\d+)?$/.test(s)||/^\.\d+$/.test(s)?Number(s):NaN;
   },
   fmt(hass,currency){
-    const lang=hass?.locale?.language||'en',cur=currency||hass?.config?.currency||'EUR',f=haFmt(hass);
-    const money=(value,digits)=>{try{return new Intl.NumberFormat(lang,{style:'currency',currency:cur,...(digits?{minimumFractionDigits:digits,maximumFractionDigits:digits}:{})}).format(value);}catch(_){return new Intl.NumberFormat(lang,{maximumFractionDigits:digits||2}).format(value)+' '+cur;}};
-    let symbol=cur;try{symbol=new Intl.NumberFormat(lang,{style:'currency',currency:cur}).formatToParts(0).find(p=>p.type==='currency')?.value||cur;}catch(_){}
+    const lang=hass?.locale?.language||'en',cur=currency||hass?.config?.currency||'EUR',f=haFmt(hass),nums=haNumberLocale(hass);
+    const money=(value,digits)=>{try{return new Intl.NumberFormat(nums,{style:'currency',currency:cur,...(digits?{minimumFractionDigits:digits,maximumFractionDigits:digits}:{})}).format(value);}catch(_){return new Intl.NumberFormat(nums,{maximumFractionDigits:digits||2}).format(value)+' '+cur;}};
+    let symbol=cur;try{symbol=new Intl.NumberFormat(nums,{style:'currency',currency:cur}).formatToParts(0).find(p=>p.type==='currency')?.value||cur;}catch(_){}
     return {lang,money,symbol,
       price:value=>Number.isFinite(value)?money(value,3)+'/L':'–/L',
-      litres:value=>new Intl.NumberFormat(lang,{maximumFractionDigits:1,minimumFractionDigits:1}).format(value)+' L',
+      litres:value=>new Intl.NumberFormat(nums,{maximumFractionDigits:1,minimumFractionDigits:1}).format(value)+' L',
       input:(value,digits=2)=>Number.isFinite(value)?new Intl.NumberFormat(lang,{maximumFractionDigits:digits,useGrouping:false}).format(value):'',
       when:t=>f.dm(t)+' · '+f.hm(t),day:t=>f.dm(t),f};
   },

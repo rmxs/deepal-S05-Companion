@@ -280,6 +280,43 @@ class ChargingTests(unittest.TestCase):
         self.assertEqual(row["active_ms"], 2 * 3600 * 1000)
         self.assertEqual(row["e"] - row["s"], 7 * 3600 * 1000)
 
+    def test_session_active_before_active_ms_existed_gets_no_partial_charging_time(self):
+        engine = ChargingEngine()
+        engine.feed(1000, 20, True, 18.4, plugged=True)
+        del engine.state["session"]["active_ms"]          # a session stored by a version that did not know active_ms
+        row = None
+        for i in range(1, 7):
+            row = engine.feed(1000 + i * 600, 20 + i, True, 18.4, plugged=True)[0]
+        self.assertNotIn("active_ms", row)                 # the card then shows the session length, never a half count
+        self.assertGreater(row["e"] - row["s"], 0)
+
+    def test_restart_during_a_charge_keeps_the_session_and_does_not_count_downtime_as_active(self):
+        import copy
+        engine = ChargingEngine()
+        engine.feed(1000, 20, True, 18.4, plugged=True)
+        row = engine.feed(1600, 22, True, 18.4, plugged=True)[0]
+        sid, start = row["id"], row["s"]
+        self.assertEqual(row["active_ms"], 600_000)
+        for i, now in enumerate((1900, 2500)):             # two restarts in a row, state restored from storage each time
+            engine = ChargingEngine(copy.deepcopy(engine.state))
+            row = engine.feed(now, 23 + i, True, 18.4, plugged=True)[0]
+        self.assertEqual((row["id"], row["s"]), (sid, start))              # same session, original start kept
+        self.assertEqual(row["active_ms"], 600_000)                        # downtime not confirmed as charging
+        self.assertEqual(row["unverified_ms"], 300_000 + 600_000)          # but kept as explicit uncertainty
+        row = engine.feed(3100, 25, True, 18.4, plugged=True)[0]            # normal readings count again
+        self.assertEqual(row["active_ms"], 1_200_000)
+
+    def test_charge_that_ended_during_downtime_is_closed_once(self):
+        import copy
+        engine = ChargingEngine()
+        engine.feed(1000, 20, True, 18.4)
+        first = engine.feed(1600, 25, True, 18.4)[0]
+        engine = ChargingEngine(copy.deepcopy(engine.state))
+        closed = engine.feed(1600 + 3600, 30, False, 18.4)
+        self.assertEqual([r["id"] for r in closed], [first["id"]])
+        self.assertTrue(closed[0]["gap"] and not closed[0]["live"])
+        self.assertEqual(engine.feed(1600 + 3660, 30, False, 18.4), [])      # not finalised a second time
+
     def test_spike_tolerance_is_adjustable(self):
         engine = ChargingEngine()
         engine.feed(1000, 41, True, 18.4, jump=60)

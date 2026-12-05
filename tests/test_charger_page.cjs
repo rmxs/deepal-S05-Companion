@@ -50,7 +50,7 @@ module.exports=async page=>{
 
   assert.equal(await S('.cl-title').textContent(),'Charger limit','the block has its title');
   assert.equal(await panel.locator('.charging-settings').count(),1,'it sits under the charging profiles, which are still there');
-  assert.equal(await panel.locator('nav [data-mode]').count(),7,'no extra menu item');
+  assert.equal(await panel.locator('nav [data-mode]').count(),8,'no extra menu item');
   assert.equal(await S('.cl-chip').textContent(),'Off','nothing is running yet');
   assert.equal(await S('[data-r=control]').isHidden(),true,'no stop control before a charger is chosen');
   assert.equal(await S('[data-r=polarity]').isHidden(),true);

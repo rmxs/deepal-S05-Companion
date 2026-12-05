@@ -112,7 +112,7 @@ class VehicleRuntime:
         battery = anchor.entity_id if anchor else opts["battery_entity"]
         config = {"prefix": opts["prefix"], "battery_entity": battery,
                   "entities": {"sensor.battery_level": battery}}
-        for key in ("powertrain", "car_color", "iso_wheels"):
+        for key in ("powertrain", "drive", "car_color", "iso_wheels"):
             if key in opts:
                 config[key] = opts[key]
         await self.hub.db("ensure_vehicle", self.vehicle, opts["name"], config)
@@ -141,6 +141,13 @@ class VehicleRuntime:
         from .notifications import NotificationEngine
         self.notifications = NotificationEngine(self)
         await self.notifications.start()
+        from .maintenance import Maintenance
+        self.maintenance = Maintenance(self)
+        try:
+            await self.maintenance.start()
+        except Exception:  # maintenance must never block the vehicle
+            _LOGGER.exception("Maintenance for %s could not start", self.vehicle)
+            self.maintenance = None
         from .preconditioning import Preconditioning
         self.preconditioning = Preconditioning(self)
         try:

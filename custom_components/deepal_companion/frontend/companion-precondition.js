@@ -17,6 +17,13 @@ const cico=n=>'<svg class="ci" viewBox="0 0 24 24" aria-hidden="true">'+(COMFORT
 const STATUS={IDLE:['Idle','muted'],START_REQUESTED:['Starting','info'],STARTING:['Starting','info'],VERIFYING_START:['Verifying','info'],RETRYING_START:['Retrying','warn'],ACTIVE:['Active','ok'],STOP_REQUESTED:['Stopping','info'],STOPPING:['Stopping','info'],VERIFYING_STOP:['Verifying','info'],RETRYING_STOP:['Retrying','warn'],INACTIVE:['Stopped','muted'],FAILED:['Failed','bad'],UNKNOWN:['Unknown','warn'],SUPERSEDED:['Replaced','muted']};
 const BUSY=new Set(['START_REQUESTED','STARTING','VERIFYING_START','RETRYING_START','STOP_REQUESTED','STOPPING','VERIFYING_STOP','RETRYING_STOP']);
 const EVENT_LABELS=[['start_confirmed','Climate on confirmed','The car reported that the climate is on.'],['stop_confirmed','Climate off confirmed','The car reported that the climate is off.'],['session_ended','Session ended by the vehicle','The car switched the climate off by itself (15-minute limit or earlier).'],['failure','Command failed','A start or stop could not be completed after the allowed attempts.'],['unknown','State could not be confirmed','The car did not report back, so the real state is unknown.'],['schedule_result','Scheduled run result','A schedule started, failed or was missed.'],['battery','Battery protection','Low battery blocks, skipped schedules and battery stops.'],['retry','Retry warning','A command is being tried again.'],['start_requested','Start requested','Sent as soon as you or a schedule asks to start.'],['stop_requested','Stop requested','Sent as soon as a stop is asked for.']];
+/* The one status resolver: the page, the Control Center widget and anything else read the same state the same way.
+   Idle with no running session is Stopped, idle while the climate is on is Active; every other state keeps its label. */
+export function preconditionStatus(snapshot){
+  const s=snapshot?.state||{},active=snapshot?.climate?.on===true,[label,tone]=STATUS[s.status]||[s.status||'Unknown','warn'];
+  if(s.status==='IDLE')return active?{label:'Active',tone:'ok',running:true}:{label:'Stopped',tone:'muted',running:false};
+  return {label,tone,running:true};
+}
 const REASONS={battery_low:'Battery is at or below the protection level.',battery_stale:'Battery level is not current.',battery_unavailable:'Battery level is unavailable.',start_in_progress:'A start is already in progress.',already_on:'Climate is already on, so nothing was changed.',already_active:'A preconditioning session is already running.',stop_in_progress:'A stop is in progress.',busy:'Another session was running.',duration:'Planned duration reached.',battery:'Stopped by battery protection.',manual:'Stopped by you.',schedule:'Stopped by the schedule.',recovery:'Recovered after a Home Assistant restart.'};
 const STYLE=`
 .pc{display:grid;gap:12px;color:var(--ds-fg,var(--primary-text-color));font-size:13px;min-width:0}
@@ -275,7 +282,7 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     const c=data.config,n=c.notify,b=c.battery,names=(data.recipients||[]).filter(r=>n.devices.includes(r.svc)).map(r=>r.name);
     const H=(tpl,...vals)=>{let out=esc(T(tpl));vals.forEach((v,i)=>{out=out.split('{'+i+'}').join('<b class="v">'+esc(v)+'</b>');});return out.charAt(0).toUpperCase()+out.slice(1);};
     const mins=m=>m+' '+T(Number(m)===1?'minute':'minutes');
-    const when=s=>s.repeat==='once'?T('on')+' '+new Date(s.date+'T12:00').toLocaleDateString(getHass()?.locale?.language||undefined,{weekday:'long',day:'numeric',month:'long'}):s.repeat==='daily'?T('every day'):s.repeat==='weekdays'?T('every weekday (Mon–Fri)'):T('every')+' '+s.days.map(d=>T(DAYS[d])).join(', ');
+    const when=s=>s.repeat==='once'?T('on')+' '+new Date(s.date+'T12:00').toLocaleDateString(getHass()?.locale?.language||undefined,{weekday:'long',day:'numeric',month:'long',...(getHass()?.config?.time_zone?{timeZone:getHass().config.time_zone}:{})}):s.repeat==='daily'?T('every day'):s.repeat==='weekdays'?T('every weekday (Mon–Fri)'):T('every')+' '+s.days.map(d=>T(DAYS[d])).join(', ');
     const items=[],active=c.schedules.filter(s=>s.enabled);
     if(!c.scheduling_enabled||!active.length)items.push(esc(T('No automatic starts: the climate turns on only when you press Start.')));
     else for(const s of active){const [h,m]=s.time.split(':').map(Number),st=new Date(2000,0,1,h,m-(s.mode==='ready_by'?s.duration:0)),hm=st.toTimeString().slice(0,5);
@@ -331,8 +338,7 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     const stopping=(BUSY.has(s.status)&&!starting)||pending==='stop';
     const active=s.status==='ACTIVE'||c.on===true,owned=s.owner==='companion'&&s.session_start,blocked=b.blocked==='battery_low'&&b.fresh;
     const tval=ui.temperature??cfg.default_temperature,dval=ui.duration??cfg.default_duration;
-    const [label,tone]=STATUS[s.status]||[s.status,'muted'];
-    const chip=s.status==='IDLE'&&!active?['Stopped','muted']:s.status==='IDLE'?['Active','ok']:[label,tone];
+    const st=preconditionStatus(data),chip=[st.label,st.tone];
     const est=data.estimated_remaining,ends=owned?[s.deadline,s.stop_at].filter(Boolean):[];
     clock=owned&&est!=null?{rem:est,at:Date.now(),total:Math.max(1,ends.length?Math.min(...ends)-s.session_start:est)}:null;
     const ico=(name,cls='')=>'<ha-icon icon="mdi:'+name+'"></ha-icon>';
@@ -504,7 +510,7 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     const s=data.state,c=data.climate,b=data.battery,f=fmt();
     const rep=c.report?f.wd(c.report):null,repFull=c.report?f.dt(c.report):'';
     const active=s.status==='ACTIVE'||c.on===true,blocked=b.blocked==='battery_low'&&b.fresh;
-    const [label,tone]=STATUS[s.status]||[s.status,'muted'],chip=s.status==='IDLE'&&!active?['Stopped','muted']:s.status==='IDLE'?['Active','ok']:[label,tone];
+    const st=preconditionStatus(data),chip=[st.label,st.tone];
     return '<section class="pg-hero" aria-live="polite"><div class="row pg-head"><span class="chip '+(blocked?'warn':chip[1])+'">'+esc(T(chip[0]))+' · '+esc(T(blocked?'START blocked':'Ready'))+'</span>'+
       '<div class="pg-act"><button type="button" data-act="summary-toggle" aria-expanded="'+summaryOpen+'"'+(repFull?' title="'+esc(repFull)+'"':'')+'><ha-icon icon="mdi:text-box-check-outline"></ha-icon>'+esc(T('Summary'))+(rep?' · '+esc(T('report {0}',rep)):'')+'<ha-icon icon="mdi:chevron-'+(summaryOpen?'up':'down')+'"></ha-icon></button></div></div>'+
       (summaryOpen?'<div class="pg-sum">'+summarySection(true)+'</div>':'')+'</section>';

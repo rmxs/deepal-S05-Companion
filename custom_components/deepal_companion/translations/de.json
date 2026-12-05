@@ -16,7 +16,8 @@
           "name": "Fahrzeugname",
           "powertrain": "Fahrzeugtyp",
           "car_color": "Lackfarbe",
-          "iso_wheels": "Räder"
+          "iso_wheels": "Räder",
+          "drive": "Antrieb"
         }
       }
     },
@@ -99,6 +100,12 @@
         "cover": "20″ mit Radabdeckung",
         "open": "20″ ohne Radabdeckung",
         "pro": "18″ Pro"
+      }
+    },
+    "drive": {
+      "options": {
+        "2wd": "Zweiradantrieb",
+        "awd": "Allradantrieb (AWD)"
       }
     }
   }

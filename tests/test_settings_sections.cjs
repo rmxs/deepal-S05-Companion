@@ -100,7 +100,7 @@ module.exports=async page=>{
     list.forEach(s=>assert.equal(s.aria,'true','"all": aria-expanded should be true (sec '+s.sec+')'));
 
     /* 3b. One real badge per tab, read from the page: the number of controls in that section. */
-    const badges={layout:['layout:Sections','10'] /* 10 with the Refuelling strip of this plug-in hybrid fixture */,look:['look:Messages','4'],controls:['controls:Climate','2'],charge:['charge:Charging on the card','2'],vehicle:['vehicle:Vehicle setup','5'],advanced:[level,'10']};
+    const badges={layout:['layout:Sections','10'] /* 10 with the Refuelling strip of this plug-in hybrid fixture */,look:['look:Messages','4'],controls:['controls:Climate','2'],charge:['charge:Charging on the card','2'],vehicle:['vehicle:Vehicle setup','6'],advanced:[level,'10']};
     for(const [tab,[sec,badge]]of Object.entries(badges)){
       await setTab(tab);
       await rerender();

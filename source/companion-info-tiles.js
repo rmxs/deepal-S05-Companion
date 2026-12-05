@@ -8,6 +8,7 @@ function infoTilesMarkup(c, deps) {
   for (const id of c.info_order.filter(id=>(c.info||[]).includes(id))) {
     const it = INFO_ITEMS[id]; if (!it) continue;
     if (id === "charger_limit") { const ct = deps.chargerLimitTile(); if (ct) tiles.push(ct); continue; }
+    if (id === "next_service") { const mt = maintenanceTile(deps.maintenance(), deps); if (mt) tiles.push(mt); continue; }
     if ((id === "fuel_level" || id === "fuel_volume") && !deps.hasFuel()) continue;
     if (id === "charge_plan") {
       const plan = deps.plan(); if (!plan) continue;
@@ -31,4 +32,52 @@ function infoTilesMarkup(c, deps) {
 function infoTilesPaint(host, tiles, hidden) {
   host.innerHTML = tiles.join("");
   host.toggleAttribute("data-off", !tiles.length || hidden);
+}
+
+/* Next Service tile and its read-only details sheet. The backend (maintenance.py) calculates every deadline; this code only words
+   and places what it sends. Days and kilometres of the tile always belong to the same maintenance item. deps: fmtNum(n, d), fmtDate(iso). */
+const MS_TONE = { due_soon: "warn", due: "warn", overdue: "bad" };
+const MS_STATUS = { ok: "OK", due_soon: "Due soon", due: "Due", overdue: "Overdue", setup_required: "Setup required", unavailable: "Unavailable", disabled: "Disabled" };
+const MS_ORDER = { overdue: 0, due: 1, due_soon: 2, ok: 3, unavailable: 4, setup_required: 5 };
+const msHas = (n) => n !== null && n !== undefined;
+function msDays(n) { return T(n === 1 ? "{0} day" : "{0} days", n); }
+function msLeft(ms, deps) {
+  const km = ms.remaining_km, d = ms.remaining_days;
+  if (ms.status === "overdue") return msHas(km) && km < 0 ? T("{0} km overdue", deps.fmtNum(-km, 0)) : T(d === -1 ? "{0} day overdue" : "{0} days overdue", deps.fmtNum(-d, 0));
+  if (ms.status === "due") return T("Service due");
+  const parts = [];
+  if (msHas(km)) parts.push(T("{0} km", deps.fmtNum(km, 0)));
+  if (msHas(d)) parts.push(msDays(d));
+  return parts.join(" · ");
+}
+function maintenanceTile(ms, deps) {
+  if (!ms || ms.status === "disabled") return null;
+  let value, sub = "";
+  if (ms.status === "setup_required" || !ms.item) value = T("Setup required");
+  else if (ms.status === "unavailable") value = T("Unavailable");
+  else if (ms.status === "due" || ms.status === "overdue") value = msLeft(ms, deps);
+  else if (msHas(ms.remaining_km)) { value = T("{0} km", deps.fmtNum(ms.remaining_km, 0)); sub = msHas(ms.remaining_days) ? msDays(ms.remaining_days) + " " + T("remaining") : T("Remaining"); }
+  else { value = msDays(ms.remaining_days); sub = ms.time_only && ms.due_date ? deps.fmtDate(ms.due_date) : T("remaining"); }
+  const tone = MS_TONE[ms.status] || "", att = ms.attention > 0;
+  const label = T("Next Service") + (att ? " · " + T("{0} more need attention", ms.attention) : "");
+  return `<div class="tile" data-ms${tone ? ` data-tone="${tone}"` : ""} role="button" tabindex="0" aria-label="${esc(label + ": " + value + (sub ? ", " + sub : ""))}">${ico("wrench")}<div><div class="v">${esc(value)}${sub ? ` <span class="sub">${esc(sub)}</span>` : ""}</div><div class="l">${esc(T("Next Service"))}</div></div>${att ? '<i class="cpd" aria-hidden="true"></i>' : ""}</div>`;
+}
+function maintenanceSheetHtml(ms, deps) {
+  const row = (x) => {
+    const left = msLeft(x, deps), tone = MS_TONE[x.status] || "";
+    const due = [x.due_date ? deps.fmtDate(x.due_date) : "", msHas(x.due_km) ? T("{0} km", deps.fmtNum(x.due_km, 0)) : ""].filter(Boolean).join(" · ");
+    return `<div class="msr" ${tone ? `data-tone="${tone}"` : ""}><span>${esc(T(x.name))}</span><b>${esc(left || T(MS_STATUS[x.status] || x.status))}</b><small>${esc(due)}</small></div>`;
+  };
+  const items = (ms?.items || []).slice().sort((a, b) => (MS_ORDER[a.status] ?? 6) - (MS_ORDER[b.status] ?? 6));
+  const urgent = items.filter((x) => MS_TONE[x.status]);
+  const lead = ms && ms.item ? [
+    [T("Next scheduled service"), T(ms.name)], [T("Status"), T(MS_STATUS[ms.status] || ms.status)],
+    [T("Remaining days"), msHas(ms.remaining_days) ? msDays(ms.remaining_days) : "–"],
+    [T("Remaining kilometres"), msHas(ms.remaining_km) ? T("{0} km", deps.fmtNum(ms.remaining_km, 0)) : "–"],
+    [T("Due date"), ms.due_date ? deps.fmtDate(ms.due_date) : "–"], [T("Due mileage"), msHas(ms.due_km) ? T("{0} km", deps.fmtNum(ms.due_km, 0)) : "–"]] : [];
+  return `${sheetHd("wrench", T("Maintenance"), "")}<div class="msbody">`
+    + (lead.length ? `<div class="msgrid">${lead.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join("")}</div>` : `<p class="mshint">${esc(T("Setup required"))}</p>`)
+    + (urgent.length ? `<h4>${esc(T("Needs attention"))}</h4>${urgent.map(row).join("")}` : "")
+    + (items.length ? `<h4>${esc(T("All enabled items"))}</h4>${items.map(row).join("")}` : "")
+    + `<a class="msopen" href="/deepal-companion#maintenance">${esc(T("Open Maintenance page"))}</a></div>`;
 }

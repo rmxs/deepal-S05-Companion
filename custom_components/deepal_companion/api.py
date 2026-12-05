@@ -185,6 +185,16 @@ def _has_fuel(runtime):
         return False
 
 
+def maintenance_card(runtime):
+    """The Next Service result for the card, calculated here; None while maintenance is not loaded."""
+    manager = getattr(runtime, "maintenance", None)
+    try:
+        return manager.card() if manager is not None else None
+    except Exception:  # noqa: BLE001 - a maintenance problem must never stop the card from loading
+        _LOGGER.exception("Maintenance summary failed")
+        return None
+
+
 async def refuel_prompt(runtime):
     """Detected refuellings still waiting for a cost, for the card strip; None for an electric car or with detection off."""
     enabled = getattr(runtime, "refuel_enabled", None)
@@ -463,6 +473,10 @@ async def request(hass, connection, msg):
             result = await hub.read_db(lambda snap: snap.config(vehicle, msg.get("view_id")))
             result["charge_prompt"] = await hub.db("charge_prompt", vehicle, str(connection.user.id))
             result["refuel_prompt"] = await refuel_prompt(runtime)
+            result["maintenance"] = maintenance_card(runtime)
+        elif op.startswith("maintenance_"):
+            from .maintenance import request as maintenance_request
+            result = await maintenance_request(runtime, hass, op, data, bool(connection.user.is_admin))
         elif op.startswith("refuel_"):
             result = await refuel_request(hass, runtime, vehicle, op, data)
         elif op == "charge_prompt_dismiss":

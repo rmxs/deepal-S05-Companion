@@ -16,7 +16,8 @@
           "name": "Nombre del vehículo",
           "powertrain": "Tipo de vehículo",
           "car_color": "Color de carrocería",
-          "iso_wheels": "Llantas"
+          "iso_wheels": "Llantas",
+          "drive": "Tracción"
         }
       }
     },
@@ -99,6 +100,12 @@
         "cover": "20″ con tapacubos",
         "open": "20″ sin tapacubos",
         "pro": "18″ Pro"
+      }
+    },
+    "drive": {
+      "options": {
+        "2wd": "Dos ruedas motrices",
+        "awd": "Tracción total (AWD)"
       }
     }
   }

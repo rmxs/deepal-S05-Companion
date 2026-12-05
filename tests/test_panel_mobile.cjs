@@ -25,7 +25,7 @@ module.exports=async page=>{
   await q(1440,1050);
   v=await m();assert.ok(!v.toggle.shown&&v.inner.h>200&&v.inPreview.shown&&!v.below.shown,'desktop keeps the full preview '+JSON.stringify(v));
   // The icon-only tabs get bigger touch targets where the width allows it, and every label still fits.
-  /* 320 px holds all seven tabs with their labels (the active one wide, the others icon-only at 32 px); wider phones keep 40 px or more */
+  /* 320 px holds all eight tabs with their labels (the active one wide, the others icon-only at 32 px); wider phones keep 40 px or more */
   for(const [w,min] of [[320,32],[375,40],[390,40],[400,44],[430,44]]){
     await q(w,844);
     const tabs=await panel.evaluate(root=>[...root.shadowRoot.querySelectorAll('nav>button')].map(b=>({on:b.getAttribute('aria-pressed')==='true',w:Math.round(b.getBoundingClientRect().width),fit:b.scrollWidth<=b.clientWidth+1&&(b.getAttribute('aria-pressed')!=='true'||b.querySelector('span').scrollWidth<=b.querySelector('span').clientWidth+1)})));

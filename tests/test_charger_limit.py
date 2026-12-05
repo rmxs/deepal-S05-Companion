@@ -653,30 +653,143 @@ class StaleReportHealthTests(Base):
         self.assertIn("sensor.last_updated", check["fix"])
 
 
+V2C_META = {"platform": "v2c", "translation_key": "charge_energy", "name": "Energía de carga"}
+
+
 class EnergyTotalHealthTests(Base):
+    """The energy sensor's meaning decides the diagnostic: a verified per-charge counter passes even when Home Assistant
+    calls it TOTAL_INCREASING, a running total is reported, and an unproven counter is reported as unproven."""
+
     def put(self, entity, **attrs):
         original = self.world.get
         self.world.get = lambda e: st("15342.7", {"unit_of_measurement": "kWh", **attrs}) if e == entity else original(e)
 
-    def test_a_hand_picked_lifetime_total_is_a_health_warning(self):
+    def test_a_hand_picked_accumulating_counter_is_reported_as_unproven(self):
         health = importlib.import_module("dcpkg.health")
         self.cl.config["energy"] = "sensor.wallbox_energy"
         self.put("sensor.wallbox_energy", state_class="total_increasing")
         check = health.charger_limit_checks(self.cl)[0]
         self.assertEqual(check["status"], "warning")
-        self.assertIn("lifetime total", str(check))
+        self.assertIn("Nothing shows whether the energy sensor starts again", str(check))
+        self.assertNotIn("lifetime", str(check), "TOTAL_INCREASING alone is not proof of a lifetime meter")
 
     def test_a_total_by_name_warns_and_a_session_sensor_does_not(self):
         health = importlib.import_module("dcpkg.health")
         self.cl.config["energy"] = "sensor.wallbox_forward_energy_total"
         self.put("sensor.wallbox_forward_energy_total")
-        self.assertEqual(health.charger_limit_checks(self.cl)[0]["status"], "warning")
+        check = health.charger_limit_checks(self.cl)[0]
+        self.assertEqual(check["status"], "warning")
+        self.assertIn("counts a running total", str(check))
         self.cl.config["energy"] = "sensor.wallbox_charge_energy_once"
         self.put("sensor.wallbox_charge_energy_once", friendly_name="Charge Energy Once")
         self.assertEqual(health.charger_limit_checks(self.cl)[0]["status"], "ok")
 
+    def test_the_v2c_charge_energy_counter_passes_with_total_increasing(self):
+        """The reported case: V2C charge_energy is the energy of the current session (Home Assistant V2C docs), and the
+        Spanish name "Energía de carga" matches no session keyword, so only stable registry metadata identifies it."""
+        health = importlib.import_module("dcpkg.health")
+        self.cl.config["energy"] = "sensor.v2c_energia_de_carga"
+        self.put("sensor.v2c_energia_de_carga", state_class="total_increasing", friendly_name="Energía de carga")
+        with mock.patch.object(cl.ChargerLimit, "registry_meta", lambda self, entity: V2C_META):
+            check = health.charger_limit_checks(self.cl)[0]
+            self.assertEqual(check["status"], "ok", str(check))
+            self.assertEqual(self.cl.energy_semantics(), "session")
+
+    def test_a_renamed_v2c_counter_keeps_its_verified_meaning(self):
+        health = importlib.import_module("dcpkg.health")
+        self.cl.config["energy"] = "sensor.my_own_name"
+        self.put("sensor.my_own_name", state_class="total_increasing", friendly_name="Cargador")
+        with mock.patch.object(cl.ChargerLimit, "registry_meta", lambda self, entity: V2C_META):
+            self.assertEqual(health.charger_limit_checks(self.cl)[0]["status"], "ok")
+
+    def test_another_v2c_energy_sensor_is_not_whitelisted(self):
+        health = importlib.import_module("dcpkg.health")
+        self.cl.config["energy"] = "sensor.v2c_energy_total"
+        self.put("sensor.v2c_energy_total", state_class="total_increasing")
+        meta = {"platform": "v2c", "translation_key": "energy_total", "name": "Energy total"}
+        with mock.patch.object(cl.ChargerLimit, "registry_meta", lambda self, entity: meta):
+            self.assertEqual(self.cl.energy_semantics(), "cumulative")
+            self.assertEqual(health.charger_limit_checks(self.cl)[0]["status"], "warning")
+
+    def test_a_temporarily_unavailable_counter_is_classified_from_its_metadata(self):
+        self.cl.config["energy"] = "sensor.v2c_energia_de_carga"
+        original = self.world.get
+        self.world.get = lambda e: st("unavailable") if e == "sensor.v2c_energia_de_carga" else original(e)
+        with mock.patch.object(cl.ChargerLimit, "registry_meta", lambda self, entity: V2C_META):
+            self.assertEqual(self.cl.energy_semantics(), "session", "an unavailable sensor is not a permanent incompatibility")
+            self.assertIsNone(self.cl.energy_reading(), "an unavailable reading is unknown, never zero")
+
+
+class EnergyReadingTests(Base):
+    """What the Charger limit shows as this charge's energy. A per-charge counter is read as it is; a running total is
+    never shown, and never turned into a session value by inventing a baseline."""
+
+    def sensor(self, value, **attrs):
+        self.cl.config["energy"] = "sensor.charger_energy"
+        base = self.world.get
+        friendly = attrs.pop("friendly_name", "")
+        unit = attrs.pop("unit_of_measurement", "kWh")
+        state_attrs = {"unit_of_measurement": unit, **({"friendly_name": friendly} if friendly else {}), **attrs}
+        self.world.get = lambda e: st(value, state_attrs) if e == "sensor.charger_energy" else base(e)
+
+    def test_a_session_counter_shows_the_reading_of_this_charge(self):
+        for reading in ("0", "5", "12"):
+            self.sensor(reading, state_class="total_increasing", friendly_name="Session energy")
+            self.assertEqual(self.cl.energy_reading(), float(reading))
+
+    def test_two_sessions_need_no_subtraction_and_double_count_nothing(self):
+        self.sensor("12", state_class="total_increasing", friendly_name="Session energy")
+        self.assertEqual(self.cl.energy_reading(), 12.0)
+        self.sensor("0", state_class="total_increasing", friendly_name="Session energy")
+        self.assertEqual(self.cl.energy_reading(), 0.0)
+        self.sensor("8", state_class="total_increasing", friendly_name="Session energy")
+        self.assertEqual(self.cl.energy_reading(), 8.0)
+
+    def test_a_zero_reading_stays_a_zero(self):
+        self.sensor("0", state_class="total_increasing", friendly_name="Session energy")
+        self.assertEqual(self.cl.energy_reading(), 0.0, "a measured zero is not unknown")
+
+    def test_a_lifetime_counter_is_never_shown_as_this_charge(self):
+        self.sensor("1262", state_class="total_increasing", friendly_name="Energy total")
+        self.assertIsNone(self.cl.energy_reading())
+        self.sensor("1250", state_class="total_increasing", friendly_name="Forward energy total")
+        self.assertIsNone(self.cl.energy_reading(), "the absolute lifetime reading is not the energy of this charge")
+
+    def test_an_unavailable_reading_is_unknown_not_zero(self):
+        self.sensor("unavailable", state_class="total_increasing", friendly_name="Session energy")
+        self.assertIsNone(self.cl.energy_reading())
+
+    def test_wh_is_normalised_to_kwh(self):
+        self.sensor("5000", state_class="total_increasing", friendly_name="Session energy", unit_of_measurement="Wh")
+        self.assertEqual(self.cl.energy_reading(), 5.0)
+
 
 class SessionEnergyTests(unittest.TestCase):
+    def test_a_verified_session_counter_is_chosen_without_a_session_name(self):
+        entry = dict(energy("sensor.v2c_charge_energy", "Energía de carga"), platform="v2c", translation_key="charge_energy")
+        self.assertEqual(cl.classify([entry])["energy"], "sensor.v2c_charge_energy")
+
+    def test_a_verified_session_counter_is_not_rejected_by_its_state_class(self):
+        entries = [{"entity_id": SELECT, "name": "", "device_class": ""},
+                   {"entity_id": "sensor.v2c_charge_energy", "name": "Energía de carga", "device_class": "energy",
+                    "platform": "v2c", "translation_key": "charge_energy"}]
+        states = {SELECT: st("Waiting for command", {"options": OPTIONS}),
+                  "sensor.v2c_charge_energy": st("0.0", {"state_class": "total_increasing", "device_class": "energy"})}
+        self.assertEqual(cl.find_command(entries, states.get)["energy"], "sensor.v2c_charge_energy")
+
+    def test_other_v2c_counters_are_not_whitelisted(self):
+        entry = dict(energy("sensor.v2c_energy_total", "Energía total"), platform="v2c", translation_key="energy_total")
+        self.assertIsNone(cl.classify([entry])["energy"])
+
+    def test_a_total_that_also_reads_session_is_reported_as_unknown(self):
+        self.assertEqual(cl.energy_verdict("Charge energy total", "total_increasing"), "unknown")
+
+    def test_a_periodically_resetting_counter_is_cumulative(self):
+        self.assertEqual(cl.energy_verdict("Energy", "total_increasing", False, True), "cumulative")
+
+    def test_a_momentary_measurement_is_this_charge(self):
+        self.assertEqual(cl.energy_verdict("Energy", "measurement"), "session")
+
     def test_a_session_name_wins_over_totals(self):
         found = cl.classify([energy("sensor.v2c_forward_energy_total", "Forward Energy Total"),
                              energy("sensor.v2c_charge_energy_once", "Charge Energy Once")])

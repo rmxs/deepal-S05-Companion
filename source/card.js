@@ -73,6 +73,8 @@ const tkOf = (key) => {
   m = s.match(/^(front_left|front_right|rear_left|rear_right)_door$/);
   return m ? `door_${m[1]}` : s;
 };
+/* When a car has no entity for the translation key above, the card falls back to this one (language independent): the remaining charge time then comes from the plain-minutes sensor of the same device. */
+const TK_FALLBACK = { "sensor.remaining_charge_time_h_mm": "remaining_charge_time" };
 let _tkCache = { reg: null, p: null, idx: null };
 const tkIndex = (hass, p) => {
   const reg = hass?.entities;
@@ -99,7 +101,9 @@ const resolveId = (hass, c, key) => {
   const i = key.indexOf("."), p = effPrefix(hass, c), cand = `${key.slice(0, i)}.${p}_${key.slice(i + 1)}`;
   if (!hass?.states || hass.states[cand]) return cand;
   const idx = tkIndex(hass, p);
-  return (idx && idx[`${key.slice(0, i)}.${tkOf(key)}`]) || cand;
+  /* order: the fixed translation key, then (older or renamed integrations) an entity of the same car whose id ends in _h_mm, then the plain-minutes sensor */
+  const hm = idx && TK_FALLBACK[key] ? Object.values(idx).find((eid) => /^sensor\..*_h_mm$/.test(eid)) : null;
+  return (idx && (idx[`${key.slice(0, i)}.${tkOf(key)}`] || hm || (TK_FALLBACK[key] && idx[`${key.slice(0, i)}.${TK_FALLBACK[key]}`]))) || cand;
 };
 const hasFuel = (hass, c) => c.powertrain === "ev" ? false : c.powertrain === "phev" ? true
   : !!hass?.states && ["fuel_range", "fuel_level", "fuel_volume"].some((k) => hass.states[resolveId(hass, c, `sensor.${k}`)]);
@@ -750,8 +754,9 @@ class DeepalS05Card extends HTMLElement {
   _allKeys() { return [...OTHER_KEYS, ...OPEN_ITEMS.map((x) => x[0]), ...DIAG.map((x) => x[0]), ...INFO_IDS.map((i) => INFO_ITEMS[i][0]), ...TIRES.map((t) => `binary_sensor.${t.id}_tire_alarm`)]; }
   _signature() {
     const st = this._allKeys().map((k) => this._obj(k)?.state ?? "∅").join("|");
+    const ms = JSON.stringify(this._compMaintenance || null);
     const cu = [...(this._c.info_custom || [])].map((x) => this._eobj(x.entity)?.state ?? "∅").join("|");
-    return [st, cu, Math.floor(Date.now() / 60000), Object.keys(this._pending).join(","),
+    return [st, cu, ms, Math.floor(Date.now() / 60000), Object.keys(this._pending).join(","),
       Object.entries(this._flashes).map(([k, v]) => k + v.type).join(","), this._confirm ? this._confirm.id : "", String(this._diagSheet), String(this._lockSheet), String(this._lockAsk), String(this._enSheet), String(this._nfSheet), String(this._pcSheet), String(this._planSheet), String(this._stSheet), (this._obj("switch.charge_schedule") || {}).state, (this._obj("time.charge_schedule_start") || {}).state, (this._obj("time.charge_schedule_end") || {}).state,
       JSON.stringify(this._c), JSON.stringify(this._opt), String(this._tpend), String(this._moreOpen), String(this._imgOpen), String((this._tgt() || {}).state), String(this._view), JSON.stringify((this._hass && this._hass.locale) || null), String((this._obj("lock.doors") || {}).last_changed), this._toastState ? this._toastState.msg : ""].join("#");
   }
@@ -852,7 +857,7 @@ class DeepalS05Card extends HTMLElement {
     if (m < 1440) return T("{0} h ago", Math.floor(m / 60));
     return T("{0} d ago", Math.floor(m / 1440));
   }
-  _fmtLeft(raw) { const m = raw && /^(\d+):(\d{1,2})/.exec(raw); return m ? T("{0}h {1}m", +m[1], +m[2]) : raw || ""; }
+  _fmtLeft(raw) { raw = UI.leftHm(raw); const m = raw && /^(\d+):(\d{1,2})/.exec(raw); return m ? T("{0}h {1}m", +m[1], +m[2]) : raw || ""; }
   _chargeCurrent() {
     const dc = this._n("sensor.dc_charge_current");
     if (dc && dc > 0) return `DC ${Math.round(dc)} ${this._unit("sensor.dc_charge_current") || "A"}`;
@@ -1166,10 +1171,10 @@ class DeepalS05Card extends HTMLElement {
     const hit = e.composedPath?.()[0] || e.target;
     if ((e.key === "Enter" || e.key === " ") && hit instanceof Element && hit.getRootNode() === this.shadowRoot
         && !hit.closest("button,a,input,select,textarea,[role=switch]")) {
-      const t = hit.closest("[data-ent],[data-open],[data-plan],[data-cl-tile]");
+      const t = hit.closest("[data-ent],[data-open],[data-plan],[data-cl-tile],[data-ms]");
       if (t) {
         e.preventDefault();
-        if ((t.hasAttribute("data-plan") || t.hasAttribute("data-cl-tile")) && !t.hasAttribute("data-ent")) t.click(); /* the plan and charger-limit tiles have their own click handlers */
+        if ((t.hasAttribute("data-plan") || t.hasAttribute("data-cl-tile") || t.hasAttribute("data-ms")) && !t.hasAttribute("data-ent")) t.click(); /* the plan and charger-limit tiles have their own click handlers */
         else this._tap(t);                                                        /* energy / view / info tiles open in _tap */
         return;
       }
@@ -1688,7 +1693,7 @@ class DeepalS05Card extends HTMLElement {
         <button class="foot" id="foot" aria-label="Open Companion settings"><span class="sets">${ico("sliders")}</span></button>
         <div class="sheet" id="vsheet"><div class="box wide" id="vbox" role="dialog" aria-modal="true" aria-labelledby="vtitle">
           <h3 id="vtitle" class="sr">Vehicle</h3>
-          <div class="vtop"><div class="seg" id="vtabs"><button data-vv="iso">${ico("carside")}<span class="tx">Car View</span></button><button data-vv="climate">${ico("fan")}<span class="tx">Climate</span></button><button data-vv="seats">${ico("seat")}<span class="tx">Seats</span></button></div><button class="x" data-vclose aria-label="Close">${ico("close")}</button></div>
+          <div class="vtop"><div class="seg" id="vtabs"><button data-vv="iso">${ico("carside")}<span class="tx">${esc(T("Car View"))}</span></button><button data-vv="climate">${ico("fan")}<span class="tx">${esc(T("Climate"))}</span></button><button data-vv="seats">${ico("seat")}<span class="tx">${esc(T("Seats"))}</span></button></div><button class="x" data-vclose aria-label="Close">${ico("close")}</button></div>
           <div class="veh" id="veh"><div class="vstack">
             <div class="vgrp" id="vgi"><div class="vcol" id="viso"></div>
             <div class="vmiss" id="vmiss" hidden>${T("Vehicle images not found. Copy the {0} folder next to the card file (Settings → Images).", "<b>images</b>")}</div>
@@ -1773,7 +1778,11 @@ class DeepalS05Card extends HTMLElement {
       if (t.dataset.sheet === "yes") {
         const cf = this._confirm, a = this._actions().find((x) => x.id === cf?.id);
         this._closeSheet(); if (cf && cf.limit) return this._clResume(); if (cf && cf.temp !== undefined) return this._applyTemp(cf.temp);
-        if(cf?.customAction)return this._act(cf.customAction,cf.entity);
+        if(cf?.customAction){
+          const tg=cf.customAction.entity||cf.customAction.target?.entity_id||cf.entity,eo=tg&&this._eobj(tg);
+          if(tg&&(!eo||eo.state==="unavailable"))return this._toast(T("Unavailable"),"error"); /* re-checked at the moment of execution */
+          return this._act(cf.customAction,cf.entity);
+        }
         if (a) this._run(a); return;
       }
       this._closeSheet();
@@ -1782,7 +1791,11 @@ class DeepalS05Card extends HTMLElement {
   }
 
   /* ───── render ───── */
-  _fmtNum(n, d = 0) { return n.toLocaleString(I18N.numLocale(), { minimumFractionDigits: 0, maximumFractionDigits: d }); }
+  /* Next Service: the result calculated by the backend, delivered with the card configuration (bridge: _compMaintenance). The preview shows an example. */
+  _maintenance() { return this._isCompanionPreview ? { status: "ok", item: "general_service", name: "Annual service", remaining_km: 11550, remaining_days: 200, due_date: "2027-06-20", due_km: 31550, attention: 0, counts: {}, items: [] } : this._compMaintenance || null; }
+  /* A maintenance date is a calendar day, not an instant: it keeps its day in every time zone and follows the Home Assistant date format. */
+  _fmtDate(iso) { return haDateOnly(iso, this._hass); }
+  _fmtNum(n, d = 0) { return haNumber(this._hass, n, d, 0); }
   _tire(t) {
     const key = `sensor.${t.id}_tire_pressure`, o = this._obj(key);
     const { v, stale } = this._nl(key);
@@ -2021,15 +2034,15 @@ class DeepalS05Card extends HTMLElement {
       chargeTarget: c.charge_target, limitOn: this._clCurrent()?.mode === "live", energyUi: c.energy_ui, energySheet: c.energy_sheet, chgRoll: c.chg_roll,
       batteryId: this._id("sensor.battery_level"), planButton: this._planBtn() });
     const statsMarkup = `
-      ${c.climate_ui === "circle" ? `<div class="t2 tempc" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="Climate">
-        <div class="tt">Temperature</div>
-        <div class="ts">Inside<br><b>${temp === null ? "--" : this._fmtNum(temp, 0) + "°C"}</b>${tgt === null || !climOn ? "" : `<br><span class="sub">target ${this._fmtNum(tgt, 1)}°</span>`}</div>
+      ${c.climate_ui === "circle" ? `<div class="t2 tempc" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="${esc(T("Climate"))}">
+        <div class="tt">${esc(T("Temperature"))}</div>
+        <div class="ts">${esc(T("Inside"))}<br><b>${temp === null ? "--" : this._fmtNum(temp, 0) + "°C"}</b>${tgt === null || !climOn ? "" : `<br><span class="sub">${esc(T("Target"))} ${this._fmtNum(tgt, 1)}°</span>`}</div>
         ${this._seatInd()}
-        <button class="knob ${climOn ? "on" : ""} ${pendC ? "pending" : ""}" data-id="climate" ${climOk && !off ? "" : "disabled"} aria-label="Climate on/off">${ico("power")}${pendC ? ringHtml() : ""}</button></div>` : `<div class="t2 temp ${climOn ? "on" : ""}" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="Climate">
-        <div class="tt">Climate</div>
-        <button class="tpw ${climOn ? "on" : ""} ${pendC ? "pending" : ""}" data-id="climate" ${climOk && !off ? "" : "disabled"} aria-label="Climate on/off">${ico("power")}${pendC ? ringHtml() : ""}</button>
-        <div class="ct"><span class="cur">${temp === null ? "--" : this._fmtNum(temp, 0) + "°"}</span><span class="lbl">Inside</span></div>
-        ${tgt === null ? "" : `<div class="cstep ${climOn ? "" : "idle"}"><button class="cs" data-tp="-1" ${off ? "disabled" : ""} aria-label="Lower temperature">${ico("minus")}</button><div class="cv"><small>target</small><b>${this._fmtNum(tgtShown, 1)}°</b></div><button class="cs" data-tp="1" ${off ? "disabled" : ""} aria-label="Raise temperature">${ico("plus")}</button></div>`}
+        <button class="knob ${climOn ? "on" : ""} ${pendC ? "pending" : ""}" data-id="climate" ${climOk && !off ? "" : "disabled"} aria-label="${esc(climOn ? T("Climate off") : T("Climate on"))}">${ico("power")}${pendC ? ringHtml() : ""}</button></div>` : `<div class="t2 temp ${climOn ? "on" : ""}" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="${esc(T("Climate"))}">
+        <div class="tt">${esc(T("Climate"))}</div>
+        <button class="tpw ${climOn ? "on" : ""} ${pendC ? "pending" : ""}" data-id="climate" ${climOk && !off ? "" : "disabled"} aria-label="${esc(climOn ? T("Climate off") : T("Climate on"))}">${ico("power")}${pendC ? ringHtml() : ""}</button>
+        <div class="ct"><span class="cur">${temp === null ? "--" : this._fmtNum(temp, 0) + "°"}</span><span class="lbl">${esc(T("Inside"))}</span></div>
+        ${tgt === null ? "" : `<div class="cstep ${climOn ? "" : "idle"}"><button class="cs" data-tp="-1" ${off ? "disabled" : ""} aria-label="${esc(T("Lower temperature"))}">${ico("minus")}</button><div class="cv"><small>${esc(T("Target"))}</small><b>${this._fmtNum(tgtShown, 1)}°</b></div><button class="cs" data-tp="1" ${off ? "disabled" : ""} aria-label="${esc(T("Raise temperature"))}">${ico("plus")}</button></div>`}
       </div>`}
       ${energyTile}`;
 
@@ -2041,7 +2054,8 @@ class DeepalS05Card extends HTMLElement {
     const tiles = infoTilesMarkup(c, {
       hasFuel: () => hasFuel(this._hass, c), chargerLimitTile: () => this._clTile(v),
       plan: () => { if (!this._planHas()) return null; const on = this._planOn(); return { on, text: this._planVal(on, this._planTime("charge_schedule_start"), this._planTime("charge_schedule_end"), this._planFull()) }; },
-      numeric: (id) => this._nl(id), str: (id) => this._s(id), fmtNum: (n, d) => this._fmtNum(n, d), unit: (id) => this._unit(id), entityId: (id) => this._id(id), entity: (id) => this._eobj(id) });
+      numeric: (id) => this._nl(id), str: (id) => this._s(id), fmtNum: (n, d) => this._fmtNum(n, d), unit: (id) => this._unit(id), entityId: (id) => this._id(id), entity: (id) => this._eobj(id),
+      maintenance: () => this._maintenance(), fmtDate: (iso) => this._fmtDate(iso) });
     /* diagnostics: indicator icons over the image, only when there is something to see */
     const hidSec = new Set(c.hidden), items = this._diagItems(), all = false; /* only warnings are drawn; the full list is in the Diagnostics sheet (top button) */
     const rank = { bad: 0, warn: 1, na: 2, ok: 3 }, dvis = items.filter((x) => all || x.on), grp = new Map();
@@ -2090,7 +2104,7 @@ class DeepalS05Card extends HTMLElement {
     if (this._confirm) {
       el.box.className = "box confirm lk";
       const custom=this._confirm.customAction,target=custom?.entity||custom?.target?.entity_id||this._confirm.entity,entity=target&&this._eobj(target);
-      el.box.innerHTML = this._askHtml(this._confirm.key,custom?{text:entity?.attributes?.friendly_name||target,sub:T(CUSTOM_TAPS.find(([code])=>code===customTapCode(custom))?.[1]||"Confirm")+" · "+(entity?stateText(entity.state):T("Unavailable")),rgb:"var(--ds-warn)"}:this._confirm.limit?{text:T("Stopped at {0}%",(this._clInfo&&this._clInfo.target)||80),sub:T("The limit is holding the charger."),rgb:"var(--ds-warn)"}:{});
+      el.box.innerHTML = this._askHtml(this._confirm.key,custom?{text:entity?.attributes?.friendly_name||target,sub:T(CUSTOM_TAPS.find(([code])=>code===customTapCode(custom))?.[1]||"Confirm")+" · "+(entity?stateText(entity.state):T("Unavailable")),rgb:"var(--ds-warn)",...(!entity||entity.state==="unavailable"?{yes:'data-sheet="yes" disabled'}:{})}:this._confirm.limit?{text:T("Stopped at {0}%",(this._clInfo&&this._clInfo.target)||80),sub:T("The limit is holding the charger."),rgb:"var(--ds-warn)"}:{});
       el.sheet.classList.add("show");
     } else if (this._diagSheet) {
       el.box.className = "box wide dg";
@@ -2137,7 +2151,8 @@ class DeepalS05Card extends HTMLElement {
       }
       el.sheet.classList.add("show");
     } else if (this._stSheet) {
-      this._stats().render(el.box, this._stSheet); /* sensor statistics: same popup style as the other sheets */
+      if (this._stSheet === "__maintenance") { el.box.className = "box wide ms-sheet"; const html = maintenanceSheetHtml(this._maintenance(), { fmtNum: (n, d) => this._fmtNum(n, d), fmtDate: (iso) => this._fmtDate(iso) }); if (el.box.dataset.ms !== html) { el.box.dataset.ms = html; el.box.innerHTML = html; } }
+      else this._stats().render(el.box, this._stSheet); /* sensor statistics: same popup style as the other sheets */
       el.sheet.classList.add("show");
     } else {
       el.sheet.classList.remove("show");
@@ -2151,10 +2166,11 @@ class DeepalS05Card extends HTMLElement {
     const root = this._el.card; let st = null;
     root.addEventListener("click", (e) => { const b = e.target.closest("[data-cl-resume]"); if (!b) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; b.disabled = true; this._charging().resumeNow(); });
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-seats]")) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; this._view = "seats"; this._force(); });
+    root.addEventListener("click", (e) => { if (!e.target.closest("[data-ms]")) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; this._stSheet = "__maintenance"; this._force(); });
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-plan]")) return; e.stopPropagation(); this._planSheet = true; this._planDraft = null; this._force(); });
     root.addEventListener("click", (e) => { const t = e.target.closest("[data-cl-tile]"); if (!t || t.dataset.clTile !== "stopped") return; e.stopPropagation(); this._clAsk(); });
     root.addEventListener("pointerdown", (e) => {
-      if (e.button > 0 || e.target.closest("[data-id],[data-tp],[data-more],[data-himore],.hpanel,[data-page],[data-plan],[data-seats],[data-cl-resume]")) return;
+      if (e.button > 0 || e.target.closest("[data-id],[data-tp],[data-more],[data-himore],.hpanel,[data-page],[data-plan],[data-ms],[data-seats],[data-cl-resume]")) return;
       const t = e.target.closest("[data-ent],[data-open]"); if (!t) return;
       st = { t, x: e.clientX, y: e.clientY, held: false };
       st.timer = setTimeout(() => { if (st) { st.held = true; try { navigator.vibrate && navigator.vibrate(15); } catch (_) {} this._hold(st.t); } }, 520);
@@ -2220,10 +2236,11 @@ class DeepalS05Card extends HTMLElement {
     box.addEventListener("pointerdown", (e) => {
       if (e.button > 0 || !mobile() || !open || e.target.closest("input,select,textarea,a,[role=slider]")) return;
       const r = box.getBoundingClientRect(); if (e.clientY - r.top > 84 && !e.target.closest(".hd,.vtop")) return;
-      st = { x: e.clientX, y: e.clientY, id: e.pointerId, from: sp.x, lock: false, s: [[e.clientY, performance.now()]] };
+      st = { x: e.clientX, y: e.clientY, id: e.pointerId, from: sp.x, lock: false, btn: !!e.target.closest("[data-close]"), x0: e.clientX, y0: e.clientY, s: [[e.clientY, performance.now()]] };
     });
     box.addEventListener("pointermove", (e) => {
       if (!st || e.pointerId !== st.id) return;
+      st.ly = e.clientY; st.lx = e.clientX;
       if (!st.lock) { /* a horizontal drag (tab bar) stays with the content */
         const dx = e.clientX - st.x, dy = e.clientY - st.y;
         if (Math.hypot(dx, dy) < 8) return;
@@ -2236,6 +2253,8 @@ class DeepalS05Card extends HTMLElement {
     });
     const end = (cancel) => {
       if (!st) return; const s = st; st = null; if (!s.lock) return;
+      /* a tap on × that drifted a few px is still a tap: pointer capture would redirect its click to the drawer and the drag guard would swallow it, so close here */
+      if (s.btn && Math.hypot((s.lx ?? s.x0) - s.x0, (s.ly ?? s.y0) - s.y0) < 24) { dragged = false; sp.go(0, { z: 1, r: 0.3 }); if (sheet.classList.contains("show")) this._closeTop(); return; }
       setTimeout(() => { dragged = false; }, 0); /* only the click that ends this drag is swallowed */
       const a = s.s[0], b = s.s[s.s.length - 1], v = b && a && b[1] > a[1] ? ((b[0] - a[0]) / (b[1] - a[1])) * 1000 : 0;
       if (!cancel && (sp.x + UI.project(v) > travel() * 0.5 || v > 900)) { sp.v = v; return this._closeTop(); } /* the close spring takes over the speed */
@@ -2349,7 +2368,7 @@ class DeepalS05Card extends HTMLElement {
   _renderVehicle(v) {
     const el = this._el, c = this._c, view = this._view === "seats" || this._view === "climate" ? this._view : "iso";
     el.vsheet.classList.toggle("show", this._vsheetOpen());
-    this.shadowRoot.getElementById("vtitle").textContent = view === "iso" ? "Car View" : view === "climate" ? "Climate" : "Seats & steering wheel";
+    this.shadowRoot.getElementById("vtitle").textContent = view === "iso" ? T("Car View") : view === "climate" ? T("Climate") : T("Seats & steering wheel");
     if (!this._vsheetOpen()) { this._climate.pkIdx = -1; this._lastV = undefined; return; }
     el.vtabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.vv === view));
     el.vgi.classList.toggle("off", view !== "iso"); el.vgc.classList.toggle("off", view !== "climate"); el.vgs.classList.toggle("off", view !== "seats");
@@ -2379,7 +2398,7 @@ class DeepalS05Card extends HTMLElement {
       const inside = this._n("sensor.inside_temperature"), fanTxt = this._s("sensor.climate_fan_level"), pend = !!this._pending.climate;
       el.dov.innerHTML = `<div class="dscr"><div class="dbig">${inside === null ? "--" : this._fmtNum(inside, 1)}<small>°C</small></div>
         <div class="dst ${on ? "on" : ""}"><i></i>${esc(T(on ? "On" : "Off"))}</div></div>
-        <button class="act dpw ${on ? "on" : ""} ${pend ? "pending" : ""}" data-id="climate" aria-label="Climate on/off">${ico("power")}${pend ? ringHtml() : ""}</button>${this._hass && this._hass.companionRequest ? `<button class="act dpc" data-precondition aria-label="${esc(T("Preconditioning"))}">${ico("precond")}<span>${esc(T("Preconditioning"))}</span></button>` : ""}`;
+        <button class="act dpw ${on ? "on" : ""} ${pend ? "pending" : ""}" data-id="climate" aria-label="${esc(on ? T("Climate off") : T("Climate on"))}">${ico("power")}${pend ? ringHtml() : ""}</button>${this._hass && this._hass.companionRequest ? `<button class="act dpc" data-precondition aria-label="${esc(T("Preconditioning"))}">${ico("precond")}<span>${esc(T("Preconditioning"))}</span></button>` : ""}`;
       el.vtctl.innerHTML = "";
       const no = this._tgt();
       el.pk.hidden = !no;

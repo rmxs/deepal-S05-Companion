@@ -30,6 +30,7 @@ Deepal Companion works with [**Deepal Alternative**](https://github.com/Sunek0/h
 
 - **Charge plan:** set the car’s charging schedule from a clock button on the Energy tile or from a Charge plan tile. The **Until full** pill removes the cut-off. The Health tab checks that the plan and the car agree.
 - **Car logs:** a new page that tells you in plain language what happened to the car, newest first: locks, doors and windows, “left unlocked”, charging, warnings and preconditioning.
+- **Maintenance:** one page with the Changan service schedule for the BEV and PHEV, your own intervals, “Record Service”, a service history, reminders through the normal notifications, and an optional **Next Service** tile in the Information section that shows the kilometres and days left.
 - **Statistics window:** tap Odometer, Fuel, Inside, Humidity or another number tile for a chart (7 days, 30 days, 12 months) and compact figures such as distance, last refuel and temperature range.
 - **Theme colour and one look everywhere:** pick the main colour from nine colours; buttons, switches, tiles and fields now look the same on the card and on every Companion page.
 - **Neon city background:** a coastal city for Car View that follows day, afternoon and night.
@@ -327,9 +328,9 @@ Use **Sessions → Data options** to import available Recorder charges, export J
 
 ## Support the project
 
-If you enjoy using Deepal Companion, you can [buy me a coffee](https://buymeacoffee.com/leftk) to support the time I spend on the project. Support is optional, and every feature is available to everyone.
+If you enjoy using Deepal Companion, you can [support me on Ko-fi](https://ko-fi.com/leftk) for the time I spend on the project. Support is optional, and every feature is available to everyone.
 
-<a href="https://buymeacoffee.com/leftk"><img src="custom_components/deepal_companion/frontend/support/buy-me-a-coffee.png" alt="Buy me a coffee" width="157" height="44"></a>
+<a href="https://ko-fi.com/leftk">Support me on Ko-fi</a>
 
 
 

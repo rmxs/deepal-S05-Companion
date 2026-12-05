@@ -681,6 +681,85 @@ class Notifications(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((data["push"], data["channel"], data["tag"]), ({"interruption-level": "passive", "sound": "none"}, "Deepal Companion Silent", "x"))
 
 
+    async def test_a_delivered_alert_is_not_sent_again(self):
+        await self.enable(delay=0, max_sends=1)
+        self.time.return_value += 30
+        await self.engine.tick()
+        self.time.return_value += 600
+        await self.engine.tick()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.engine.state["battery"]["delivered"], ["mobile_app_phone"])
+        self.assertNotIn("retry", self.engine.state["battery"])
+
+    async def test_an_unavailable_engine_does_not_use_up_the_reminder(self):
+        await self.enable(delay=0, max_sends=1, devices=["mobile_app_broken"])
+        self.time.return_value += 30
+        await self.engine.tick()
+        state = self.engine.state["battery"]
+        self.assertEqual(self.calls[-1][1], "mobile_app_broken")
+        self.assertEqual(state.get("count", 0), 0, "nothing reached the phone, so the alert is not spent")
+        self.assertEqual(state["retry"]["attempts"], 1, "the failed delivery is owed, not successful")
+        for _ in range(len(mod.RETRY_WAITS)):
+            self.time.return_value += 600
+            await self.engine.tick()
+        self.assertNotIn("retry", state)
+        self.assertEqual(len(self.calls), 1 + len(mod.RETRY_WAITS), "the retries are bounded")
+        self.assertEqual([row["status"] for row in self.engine.history if row.get("rule_id") == "battery"].count("error"), 2,
+                         "the first failure and the end of the bounded retries are reported")
+        # The phone answers again: the reminder is still eligible after the cooldown, it was never marked as notified.
+        self.engine.config["rules"][0]["devices"] = ["mobile_app_phone"]
+        self.time.return_value += 1801
+        await self.engine.tick()
+        self.assertEqual(self.calls[-1][1], "mobile_app_phone")
+        self.assertEqual(self.engine.state["battery"]["count"], 1)
+
+    async def test_a_partial_delivery_is_completed_only_for_the_recipient_that_failed(self):
+        await self.enable(delay=0, devices=["mobile_app_broken", "mobile_app_phone"])
+        self.time.return_value += 30
+        await self.engine.tick()
+        attempted = lambda: [call[1] for call in self.calls]  # noqa: E731 - also records the attempt that failed
+        self.assertEqual(sorted(attempted()), ["mobile_app_broken", "mobile_app_phone"])
+        self.assertEqual(self.engine.state["battery"]["delivered"], ["mobile_app_phone"], "only the phone that has it")
+        self.time.return_value += 60
+        await self.engine.tick()
+        self.assertEqual(attempted().count("mobile_app_phone"), 1, "the phone that already has it is not notified again")
+        self.assertEqual(attempted().count("mobile_app_broken"), 2, "the phone that did not get it is retried")
+        self.assertEqual(self.engine.state["battery"]["retry"]["attempts"], 2, "it stays owed until it is delivered")
+
+    async def test_a_pending_partial_delivery_survives_a_restart(self):
+        await self.enable(delay=0, devices=["mobile_app_broken", "mobile_app_phone"])
+        self.time.return_value += 30
+        await self.engine.tick()
+        self.assertEqual(len(self.calls), 2)
+        # A restart loads the persisted state (start() observes a pending duration again and arms the baseline).
+        later = mod.NotificationEngine(self.runtime)
+        later.recipients = lambda: []
+
+        async def render(text, variables):
+            return text
+
+        later.render = render
+        later.config = deepcopy(self.engine.config)
+        later.state = deepcopy(self.store["local_notification_state"])
+        for row in later.state.values():
+            row["since"] = None
+        later.baseline = {"battery"}
+        self.time.return_value += 60
+        await later.tick()
+        attempted = [call[1] for call in self.calls]
+        self.assertEqual(attempted.count("mobile_app_broken"), 2, "the owed recipient is retried after the restart")
+        self.assertEqual(attempted.count("mobile_app_phone"), 1, "the phone that already has it is not notified again")
+        self.assertEqual(later.state["battery"]["delivered"], ["mobile_app_phone"], "the successful recipient survived the restart")
+
+    async def test_a_recipient_skipped_by_its_own_condition_is_not_retried(self):
+        await self.enable(delay=0, max_sends=1, devices=["mobile_app_home", "mobile_app_away"],
+                          recipient_conditions={"mobile_app_home": "false", "mobile_app_away": "true"})
+        self.time.return_value += 30
+        await self.engine.tick()
+        self.time.return_value += 600
+        await self.engine.tick()
+        self.assertEqual([call[1] for call in self.calls], ["mobile_app_away"], "an intentional skip is permanent")
+
 class EntityGuardMigration(unittest.TestCase):
     def test_saved_age_checks_get_the_missing_sensor_guard_once(self):
         unsafe = "(is_state('sensor.p', 'on') and (now() - states.sensor.p.last_changed).total_seconds() >= 900 and (now() - states.sensor.o.last_changed).total_seconds() >= 900)"
@@ -763,7 +842,6 @@ class ChargeDoneMigration(unittest.TestCase):
         config = {"enabled": True, "rules": [rule(preset="charge_done", condition=kept)]}
         self.assertFalse(mod.migrate_charge_done(config, {"prefix": "s05"}, lambda entity: True))
         self.assertEqual(config["rules"][0]["condition"], kept)
-
 
 class RenamedEntity(Notifications):
     """A renamed car entity: saved alert conditions follow the new id (exact ids only)."""

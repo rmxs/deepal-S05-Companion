@@ -43,6 +43,7 @@ const DEFAULTS = {
   image_scale: 1.2,
   hero_space: "standard", // space around the car in the hero: compact (as before, 0 / 0) | standard (8 / 2.5) | airy (16 / 5)
   image_aspect: null,
+  drive: "2wd", // 2wd | awd (four-wheel drive): chosen in setup and here; decides whether the AWD front gear oil is in the maintenance schedule
   powertrain: "auto", // auto (from the fuel sensors) | phev | ev (electric only)
   fuel_max: 0, // 0 = automatic hybrid full-tank range (940 km)
   confirm: ["unlock", "trunk", "windows", "lock", "climate"],
@@ -65,7 +66,7 @@ const DEFAULTS = {
   hero_show: ["name", "plate", "range", "cloud", "updated"], // what shows on the image: name, plate, range, cloud, updated
   info: ["odometer", "humidity", "charger_limit"],
   charge_cost_selector: true, // charging with the curve hidden: show the cost location selector until a location is saved
-  info_order: ["odometer","outside_temp","inside_temp","humidity","fuel_level","fuel_volume","power_status","charge_status","charge_plan","charger_limit"],
+  info_order: ["odometer","outside_temp","inside_temp","humidity","fuel_level","fuel_volume","power_status","charge_status","charge_plan","charger_limit","next_service"],
   info_custom: [], // [{entity, label, icon, unit, tap_action}]; long press always opens more-info
   entities: {},
   images: {},

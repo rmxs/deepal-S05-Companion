@@ -48,19 +48,19 @@ const EV = {
     g: "security", icon: "mdi:lock-open-variant-outline", label: "Unlocked vehicle", sub: "The vehicle stays unlocked.",
     d: { on: true, delay: 15, repeat: 15, max: 3, sev: "important", away: false, parked: true, actions: ["lock", "dismiss"] }, ctl: ["delay", "repeat", "sev", "away", "parked", "actions"], acts: ["lock", "dismiss"],
     delayHelp: "Minutes the vehicle must stay unlocked before the first notification is sent.",
-    vars: ["name", "battery", "range", "minutes"], title: "{name} · Unlocked", text: "The vehicle has been unlocked for {minutes} minutes. Battery {battery}%.",
+    vars: ["name", "battery", "range", "minutes"], title: "{name} · Unlocked for {minutes} min", text: "Still unlocked. Battery {battery}%.",
   },
   open: {
     g: "security", icon: "mdi:car-door", label: "Open window, door or trunk", sub: "Something is left open while the car is parked.",
     d: { on: true, delay: 10, repeat: 15, max: 3, sev: "important", away: false, parked: true, actions: ["dismiss"] }, ctl: ["delay", "repeat", "sev", "away", "parked", "actions"], acts: ["lock", "dismiss"],
     delayHelp: "Minutes something must stay open before the first notification is sent.",
-    vars: ["name", "battery", "minutes", "items"], title: "{name} · Open openings", text: "Open for {minutes} minutes: {items}.",
+    vars: ["name", "battery", "minutes", "items"], title: "{name} · Open for {minutes} min", text: "Still open: {items}.",
   },
   lights: {
     g: "security", icon: "mdi:car-light-high", label: "Lights on", sub: "The lights stay on while the car is parked.",
     d: { on: false, delay: 5, repeat: 0, max: 1, sev: "info", away: false, parked: true, actions: ["dismiss"] }, ctl: ["delay", "repeat", "sev", "away", "parked", "actions"], acts: ["dismiss"],
     delayHelp: "Minutes the lights must stay on before the notification is sent.",
-    vars: ["name", "battery", "minutes"], title: "{name} · Lights on", text: "The lights have been on for {minutes} minutes.",
+    vars: ["name", "battery", "minutes"], title: "{name} · Lights on for {minutes} min", text: "The lights are still on.",
   },
   tires: {
     g: "tires", icon: "mdi:car-tire-alert", label: "Tyre pressure", sub: "Pressure out of range or a tyre alarm. Follows the limits in Settings → Tyres.",
@@ -106,13 +106,13 @@ const EV = {
     g: "other", icon: "mdi:fan", label: "Climate left on", sub: "The climate control stays on for a long time.",
     d: { on: false, delay: 30, repeat: 0, max: 1, sev: "info", away: false, parked: true, actions: ["dismiss"] }, ctl: ["delay", "repeat", "sev", "away", "parked", "actions"], acts: ["dismiss"],
     delayHelp: "Minutes the climate control must stay on before the notification is sent.",
-    vars: ["name", "battery", "minutes"], title: "{name} · Climate is running", text: "The climate control has been on for {minutes} minutes.",
+    vars: ["name", "battery", "minutes"], title: "{name} · Climate on for {minutes} min", text: "The climate control is still on.",
   },
   comfort: {
     g: "other", icon: "mdi:car-seat-heater", label: "Comfort functions left on", sub: "Seat heating or ventilation or steering-wheel heating is on while the vehicle is locked and parked.", needsComfort: true,
     d: { on: true, delay: 10, repeat: 0, max: 1, sev: "info", away: false, parked: true, actions: ["dismiss"] }, ctl: ["delay", "repeat", "sev", "away", "parked", "actions"], acts: ["dismiss"],
     delayHelp: "Minutes the functions must stay on before the notification is sent.",
-    vars: ["name", "battery", "minutes", "items"], title: "{name} · Comfort functions left on", text: "On for {minutes} minutes: {items}.",
+    vars: ["name", "battery", "minutes", "items"], title: "{name} · Comfort functions on for {minutes} min", text: "Still on: {items}.",
   },
   offline: {
     g: "other", icon: "mdi:cloud-off-outline", label: "Lost connection to the vehicle", sub: "Deepal Cloud is not responding.",

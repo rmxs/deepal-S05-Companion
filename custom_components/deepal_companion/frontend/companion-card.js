@@ -70,6 +70,7 @@ const DEFAULTS = { companion_design: "", companion_width: 0,
   image_scale: 1.2,
   hero_space: "standard", // space around the car in the hero: compact (as before, 0 / 0) | standard (8 / 2.5) | airy (16 / 5)
   image_aspect: null,
+  drive: "2wd", // 2wd | awd (four-wheel drive): chosen in setup and here; decides whether the AWD front gear oil is in the maintenance schedule
   powertrain: "auto", // auto (from the fuel sensors) | phev | ev (electric only)
   fuel_max: 0, // 0 = automatic hybrid full-tank range (940 km)
   confirm: ["unlock", "trunk", "windows", "lock", "climate"],
@@ -92,7 +93,7 @@ const DEFAULTS = { companion_design: "", companion_width: 0,
   hero_show: ["name", "plate", "range", "cloud", "updated"], // what shows on the image: name, plate, range, cloud, updated
   info: ["odometer", "humidity", "charger_limit"],
   charge_cost_selector: true, // charging with the curve hidden: show the cost location selector until a location is saved
-  info_order: ["odometer","outside_temp","inside_temp","humidity","fuel_level","fuel_volume","power_status","charge_status","charge_plan","charger_limit"],
+  info_order: ["odometer","outside_temp","inside_temp","humidity","fuel_level","fuel_volume","power_status","charge_status","charge_plan","charger_limit","next_service"],
   info_custom: [], // [{entity, label, icon, unit, tap_action}]; long press always opens more-info
   entities: {},
   images: {},
@@ -178,6 +179,8 @@ const tkOf = (key) => {
   m = s.match(/^(front_left|front_right|rear_left|rear_right)_door$/);
   return m ? `door_${m[1]}` : s;
 };
+/* When a car has no entity for the translation key above, the card falls back to this one (language independent): the remaining charge time then comes from the plain-minutes sensor of the same device. */
+const TK_FALLBACK = { "sensor.remaining_charge_time_h_mm": "remaining_charge_time" };
 let _tkCache = { reg: null, p: null, idx: null };
 const tkIndex = (hass, p) => {
   const reg = hass?.entities;
@@ -204,7 +207,9 @@ const resolveId = (hass, c, key) => {
   const i = key.indexOf("."), p = effPrefix(hass, c), cand = `${key.slice(0, i)}.${p}_${key.slice(i + 1)}`;
   if (!hass?.states || hass.states[cand]) return cand;
   const idx = tkIndex(hass, p);
-  return (idx && idx[`${key.slice(0, i)}.${tkOf(key)}`]) || cand;
+  /* order: the fixed translation key, then (older or renamed integrations) an entity of the same car whose id ends in _h_mm, then the plain-minutes sensor */
+  const hm = idx && TK_FALLBACK[key] ? Object.values(idx).find((eid) => /^sensor\..*_h_mm$/.test(eid)) : null;
+  return (idx && (idx[`${key.slice(0, i)}.${tkOf(key)}`] || hm || (TK_FALLBACK[key] && idx[`${key.slice(0, i)}.${TK_FALLBACK[key]}`]))) || cand;
 };
 const hasFuel = (hass, c) => c.powertrain === "ev" ? false : c.powertrain === "phev" ? true
   : !!hass?.states && ["fuel_range", "fuel_level", "fuel_volume"].some((k) => hass.states[resolveId(hass, c, `sensor.${k}`)]);
@@ -294,19 +299,73 @@ function currencySymbol(currency, lang = "en") {
   try { return new Intl.NumberFormat(lang, { style: "currency", currency: code }).formatToParts(0).find((p) => p.type === "currency")?.value || code; }
   catch (_) { return code; }
 }
+/* A missing amount stays missing: null, an empty field and a non-number are unknown, never a zero. */
+function moneyValue(value) {
+  if (value === null || value === undefined || value === "") return NaN;
+  return Number(value);
+}
+/* Home Assistant's number-formatting preference as an Intl locale: a user may format numbers differently from the
+   interface language (1,234.56 or 1.234,56), and every number this card prints follows that choice. */
+function haNumberLocale(hass, fallback = "en") {
+  const l = (hass && hass.locale) || {}, lang = l.language || (hass && hass.language) || fallback;
+  const kinds = { comma_decimal: "en-US", decimal_comma: "de-DE", space_comma: "fr-FR", apostrophe_decimal: "de-CH" };
+  return kinds[l.number_format] || (lang === "el" ? "el-GR" : lang);
+}
+/* A number as Home Assistant formats numbers (same value, only the presentation changes). */
+function haNumber(hass, value, digits = 0, min = 0) {
+  const num = moneyValue(value);
+  if (!Number.isFinite(num)) return "";
+  try { return new Intl.NumberFormat(haNumberLocale(hass), { minimumFractionDigits: min, maximumFractionDigits: digits }).format(num); }
+  catch (_) { return String(num); }
+}
+/* A calendar date (YYYY-MM-DD) shown as the day it names: it is never parsed as a UTC instant, so a maintenance date of
+   4 December stays 4 December in every time zone and browser. The order follows the Home Assistant date format, even when
+   that differs from the interface language (an English interface with a DD/MM/YYYY preference). */
+function haDateOnly(iso, hass, long = false) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+  if (!m) return "";
+  const l = (hass && hass.locale) || {}, lang = l.language || (hass && hass.language) || "en", df = l.date_format || "language";
+  const locale = lang === "el" ? "el-GR" : lang, day = m[3], month = m[2], year = m[1];
+  const pad = (value) => String(Number(value)).padStart(2, "0");
+  try {
+    if (!long && df === "DMY") return `${pad(day)}/${pad(month)}/${year}`;
+    if (!long && df === "MDY") return `${pad(month)}/${pad(day)}/${year}`;
+    if (!long && df === "YMD") return `${year}/${pad(month)}/${pad(day)}`;
+    const stamp = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+    return new Intl.DateTimeFormat(locale, { day: "numeric", month: long ? "long" : "numeric", year: "numeric", timeZone: "UTC" }).format(stamp);
+  } catch (_) { return `${pad(day)}/${pad(month)}/${year}`; }
+}
+/* Money in the Home Assistant currency, or in a currency recorded with an older amount (never relabelled). The symbol and its
+   placement come from the currency itself and the precision from the amount's kind, so no screen has a fixed sign. */
+function haMoney(hass, value, currency, digits) {
+  const code = String(currency || (hass && hass.config && hass.config.currency) || "EUR").toUpperCase(), num = moneyValue(value);
+  if (!Number.isFinite(num)) return "";
+  const opts = { style: "currency", currency: code, ...(digits ? { minimumFractionDigits: digits, maximumFractionDigits: digits } : {}) };
+  try { return new Intl.NumberFormat(haNumberLocale(hass), opts).format(num); }
+  catch (_) {
+    try { return new Intl.NumberFormat(haNumberLocale(hass), { maximumFractionDigits: digits || 2 }).format(num) + " " + code; }
+    catch (_) { return String(num) + " " + code; }
+  }
+}
 function haFmt(hass) {
   const l = (hass && hass.locale) || {}, lang = l.language || (hass && hass.language) || "en", tf = l.time_format || "language", df = l.date_format || "language";
-  const tz = hass?.config?.time_zone, tl = tf === "system" ? undefined : lang, dl = df === "system" ? undefined : lang;
+  /* Home Assistant's configured (operational) time zone drives daily aggregation and day boundaries; the effective
+     frontend display time-zone preference, when Home Assistant exposes one, drives timestamp presentation only. */
+  const tz = hass?.config?.time_zone, displayTz = (l.time_zone && l.time_zone !== "") ? l.time_zone : tz;
+  const tl = tf === "system" ? undefined : lang, dl = df === "system" ? undefined : lang;
   const symbol = currencySymbol(hass?.config?.currency, lang);
-  if(!tz)return {hm:()=>"—",dm:()=>"—",wdm:()=>"—",wdh:()=>"—",date:()=>"—",timeZone:undefined,dayStart:()=>NaN,hour:()=>NaN,symbol};
-  const hm = (t, seconds=false) => { const o = { hour: tf === "12" ? "numeric" : "2-digit", minute: "2-digit" }; if(seconds===true)o.second="2-digit"; if (tz) o.timeZone = tz; if (tf === "12") o.hour12 = true; else if (tf === "24") { o.hourCycle = "h23"; } try { return new Date(t).toLocaleTimeString(tl, o); } catch (_) { return ""; } };
-  const dm = (t, long) => { const o = { day: "numeric", month: long ? "long" : "short" }; if (tz) o.timeZone = tz;
+  /* Regional presentation that does not depend on the operational time zone: a calendar date, a number and money. */
+  const regional = { symbol, numberLocale: haNumberLocale(hass), dateOnly: (iso, long) => haDateOnly(iso, hass, long),
+    num: (value, digits, min) => haNumber(hass, value, digits, min), money: (value, currency, digits) => haMoney(hass, value, currency, digits) };
+  if(!tz)return {hm:()=>"—",dm:()=>"—",wdm:()=>"—",wdh:()=>"—",date:()=>"—",timeZone:undefined,dayStart:()=>NaN,hour:()=>NaN,...regional};
+  const hm = (t, seconds=false) => { const o = { hour: tf === "12" ? "numeric" : "2-digit", minute: "2-digit" }; if(seconds===true)o.second="2-digit"; if (displayTz) o.timeZone = displayTz; if (tf === "12") o.hour12 = true; else if (tf === "24") { o.hourCycle = "h23"; } try { return new Date(t).toLocaleTimeString(tl, o); } catch (_) { return ""; } };
+  const dm = (t, long) => { const o = { day: "numeric", month: long ? "long" : "short" }; if (displayTz) o.timeZone = displayTz;
     try { const p = new Intl.DateTimeFormat(dl, o).formatToParts(new Date(t)), d = (p.find((x) => x.type === "day") || {}).value, m = (p.find((x) => x.type === "month") || {}).value;
       if (d && m && (df === "MDY" || df === "YMD")) return `${m} ${d}`; if (d && m && df === "DMY") return `${d} ${m}`; return new Intl.DateTimeFormat(dl, o).format(new Date(t)); } catch (_) { return ""; } };
-  const wdm = (t) => { try { return `${new Intl.DateTimeFormat(dl, tz ? { weekday: "long", timeZone: tz } : { weekday: "long" }).format(new Date(t))}, ${dm(t, true)}`; } catch (_) { return dm(t, true); } };
-  const wdh = (t) => { try { return `${new Intl.DateTimeFormat(dl, tz ? { weekday: "short", day: "numeric", timeZone: tz } : { weekday: "short", day: "numeric" }).format(new Date(t))} ${hm(t)}`; } catch (_) { return hm(t); } };
-  const date=(t)=>{const options={day:'2-digit',month:'2-digit',year:'numeric',...(tz?{timeZone:tz}:{})};try{const formatter=new Intl.DateTimeFormat(dl,options),parts=formatter.formatToParts(new Date(t)),get=type=>parts.find(part=>part.type===type)?.value||'';return df==='DMY'?`${get('day')}/${get('month')}/${get('year')}`:df==='MDY'?`${get('month')}/${get('day')}/${get('year')}`:df==='YMD'?`${get('year')}/${get('month')}/${get('day')}`:formatter.format(new Date(t));}catch(_){return '';}};
-  return { hm, dm, wdm, wdh, date, timeZone:tz, symbol, dayStart:(t,offset=0)=>haCalendarDay(t,tz,offset), hour:t=>Number(new Intl.DateTimeFormat("en",{hour:"numeric",hourCycle:"h23",...(tz?{timeZone:tz}:{})}).format(new Date(t))) };
+  const wdm = (t) => { try { return `${new Intl.DateTimeFormat(dl, displayTz ? { weekday: "long", timeZone: displayTz } : { weekday: "long" }).format(new Date(t))}, ${dm(t, true)}`; } catch (_) { return dm(t, true); } };
+  const wdh = (t) => { try { return `${new Intl.DateTimeFormat(dl, displayTz ? { weekday: "short", day: "numeric", timeZone: displayTz } : { weekday: "short", day: "numeric" }).format(new Date(t))} ${hm(t)}`; } catch (_) { return hm(t); } };
+  const date=(t)=>{const options={day:'2-digit',month:'2-digit',year:'numeric',...(displayTz?{timeZone:displayTz}:{})};try{const formatter=new Intl.DateTimeFormat(dl,options),parts=formatter.formatToParts(new Date(t)),get=type=>parts.find(part=>part.type===type)?.value||'';return df==='DMY'?`${get('day')}/${get('month')}/${get('year')}`:df==='MDY'?`${get('month')}/${get('day')}/${get('year')}`:df==='YMD'?`${get('year')}/${get('month')}/${get('day')}`:formatter.format(new Date(t));}catch(_){return '';}};
+  return { hm, dm, wdm, wdh, date, timeZone:tz, displayTimeZone:displayTz, ...regional, dayStart:(t,offset=0)=>haCalendarDay(t,tz,offset), hour:t=>Number(new Intl.DateTimeFormat("en",{hour:"numeric",hourCycle:"h23",...(tz?{timeZone:tz}:{})}).format(new Date(t))) };
 }
 const LEVEL_KEYS = ["sensor.battery_level", "sensor.fuel_level", "sensor.remaining_range", "sensor.fuel_range"]; /* levels protected from 0/unavailable values from the API */
 const BATT_KWH = { phev: 18.4, ev: 68.8 };
@@ -345,6 +404,7 @@ const BLADE = '<path d="M12 10.4C11.5 6.4 13.3 3.9 15.8 4.4 17.3 4.8 16.9 7.7 13
 const FAN = `${BLADE}<g transform="rotate(120 12 12)">${BLADE}</g><g transform="rotate(240 12 12)">${BLADE}</g><circle cx="12" cy="12" r="1.4" class="k"/>`;
 const SEAT = '<path class="k" fill-rule="evenodd" d="M4.6 5.2C4.1 3.3 5.2 1.7 7 1.7c1.7 0 2.8 1.3 2.5 2.9l1.7 7.1c1.2.5 2 .6 3 .6h4.4c1.6 0 2.9 1.2 2.9 2.8 0 1.4-1.1 2.5-2.5 2.5H9.7c-1.2 0-2.2-.8-2.5-1.9zM5.74 5.53L8.04 13.93C8.3 14.45 9.1 14.73 10.2 14.73L18.5 14.73L18.5 15.68L10.2 15.68C9.5 15.68 9.1 14.8 8.96 13.68L6.66 5.28Z"/><path class="k" d="M7.6 19.3h12.4a.9.9 0 0 1 0 1.8H7.6a.9.9 0 0 1 0-1.8z"/>';
 const ICONS = {
+  wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
   plan: "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>",
   poweron: "<path d=\"M12 3v9M7 5.5a8 8 0 1 0 10 0\"/><circle class=\"k\" cx=\"19\" cy=\"19\" r=\"3\"/>",
   poweroff: "<path d=\"M12 3v9M7 5.5a8 8 0 1 0 10 0M3 3l18 18\"/>",
@@ -528,9 +588,16 @@ const tt = (n, cls = "") => `<svg class="tt ${cls}" viewBox="0 0 32 32" aria-hid
 const UI = {
   /* Local clock time HH:MM. */
   clock(d) { return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); },
+  /* Remaining charge time as "H:MM". The car's text sensor already says "22:53"; some setups give plain minutes ("1373"), which are turned into hours and minutes here. Anything else is returned unchanged. */
+  leftHm(raw) {
+    const t = String(raw ?? "").trim();
+    if (/^\d+:\d{1,2}/.test(t)) return t;
+    if (/^\d+(\.\d+)?$/.test(t)) { const m = Math.round(Number(t)); return Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0"); }
+    return raw ?? "";
+  },
   /* Charging target (advisory). Returns the goal, whether it is already reached and, while charging, an estimated time to reach it. The estimate assumes the car's remaining time runs to 100 % at a steady rate; charging slows near the top, so it is never a promise. Null when no goal is set. */
   chargeTarget(battery, charging, remaining, target, now = Date.now()) {
-    const goal = Number(target), pct = Number(battery), m = /^(\d+):(\d{1,2})/.exec(String(remaining || ""));
+    const goal = Number(target), pct = Number(battery), m = /^(\d+):(\d{1,2})/.exec(String(UI.leftHm(remaining) || ""));
     if (!Number.isFinite(goal) || goal < 50 || goal > 100 || battery === null || battery === undefined || !Number.isFinite(pct)) return null;
     const level = Math.min(100, Math.max(0, pct)), reached = level >= goal;
     let eta = null;
@@ -683,7 +750,7 @@ const I18N = {
     return new Promise((res) => {
       if (LANGS[code]) return res(true);
       const s = document.createElement("script");
-      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261201-01`; s.async = true;
+      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261204-03`; s.async = true;
       s.onload = () => res(!!LANGS[code]); s.onerror = () => res(false);
       document.head.appendChild(s);
     });
@@ -856,6 +923,7 @@ const INFO_ITEMS = {
   charge_status: ["sensor.charge_status", "Charging", "plug", null],
   charge_plan: ["switch.charge_schedule", "Charge plan", "plan", null], /* tap opens the charge plan window */
   charger_limit: ["sensor.charger_limit", "Charger limit", "bolt", null], /* not an entity: a tile built by _clTile, drawn only while the charger limit is on */
+  next_service: ["sensor.next_service", "Next Service", "wrench", null], /* not an entity: calculated by the backend (maintenance.py), drawn from deps.maintenance() */
 };
 const INFO_IDS = Object.keys(INFO_ITEMS);
 
@@ -1458,6 +1526,16 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .tile { flex:1 0 auto; min-width: 88px; display:flex; align-items:center; gap:11px; padding:12px 15px; border-radius: min(var(--ds-tr), 16px); background: var(--ds-soft); border:1px solid var(--ds-line); }
 .tile .i { --is: 24px; color: rgb(var(--ds-ac, var(--ds-ok, 52,211,153))); }
 .tile .v { font-size:16px; font-weight:600; color: var(--ds-fg); white-space:nowrap; } .tile .v small { display:block; font-size:12px; font-weight:500; color: var(--ds-fg2); } .tile .l { font-size:13px; color: var(--ds-fg2); white-space:nowrap; }
+.tile[data-ms] { position:relative; cursor:pointer; } .tile[data-ms] .v .sub { font-size:12px; font-weight:500; color: var(--ds-fg2); margin-left:4px; }
+.tile[data-ms][data-tone="warn"] .v, .tile[data-ms][data-tone="warn"] .i { color: rgb(var(--ds-warn)); } .tile[data-ms][data-tone="bad"] .v, .tile[data-ms][data-tone="bad"] .i { color: rgb(var(--ds-bad)); }
+.tile[data-ms] .cpd { top:10px; right:12px; background: rgb(var(--ds-warn)); }
+.ms-sheet .msbody { display:grid; gap:8px; padding:4px 2px 2px; } .ms-sheet .msbody h4 { margin:8px 0 0; font-size:12px; letter-spacing:.05em; text-transform:uppercase; color: var(--ds-fg2); }
+.ms-sheet .msgrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } .ms-sheet .msgrid div { padding:8px 10px; border-radius:12px; background: var(--ds-soft); border:1px solid var(--ds-line); }
+.ms-sheet .msgrid small { display:block; font-size:11px; color: var(--ds-fg2); } .ms-sheet .msgrid b { display:block; font-size:14px; overflow-wrap:anywhere; }
+.ms-sheet .msr { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 10px; padding:8px 10px; border-radius:12px; background: var(--ds-soft); border:1px solid var(--ds-line); font-size:13px; }
+.ms-sheet .msr b { font-weight:600; text-align:right; } .ms-sheet .msr small { grid-column:1 / -1; color: var(--ds-fg2); font-size:11px; }
+.ms-sheet .msr[data-tone="warn"] b { color: rgb(var(--ds-warn)); } .ms-sheet .msr[data-tone="bad"] b { color: rgb(var(--ds-bad)); }
+.ms-sheet .msopen { display:block; margin-top:6px; padding:10px; text-align:center; border-radius:12px; border:1px solid var(--ds-line); color: var(--ds-fg); text-decoration:none; font-weight:600; }
 .tells { position:absolute; right:14px; bottom:14px; z-index:8; display:flex; align-items:center; gap:4px; } .tells[hidden] { display:none; }
 .tell { --c: var(--ds-bad); position:relative; width:36px; height:36px; padding:0; border:0; background:none; display:grid; place-items:center; cursor:pointer;
   color: rgb(var(--c)); filter: drop-shadow(0 0 8px rgba(var(--c), .5)) drop-shadow(0 1px 4px rgba(0,0,0,.75)); -webkit-tap-highlight-color: transparent; }
@@ -2080,8 +2158,9 @@ class DeepalS05Card extends HTMLElement {
   _allKeys() { return [...OTHER_KEYS, ...OPEN_ITEMS.map((x) => x[0]), ...DIAG.map((x) => x[0]), ...INFO_IDS.map((i) => INFO_ITEMS[i][0]), ...TIRES.map((t) => `binary_sensor.${t.id}_tire_alarm`)]; }
   _signature() {
     const st = this._allKeys().map((k) => this._obj(k)?.state ?? "∅").join("|");
+    const ms = JSON.stringify(this._compMaintenance || null);
     const cu = [...(this._c.info_custom || [])].map((x) => this._eobj(x.entity)?.state ?? "∅").join("|");
-    return [st, cu, Math.floor(Date.now() / 60000), Object.keys(this._pending).join(","),
+    return [st, cu, ms, Math.floor(Date.now() / 60000), Object.keys(this._pending).join(","),
       Object.entries(this._flashes).map(([k, v]) => k + v.type).join(","), this._confirm ? this._confirm.id : "", String(this._diagSheet), String(this._lockSheet), String(this._lockAsk), String(this._enSheet), String(this._nfSheet), String(this._pcSheet), String(this._planSheet), String(this._stSheet), (this._obj("switch.charge_schedule") || {}).state, (this._obj("time.charge_schedule_start") || {}).state, (this._obj("time.charge_schedule_end") || {}).state,
       JSON.stringify(this._c), JSON.stringify(this._opt), String(this._tpend), String(this._moreOpen), String(this._imgOpen), String((this._tgt() || {}).state), String(this._view), JSON.stringify((this._hass && this._hass.locale) || null), String((this._obj("lock.doors") || {}).last_changed), this._toastState ? this._toastState.msg : ""].join("#");
   }
@@ -2182,7 +2261,7 @@ class DeepalS05Card extends HTMLElement {
     if (m < 1440) return T("{0} h ago", Math.floor(m / 60));
     return T("{0} d ago", Math.floor(m / 1440));
   }
-  _fmtLeft(raw) { const m = raw && /^(\d+):(\d{1,2})/.exec(raw); return m ? T("{0}h {1}m", +m[1], +m[2]) : raw || ""; }
+  _fmtLeft(raw) { raw = UI.leftHm(raw); const m = raw && /^(\d+):(\d{1,2})/.exec(raw); return m ? T("{0}h {1}m", +m[1], +m[2]) : raw || ""; }
   _chargeCurrent() {
     const dc = this._n("sensor.dc_charge_current");
     if (dc && dc > 0) return `DC ${Math.round(dc)} ${this._unit("sensor.dc_charge_current") || "A"}`;
@@ -2453,7 +2532,7 @@ class DeepalS05Card extends HTMLElement {
       hass: () => this._hass, preview: () => this._isCompanionPreview, previewMode: () => this._previewMode, fmtNum: (v, d) => this._fmtNum(v, d),
       toast: (m, t) => this._toast(m, t), failToast: (e) => this._failToast(e), closeSheet: () => this._closeSheet(), force: () => this._force(),
       style: () => this._pcStyle, /* the preconditioning panel stylesheet is shared with that sheet, so the card loads and keeps it */
-      loadStyle: async () => { try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261201-01`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; } } });
+      loadStyle: async () => { try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261204-03`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; } } });
   }
   _planHas() { return this._charging().planHas(); }
   _planOn() { return this._charging().planOn(); }
@@ -2496,10 +2575,10 @@ class DeepalS05Card extends HTMLElement {
     const hit = e.composedPath?.()[0] || e.target;
     if ((e.key === "Enter" || e.key === " ") && hit instanceof Element && hit.getRootNode() === this.shadowRoot
         && !hit.closest("button,a,input,select,textarea,[role=switch]")) {
-      const t = hit.closest("[data-ent],[data-open],[data-plan],[data-cl-tile]");
+      const t = hit.closest("[data-ent],[data-open],[data-plan],[data-cl-tile],[data-ms]");
       if (t) {
         e.preventDefault();
-        if ((t.hasAttribute("data-plan") || t.hasAttribute("data-cl-tile")) && !t.hasAttribute("data-ent")) t.click(); /* the plan and charger-limit tiles have their own click handlers */
+        if ((t.hasAttribute("data-plan") || t.hasAttribute("data-cl-tile") || t.hasAttribute("data-ms")) && !t.hasAttribute("data-ent")) t.click(); /* the plan and charger-limit tiles have their own click handlers */
         else this._tap(t);                                                        /* energy / view / info tiles open in _tap */
         return;
       }
@@ -2549,7 +2628,7 @@ class DeepalS05Card extends HTMLElement {
     if (h && h.user && h.user.is_admin === false) return fail("Notifications are only available to administrators.");
     try {
       const request = (op, data) => h.companionRequest(op, data);
-      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261201-01`), request("notifications_history", { limit: 5 })]);
+      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261204-03`), request("notifications_history", { limit: 5 })]);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._nfAct = mod.mountActivity(host, request, { loaderHtml, loaderCss:LOADER_CSS, format:haFmt, t: T, compact: true, unread: this._nfOpenUnread || 0 }, (m, err) => this._toast(m, err ? "error" : undefined),()=>this._hass);
@@ -2569,7 +2648,7 @@ class DeepalS05Card extends HTMLElement {
     const gone = () => this._pcEl !== d, h = this._hass;
     if (!h || !h.companionRequest) { d.innerHTML = `<p class="hint">${esc(T("Preconditioning needs the Deepal Companion integration."))}</p>`; return; }
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261201-01`);
+      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261204-03`);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._pcAct = mod.mountPrecondition(host, { request: (op, data) => h.companionRequest(op, data), t: T, loaderHtml, loaderCss: LOADER_CSS, mode: "quick", admin: !!(this._rawHass || this._hass)?.user?.is_admin, onMore: (section) => this._openPreconditionSettings(section),
@@ -3018,7 +3097,7 @@ class DeepalS05Card extends HTMLElement {
         <button class="foot" id="foot" aria-label="Open Companion settings"><span class="sets">${ico("sliders")}</span></button>
         <div class="sheet" id="vsheet"><div class="box wide" id="vbox" role="dialog" aria-modal="true" aria-labelledby="vtitle">
           <h3 id="vtitle" class="sr">Vehicle</h3>
-          <div class="vtop"><div class="seg" id="vtabs"><button data-vv="iso">${ico("carside")}<span class="tx">Car View</span></button><button data-vv="climate">${ico("fan")}<span class="tx">Climate</span></button><button data-vv="seats">${ico("seat")}<span class="tx">Seats</span></button></div><button class="x" data-vclose aria-label="Close">${ico("close")}</button></div>
+          <div class="vtop"><div class="seg" id="vtabs"><button data-vv="iso">${ico("carside")}<span class="tx">${esc(T("Car View"))}</span></button><button data-vv="climate">${ico("fan")}<span class="tx">${esc(T("Climate"))}</span></button><button data-vv="seats">${ico("seat")}<span class="tx">${esc(T("Seats"))}</span></button></div><button class="x" data-vclose aria-label="Close">${ico("close")}</button></div>
           <div class="veh" id="veh"><div class="vstack">
             <div class="vgrp" id="vgi"><div class="vcol" id="viso"></div>
             <div class="vmiss" id="vmiss" hidden>${T("Vehicle images not found. Copy the {0} folder next to the card file (Settings → Images).", "<b>images</b>")}</div>
@@ -3103,7 +3182,11 @@ class DeepalS05Card extends HTMLElement {
       if (t.dataset.sheet === "yes") {
         const cf = this._confirm, a = this._actions().find((x) => x.id === cf?.id);
         this._closeSheet(); if (cf && cf.limit) return this._clResume(); if (cf && cf.temp !== undefined) return this._applyTemp(cf.temp);
-        if(cf?.customAction)return this._act(cf.customAction,cf.entity);
+        if(cf?.customAction){
+          const tg=cf.customAction.entity||cf.customAction.target?.entity_id||cf.entity,eo=tg&&this._eobj(tg);
+          if(tg&&(!eo||eo.state==="unavailable"))return this._toast(T("Unavailable"),"error"); /* re-checked at the moment of execution */
+          return this._act(cf.customAction,cf.entity);
+        }
         if (a) this._run(a); return;
       }
       this._closeSheet();
@@ -3112,7 +3195,11 @@ class DeepalS05Card extends HTMLElement {
   }
 
   /* ───── render ───── */
-  _fmtNum(n, d = 0) { return n.toLocaleString(I18N.numLocale(), { minimumFractionDigits: 0, maximumFractionDigits: d }); }
+  /* Next Service: the result calculated by the backend, delivered with the card configuration (bridge: _compMaintenance). The preview shows an example. */
+  _maintenance() { return this._isCompanionPreview ? { status: "ok", item: "general_service", name: "Annual service", remaining_km: 11550, remaining_days: 200, due_date: "2027-06-20", due_km: 31550, attention: 0, counts: {}, items: [] } : this._compMaintenance || null; }
+  /* A maintenance date is a calendar day, not an instant: it keeps its day in every time zone and follows the Home Assistant date format. */
+  _fmtDate(iso) { return haDateOnly(iso, this._hass); }
+  _fmtNum(n, d = 0) { return haNumber(this._hass, n, d, 0); }
   _tire(t) {
     const key = `sensor.${t.id}_tire_pressure`, o = this._obj(key);
     const { v, stale } = this._nl(key);
@@ -3351,15 +3438,15 @@ class DeepalS05Card extends HTMLElement {
       chargeTarget: c.charge_target, limitOn: this._clCurrent()?.mode === "live", energyUi: c.energy_ui, energySheet: c.energy_sheet, chgRoll: c.chg_roll,
       batteryId: this._id("sensor.battery_level"), planButton: this._planBtn() });
     const statsMarkup = `
-      ${c.climate_ui === "circle" ? `<div class="t2 tempc" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="Climate">
-        <div class="tt">Temperature</div>
-        <div class="ts">Inside<br><b>${temp === null ? "--" : this._fmtNum(temp, 0) + "°C"}</b>${tgt === null || !climOn ? "" : `<br><span class="sub">target ${this._fmtNum(tgt, 1)}°</span>`}</div>
+      ${c.climate_ui === "circle" ? `<div class="t2 tempc" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="${esc(T("Climate"))}">
+        <div class="tt">${esc(T("Temperature"))}</div>
+        <div class="ts">${esc(T("Inside"))}<br><b>${temp === null ? "--" : this._fmtNum(temp, 0) + "°C"}</b>${tgt === null || !climOn ? "" : `<br><span class="sub">${esc(T("Target"))} ${this._fmtNum(tgt, 1)}°</span>`}</div>
         ${this._seatInd()}
-        <button class="knob ${climOn ? "on" : ""} ${pendC ? "pending" : ""}" data-id="climate" ${climOk && !off ? "" : "disabled"} aria-label="Climate on/off">${ico("power")}${pendC ? ringHtml() : ""}</button></div>` : `<div class="t2 temp ${climOn ? "on" : ""}" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="Climate">
-        <div class="tt">Climate</div>
-        <button class="tpw ${climOn ? "on" : ""} ${pendC ? "pending" : ""}" data-id="climate" ${climOk && !off ? "" : "disabled"} aria-label="Climate on/off">${ico("power")}${pendC ? ringHtml() : ""}</button>
-        <div class="ct"><span class="cur">${temp === null ? "--" : this._fmtNum(temp, 0) + "°"}</span><span class="lbl">Inside</span></div>
-        ${tgt === null ? "" : `<div class="cstep ${climOn ? "" : "idle"}"><button class="cs" data-tp="-1" ${off ? "disabled" : ""} aria-label="Lower temperature">${ico("minus")}</button><div class="cv"><small>target</small><b>${this._fmtNum(tgtShown, 1)}°</b></div><button class="cs" data-tp="1" ${off ? "disabled" : ""} aria-label="Raise temperature">${ico("plus")}</button></div>`}
+        <button class="knob ${climOn ? "on" : ""} ${pendC ? "pending" : ""}" data-id="climate" ${climOk && !off ? "" : "disabled"} aria-label="${esc(climOn ? T("Climate off") : T("Climate on"))}">${ico("power")}${pendC ? ringHtml() : ""}</button></div>` : `<div class="t2 temp ${climOn ? "on" : ""}" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="${esc(T("Climate"))}">
+        <div class="tt">${esc(T("Climate"))}</div>
+        <button class="tpw ${climOn ? "on" : ""} ${pendC ? "pending" : ""}" data-id="climate" ${climOk && !off ? "" : "disabled"} aria-label="${esc(climOn ? T("Climate off") : T("Climate on"))}">${ico("power")}${pendC ? ringHtml() : ""}</button>
+        <div class="ct"><span class="cur">${temp === null ? "--" : this._fmtNum(temp, 0) + "°"}</span><span class="lbl">${esc(T("Inside"))}</span></div>
+        ${tgt === null ? "" : `<div class="cstep ${climOn ? "" : "idle"}"><button class="cs" data-tp="-1" ${off ? "disabled" : ""} aria-label="${esc(T("Lower temperature"))}">${ico("minus")}</button><div class="cv"><small>${esc(T("Target"))}</small><b>${this._fmtNum(tgtShown, 1)}°</b></div><button class="cs" data-tp="1" ${off ? "disabled" : ""} aria-label="${esc(T("Raise temperature"))}">${ico("plus")}</button></div>`}
       </div>`}
       ${energyTile}`;
 
@@ -3371,7 +3458,8 @@ class DeepalS05Card extends HTMLElement {
     const tiles = infoTilesMarkup(c, {
       hasFuel: () => hasFuel(this._hass, c), chargerLimitTile: () => this._clTile(v),
       plan: () => { if (!this._planHas()) return null; const on = this._planOn(); return { on, text: this._planVal(on, this._planTime("charge_schedule_start"), this._planTime("charge_schedule_end"), this._planFull()) }; },
-      numeric: (id) => this._nl(id), str: (id) => this._s(id), fmtNum: (n, d) => this._fmtNum(n, d), unit: (id) => this._unit(id), entityId: (id) => this._id(id), entity: (id) => this._eobj(id) });
+      numeric: (id) => this._nl(id), str: (id) => this._s(id), fmtNum: (n, d) => this._fmtNum(n, d), unit: (id) => this._unit(id), entityId: (id) => this._id(id), entity: (id) => this._eobj(id),
+      maintenance: () => this._maintenance(), fmtDate: (iso) => this._fmtDate(iso) });
     /* diagnostics: indicator icons over the image, only when there is something to see */
     const hidSec = new Set(c.hidden), items = this._diagItems(), all = false; /* only warnings are drawn; the full list is in the Diagnostics sheet (top button) */
     const rank = { bad: 0, warn: 1, na: 2, ok: 3 }, dvis = items.filter((x) => all || x.on), grp = new Map();
@@ -3420,7 +3508,7 @@ class DeepalS05Card extends HTMLElement {
     if (this._confirm) {
       el.box.className = "box confirm lk";
       const custom=this._confirm.customAction,target=custom?.entity||custom?.target?.entity_id||this._confirm.entity,entity=target&&this._eobj(target);
-      el.box.innerHTML = this._askHtml(this._confirm.key,custom?{text:entity?.attributes?.friendly_name||target,sub:T(CUSTOM_TAPS.find(([code])=>code===customTapCode(custom))?.[1]||"Confirm")+" · "+(entity?stateText(entity.state):T("Unavailable")),rgb:"var(--ds-warn)"}:this._confirm.limit?{text:T("Stopped at {0}%",(this._clInfo&&this._clInfo.target)||80),sub:T("The limit is holding the charger."),rgb:"var(--ds-warn)"}:{});
+      el.box.innerHTML = this._askHtml(this._confirm.key,custom?{text:entity?.attributes?.friendly_name||target,sub:T(CUSTOM_TAPS.find(([code])=>code===customTapCode(custom))?.[1]||"Confirm")+" · "+(entity?stateText(entity.state):T("Unavailable")),rgb:"var(--ds-warn)",...(!entity||entity.state==="unavailable"?{yes:'data-sheet="yes" disabled'}:{})}:this._confirm.limit?{text:T("Stopped at {0}%",(this._clInfo&&this._clInfo.target)||80),sub:T("The limit is holding the charger."),rgb:"var(--ds-warn)"}:{});
       el.sheet.classList.add("show");
     } else if (this._diagSheet) {
       el.box.className = "box wide dg";
@@ -3467,7 +3555,8 @@ class DeepalS05Card extends HTMLElement {
       }
       el.sheet.classList.add("show");
     } else if (this._stSheet) {
-      this._stats().render(el.box, this._stSheet); /* sensor statistics: same popup style as the other sheets */
+      if (this._stSheet === "__maintenance") { el.box.className = "box wide ms-sheet"; const html = maintenanceSheetHtml(this._maintenance(), { fmtNum: (n, d) => this._fmtNum(n, d), fmtDate: (iso) => this._fmtDate(iso) }); if (el.box.dataset.ms !== html) { el.box.dataset.ms = html; el.box.innerHTML = html; } }
+      else this._stats().render(el.box, this._stSheet); /* sensor statistics: same popup style as the other sheets */
       el.sheet.classList.add("show");
     } else {
       el.sheet.classList.remove("show");
@@ -3481,10 +3570,11 @@ class DeepalS05Card extends HTMLElement {
     const root = this._el.card; let st = null;
     root.addEventListener("click", (e) => { const b = e.target.closest("[data-cl-resume]"); if (!b) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; b.disabled = true; this._charging().resumeNow(); });
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-seats]")) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; this._view = "seats"; this._force(); });
+    root.addEventListener("click", (e) => { if (!e.target.closest("[data-ms]")) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; this._stSheet = "__maintenance"; this._force(); });
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-plan]")) return; e.stopPropagation(); this._planSheet = true; this._planDraft = null; this._force(); });
     root.addEventListener("click", (e) => { const t = e.target.closest("[data-cl-tile]"); if (!t || t.dataset.clTile !== "stopped") return; e.stopPropagation(); this._clAsk(); });
     root.addEventListener("pointerdown", (e) => {
-      if (e.button > 0 || e.target.closest("[data-id],[data-tp],[data-more],[data-himore],.hpanel,[data-page],[data-plan],[data-seats],[data-cl-resume]")) return;
+      if (e.button > 0 || e.target.closest("[data-id],[data-tp],[data-more],[data-himore],.hpanel,[data-page],[data-plan],[data-ms],[data-seats],[data-cl-resume]")) return;
       const t = e.target.closest("[data-ent],[data-open]"); if (!t) return;
       st = { t, x: e.clientX, y: e.clientY, held: false };
       st.timer = setTimeout(() => { if (st) { st.held = true; try { navigator.vibrate && navigator.vibrate(15); } catch (_) {} this._hold(st.t); } }, 520);
@@ -3550,10 +3640,11 @@ class DeepalS05Card extends HTMLElement {
     box.addEventListener("pointerdown", (e) => {
       if (e.button > 0 || !mobile() || !open || e.target.closest("input,select,textarea,a,[role=slider]")) return;
       const r = box.getBoundingClientRect(); if (e.clientY - r.top > 84 && !e.target.closest(".hd,.vtop")) return;
-      st = { x: e.clientX, y: e.clientY, id: e.pointerId, from: sp.x, lock: false, s: [[e.clientY, performance.now()]] };
+      st = { x: e.clientX, y: e.clientY, id: e.pointerId, from: sp.x, lock: false, btn: !!e.target.closest("[data-close]"), x0: e.clientX, y0: e.clientY, s: [[e.clientY, performance.now()]] };
     });
     box.addEventListener("pointermove", (e) => {
       if (!st || e.pointerId !== st.id) return;
+      st.ly = e.clientY; st.lx = e.clientX;
       if (!st.lock) { /* a horizontal drag (tab bar) stays with the content */
         const dx = e.clientX - st.x, dy = e.clientY - st.y;
         if (Math.hypot(dx, dy) < 8) return;
@@ -3566,6 +3657,8 @@ class DeepalS05Card extends HTMLElement {
     });
     const end = (cancel) => {
       if (!st) return; const s = st; st = null; if (!s.lock) return;
+      /* a tap on × that drifted a few px is still a tap: pointer capture would redirect its click to the drawer and the drag guard would swallow it, so close here */
+      if (s.btn && Math.hypot((s.lx ?? s.x0) - s.x0, (s.ly ?? s.y0) - s.y0) < 24) { dragged = false; sp.go(0, { z: 1, r: 0.3 }); if (sheet.classList.contains("show")) this._closeTop(); return; }
       setTimeout(() => { dragged = false; }, 0); /* only the click that ends this drag is swallowed */
       const a = s.s[0], b = s.s[s.s.length - 1], v = b && a && b[1] > a[1] ? ((b[0] - a[0]) / (b[1] - a[1])) * 1000 : 0;
       if (!cancel && (sp.x + UI.project(v) > travel() * 0.5 || v > 900)) { sp.v = v; return this._closeTop(); } /* the close spring takes over the speed */
@@ -3679,7 +3772,7 @@ class DeepalS05Card extends HTMLElement {
   _renderVehicle(v) {
     const el = this._el, c = this._c, view = this._view === "seats" || this._view === "climate" ? this._view : "iso";
     el.vsheet.classList.toggle("show", this._vsheetOpen());
-    this.shadowRoot.getElementById("vtitle").textContent = view === "iso" ? "Car View" : view === "climate" ? "Climate" : "Seats & steering wheel";
+    this.shadowRoot.getElementById("vtitle").textContent = view === "iso" ? T("Car View") : view === "climate" ? T("Climate") : T("Seats & steering wheel");
     if (!this._vsheetOpen()) { this._climate.pkIdx = -1; this._lastV = undefined; return; }
     el.vtabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.vv === view));
     el.vgi.classList.toggle("off", view !== "iso"); el.vgc.classList.toggle("off", view !== "climate"); el.vgs.classList.toggle("off", view !== "seats");
@@ -3709,7 +3802,7 @@ class DeepalS05Card extends HTMLElement {
       const inside = this._n("sensor.inside_temperature"), fanTxt = this._s("sensor.climate_fan_level"), pend = !!this._pending.climate;
       el.dov.innerHTML = `<div class="dscr"><div class="dbig">${inside === null ? "--" : this._fmtNum(inside, 1)}<small>°C</small></div>
         <div class="dst ${on ? "on" : ""}"><i></i>${esc(T(on ? "On" : "Off"))}</div></div>
-        <button class="act dpw ${on ? "on" : ""} ${pend ? "pending" : ""}" data-id="climate" aria-label="Climate on/off">${ico("power")}${pend ? ringHtml() : ""}</button>${this._hass && this._hass.companionRequest ? `<button class="act dpc" data-precondition aria-label="${esc(T("Preconditioning"))}">${ico("precond")}<span>${esc(T("Preconditioning"))}</span></button>` : ""}`;
+        <button class="act dpw ${on ? "on" : ""} ${pend ? "pending" : ""}" data-id="climate" aria-label="${esc(on ? T("Climate off") : T("Climate on"))}">${ico("power")}${pend ? ringHtml() : ""}</button>${this._hass && this._hass.companionRequest ? `<button class="act dpc" data-precondition aria-label="${esc(T("Preconditioning"))}">${ico("precond")}<span>${esc(T("Preconditioning"))}</span></button>` : ""}`;
       el.vtctl.innerHTML = "";
       const no = this._tgt();
       el.pk.hidden = !no;
@@ -3734,7 +3827,7 @@ function loadEnergy() {
     const bad = () => { _enP = null; res(false); };
     if (Eg() && Eg().init) return ok();
     const sc = document.createElement("script");
-    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261201-01`; sc.async = true; sc.onload = ok; sc.onerror = bad;
+    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261204-03`; sc.async = true; sc.onload = ok; sc.onerror = bad;
     document.head.appendChild(sc);
   }));
 }
@@ -3852,10 +3945,10 @@ class DeepalS05Settings extends HTMLElement {
   _infoHtml(c) {
     const has = (k) => this._hass?.states?.[resolveId(this._hass, c, k)];
     const nod = (k) => { const st = has(k)?.state; return st === "unknown" || st === "unavailable" ? ` <small class="nod">No data</small>` : ""; };
-    const order=c.info_order.filter(i=>(i==="charger_limit"||has(INFO_ITEMS[i][0]))&&((i!=="fuel_level"&&i!=="fuel_volume")||hasFuel(this._hass,c)));
-    const iRows=order.map((id,i)=>`<div class="row" data-dk="info"><i class="grip" aria-hidden="true" title="${T('Drag to reorder')}"></i><b class="pos" aria-hidden="true">${i+1}</b>${ico(INFO_ITEMS[id][2])}<span>${esc(INFO_ITEMS[id][1])}${nod(INFO_ITEMS[id][0])}</span>
+    const order=c.info_order.filter(i=>(i==="charger_limit"||i==="next_service"||has(INFO_ITEMS[i][0]))&&((i!=="fuel_level"&&i!=="fuel_volume")||hasFuel(this._hass,c)));
+    const iRows=order.map((id,i)=>`<div class="row" data-dk="info"><i class="grip" aria-hidden="true" title="${T('Drag to reorder')}"></i><b class="pos" aria-hidden="true">${i+1}</b>${ico(INFO_ITEMS[id][2])}<span>${esc(T(INFO_ITEMS[id][1]))}${nod(INFO_ITEMS[id][0])}</span>
       <button class="mv" data-mv="info|${id}|-1" ${i===0?'disabled':''} aria-label="Up">${ico('up')}</button><button class="mv" data-mv="info|${id}|1" ${i===order.length-1?'disabled':''} aria-label="Down">${ico('down')}</button>
-      <button class="swb" data-info="${id}" aria-label="Show ${esc(INFO_ITEMS[id][1])}" aria-pressed="${c.info.includes(id)}"><i class="sw ${c.info.includes(id)?'on':''}"></i></button></div>`).join('');
+      <button class="swb" data-info="${id}" aria-label="${esc(T(c.info.includes(id) ? 'Hide {0}' : 'Show {0}', T(INFO_ITEMS[id][1])))}" aria-pressed="${c.info.includes(id)}"><i class="sw ${c.info.includes(id)?'on':''}"></i></button></div>`).join('');
     return `<h4>Info</h4>
       <div class="list cols">${iRows}</div>
       ${this._customRows(c.info_custom, "info_custom")}${this._addForm("info_custom")}`;
@@ -4026,6 +4119,7 @@ class DeepalS05Settings extends HTMLElement {
       <datalist id="dl-pfx">${pfxCandidates(this._hass).map((p) => `<option value="${esc(p)}"></option>`).join("")}</datalist>
       ${(() => { const e = effPrefix(this._hass, c); return e !== c.prefix ? `<p class="hint">${T("Prefix {0} not found; using {1} automatically. Edit the field to save it.", `<code>${esc(c.prefix)}</code>`, `<code>${esc(e)}</code>`)}</p>` : ""; })()}
       ${this._opt("Vehicle type", this._seg("powertrain", c.powertrain || "auto", [["auto", "Automatic"], ["phev", "Plug-in hybrid"], ["ev", "Electric"]]), "“Automatic” detects the type from the fuel sensors.")}
+      ${this._opt("Drivetrain", this._seg("drive", c.drive || "2wd", [["2wd", "Two-wheel drive"], ["awd", "Four-wheel drive (AWD)"]]), "Used by the maintenance schedule: the front gear oil of an AWD electric car.")}
       ${this._orow("Battery capacity (kWh)", `<input type="number" step="0.1" data-set="battery_kwh" data-num value="${Number(c.battery_kwh) > 0 ? esc(c.battery_kwh) : ""}" placeholder="${autoKwh(this._hass, c)}">`, T("Automatic: 18.4 kWh (plug-in hybrid) or 68.8 kWh (electric). Enter a value only to change it."))}
       <div class="cvrow"><div class="cvbox"><span>Car colour</span><div class="swd" role="radiogroup" title="${esc(T("Used by the Car View image (vehicle popup and, if you choose it, the hero)."))}">${CAR_COLORS.map(([k, n, hex]) => `<button data-sset="car_color|${k}" class="${k === cc ? "on" : ""}" style="background:${hex}" title="${esc(T(n))}" aria-label="${esc(T(n))}"></button>`).join("")}</div></div>
         <label class="cvbox"><span>Wheels (Car View)</span>${this._sel("iso_wheels", ["cover", "open", "pro"].includes(c.iso_wheels) ? c.iso_wheels : "cover", [["cover", "20″ with covers"], ["open", "20″ without covers"], ["pro", "18″ Pro"]])}</label></div>
@@ -4516,7 +4610,9 @@ DeepalS05Card.prototype._loadRemote = async function() {
     this._compViewName=response.view_name;
     this._compChargePrompt=response.charge_prompt||null;this._renderChargePrompt?.();
     this._compRefuelPrompt=response.refuel_prompt||null;this._renderRefuelPrompt?.();
-    const signature = JSON.stringify({...response,charge_prompt:undefined,refuel_prompt:undefined});
+    const maintenance=response.maintenance||null,maintenanceChanged=JSON.stringify(maintenance)!==JSON.stringify(this._compMaintenance||null);
+    this._compMaintenance=maintenance;if(maintenanceChanged&&this._c)this._force();
+    const signature = JSON.stringify({...response,charge_prompt:undefined,refuel_prompt:undefined,maintenance:undefined});
     // Local unsaved edits are never replaced by a subscription response.
     if (!this._compSaving && !this._compDirty && signature !== this._compConfigSignature) {
       this._compConfigSignature = signature;
@@ -4575,7 +4671,7 @@ DeepalS05Card.prototype._doSaveYaml = async function() {
     this._compDirty = Object.keys(this._local).length > 0;
     this._yaml = {...response.config,type:"custom:deepal-companion-card",...this._companion};
     this._c = mergeConfig(this._yaml, this._local);
-    this._compConfigSignature = JSON.stringify({...response,charge_prompt:undefined,refuel_prompt:undefined});
+    this._compConfigSignature = JSON.stringify({...response,charge_prompt:undefined,refuel_prompt:undefined,maintenance:undefined});
     this._remoteErr = false;
   } catch (error) {
     if(generation!==this._compGeneration)return;
@@ -4867,6 +4963,10 @@ window.__DEEPAL_COMPANION_UI = {
   normalize: config => mergeConfig(config, {}),
   resolveId,
   format: hass => haFmt(hass),
+  /* Page-level regional presentation, always from the effective Home Assistant settings (never a Companion setting). */
+  dateOnly: (iso, hass, long) => haDateOnly(iso, hass, long),
+  money: (hass, value, currency, digits) => haMoney(hass, value, currency, digits),
+  numberLocale: hass => haNumberLocale(hass),
   loadEnergy,
   notificationContext: {T, resolveId, TIRES, DIAG, OPEN_ITEMS},
   settingsCss: SETTINGS_CSS,
@@ -5839,12 +5939,12 @@ const FUEL=window.__DEEPAL_COMPANION_FUEL={
     return /^\d+(\.\d+)?$/.test(s)||/^\.\d+$/.test(s)?Number(s):NaN;
   },
   fmt(hass,currency){
-    const lang=hass?.locale?.language||'en',cur=currency||hass?.config?.currency||'EUR',f=haFmt(hass);
-    const money=(value,digits)=>{try{return new Intl.NumberFormat(lang,{style:'currency',currency:cur,...(digits?{minimumFractionDigits:digits,maximumFractionDigits:digits}:{})}).format(value);}catch(_){return new Intl.NumberFormat(lang,{maximumFractionDigits:digits||2}).format(value)+' '+cur;}};
-    let symbol=cur;try{symbol=new Intl.NumberFormat(lang,{style:'currency',currency:cur}).formatToParts(0).find(p=>p.type==='currency')?.value||cur;}catch(_){}
+    const lang=hass?.locale?.language||'en',cur=currency||hass?.config?.currency||'EUR',f=haFmt(hass),nums=haNumberLocale(hass);
+    const money=(value,digits)=>{try{return new Intl.NumberFormat(nums,{style:'currency',currency:cur,...(digits?{minimumFractionDigits:digits,maximumFractionDigits:digits}:{})}).format(value);}catch(_){return new Intl.NumberFormat(nums,{maximumFractionDigits:digits||2}).format(value)+' '+cur;}};
+    let symbol=cur;try{symbol=new Intl.NumberFormat(nums,{style:'currency',currency:cur}).formatToParts(0).find(p=>p.type==='currency')?.value||cur;}catch(_){}
     return {lang,money,symbol,
       price:value=>Number.isFinite(value)?money(value,3)+'/L':'–/L',
-      litres:value=>new Intl.NumberFormat(lang,{maximumFractionDigits:1,minimumFractionDigits:1}).format(value)+' L',
+      litres:value=>new Intl.NumberFormat(nums,{maximumFractionDigits:1,minimumFractionDigits:1}).format(value)+' L',
       input:(value,digits=2)=>Number.isFinite(value)?new Intl.NumberFormat(lang,{maximumFractionDigits:digits,useGrouping:false}).format(value):'',
       when:t=>f.dm(t)+' · '+f.hm(t),day:t=>f.dm(t),f};
   },
@@ -6045,7 +6145,7 @@ function companionCurveUpdate(){
   if(this._chargingCurve){this._chargingCurve.update();return;}
   if(!this._curveLoad){
     const token={};this._curveLoad=token;
-    import('/deepal_companion/frontend/charging-curve.js?v=2.0.1-b6&rev=20261201-01').then(module=>{
+    import('/deepal_companion/frontend/charging-curve.js?v=2.0.1-b6&rev=20261204-03').then(module=>{
       if(this._curveLoad!==token||!this.isConnected)return;
       this._curveLoad=null;this._chargingCurve=module.mountCurve(this);this._chargingCurve.update();
     }).catch(()=>{if(this._curveLoad===token){this._curveLoad=null;this._toast('Charging curve could not be loaded.','error');}});
@@ -6290,6 +6390,7 @@ function infoTilesMarkup(c, deps) {
   for (const id of c.info_order.filter(id=>(c.info||[]).includes(id))) {
     const it = INFO_ITEMS[id]; if (!it) continue;
     if (id === "charger_limit") { const ct = deps.chargerLimitTile(); if (ct) tiles.push(ct); continue; }
+    if (id === "next_service") { const mt = maintenanceTile(deps.maintenance(), deps); if (mt) tiles.push(mt); continue; }
     if ((id === "fuel_level" || id === "fuel_volume") && !deps.hasFuel()) continue;
     if (id === "charge_plan") {
       const plan = deps.plan(); if (!plan) continue;
@@ -6313,6 +6414,54 @@ function infoTilesMarkup(c, deps) {
 function infoTilesPaint(host, tiles, hidden) {
   host.innerHTML = tiles.join("");
   host.toggleAttribute("data-off", !tiles.length || hidden);
+}
+
+/* Next Service tile and its read-only details sheet. The backend (maintenance.py) calculates every deadline; this code only words
+   and places what it sends. Days and kilometres of the tile always belong to the same maintenance item. deps: fmtNum(n, d), fmtDate(iso). */
+const MS_TONE = { due_soon: "warn", due: "warn", overdue: "bad" };
+const MS_STATUS = { ok: "OK", due_soon: "Due soon", due: "Due", overdue: "Overdue", setup_required: "Setup required", unavailable: "Unavailable", disabled: "Disabled" };
+const MS_ORDER = { overdue: 0, due: 1, due_soon: 2, ok: 3, unavailable: 4, setup_required: 5 };
+const msHas = (n) => n !== null && n !== undefined;
+function msDays(n) { return T(n === 1 ? "{0} day" : "{0} days", n); }
+function msLeft(ms, deps) {
+  const km = ms.remaining_km, d = ms.remaining_days;
+  if (ms.status === "overdue") return msHas(km) && km < 0 ? T("{0} km overdue", deps.fmtNum(-km, 0)) : T(d === -1 ? "{0} day overdue" : "{0} days overdue", deps.fmtNum(-d, 0));
+  if (ms.status === "due") return T("Service due");
+  const parts = [];
+  if (msHas(km)) parts.push(T("{0} km", deps.fmtNum(km, 0)));
+  if (msHas(d)) parts.push(msDays(d));
+  return parts.join(" · ");
+}
+function maintenanceTile(ms, deps) {
+  if (!ms || ms.status === "disabled") return null;
+  let value, sub = "";
+  if (ms.status === "setup_required" || !ms.item) value = T("Setup required");
+  else if (ms.status === "unavailable") value = T("Unavailable");
+  else if (ms.status === "due" || ms.status === "overdue") value = msLeft(ms, deps);
+  else if (msHas(ms.remaining_km)) { value = T("{0} km", deps.fmtNum(ms.remaining_km, 0)); sub = msHas(ms.remaining_days) ? msDays(ms.remaining_days) + " " + T("remaining") : T("Remaining"); }
+  else { value = msDays(ms.remaining_days); sub = ms.time_only && ms.due_date ? deps.fmtDate(ms.due_date) : T("remaining"); }
+  const tone = MS_TONE[ms.status] || "", att = ms.attention > 0;
+  const label = T("Next Service") + (att ? " · " + T("{0} more need attention", ms.attention) : "");
+  return `<div class="tile" data-ms${tone ? ` data-tone="${tone}"` : ""} role="button" tabindex="0" aria-label="${esc(label + ": " + value + (sub ? ", " + sub : ""))}">${ico("wrench")}<div><div class="v">${esc(value)}${sub ? ` <span class="sub">${esc(sub)}</span>` : ""}</div><div class="l">${esc(T("Next Service"))}</div></div>${att ? '<i class="cpd" aria-hidden="true"></i>' : ""}</div>`;
+}
+function maintenanceSheetHtml(ms, deps) {
+  const row = (x) => {
+    const left = msLeft(x, deps), tone = MS_TONE[x.status] || "";
+    const due = [x.due_date ? deps.fmtDate(x.due_date) : "", msHas(x.due_km) ? T("{0} km", deps.fmtNum(x.due_km, 0)) : ""].filter(Boolean).join(" · ");
+    return `<div class="msr" ${tone ? `data-tone="${tone}"` : ""}><span>${esc(T(x.name))}</span><b>${esc(left || T(MS_STATUS[x.status] || x.status))}</b><small>${esc(due)}</small></div>`;
+  };
+  const items = (ms?.items || []).slice().sort((a, b) => (MS_ORDER[a.status] ?? 6) - (MS_ORDER[b.status] ?? 6));
+  const urgent = items.filter((x) => MS_TONE[x.status]);
+  const lead = ms && ms.item ? [
+    [T("Next scheduled service"), T(ms.name)], [T("Status"), T(MS_STATUS[ms.status] || ms.status)],
+    [T("Remaining days"), msHas(ms.remaining_days) ? msDays(ms.remaining_days) : "–"],
+    [T("Remaining kilometres"), msHas(ms.remaining_km) ? T("{0} km", deps.fmtNum(ms.remaining_km, 0)) : "–"],
+    [T("Due date"), ms.due_date ? deps.fmtDate(ms.due_date) : "–"], [T("Due mileage"), msHas(ms.due_km) ? T("{0} km", deps.fmtNum(ms.due_km, 0)) : "–"]] : [];
+  return `${sheetHd("wrench", T("Maintenance"), "")}<div class="msbody">`
+    + (lead.length ? `<div class="msgrid">${lead.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join("")}</div>` : `<p class="mshint">${esc(T("Setup required"))}</p>`)
+    + (urgent.length ? `<h4>${esc(T("Needs attention"))}</h4>${urgent.map(row).join("")}` : "")
+    + (items.length ? `<h4>${esc(T("All enabled items"))}</h4>${items.map(row).join("")}` : "")
+    + `<a class="msopen" href="/deepal-companion#maintenance">${esc(T("Open Maintenance page"))}</a></div>`;
 }
 
 /* Climate. Stateless presentation (airflow graphic and its colour, the climate sheet frame, the interior seat layer, the

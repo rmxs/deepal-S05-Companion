@@ -1,5 +1,7 @@
 /* Live notifications: rows in the same style as the other alerts (with a LIVE tag); in its own box; each opens its own page.
-   Charging, climate and left-open/unlocked share this code; the saved settings live in the notification settings. */
+   Charging, climate and left-open/unlocked share this code; the saved settings live in the notification settings.
+   The maintenance reminders use the same building blocks for one more row and page; they are saved on their own through the
+   maintenance operations (the backend keeps the one set of reminders and does every date and mileage calculation). */
 const OPEN_ITEMS = ['front_left_door', 'front_right_door', 'rear_left_door', 'rear_right_door', 'front_left_window', 'front_right_window', 'rear_left_window', 'rear_right_window', 'hood', 'trunk'];
 const LOOK = {title: '', icon: '', color: '', url: ''};
 
@@ -53,7 +55,13 @@ const ICONS = ['mdi:lightning-bolt-circle', 'mdi:ev-station', 'mdi:battery-charg
 const el = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
 
 const T = (text, ...a) => { const u = window.__DEEPAL_COMPANION_UI; return u && u.t ? u.t(text, ...a) : a.reduce((r, v, i) => r.replace('{' + i + '}', v), text); };
-export function mountLive({q, getState, getUrl, setUrl, getDevices, getHass, request, toast, changed, setInvalid, busy, response}) {
+const LEADS = {
+  days: {icon: 'mdi:calendar-clock', title: 'Days before', sub: 'Remind me when this many days are left', hint: 'Days before the service', high: 365, jump: 1, start: 7, text: '{0} days'},
+  km: {icon: 'mdi:map-marker-distance', title: 'Kilometres before', sub: 'Remind me when this many kilometres are left', hint: 'Kilometres before the service', high: 50000, jump: 100, start: 250, text: '{0} km'},
+};
+const MAX_LEADS = 6;
+const REMINDER_TILES = [sw('due', 'When service is due', 'The day the date or mileage is reached', null, 'watch'), sw('overdue', 'When service is overdue', 'After the date or mileage has passed', null, 'watch'), sw('complete', 'When a service is recorded', 'A short confirmation that it was saved', null, 'watch')];
+export function mountLive({q, getState, getUrl, setUrl, getDevices, getHass, request, toast, changed, setInvalid, busy, response, recipients = []}) {
   const template = q('.alert-row'), firstGrid = template.parentElement, firstCategory = firstGrid.parentElement, overview = q('#view-overview');
   let syncCardTap = () => {};
   const supported = response.live_supported === true, active = {charging: !!response.live_test_active, ...response.live_status_test_active};
@@ -62,7 +70,7 @@ export function mountLive({q, getState, getUrl, setUrl, getDevices, getHass, req
   const tag = (id) => { const node = el('span', 'live-tag', T('LIVE')); node.dataset.liveTag = id || ''; tags.push(node); return node; };
   const clean = (root) => { for (const node of [root, ...root.querySelectorAll('*')]) for (const name of ['onclick', 'onchange', 'oninput', 'data-design-click', 'data-alert-open', 'data-alert-id', 'data-alert-toggle']) node.removeAttribute(name); return root; };
   const icon = (name) => { const node = document.createElement('ha-icon'); node.setAttribute('icon', name); return node; };
-  const TILE_ICONS = {doors: 'mdi:car-door', windows: 'mdi:car-windshield-outline', hood: 'mdi:car-select', trunk: 'mdi:car-back', include_unlocked: 'mdi:lock-open-variant-outline', only_parked: 'mdi:parking', show_count: 'mdi:counter', show_timer: 'mdi:timer-outline', lock_button: 'mdi:lock-outline', show_target: 'mdi:target', show_outside: 'mdi:weather-partly-cloudy', show_progress: 'mdi:progress-check', turn_off_button: 'mdi:power'};
+  const TILE_ICONS = {doors: 'mdi:car-door', windows: 'mdi:car-windshield-outline', hood: 'mdi:car-select', trunk: 'mdi:car-back', include_unlocked: 'mdi:lock-open-variant-outline', only_parked: 'mdi:parking', show_count: 'mdi:counter', show_timer: 'mdi:timer-outline', due: 'mdi:calendar-alert', overdue: 'mdi:alert-circle-outline', complete: 'mdi:check-circle-outline', lock_button: 'mdi:lock-outline', show_target: 'mdi:target', show_outside: 'mdi:weather-partly-cloudy', show_progress: 'mdi:progress-check', turn_off_button: 'mdi:power'};
   const toggle = (data) => { const label = clean(q('#master-toggle').closest('label').cloneNode(true)), input = label.querySelector('input'); input.removeAttribute('id'); input.checked = false; Object.assign(input.dataset, data); return label; };
   // Overview: its own box at the top, separate from the other alerts, with one row per live notification.
   const alerts = firstCategory.closest('.ha-card') || firstCategory, box = alerts.cloneNode(false), category = firstCategory.cloneNode(false), heading = firstCategory.firstElementChild.cloneNode(false), grid = firstGrid.cloneNode(false);
@@ -91,6 +99,15 @@ export function mountLive({q, getState, getUrl, setUrl, getDevices, getHass, req
     const [minus, plus] = holder.querySelectorAll('button'); minus.dataset.liveStep = '-1'; plus.dataset.liveStep = '1'; minus.type = plus.type = 'button';
     return item;
   };
+  // The header of a page: the alert editor's own header, with the back button, icon, title and the on/off switch.
+  const pageHeader = (spec, tagId, kindText, extraText) => {
+    const header = clean(q('#main-card').firstElementChild.cloneNode(true)); for (const node of header.querySelectorAll('[id]')) node.removeAttribute('id');
+    const [left, right] = header.children, [back, iconBox, text] = left.children;
+    back.dataset.liveBack = ''; iconBox.replaceChildren(icon(spec.icon)); text.firstElementChild.firstElementChild.textContent = spec.name; if (tagId) text.firstElementChild.firstElementChild.append(tag(tagId));
+    text.firstElementChild.children[1]?.remove(); const status = text.querySelector('p'); status.children[1].textContent = kindText; status.children[2].textContent = extraText;
+    const power = right.querySelector('input'), pill = power.closest('label').parentElement; pill.classList.add('design-alert-switch'); pill.querySelector('span').textContent = T('Alert enabled'); right.querySelectorAll('button').forEach((button) => button.remove());
+    return {header, power};
+  };
   const build = (id) => {
     const spec = KINDS[id], row = clean(template.cloneNode(true));
     for (const node of [row.querySelector('div.cursor-pointer'), row.querySelector('button')]) node.dataset.liveOpen = id;
@@ -98,11 +115,7 @@ export function mountLive({q, getState, getUrl, setUrl, getDevices, getHass, req
     row.querySelector('.design-event-icon ha-icon').setAttribute('icon', spec.icon); row.querySelector('h4').textContent = spec.name; row.querySelector('h4').append(tag(id));
     grid.append(row); rows[id] = row;
     // Page: same header and boxes as the alert pages.
-    const header = clean(q('#main-card').firstElementChild.cloneNode(true)); for (const node of header.querySelectorAll('[id]')) node.removeAttribute('id');
-    const [left, right] = header.children, [back, iconBox, text] = left.children;
-    back.dataset.liveBack = ''; iconBox.replaceChildren(icon(spec.icon)); text.firstElementChild.firstElementChild.textContent = spec.name; text.firstElementChild.firstElementChild.append(tag(id));
-    text.firstElementChild.children[1]?.remove(); const status = text.querySelector('p'); status.children[1].textContent = 'Live notification'; status.children[2].textContent = '• Lock Screen';
-    const power = right.querySelector('input'), pill = power.closest('label').parentElement; pill.classList.add('design-alert-switch'); pill.querySelector('span').textContent = 'Alert enabled'; power.dataset.liveToggle = id; right.querySelectorAll('button').forEach((button) => button.remove());
+    const {header, power} = pageHeader(spec, id, 'Live notification', '• Lock Screen'); power.dataset.liveToggle = id;
     const body = el('div', 'p-4 space-y-4'), info = el('aside', 'notification-info live-info'), infoText = el('div'); info.setAttribute('role', 'note');
     infoText.append(el('p', '', spec.info), el('p', '', supported ? 'Needs iOS 17.2+ or Android 16+ with Live Activities / Live Updates enabled in the Companion app.' : T('Needs Home Assistant 2026.7 or newer and a restart of Home Assistant.')));
     info.append(icon('mdi:information-outline'), infoText);
@@ -127,8 +140,77 @@ export function mountLive({q, getState, getUrl, setUrl, getDevices, getHass, req
     const wrap = el('div', 'space-y-3'); wrap.hidden = true; wrap.dataset.livePage = id; wrap.append(shell); overview.after(wrap); pages[id] = {wrap, power, picker, test, end, feedback, preview: previewIcon, chips: [...presets.querySelectorAll('button')]};
   };
   for (const id of Object.keys(KINDS)) build(id);
+  // Maintenance reminders: a row in its own box under the live notifications and a page with the same look. The backend owns the
+  // values; this only shows them and sends the owner's changes (maintenance_get / maintenance_patch).
+  const reminders = (() => {
+    const spec = {name: 'Maintenance reminders', icon: 'mdi:wrench-clock', sub: 'Reminders for service dates and mileage'};
+    let state = null, master = true, failure = '', saving = false, again = false, generation = 0;
+    const mbox = alerts.cloneNode(false), mcategory = firstCategory.cloneNode(false), mheading = firstCategory.firstElementChild.cloneNode(false), mgrid = firstGrid.cloneNode(false);
+    mheading.append(icon('mdi:wrench-clock'), document.createTextNode(' ' + T('Maintenance'))); mcategory.append(mheading, mgrid); mbox.append(mcategory); box.after(mbox);
+    const row = clean(template.cloneNode(true));
+    for (const node of [row.querySelector('div.cursor-pointer'), row.querySelector('button')]) node.dataset.mtOpen = '';
+    row.querySelector('input').dataset.mtToggle = ''; row.querySelector('.design-event-icon ha-icon').setAttribute('icon', spec.icon); row.querySelector('h4').textContent = T(spec.name); mgrid.append(row);
+    const {header, power} = pageHeader({...spec, name: T(spec.name)}, null, T('Maintenance'), '• ' + T('Phones')); power.dataset.mtToggle = '';
+    const body = el('div', 'p-4 space-y-4'), info = el('aside', 'notification-info live-info'), infoText = el('div'), notice = el('p', '', T('Maintenance is switched off on the Maintenance page, so no reminders are sent.')); info.setAttribute('role', 'note'); notice.dataset.mtNotice = ''; notice.hidden = true;
+    infoText.append(el('p', '', T('Reminds you ahead of a service, when it is due and when it is overdue. Dates and mileage come from the Maintenance page.')), notice); info.append(icon('mdi:information-outline'), infoText);
+    const lists = {}, fields = {};
+    const lead = (kind) => {
+      const lp = LEADS[kind], section = el('section', 'ha-inner-box live-section'), list = el('div', 'live-presets'), grid = el('div', 'live-grid live-steppers'), bar = el('div', 'live-actions'), add = el('button', 'live-btn live-btn-primary');
+      section.dataset.mtLead = kind; list.dataset.mtList = kind; lists[kind] = list;
+      const item = stepper({key: 'mt_' + kind, label: 'New reminder', desc: lp.hint, unit: '', scale: 1, low: 1, high: lp.high}), input = item.querySelector('input'), [minus, plus] = item.querySelectorAll('button');
+      delete input.dataset.liveNumber; input.dataset.mtNew = kind; input.value = lp.start; minus.dataset.liveStep = String(-lp.jump); plus.dataset.liveStep = String(lp.jump); fields[kind] = input;
+      add.type = 'button'; add.dataset.mtAdd = kind; add.append(icon('mdi:plus'), document.createTextNode(T('Add'))); bar.append(add); grid.append(item);
+      section.append(head(lp.icon, lp.title, lp.sub), list, grid, bar); return section;
+    };
+    const send = el('section', 'ha-inner-box live-section'), sendGrid = el('div', 'live-grid'), phones = el('section', 'ha-inner-box live-section'), phoneList = el('div', 'live-presets'), feedback = el('p', 'design-test-feedback ha-inner-box p-3');
+    send.dataset.liveSection = 'mt-send'; feedback.hidden = true; feedback.setAttribute('role', 'alert'); phoneList.dataset.mtDevices = '';
+    for (const item of REMINDER_TILES) sendGrid.append(tile(item));
+    send.append(head('mdi:bell-ring-outline', 'What to send', 'Choose which reminders arrive'), sendGrid);
+    phones.append(head('mdi:cellphone-message', 'Phones', 'Nothing selected: the phones of your enabled notifications are used.'), phoneList);
+    body.append(info, lead('days'), lead('km'), send, phones, feedback);
+    const shell = q('#main-card').cloneNode(false); shell.removeAttribute('id'); shell.append(header, body);
+    const wrap = el('div', 'space-y-3'); wrap.hidden = true; wrap.dataset.maintenancePage = ''; wrap.append(shell); overview.after(wrap);
+    const fail = (text) => { failure = text; feedback.hidden = !text; feedback.dataset.kind = 'error'; feedback.textContent = text || ''; };
+    const message = (error) => { const text = String(error?.message || error || ''); return /Unknown Companion operation/i.test(text) ? T('Restart Home Assistant to load the updated Companion backend.') : window.__DEEPAL_COMPANION_UI?.tError?.(text) || text; };
+    const refresh = () => {
+      body.inert = !state; row.dataset.enabled = String(!!state?.enabled);
+      row.querySelector('p').textContent = state ? T(state.enabled ? 'On' : 'Off') + ' · ' + T(spec.sub) : T(spec.sub);
+      for (const input of [row.querySelector('input'), power]) input.checked = !!state?.enabled;
+      notice.hidden = master !== false; feedback.hidden = !failure; feedback.textContent = failure; feedback.dataset.kind = 'error';
+      if (!state) return;
+      for (const input of wrap.querySelectorAll('[data-live-switch]')) input.checked = !!state[input.dataset.liveSwitch];
+      for (const [kind, list] of Object.entries(lists)) {
+        list.replaceChildren(...(state[kind].length ? state[kind].map((value) => { const chip = el('button', 'live-chip'); chip.type = 'button'; chip.dataset.mtRemove = kind; chip.dataset.value = String(value); chip.setAttribute('aria-pressed', 'false'); chip.setAttribute('aria-label', T('Remove {0}', T(LEADS[kind].text, value))); chip.append(document.createTextNode(T(LEADS[kind].text, value)), icon('mdi:close')); return chip; }) : [el('span', 'live-presets-l', T('No reminder set'))]));
+      }
+      const known = new Set(recipients.map((row) => row.svc));
+      phoneList.replaceChildren(...[...recipients.map((row) => [row.svc, row.name]), ...state.devices.filter((svc) => !known.has(svc)).map((svc) => [svc, svc + ' · ' + T('Unavailable')])].map(([svc, name]) => { const chip = el('button', 'live-chip'); chip.type = 'button'; chip.dataset.mtDevice = svc; chip.setAttribute('aria-pressed', String(state.devices.includes(svc))); chip.append(icon('mdi:cellphone'), document.createTextNode(name)); return chip; }));
+    };
+    // A slow answer never replaces a newer one (an old read must not undo a save made meanwhile).
+    const load = async () => { const mine = ++generation; try { const view = await request('maintenance_get', {}); if (mine !== generation) return; state = structuredClone(view.config.notify); master = view.enabled !== false; failure = ''; } catch (error) { if (mine !== generation) return; failure = message(error); } refresh(); };
+    // Every change is saved at once; changes made while a save is running are sent right after it.
+    const push = async () => {
+      refresh(); if (saving) { again = true; return; } saving = true;
+      try { do { again = false; const result = await request('maintenance_patch', {notify: structuredClone(state)}); if (!again) { generation++; state = structuredClone(result.config.notify); master = result.enabled !== false; } failure = ''; toast(T('Saved.')); } while (again); }
+      catch (error) { const text = message(error); toast(text, true); await load(); failure = text; }
+      finally { saving = false; refresh(); }
+    };
+    const toggle2 = (target) => { if (!state || !(target instanceof HTMLInputElement)) return; if ('mtToggle' in target.dataset) state.enabled = target.checked; else if ('liveSwitch' in target.dataset && target.dataset.liveSwitch in state) state[target.dataset.liveSwitch] = target.checked; else return; push(); };
+    row.addEventListener('change', (event) => toggle2(event.target)); wrap.addEventListener('change', (event) => toggle2(event.target));
+    wrap.addEventListener('click', (event) => {
+      if (!state) return; const target = event.target;
+      const add = target.closest?.('[data-mt-add]'), remove = target.closest?.('[data-mt-remove]'), device = target.closest?.('[data-mt-device]');
+      if (add) { const kind = add.dataset.mtAdd, value = Number(fields[kind].value);
+        if (!Number.isInteger(value) || value < 1 || value > LEADS[kind].high) { fail(T('Enter whole numbers within the allowed range')); return; }
+        if (!state[kind].includes(value) && state[kind].length >= MAX_LEADS) { fail(T('Up to {0} reminders', MAX_LEADS)); return; }
+        fail(''); state[kind] = [...new Set([...state[kind], value])].sort((a, b) => b - a); push(); }
+      else if (remove) { const kind = remove.dataset.mtRemove; state[kind] = state[kind].filter((value) => String(value) !== remove.dataset.value); fail(''); push(); }
+      else if (device) { const svc = device.dataset.mtDevice; state.devices = state.devices.includes(svc) ? state.devices.filter((item) => item !== svc) : [...state.devices, svc]; fail(''); push(); }
+    });
+    load();
+    return {wrap, refresh, load};
+  })();
   let current = '';
-  const show = (id) => { current = id; overview.classList.toggle('hidden', !!id); for (const [key, page] of Object.entries(pages)) page.wrap.hidden = key !== id; if (id) { pages[id].wrap.scrollIntoView?.({block: 'start'}); pages[id].picker.style.setProperty('--notification-navigation-height', '44px'); alignNavigationField(pages[id].picker); } };
+  const show = (id) => { current = id; overview.classList.toggle('hidden', !!id); for (const [key, page] of Object.entries(pages)) page.wrap.hidden = key !== id; reminders.wrap.hidden = id !== 'maintenance'; if (id === 'maintenance') { reminders.load(); reminders.wrap.scrollIntoView?.({block: 'start'}); } else if (id) { pages[id].wrap.scrollIntoView?.({block: 'start'}); pages[id].picker.style.setProperty('--notification-navigation-height', '44px'); alignNavigationField(pages[id].picker); } };
   const syncLook = (id) => { const page = pages[id], shown = getState()[id].icon || KINDS[id].icon; page.preview.setAttribute('icon', shown); for (const chip of page.chips) chip.setAttribute('aria-pressed', String(chip.dataset.livePreset === shown)); };
   const setIcon = (id, value) => { getState()[id].icon = value === KINDS[id].icon ? '' : value || ''; pages[id].picker.value = value || KINDS[id].icon; syncLook(id); changed(); };
   const refresh = () => {
@@ -188,6 +270,7 @@ export function mountLive({q, getState, getUrl, setUrl, getDevices, getHass, req
     const step = target.closest?.('[data-live-step]'); if (step) { const input = step.parentElement.querySelector('input'); input.value = Math.min(Number(input.max), Math.max(Number(input.min), Number(input.value) + Number(step.dataset.liveStep))); input.dispatchEvent(new Event('input', {bubbles: true})); return; }
     const preset = target.closest?.('[data-live-preset]'); if (preset) { setIcon(preset.closest('[data-live-page]').dataset.livePage, preset.dataset.livePreset); return; }
     const open = target.closest?.('[data-live-open]'); if (open) { show(open.dataset.liveOpen); return; }
+    if (target.closest?.('[data-mt-open]')) { show('maintenance'); return; }
     const test = target.closest?.('[data-live-test]'); if (test) run(test.closest('[data-live-page]').dataset.livePage, test.dataset.liveTest === 'stop');
   }, true);
   root.addEventListener('change', (event) => {

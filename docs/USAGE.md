@@ -169,6 +169,8 @@ The **Costs** tab shows one month at a time: the month’s total split into Elec
 
 Prices come only from the integration. A charge without a price shows **Not priced**, never 0.
 
+**Estimates are marked.** A drive that crosses midnight is split between the two days by the odometer readings; when no reading lies inside the drive, its distance is shared by elapsed time and the days show **≈**. The daily charging chart uses one energy basis: the charger side when every session shown has it, otherwise the energy added to the battery for all of them (the note under the chart says which). While some sessions are free or not priced, the charging cost total shows **—** until a real amount is known. A charge that was already running when you updated shows its session length instead of a partial charging time, and time lost while Home Assistant was restarting is not counted as charging time.
+
 In the costs dashboard, the energy total is labelled **Energy from charger**. It includes charging losses, so it is higher than the *Energy added to battery* sensor. When any charge in the period has its energy estimated from the battery level rather than measured, the total is shown with **≈** in front. A charge that loses its car connection for a while stays one session. If the car never reports again, the charge closes after 6 hours at its last known reading.
 
 ### Confirm a detected refuelling (plug-in hybrids)

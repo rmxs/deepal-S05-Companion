@@ -2,25 +2,31 @@
 """Deepal Companion validation runner: picks and runs the tests a change needs, or a whole suite.
 
 The test list lives in scripts/test-registry.json. Dependencies are read from the source on every run (Python imports,
-the browser harness routes in tests/test_browser.cjs, and which test files name which frontend files). No result is cached:
-every run executes its tests again. Tests run one after another. Reports and task snapshots are written outside the
-repository (see --output-dir). Python 3.12, standard library only.
+the browser harness routes in tests/test_browser.cjs, and which test files name which frontend files). Each run executes
+its tests again; only a retry (--failed) is narrowed: it reruns just the failed checks, a failed browser group narrows to
+the test modules that actually failed, and a build whose inputs and outputs are still the ones a successful build left is
+reused instead of run again. Tests run one after another. Reports and task snapshots are written outside the repository
+(see --output-dir). Python 3.12, standard library only.
 
 Examples
   python scripts/validate.py --plan --affected                    plan for all outstanding changes (working tree vs HEAD)
-  python scripts/validate.py --affected --files PATH [PATH ...]    validate the files a task changed
+  python scripts/validate.py --affected --files PATH [PATH ...]    validate only the files this task changed
   python scripts/validate.py --snapshot-create TASK                record the tree at task start
   python scripts/validate.py --affected --since-snapshot TASK      validate what changed since that snapshot
   python scripts/validate.py --affected --base REF                 validate everything changed since REF
   python scripts/validate.py --full | --release                    whole local suite (release adds CI-only checks as PENDING_CI)
-  python scripts/validate.py --failed                              rerun what failed in the latest report
+  python scripts/validate.py --failed                              rerun only what failed in the latest report (smallest entries)
+  python scripts/validate.py --tests ID [ID ...]                   run named registry ids
 
 Every run that builds or tests holds validate.lock in the working tree's default output folder (whatever --output-dir says): a second run exits 2 (STATUS: BLOCKED) while a live run holds
-it; a lock left by a dead process is reclaimed. Each run prints RUN_ID and writes runs/<run_id>/report.json (--run-id names it).
+it; a lock left by a dead process is reclaimed. Each run prints RUN_ID and writes runs/<run_id>/report.json (--run-id names it),
+and rewrites that report after every check, so a timeout, a stop signal or a hard kill keeps the checks that finished (the rest
+are listed NOT_EXECUTED and --failed picks them up).
 The lock records pid and process creation time: --lock-status prints AVAILABLE, ACTIVE, STALE (owner gone or pid reused)
 or UNKNOWN (cannot be confirmed: blocked), never waiting; --reclaim-stale-lock removes only a confirmed STALE lock. Never
 poll the lock file in a loop. Ctrl+C, SIGTERM and SIGBREAK stop the tests and release the lock; a hard kill leaves a STALE
-lock that the next run reclaims.
+lock that the next run reclaims, and a test process the killed run left behind (recorded pid and creation time) is stopped
+with it. --plan, --lock-status and --check-registry run nothing and take no lock, so they are safe at any time.
 """
 from __future__ import annotations
 
@@ -94,6 +100,27 @@ def harness_scan(repo: pathlib.Path, registry: dict) -> tuple[set, dict]:
     return modes, routes
 
 
+# Source text is read again only when its stat stamp changed: one plan reads the backend, test and frontend sources,
+# and task.py plans several times in one process. The stamp includes the file identity and creation time, so a rewrite
+# that keeps the size and restores the modification time is not hidden. This cache only feeds planning (which tests a
+# change selects); evidence is hashed separately and always verified (see _file_sha256).
+_FILE_TEXTS: dict = {}
+_FILE_TEXTS_LIMIT = 20000
+
+
+def _file_text(path: pathlib.Path, errors: str = "strict", fresh: bool = False) -> str:
+    st = path.stat()
+    key = (str(path), st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino, st.st_dev, errors)
+    known = None if fresh else _FILE_TEXTS.get(key)
+    if known is not None:
+        return known
+    value = path.read_bytes().decode("utf-8", errors)
+    if len(_FILE_TEXTS) >= _FILE_TEXTS_LIMIT:
+        _FILE_TEXTS.clear()
+    _FILE_TEXTS[key] = value
+    return value
+
+
 @functools.lru_cache(maxsize=512)
 def _package_imports(source: str) -> frozenset | None:
     """Package modules a backend source text imports (None: unparsable). A pure function of the text, so callers that plan
@@ -123,7 +150,7 @@ def backend_graph(repo: pathlib.Path) -> tuple[dict, dict, set]:
     graph, unreadable = {}, set()
     for name, path in mods.items():
         try:
-            found = _package_imports(path.read_text(encoding="utf-8"))
+            found = _package_imports(_file_text(path))
         except UnicodeDecodeError:
             found = None
         if found is None:
@@ -150,7 +177,7 @@ def python_test_loads(repo: pathlib.Path, skip: tuple = ()) -> dict:
     for path in (repo / "tests").glob("test_*.py"):
         if "tests/" + path.name in skip:
             continue
-        text = path.read_text(encoding="utf-8")
+        text = _file_text(path)
         loaded = {m.group(2) or "__init__" for m in re.finditer(r"import_module\(\s*['\"]([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?['\"]", text)}
         loaded |= set(re.findall(r"deepal_companion[/\\\"', ]+\s*['\"]?([A-Za-z_]+)\.py", text))
         direct[path.stem] = loaded & mods
@@ -173,7 +200,7 @@ def test_file_texts(repo: pathlib.Path, skip: tuple = ()) -> dict:
     out = {}
     for path in (repo / "tests").iterdir():
         if path.is_file() and path.suffix in (".py", ".cjs", ".js") and "tests/" + path.name not in skip:
-            out["tests/" + path.name] = path.read_text(encoding="utf-8", errors="replace")
+            out["tests/" + path.name] = _file_text(path, "replace")
     return out
 
 
@@ -453,7 +480,35 @@ def git_changes(repo: pathlib.Path, registry: dict, base: str | None) -> list[di
     return changes
 
 
-def scanned_files(repo: pathlib.Path, registry: dict) -> dict:
+# A whole-tree scan is repeated many times in one process (task.py's assess/status/finish, the workflow tests): a
+# file's content is hashed again only when its stat stamp changed since it was last hashed. A stamp alone cannot prove
+# the content is unchanged (another process can rewrite a file and restore its size and time), so this cache is only a
+# planning shortcut: every call that decides evidence passes verify=True, which hashes the file again and refreshes the
+# cache. Bounded: a full tree has a few thousand files, and a longer-lived process re-hashes from scratch after that.
+_FILE_HASHES: dict = {}
+_FILE_HASHES_LIMIT = 50000
+
+
+def _file_sha256(path: str, verify: bool = False) -> str:
+    st = os.stat(path)
+    key = (path, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino, st.st_dev)
+    known = None if verify else _FILE_HASHES.get(key)
+    if known is not None:
+        return known
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    value = digest.hexdigest()
+    if len(_FILE_HASHES) >= _FILE_HASHES_LIMIT:
+        _FILE_HASHES.clear()
+    _FILE_HASHES[key] = value
+    return value
+
+
+def scanned_files(repo: pathlib.Path, registry: dict, verify: bool = False) -> dict:
+    """Every scanned file's content hash. verify=True (snapshots, change detection and the task fingerprint, which all
+    decide evidence) hashes the content again instead of trusting the size and time the file had when it was last hashed."""
     skip = tuple(registry.get("not_scanned", []))
     out = {}
     for root, dirs, files in os.walk(repo):
@@ -464,11 +519,7 @@ def scanned_files(repo: pathlib.Path, registry: dict) -> dict:
             rel = rel_root + name
             if name.endswith(".pyc"):
                 continue
-            digest = hashlib.sha256()
-            with open(os.path.join(root, name), "rb") as handle:
-                for chunk in iter(lambda: handle.read(1 << 20), b""):
-                    digest.update(chunk)
-            out[rel] = digest.hexdigest()
+            out[rel] = _file_sha256(os.path.join(root, name), verify=verify)
     return out
 
 
@@ -480,7 +531,7 @@ def snapshot_path(output: pathlib.Path, name: str) -> pathlib.Path:
 
 def snapshot_create(repo: pathlib.Path, registry: dict, output: pathlib.Path, name: str) -> dict:
     path = snapshot_path(output, name)
-    files = scanned_files(repo, registry)
+    files = scanned_files(repo, registry, verify=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {"created": _dt.datetime.now().isoformat(timespec="seconds"), "repo": str(repo), "files": files}
     # Baseline text of the few files that may get a reduced VISUAL selection: without it no change is ever called visual.
@@ -504,7 +555,7 @@ def snapshot_changes(repo: pathlib.Path, registry: dict, output: pathlib.Path, n
         raise UsageError(f"no snapshot named {name} in {path.parent}")
     snap = json.loads(path.read_text(encoding="utf-8"))
     old = snap["files"]
-    new = scanned_files(repo, registry)
+    new = scanned_files(repo, registry, verify=True)
     changes = _snapshot_changes(old, new)
     for change in changes:
         visual = visual_change(repo, registry, snap, old, new, change)
@@ -752,7 +803,7 @@ def frontend_importers(repo: pathlib.Path) -> dict:
     rx = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'`](\.{1,2}/[^"'`?$]+?\.js)""")
     for path in root.rglob("*.js"):
         src = path.relative_to(repo).as_posix()
-        for target in rx.findall(path.read_text(encoding="utf-8", errors="replace")):
+        for target in rx.findall(_file_text(path, "replace")):
             dep = (path.parent / target).resolve()
             try:
                 rel = dep.relative_to(repo.resolve()).as_posix()
@@ -769,6 +820,19 @@ def frontend_importers(repo: pathlib.Path) -> dict:
                     stack.append(importer)
         closed[start] = seen
     return closed
+
+
+def revision_only_change(repo: pathlib.Path, rel: str) -> bool:
+    """True when const.py differs from HEAD only in the FRONTEND_REVISION line (anything else stays a broad change)."""
+    if not rel.endswith("deepal_companion/const.py"):
+        return False
+    try:
+        before = git(repo, "show", f"HEAD:{rel}").decode("utf-8").splitlines()
+        after = (repo / rel).read_text(encoding="utf-8").splitlines()
+    except (UsageError, OSError, UnicodeDecodeError):
+        return False
+    strip = lambda lines: [l for l in lines if not l.startswith("FRONTEND_REVISION = ")]
+    return before != after and strip(before) == strip(after)
 
 
 def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) -> Plan:
@@ -841,7 +905,7 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
         or its folder, had changed. Returns the risk."""
         names = {data.split("/")[-1]} | ({data.split("/")[-2]} if data.count("/") > 2 else set())
         readers = sorted(p.stem for p in (repo / BACKEND_REL).glob("*.py")
-                         if any(name_pattern(n).search(p.read_text(encoding="utf-8", errors="replace")) for n in names))
+                         if any(name_pattern(n).search(_file_text(p, "replace")) for n in names))
         record["read_by"] = sorted(set(record.get("read_by", [])) | set(readers))
         if not readers:
             record["escalated"] = "no backend module names this file"
@@ -871,6 +935,12 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
             for tid in groups.get("frontend_all", []):
                 plan.add(tid, f"{rel} is shared frontend infrastructure")
         directives = area["select"]
+        if area["area"] == "version_and_constants" and revision_only_change(repo, rel):
+            # Only FRONTEND_REVISION moved (the cache-busting number): the build rewrites the served URLs and the
+            # frontend checks run; the backend, tooling and release checks cannot be affected by it.
+            area = dict(area, area="frontend_revision", risk="medium", requires_build=True)
+            record["area"], record["risk"], risk = "frontend_revision", "medium", "medium"
+            directives = ["browser_default", "referencing_tests", "py:test_currency_symbol"]
         visual = (registry.get("visual_classification") or {}).get("files", {}).get(rel)
         if visual and str(change.get("classification", "")).startswith("VISUAL"):
             # Proven style-only change (snapshot_changes): drop only the directives the registry names as unaffected
@@ -991,6 +1061,103 @@ def finalise(registry: dict, plan: Plan) -> list[dict]:
                 plan.ids.discard(tid)
                 plan.notes.append(f"{tid} not run separately: {suite} runs it")
     return sorted((tests[t] for t in plan.ids), key=lambda t: (t["order"], t["id"]))
+
+
+# ------------------------------------------------------------------------------------------- retry narrowing and reuse
+FAILED_MODULE_RX = re.compile(r"(?:\[|tests[\\/])([\w.-]+\.cjs)")
+
+
+def failed_modules(output: str) -> list[str]:
+    """Test modules a browser run's failure output names: the harness brackets runModule failures ([name.cjs]) and an
+    assertion raised inside a module leaves its own file in the stack (tests/name.cjs)."""
+    return sorted(set(FAILED_MODULE_RX.findall(output or "")))
+
+
+def browser_runners(repo: pathlib.Path, registry: dict) -> dict:
+    """Test module -> the registry entries that run it, narrowest group first: a mode's own entry before the whole harness."""
+    modes, routes = harness_scan(repo, registry)
+    entries = {t.get("mode"): t["id"] for t in registry["tests"] if t["kind"] == "browser_mode"}
+    whole = [t["id"] for t in registry["tests"] if t["kind"] == "browser_harness"]
+    size = {mode: sum(1 for where in routes.values() if mode in where) for mode in modes}
+    out = {}
+    for module, where in routes.items():
+        options = []
+        for route in where:
+            if route in entries:
+                options.append((size[route], entries[route]))
+            elif route == "DEFAULT":
+                options += [(10 ** 6, tid) for tid in whole]
+        out[module] = [tid for _, tid in sorted(set(options))]
+    return out
+
+
+def narrow_failed(wanted: list[str], previous: dict, repo: pathlib.Path, registry: dict) -> tuple[list[str], list[str]]:
+    """The failed ids with every failed browser harness group replaced by the smallest entry that runs the modules that
+    failed. A module with no narrower entry (or a failure that names none) keeps the whole group, which stays correct."""
+    tests, runners = by_id(registry), browser_runners(repo, registry)
+    results = {r["id"]: r for r in previous.get("results") or []}
+    out, notes = [], []
+    for tid in wanted:
+        if tid not in tests or tests[tid]["kind"] != "browser_harness":
+            out.append(tid)
+            continue
+        try:
+            output = pathlib.Path((results.get(tid) or {}).get("log") or "").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            output = ""
+        modules = failed_modules(output)
+        picks, unresolved = set(), []
+        for module in modules:
+            options = [option for option in runners.get(module, []) if option != tid]
+            (picks.add(options[0]) if options else unresolved.append(module))
+        if picks and not unresolved:
+            for pick in sorted(picks):
+                out.append(pick)
+                notes.append(f"{tid}: retrying {pick} only (it runs {', '.join(m for m in modules if pick in runners.get(m, []))})")
+        else:
+            out.append(tid)
+            notes.append(f"{tid}: " + (f"no narrower entry runs {', '.join(unresolved)}" if unresolved else "the failure names no test module")
+                         + "; the whole group runs again")
+    ordered, seen = [], set()
+    for tid in out:
+        if tid not in seen:
+            seen.add(tid)
+            ordered.append(tid)
+    return ordered, notes
+
+
+BUILD_INPUT_FILES = ("custom_components/deepal_companion/manifest.json", "custom_components/deepal_companion/const.py")
+BUILD_OUTPUT_SUFFIXES = (".js", ".gz", ".css", ".json")
+
+
+def _hash_tree(repo: pathlib.Path, files: list[str]) -> str:
+    digest = hashlib.sha256()
+    for rel in sorted(files):
+        digest.update(rel.encode("utf-8", "surrogateescape") + b"\0")
+        try:
+            digest.update(hashlib.sha256((repo / rel).read_bytes()).digest())
+        except OSError:
+            digest.update(b"missing")
+    return digest.hexdigest()
+
+
+def build_inputs_hash(repo: pathlib.Path) -> str:
+    """What scripts/build.cjs reads: source/ (card source and fragments), the manifest version, const.py's revision, and
+    the language files it rewrites in place."""
+    files = [p.relative_to(repo).as_posix() for p in (repo / "source").rglob("*") if p.is_file()] if (repo / "source").is_dir() else []
+    files += [rel for rel in BUILD_INPUT_FILES if (repo / rel).is_file()]
+    lang = repo / FRONT_REL / "lang"
+    files += [p.relative_to(repo).as_posix() for p in lang.glob("*.js")] if lang.is_dir() else []
+    return _hash_tree(repo, files)
+
+
+def build_outputs_hash(repo: pathlib.Path) -> str:
+    """The bundles and generated files a build writes, so a reused build is only trusted while its output is intact."""
+    root = repo / FRONT_REL
+    files = [p.relative_to(repo).as_posix() for p in root.rglob("*") if p.is_file() and p.suffix in BUILD_OUTPUT_SUFFIXES] if root.is_dir() else []
+    files += [rel for rel in ("custom_components/deepal_companion/defaults.json", "custom_components/deepal_companion/setting_keys.json")
+              if (repo / rel).is_file()]
+    return _hash_tree(repo, files)
 
 
 # --------------------------------------------------------------------------------------------------- execution
@@ -1281,7 +1448,9 @@ def acquire_lock(output: pathlib.Path, run_id: str, argv: list, alive=pid_alive,
                 raise UsageError(f"another validation run took the lock {path} at the same moment; read its result "
                                  "(python scripts/validate.py --lock-status)")
             if outcome == "reclaimed":
-                note = f"reclaimed a stale validation lock from run_id {holder.get('run_id', 'unknown')} ({reason})"
+                stopped = stop_orphan_child(path)
+                note = (f"reclaimed a stale validation lock from run_id {holder.get('run_id', 'unknown')} ({reason})"
+                        + (f" and stopped the test process that run left behind (pid {stopped})" if stopped else ""))
             continue
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump({"pid": os.getpid(), "pid_created": identity(os.getpid()), "run_id": run_id,
@@ -1298,6 +1467,10 @@ def release_lock(output: pathlib.Path, run_id: str, name: str = LOCK_NAME):
         return False
     if isinstance(holder, dict) and holder.get("run_id") == run_id and holder.get("pid") == os.getpid():
         path.unlink(missing_ok=True)
+        try:
+            path.with_name(path.name + CHILD_SUFFIX).unlink(missing_ok=True)
+        except OSError:
+            pass
         return True
     return False
 
@@ -1312,6 +1485,60 @@ def kill_tree(proc: subprocess.Popen):
             proc.kill()
 
 
+CHILD_ENV = "DEEPAL_VALIDATE_CHILD_FILE"  # the run points a test process' record file here (see _note_child)
+CHILD_SUFFIX = ".child.json"
+
+
+def _note_child(env: dict, pid: int):
+    """Record the running test process next to the lock, so a run that is hard-killed can name what it left behind."""
+    path = (env or {}).get(CHILD_ENV)
+    if not path:
+        return
+    try:
+        pathlib.Path(path).write_text(json.dumps({"pid": pid, "pid_created": process_start_time(pid)}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _clear_child(env: dict):
+    path = (env or {}).get(CHILD_ENV)
+    if path:
+        try:
+            pathlib.Path(path).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def stop_orphan_child(lock_path: pathlib.Path) -> int | None:
+    """Stop the test process an interrupted run left behind. Only a process whose recorded pid AND creation time still
+    match is stopped, so a recycled pid is never touched; nothing else is ever signalled."""
+    info_path = lock_path.with_name(lock_path.name + CHILD_SUFFIX)
+    try:
+        info = json.loads(info_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        info = None
+    pid, created = (info or {}).get("pid"), (info or {}).get("pid_created")
+    try:
+        if pid and created and not owner_gone(pid, created):
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+            else:
+                try:
+                    os.killpg(int(pid), signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    try:
+                        os.kill(int(pid), signal.SIGKILL)
+                    except OSError:
+                        pass
+            return int(pid)
+        return None
+    finally:
+        try:
+            info_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def subprocess_runner(args: list, cwd: pathlib.Path, env: dict, timeout: int, log: pathlib.Path) -> dict:
     """Runs one command; never raises for test failures. Returns rc (None on timeout or launch failure) and output.
     On timeout the whole process tree is stopped, so child processes cannot keep the run waiting."""
@@ -1324,19 +1551,23 @@ def subprocess_runner(args: list, cwd: pathlib.Path, env: dict, timeout: int, lo
         log.write_text("", encoding="utf-8")
         return {"rc": None, "output": "", "error": f"could not start: {error}", "launch_failed": True,
                 "ms": round((time.perf_counter() - start) * 1000)}
+    _note_child(env, proc.pid)
     try:
-        out, err = proc.communicate(timeout=timeout)
-        result = {"rc": proc.returncode, "error": None}
-    except subprocess.TimeoutExpired:
-        kill_tree(proc)
         try:
-            out, err = proc.communicate(timeout=30)
+            out, err = proc.communicate(timeout=timeout)
+            result = {"rc": proc.returncode, "error": None}
         except subprocess.TimeoutExpired:
-            out, err = b"", b"(output not collected: processes still held the output after the timeout)"
-        result = {"rc": None, "error": f"timed out after {timeout} s (process tree stopped)"}
-    except BaseException:  # Ctrl+C or a stop signal: the test runs in its own process group, so stop it before unwinding
-        kill_tree(proc)
-        raise
+            kill_tree(proc)
+            try:
+                out, err = proc.communicate(timeout=30)
+            except subprocess.TimeoutExpired:
+                out, err = b"", b"(output not collected: processes still held the output after the timeout)"
+            result = {"rc": None, "error": f"timed out after {timeout} s (process tree stopped)"}
+        except BaseException:  # Ctrl+C or a stop signal: the test runs in its own process group, so stop it before unwinding
+            kill_tree(proc)
+            raise
+    finally:
+        _clear_child(env)
     result["output"] = (out or b"").decode("utf-8", "replace") + (err or b"").decode("utf-8", "replace")
     result["ms"] = round((time.perf_counter() - start) * 1000)
     log.write_text(result["output"], encoding="utf-8", errors="replace")
@@ -1398,22 +1629,49 @@ def excerpt(output: str, lines: int = 12) -> str:
     return "\n".join(r[:300] for r in picked)
 
 
-def execute(repo: pathlib.Path, registry: dict, entries: list[dict], run_dir: pathlib.Path, runner=subprocess_runner) -> list[dict]:
+def execute(repo: pathlib.Path, registry: dict, entries: list[dict], run_dir: pathlib.Path, runner=subprocess_runner,
+            progress=None, prior_build: dict | None = None) -> list[dict]:
+    """Runs the selected checks in order. Prints one line when a check starts and one with its result (with the elapsed
+    time and the time the rest of the run needs), and calls progress(results) after every check so the caller can keep a
+    partial report. A build whose inputs and outputs are unchanged since a successful prior build (--failed) is reused."""
     ctx = {"python": python_command(repo, registry), "node": shutil.which("node") or "node", "output": str(run_dir), "repo": str(repo)}
-    results, build_failed, before_build = [], False, None
-    for test in entries:
+    results, build_failed, before_build, build_reused = [], False, None, False
+    total, run_started = len(entries), time.perf_counter()
+    for index, test in enumerate(entries, 1):
         tid, start = test["id"], time.perf_counter()
+        left = sum((e.get("measured_ms") or 15000) for e in entries[index - 1:] if e["scope"] == "local") / 1000
+        print(f"[{index}/{total}] {tid} ... (about {left:.0f} s left in this run)", flush=True)
         log = run_dir / (re.sub(r"[^\w.-]", "_", tid) + ".log")
         rec = {"id": tid, "name": test["name"], "kind": test["kind"], "command": None, "exit_code": None, "duration_ms": 0,
                "status": None, "count": None, "detail": None, "log": None}
+
+        def done():
+            elapsed = time.perf_counter() - run_started
+            took = " (reused)" if rec.get("reused") else f" in {rec['duration_ms'] / 1000:.1f} s"
+            print(f"[{index}/{total}] {tid}: {rec['status']}{took} | elapsed {elapsed:.0f} s", flush=True)
+            results.append(rec)
+            if progress:
+                progress(results)
+
         if test["scope"] == "ci-only":
             rec.update(status="PENDING_CI", detail="runs only in GitHub Actions; not executed locally")
-            results.append(rec)
+            done()
             continue
         if test["requires_build"] and build_failed:
             rec.update(status="BLOCKED", detail="the frontend build failed, so this test did not run")
-            results.append(rec)
+            done()
             continue
+        if test["kind"] == "build":
+            inputs, outputs = build_inputs_hash(repo), build_outputs_hash(repo)
+            rec.update(build_inputs=inputs, build_outputs=outputs)
+            if (prior_build and prior_build.get("status") == "PASSED" and prior_build.get("build_inputs") == inputs
+                    and prior_build.get("build_outputs") == outputs):
+                build_reused = True
+                rec.update(status="PASSED", reused=True, exit_code=0,
+                           detail=f"reused: the build inputs and outputs are unchanged since run {prior_build.get('run_id') or 'the previous run'}")
+                done()
+                continue
+            before_build = generated_hashes(repo)
         if test["kind"] == "internal":
             problems = []
             if test["internal"] == "registry":
@@ -1423,9 +1681,14 @@ def execute(repo: pathlib.Path, registry: dict, entries: list[dict], run_dir: pa
             elif test["internal"] == "revision":
                 problems = revision_mismatches(repo)
             elif test["internal"] == "generated_unchanged":
+                if before_build is None and build_reused:
+                    rec.update(status="PASSED", reused=True,
+                               detail="reused: the build did not run and its outputs are unchanged")
+                    done()
+                    continue
                 if before_build is None:
                     rec.update(status="NOT_EXECUTED", detail="the build did not run in this batch")
-                    results.append(rec)
+                    done()
                     continue
                 after = generated_hashes(repo)
                 problems = [f"{p}: changed by the build (generated files were out of date)" for p in sorted(set(before_build) | set(after))
@@ -1437,25 +1700,25 @@ def execute(repo: pathlib.Path, registry: dict, entries: list[dict], run_dir: pa
             log.write_text("\n".join(problems) + ("\n" if problems else "OK\n"), encoding="utf-8")
             rec.update(status="FAILED" if problems else "PASSED", detail=excerpt("\n".join(problems)) if problems else None,
                        count=len(problems), log=str(log), duration_ms=round((time.perf_counter() - start) * 1000))
-            results.append(rec)
+            done()
             continue
         args = [expand(a, ctx) for a in test["cmd"]]
         env = dict(os.environ)
         env.update({k: expand(v, ctx) for k, v in test.get("env", {}).items()})
-        if test["kind"] == "build":
-            before_build = generated_hashes(repo)
         if args[0] == "node" and not shutil.which("node"):
             rec.update(command=args, status="BLOCKED", detail="node is not on PATH")
             build_failed |= test["kind"] == "build"
-            results.append(rec)
+            done()
             continue
         run = runner(args, repo / test.get("cwd", "."), env, int(test["timeout_s"]), log)
         status, detail, count = judge(test, run)
         rec.update(command=args, exit_code=run["rc"], duration_ms=run["ms"], status=status, count=count, log=str(log),
                    detail=(detail + ("\n" + excerpt(run["output"]) if status != "PASSED" and run["output"] else "")) if detail else None)
+        if test["kind"] == "build":
+            rec["build_outputs"] = build_outputs_hash(repo)
         if test["kind"] == "build" and status != "PASSED":
             build_failed = True
-        results.append(rec)
+        done()
     return results
 
 
@@ -1486,6 +1749,7 @@ def summarise(plan: Plan, entries: list[dict], results: list[dict] | None, repor
         "BUILD_REQUIRED": "yes" if any(e["id"] == "build" for e in entries) else "no",
         "BUILD_RESULT": next((r["status"] for r in results or [] if r["id"] == "build"), "not run"),
         "TESTS_SELECTED": len(entries), "TESTS_EXECUTED": sum(1 for r in results or [] if r["status"] in ("PASSED", "FAILED", "UNVERIFIED")),
+        "REUSED": sum(1 for r in results or [] if r.get("reused")),
         **{k: counts[k] for k in ("PASSED", "FAILED", "BLOCKED", "SKIPPED", "UNVERIFIED", "PENDING_CI")},
         "NOT_EXECUTED": counts["NOT_EXECUTED"],
         "TOTAL_DURATION": f"{time.perf_counter() - started:.1f} s" if results is not None else f"estimate {estimate / 1000:.0f} s (historical timings)",
@@ -1511,7 +1775,9 @@ def print_summary(summary: dict, plan: Plan, entries: list[dict], results: list[
             print(f"  note: {note}")
     else:
         for r in results:
-            if r["status"] not in ("PASSED",):
+            if r.get("reused"):
+                print(f"  REUSED: {r['id']}" + (f"\n    {r['detail']}" if r.get("detail") else ""))
+            elif r["status"] not in ("PASSED",):
                 print(f"  {r['status']}: {r['id']}" + (f"\n    {r['detail'].replace(chr(10), chr(10) + '    ')}" if r.get("detail") else ""))
 
 
@@ -1617,14 +1883,20 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
             missing = [t for t in wanted if t not in tests]
             if missing:
                 raise UsageError(f"tests from the previous report no longer exist: {missing}")
+            was = {r["id"]: r["status"] for r in previous["results"]}
+            wanted, narrow_notes = narrow_failed(wanted, previous, repo, registry)
+            plan.notes += narrow_notes
             for tid in wanted:
-                plan.add(tid, f"{previous['summary']['STATUS']} run {latest.parent.name}: was {next(r['status'] for r in previous['results'] if r['id'] == tid)}")
+                where = f"was {was[tid]}" if tid in was else "the smallest entry that runs the modules that failed"
+                plan.add(tid, f"{previous['summary']['STATUS']} run {latest.parent.name}: {where}")
             plan.notes.append(f"previous run: {previous['summary']['STATUS']} with {previous['summary']['TESTS_SELECTED']} tests; "
                               f"this rerun covers only {len(wanted)} of them")
             prior = {"report": str(latest), "summary": previous["summary"],
                      "not_rerun": [r["id"] for r in previous["results"] if r["id"] not in wanted]}
+            # A build whose inputs and outputs are still the ones a successful build left is reused, not run again.
+            prior_build = next((dict(r, run_id=previous.get("run_id")) for r in previous["results"] if r["id"] == "build"), None)
         else:
-            prior = None
+            prior, prior_build = None, None
             if args.affected:
                 plan = Plan("affected")
                 if args.files:
@@ -1674,6 +1946,22 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
         run_dir = output / "runs" / run_id
         if args.run_id and run_dir.exists():
             raise UsageError(f"run {run_id} already exists in {run_dir.parent}; choose a new --run-id")
+        child_file = lock_dir(repo) / (LOCK_NAME + CHILD_SUFFIX)
+
+        def persist(results_so_far):
+            """Keep the report current: completed checks stay, the rest are listed NOT_EXECUTED for --failed to pick up."""
+            finished = {r["id"] for r in results_so_far}
+            partial = list(results_so_far) + [
+                {"id": e["id"], "name": e["name"], "kind": e["kind"], "command": None, "exit_code": None, "duration_ms": 0,
+                 "status": "NOT_EXECUTED", "count": None, "log": None, "detail": "the run stopped before this check"}
+                for e in entries if e["id"] not in finished]
+            summary = summarise(plan, entries, partial, str(run_dir / "report.json"), started, label)
+            write_report(output, run_dir, {"run_id": run_id, "partial": True, "summary": summary, "results": partial,
+                                           "reasons": plan.reasons, "areas": plan.areas, "changes": plan.changes,
+                                           "notes": plan.notes, "previous": prior,
+                                           "created": _dt.datetime.now().isoformat(timespec="seconds")})
+            lock_state["report"] = str(run_dir / "report.json")
+
         restore = stop_signals_interrupt()
         try:
             reclaimed = acquire_lock(lock_dir(repo), run_id, sys.argv if argv is None else ["validate.py", *argv])
@@ -1681,7 +1969,8 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
                 print(f"note: {reclaimed}")
             print(f"RUN_ID: {run_id}", flush=True)
             run_dir.mkdir(parents=True, exist_ok=True)
-            results = execute(repo, registry, entries, run_dir, runner)
+            os.environ[CHILD_ENV] = str(child_file)
+            results = execute(repo, registry, entries, run_dir, runner, progress=persist, prior_build=prior_build)
             report_path = run_dir / "report.json"
             summary = summarise(plan, entries, results, str(report_path), started, label)
             report = {"run_id": run_id, "summary": summary, "results": results, "reasons": plan.reasons, "areas": plan.areas,
@@ -1696,6 +1985,7 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
         finally:  # also on Ctrl+C and the stop signals above; a hard kill skips this and leaves a STALE lock
             unguard = ignore_stop_signals()  # a second Ctrl+C or stop signal must not skip the release below
             try:
+                os.environ.pop(CHILD_ENV, None)
                 lock_state["released"] = release_lock(lock_dir(repo), run_id)  # a no-op when the lock is not ours
             finally:
                 unguard()
@@ -1711,8 +2001,9 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
             tail = "running tests were stopped and the lock was released"
         else:
             tail = "the lock was not confirmed released: run python scripts/validate.py --lock-status"
-        print(f"STATUS: INTERRUPTED\nREASON: stopped by Ctrl+C or a stop signal; {tail}; no report was written for this run",
-              file=sys.stderr)
+        kept = (f"the checks that finished are in {lock_state['report']} and the rest are listed NOT_EXECUTED; "
+                "continue them with --failed" if lock_state.get("report") else "no report was written for this run")
+        print(f"STATUS: INTERRUPTED\nREASON: stopped by Ctrl+C or a stop signal; {tail}; {kept}", file=sys.stderr)
         return 130
 
 
@@ -1729,6 +2020,10 @@ def lock_command(path: pathlib.Path, reclaim: bool) -> int:
     print(f"RECLAIM: {outcome.upper()}" + {"reclaimed": " (the stale lock was removed; nothing else was touched)",
                                            "gone": " (it was already removed)",
                                            "lost": " (a new run took the lock at the same moment: it is kept)"}[outcome])
+    if outcome == "reclaimed":
+        stopped = stop_orphan_child(path)
+        if stopped:
+            print(f"RECLAIM: stopped the test process the interrupted run left behind (pid {stopped})")
     return 2 if outcome == "lost" else 0
 
 

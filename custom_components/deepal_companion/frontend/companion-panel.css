@@ -242,8 +242,7 @@ nav button{min-height:44px;padding:6px 10px;border:0;border-radius:var(--ctl-r);
 
 /* Optional author support, below the live preview note. */
 .companion-support{display:flex;justify-content:center;padding:12px 0 4px}
-.companion-support>a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border-radius:12px;line-height:0}
-.companion-support img{display:block;width:157px;height:44px;max-width:100%;object-fit:contain}
+.companion-support>a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 20px;border-radius:12px;background:var(--primary-color);color:var(--text-primary-color,#fff);font-weight:600;text-decoration:none}
 .companion-support>a:focus-visible{outline:2px solid var(--primary-color);outline-offset:4px}
 
 .live-preview .preview-support-note{text-align:center;width:100%}
@@ -410,3 +409,11 @@ nav [data-mode=health].health-attention.health-warn::after{background:rgb(var(--
 /* The status toast sits at the bottom edge (above the bottom navigation on phones), so it no longer covers charts and controls at the top of a page. */
 .status:not(:empty){top:auto;bottom:24px;padding:10px 20px;font-size:14px}
 @media(max-width:760px){.status:not(:empty){bottom:calc(88px + env(safe-area-inset-bottom))}}
+
+/* Eight tabs on a 320 px phone: less gap and padding, the labels and 32 px icon tabs stay. */
+@media(max-width:400px){.companion-surface>nav{gap:0;padding-left:2px;padding-right:2px}.companion-surface>nav>button[aria-pressed=true]{padding-inline:2px}}
+@media(min-width:681px) and (max-width:760px){.companion-surface>nav>button{flex-basis:78px}}
+
+/* Control Center: one fluid column that uses the real panel width (the legacy settings layout keeps its side columns). */
+main.control-layout{display:block;max-width:1600px;padding:0 14px 28px}
+@media(min-width:1000px){main.control-layout{padding:0 28px 32px}}

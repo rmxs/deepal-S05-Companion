@@ -7,6 +7,7 @@
     "build": "node scripts/build.cjs",
     "test:browser": "node tests/test_browser.cjs",
     "test:curve": "node tests/test_curve_math.cjs",
+    "test:formatters": "node tests/test_formatters.cjs",
     "test:build": "node tests/test_build_incremental.cjs",
     "test:tokens": "node tests/test_colour_tokens.cjs",
     "test:language": "node tests/test_language_keys.cjs",

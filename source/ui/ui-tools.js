@@ -2,9 +2,16 @@
 const UI = {
   /* Local clock time HH:MM. */
   clock(d) { return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); },
+  /* Remaining charge time as "H:MM". The car's text sensor already says "22:53"; some setups give plain minutes ("1373"), which are turned into hours and minutes here. Anything else is returned unchanged. */
+  leftHm(raw) {
+    const t = String(raw ?? "").trim();
+    if (/^\d+:\d{1,2}/.test(t)) return t;
+    if (/^\d+(\.\d+)?$/.test(t)) { const m = Math.round(Number(t)); return Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0"); }
+    return raw ?? "";
+  },
   /* Charging target (advisory). Returns the goal, whether it is already reached and, while charging, an estimated time to reach it. The estimate assumes the car's remaining time runs to 100 % at a steady rate; charging slows near the top, so it is never a promise. Null when no goal is set. */
   chargeTarget(battery, charging, remaining, target, now = Date.now()) {
-    const goal = Number(target), pct = Number(battery), m = /^(\d+):(\d{1,2})/.exec(String(remaining || ""));
+    const goal = Number(target), pct = Number(battery), m = /^(\d+):(\d{1,2})/.exec(String(UI.leftHm(remaining) || ""));
     if (!Number.isFinite(goal) || goal < 50 || goal > 100 || battery === null || battery === undefined || !Number.isFinite(pct)) return null;
     const level = Math.min(100, Math.max(0, pct)), reached = level >= goal;
     let eta = null;

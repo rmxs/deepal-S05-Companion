@@ -277,9 +277,17 @@ def charger_limit_checks(cl):
             return [item("charger_limit", "warning", "Charger limit", "The charger has no power or status sensor, so a stop cannot be confirmed.", fix)]
         if not cfg.get("power"):
             return [item("charger_limit", "warning", "Charger limit", "The charger has no power sensor, so a stop is confirmed by its status only.", fix)]
-    if cl.energy_is_total():
-        return [item("charger_limit", "warning", "Charger limit", "The energy sensor looks like a lifetime total, so the kWh shown for a charge would be wrong.",
+    # The energy sensor: a verified per-session counter passes (Home Assistant's TOTAL_INCREASING can be a counter that
+    # restarts on every charge), a confirmed running total is reported, and an unproven one is reported as unproven
+    # rather than as a problem it may not have.
+    semantics = cl.energy_semantics()
+    if semantics == "cumulative":
+        return [item("charger_limit", "warning", "Charger limit", "The energy sensor counts a running total, so the kWh shown for a charge would be wrong.",
                      "Open Charging, Charger limit, and choose a sensor that counts one charge, or none.")]
+    if semantics == "unknown":
+        return [item("charger_limit", "warning", "Charger limit",
+                     "Nothing shows whether the energy sensor starts again for each charge. If it counts a running total, the kWh shown for a charge would be wrong.",
+                     "Choose a sensor that counts one charge, or check that this one starts again from 0 for each charge.")]
     return [item("charger_limit", "ok", "Charger limit", "The charger limit is ready." if cfg["mode"] == "live" else "The charger limit is in dry run: it only tells you what it would do.")]
 
 

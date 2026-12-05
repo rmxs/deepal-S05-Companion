@@ -21,6 +21,9 @@ def number(value):
 class ChargingEngine:
     def __init__(self, state=None):
         self.state = state or {"session": None, "off_since": None, "last": None}
+        # A state loaded from storage was last written before an update, reload or restart: the time until its first new
+        # reading is not known to be charging time (see feed).
+        self._reloaded = bool(state)
 
     def feed(self, now, level, charging, capacity, dc=False, jump=JUMP, plugged=None):
         """Return changed sessions; timestamps in records are milliseconds for the card.
@@ -29,6 +32,7 @@ class ChargingEngine:
         session: while the cable stays connected a stop is only a pause, and the charge ends when the cable is removed.
         """
         state = self.state
+        reloaded, self._reloaded = self._reloaded, False
         session = state.get("session")
         changed = []
         if session and state.get("last") and now - state["last"] > GAP:
@@ -50,9 +54,14 @@ class ChargingEngine:
                 "live": True, "dc": bool(dc), "gap": False, "active_ms": 0,
             }
             state["session"] = session
-        elif session is not None and state.get("last") is not None and state.get("last_charging") is True and charging is not None:
+        elif session is not None and "active_ms" in session and state.get("last") is not None and state.get("last_charging") is True and charging is not None:
             # Time while charging only (not a hold or pause): the interval since the previous reading counts when that reading was charging.
-            session["active_ms"] = int(session.get("active_ms") or 0) + max(0, int((now - state["last"]) * 1000))
+            # A session that was already active before active_ms existed has no key: it stays without one, so the card shows the session length instead of a partial, wrong charging time.
+            gone = max(0, int((now - state["last"]) * 1000))
+            if reloaded:  # downtime: kept as unverified time, never confirmed active charging
+                session["unverified_ms"] = int(session.get("unverified_ms") or 0) + gone
+            else:
+                session["active_ms"] = int(session.get("active_ms") or 0) + gone
         if session is None:
             state["last_charging"] = None
         else:

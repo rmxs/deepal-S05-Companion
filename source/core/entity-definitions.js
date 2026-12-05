@@ -40,6 +40,7 @@ const INFO_ITEMS = {
   charge_status: ["sensor.charge_status", "Charging", "plug", null],
   charge_plan: ["switch.charge_schedule", "Charge plan", "plan", null], /* tap opens the charge plan window */
   charger_limit: ["sensor.charger_limit", "Charger limit", "bolt", null], /* not an entity: a tile built by _clTile, drawn only while the charger limit is on */
+  next_service: ["sensor.next_service", "Next Service", "wrench", null], /* not an entity: calculated by the backend (maintenance.py), drawn from deps.maintenance() */
 };
 const INFO_IDS = Object.keys(INFO_ITEMS);
 

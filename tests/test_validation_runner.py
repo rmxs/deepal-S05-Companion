@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -161,6 +162,25 @@ class SelectionTests(unittest.TestCase):
         plan, ids = plan_for("docs/USAGE.md", "README.md", "CHANGELOG.md")
         self.assertEqual(ids, [])
         self.assertEqual(plan.risk, "low")
+
+    def test_frontend_revision_bump_alone_is_not_a_full_run(self):
+        rel = "custom_components/deepal_companion/const.py"
+        base = "VERSION = '1.0'" + chr(10) + "FRONTEND_REVISION = '20260101-01'" + chr(10) + "OTHER = 1" + chr(10)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp)
+            (repo / rel).parent.mkdir(parents=True)
+            original = V.git
+            V.git = lambda *_a: base.encode()
+            try:
+                (repo / rel).write_text(base.replace("20260101-01", "20260102-01"), encoding="utf-8")
+                self.assertTrue(V.revision_only_change(repo, rel))
+                (repo / rel).write_text(base.replace("20260101-01", "20260102-01").replace("OTHER = 1", "OTHER = 2"), encoding="utf-8")
+                self.assertFalse(V.revision_only_change(repo, rel), "any other constant change stays a broad run")
+                (repo / rel).write_text(base, encoding="utf-8")
+                self.assertFalse(V.revision_only_change(repo, rel), "no change at all is not a revision bump")
+            finally:
+                V.git = original
+        self.assertFalse(V.revision_only_change(ROOT, "custom_components/deepal_companion/manifest.json"))
 
     def test_isolated_backend_module(self):
         plan, ids = plan_for("custom_components/deepal_companion/car_log.py")
@@ -1029,6 +1049,192 @@ class ComponentProvenanceTests(unittest.TestCase):
         self.assertIs(task.newest_evidence({"evidence": [narrow]}, "f", ["test_range"]), narrow)
 
 
+class ToolingIsolationTests(unittest.TestCase):
+    """An application change selects application checks; development-tooling tests stay with their own files."""
+
+    TOOLING = {"py:test_validation_runner", "py:test_task_workflow", "py:test_release_engine", "py:test_deploy_sync"}
+
+    def test_application_changes_never_select_tooling_tests(self):
+        for path in ("custom_components/deepal_companion/car_log.py",
+                     "custom_components/deepal_companion/frontend/lang/de.js",
+                     "source/card.js",
+                     "tests/test_charger_page.cjs",
+                     "custom_components/deepal_companion/frontend/companion-panel.js"):
+            plan, ids = plan_for(path)
+            self.assertFalse(set(ids) & self.TOOLING, f"{path} must not run tooling tests: {sorted(set(ids) & self.TOOLING)}")
+
+    def test_tooling_files_select_their_own_tests(self):
+        self.assertIn("py:test_validation_runner", plan_for("scripts/validate.py")[1])
+        self.assertIn("py:test_task_workflow", plan_for(".claude/task.py")[1])
+        self.assertIn("py:test_release_engine", plan_for(".claude/release.py")[1])
+
+
+class FailedRetryTests(unittest.TestCase):
+    """--failed runs only what failed, narrows a failed browser group to the modules that failed, reuses an unchanged
+    build, and keeps the checks that finished when a run is interrupted."""
+
+    def setUp(self):
+        self.repo = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        self.out = self.repo / "out"
+        reg = json.loads((ROOT / V.REGISTRY_REL).read_text(encoding="utf-8"))
+        for test in reg["tests"]:
+            test["requires_build"] = False  # these fixtures never build; the build has its own test below
+        # The fixture tree holds no package.json or workflow: the registry check has its own tests in RegistryTests.
+        reg["tests"] = [t for t in reg["tests"] if t["id"] != "registry_check"]
+        self.reg = reg
+        scaffold(self.repo, reg)
+        self.calls, self.envs = [], []
+
+    def runner(self, args, cwd, env, timeout, log):
+        self.calls.append(args)
+        self.envs.append({k: v for k, v in env.items() if k.endswith("_ONLY")})
+        output = "ok\nPASS: retained card"  # browser_default is an evidence check, not only an exit code
+        log.write_text(output, encoding="utf-8")
+        return {"rc": 0, "output": output, "error": None, "ms": 1}
+
+    def previous(self, rows, logs=None, run_id="prev-run"):
+        run = self.out / "runs" / run_id
+        run.mkdir(parents=True, exist_ok=True)
+        results = []
+        for row in rows:
+            rec = {"id": row["id"], "name": row["id"], "kind": "browser_harness", "command": None, "exit_code": 1,
+                   "duration_ms": 1000, "status": "FAILED", "count": None, "detail": None, "log": None}
+            rec.update(row)
+            if rec["id"] in (logs or {}):
+                (run / (rec["id"] + ".log")).write_text(logs[rec["id"]], encoding="utf-8")
+                rec["log"] = str(run / (rec["id"] + ".log"))
+            results.append(rec)
+        report = {"run_id": run_id, "summary": {"STATUS": "FAIL", "TESTS_SELECTED": len(results)}, "results": results}
+        (run / "report.json").write_text(json.dumps(report), encoding="utf-8")
+        (self.out / "latest.json").write_text(json.dumps({"report": str(run / "report.json")}), encoding="utf-8")
+        return run
+
+    def retry(self, *extra):
+        with mock.patch.object(V, "lock_dir", lambda repo: self.out / "lock"):
+            return run_main(["--repo", str(self.repo), "--failed", "--output-dir", str(self.out), *extra], runner=self.runner)
+
+    def test_one_failed_browser_module_retries_only_its_own_entry(self):
+        self.previous([{"id": "browser_default"}],
+                      logs={"browser_default": "AssertionError [test_charger_page.cjs]: expected 5 menus, got 4\n"})
+        code, text, err = self.retry()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.envs, [{"CHARGER_PAGE_ONLY": "1"}], "the module that failed runs, the whole group does not")
+        self.assertIn("retrying browser_CHARGER_PAGE_ONLY only", text)
+
+    def test_several_failed_modules_are_retried_together(self):
+        self.previous([{"id": "browser_default"}],
+                      logs={"browser_default": "AssertionError [test_charger_page.cjs]: menus\n    at tests/test_first_run.cjs:12:3\n"})
+        code, text, err = self.retry()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.envs, [{"CHARGER_PAGE_ONLY": "1"}, {"FIRST_RUN_ONLY": "1"}],
+                         "each module runs in the smallest group that contains it")
+
+    def test_a_module_without_a_narrower_entry_keeps_the_whole_group(self):
+        self.previous([{"id": "browser_default"}], logs={"browser_default": "AssertionError [settings_menus.cjs]: menu order\n"})
+        code, text, err = self.retry()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.envs, [{}], "the harness runs in its default mode")
+        self.assertIn("the whole group runs again", text)
+
+    def test_a_failure_without_a_named_module_keeps_the_whole_group(self):
+        self.previous([{"id": "browser_default"}], logs={"browser_default": "Error: page crashed\n"})
+        code, text, _ = self.retry()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.envs, [{}])
+        self.assertIn("names no test module", text)
+
+    def test_unchanged_build_is_reused_and_changed_source_runs_it_again(self):
+        reg = fixture_registry([{"id": "build", "kind": "build", "order": 30, "cmd": [PY, "-c", "print('built')"]},
+                                {"id": "generated_unchanged", "kind": "internal", "internal": "generated_unchanged",
+                                 "order": 31, "cmd": [PY, "-c", "print(1)"]},
+                                {"id": "browser", "kind": "node", "order": 60, "requires_build": True,
+                                 "cmd": [PY, "-c", "print('ui')"]}])
+        (self.repo / "source").mkdir()
+        (self.repo / "source" / "card.js").write_text("A", encoding="utf-8")
+        front = self.repo / V.FRONT_REL
+        front.mkdir(parents=True)
+        (front / "companion-card.js").write_text("B", encoding="utf-8")
+        plan = V.Plan("tests")
+        for tid in ("build", "generated_unchanged", "browser"):
+            plan.add(tid, "test")
+        entries = V.finalise(reg, plan)
+        prior = {"id": "build", "status": "PASSED", "build_inputs": V.build_inputs_hash(self.repo),
+                 "build_outputs": V.build_outputs_hash(self.repo), "run_id": "prev-run"}
+        ran = []
+
+        def runner(args, cwd, env, timeout, log):
+            ran.append(args[-1])
+            log.write_text("ok", encoding="utf-8")
+            return {"rc": 0, "output": "ok", "error": None, "ms": 1}
+
+        run_dir = self.out / "reuse"
+        run_dir.mkdir(parents=True)
+        results = {r["id"]: r for r in V.execute(self.repo, reg, entries, run_dir, runner, prior_build=prior)}
+        self.assertTrue(results["build"]["reused"], "an unchanged build is not run again")
+        self.assertEqual(results["build"]["status"], "PASSED")
+        self.assertTrue(results["generated_unchanged"]["reused"])
+        self.assertEqual(ran, ["print('ui')"], "only the browser check ran")
+        (self.repo / "source" / "card.js").write_text("A2", encoding="utf-8")
+        ran.clear()
+        results = {r["id"]: r for r in V.execute(self.repo, reg, entries, run_dir, runner, prior_build=prior)}
+        self.assertFalse(results["build"].get("reused"), "changed source invalidates the reused build")
+        self.assertEqual(ran, ["print('built')", "print('ui')"])
+
+    def test_interrupted_run_keeps_its_completed_checks_for_the_retry(self):
+        reg = fixture_registry([{"id": "one", "kind": "node", "order": 1, "cmd": [PY, "-c", "print(1)"]},
+                                {"id": "two", "kind": "node", "order": 2, "cmd": [PY, "-c", "print(2)"]}])
+        scaffold(self.repo, reg)
+        calls = []
+
+        def runner(args, cwd, env, timeout, log):
+            calls.append(args)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            log.write_text("ok", encoding="utf-8")
+            return {"rc": 0, "output": "ok", "error": None, "ms": 1}
+
+        with mock.patch.object(V, "lock_dir", lambda repo: self.out / "lock"):
+            code, _, err = run_main(["--repo", str(self.repo), "--tests", "one", "two", "--output-dir", str(self.out)],
+                                    runner=runner)
+        self.assertEqual(code, 130)
+        self.assertIn("continue them with --failed", err)
+        latest = json.loads((self.out / "latest.json").read_text(encoding="utf-8"))["report"]
+        report = json.loads(pathlib.Path(latest).read_text(encoding="utf-8"))
+        self.assertTrue(report.get("partial"))
+        self.assertEqual({r["id"]: r["status"] for r in report["results"]}, {"one": "PASSED", "two": "NOT_EXECUTED"})
+        self.calls.clear()
+        code, text, _ = self.retry()
+        self.assertEqual(code, 0, text)
+        self.assertEqual([args[-1] for args in self.calls], ["print(2)"], "only the check that never ran runs again")
+
+    def test_stale_lock_stops_the_test_process_the_interrupted_run_left_behind(self):
+        lockdir = self.out / "lock"
+        lockdir.mkdir(parents=True)
+        child = subprocess.Popen([PY, "-c", "import time; time.sleep(60)"])
+        self.addCleanup(lambda: (child.poll() is None and child.kill(), child.wait(30)))
+        created = V.process_start_time(child.pid)
+        self.assertIsNotNone(created)
+        (lockdir / V.LOCK_NAME).write_text(json.dumps({"pid": dead_pid(), "run_id": "killed-run"}), encoding="utf-8")
+        (lockdir / (V.LOCK_NAME + V.CHILD_SUFFIX)).write_text(json.dumps({"pid": child.pid, "pid_created": created}), encoding="utf-8")
+        note = V.acquire_lock(lockdir, "next", [])
+        self.assertIn("stopped the test process", note)
+        child.wait(30)
+        self.assertFalse(V.pid_alive(child.pid), "the leftover test process is stopped with the stale lock")
+        self.assertFalse((lockdir / (V.LOCK_NAME + V.CHILD_SUFFIX)).exists())
+
+    def test_a_reused_child_pid_is_never_stopped(self):
+        lockdir = self.out / "lock"
+        lockdir.mkdir(parents=True)
+        child = subprocess.Popen([PY, "-c", "import time; time.sleep(60)"])
+        self.addCleanup(lambda: (child.poll() is None and child.kill(), child.wait(30)))
+        (lockdir / V.LOCK_NAME).write_text(json.dumps({"pid": dead_pid(), "run_id": "killed-run"}), encoding="utf-8")
+        (lockdir / (V.LOCK_NAME + V.CHILD_SUFFIX)).write_text(json.dumps({"pid": child.pid, "pid_created": "bogus:0"}), encoding="utf-8")
+        note = V.acquire_lock(lockdir, "next", [])
+        self.assertNotIn("stopped the test process", note)
+        self.assertTrue(V.pid_alive(child.pid), "a pid whose creation time does not match is left alone")
+
+
 class LockTests(unittest.TestCase):
     """One build-and-test run at a time per working tree (any --output-dir); a stale lock is reclaimed; the run id names the run folder."""
 
@@ -1479,6 +1685,158 @@ class LockIdentityTests(unittest.TestCase):
         note = V.acquire_lock(self.dir, "next", [])
         self.assertIn("run_id killed-run", note)
         self.assertEqual(self.state(), "ACTIVE")
+
+
+class FileCacheTests(unittest.TestCase):
+    """The stat-keyed content cache must never decide evidence: a same-size rewrite that restores the modification
+    time is invisible to the cheap planning path, while the verified scan (snapshot baselines, change detection and the
+    task fingerprint) still detects it."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="validate-cache-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.registry = {"not_scanned": []}
+        self.file = self.repo / "a.txt"
+        self.file.write_text("AAAA\n", encoding="utf-8")
+
+    def rewrite(self, text):
+        st = self.file.stat()
+        self.file.write_text(text, encoding="utf-8")          # same length, different bytes
+        os.utime(self.file, ns=(st.st_atime_ns, st.st_mtime_ns))  # the modification time is restored
+
+    def test_verified_scan_detects_a_same_size_rewrite_with_the_old_time(self):
+        before = V.scanned_files(self.repo, self.registry)["a.txt"]           # first scan: hashed, then cached by stamp
+        self.rewrite("BBBB\n")
+        self.assertEqual(V.scanned_files(self.repo, self.registry)["a.txt"], before)
+        self.assertNotEqual(V.scanned_files(self.repo, self.registry, verify=True)["a.txt"], before)
+        self.assertEqual(V.scanned_files(self.repo, self.registry)["a.txt"],
+                         V.scanned_files(self.repo, self.registry, verify=True)["a.txt"])
+
+    def test_snapshot_baseline_and_change_detection_use_the_verified_scan(self):
+        output = self.tmp / "out"
+        self.assertEqual(V.snapshot_create(self.repo, self.registry, output, "cache")["files"], 1)
+        self.rewrite("CCCC\n")
+        V.scanned_files(self.repo, self.registry)  # the planning scan caches the old stamp
+        changes = V.snapshot_changes(self.repo, self.registry, output, "cache")
+        self.assertEqual([(c["path"], c["change"]) for c in changes], [("a.txt", "modified")])
+
+
+class HardKillRecoveryTests(unittest.TestCase):
+    """The real lock and recovery code (scripts/validate.py) in an isolated temporary repository: a hard-killed run
+    keeps the checks that finished, leaves the rest NOT_EXECUTED, leaves a STALE lock and the test process it started,
+    and only the stale-lock recovery removes them. Nothing of the real repository is used or touched."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="validate-hardkill-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.repo = self.tmp / "repo"
+        (self.repo / "scripts").mkdir(parents=True)
+        shutil.copy2(ROOT / "scripts" / "validate.py", self.repo / "scripts" / "validate.py")
+        (self.repo / "tests").mkdir()
+        (self.repo / "tests" / "harness.cjs").write_text("", encoding="utf-8")
+        (self.repo / "package.json").write_text('{"scripts": {}}', encoding="utf-8")
+        (self.repo / "frontend").mkdir()
+        (self.repo / "sleep.py").write_text("import time\ntime.sleep(120)\n", encoding="utf-8")
+        registry = {"harness": "tests/harness.cjs", "tests": [
+            {"id": "quick", "name": "Quick internal check", "kind": "internal", "internal": "gz_match",
+             "category": "internal", "order": 10, "mandatory": True, "ci": False, "scope": "local",
+             "requires_build": False, "timeout_s": 60, "contract": "exit"},
+            {"id": "sleeper", "name": "Slow check (the process a hard kill leaves behind)", "kind": "python_suite",
+             "cmd": ["{python}", "sleep.py"], "category": "python", "order": 20, "mandatory": True, "ci": False,
+             "scope": "local", "requires_build": False, "timeout_s": 300, "contract": "exit"}]}
+        (self.repo / V.REGISTRY_REL).write_text(json.dumps(registry), encoding="utf-8")
+        self.lad = self.tmp / "localappdata"
+        self.env = dict(os.environ, LOCALAPPDATA=str(self.lad), PYTHONIOENCODING="utf-8")
+        self.env.pop("DEEPAL_VALIDATE_CHILD_FILE", None)
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.lad)}):
+            self.lockdir = V.lock_dir(self.repo)
+        self.lock = self.lockdir / V.LOCK_NAME
+        self.child_file = self.lock.with_name(self.lock.name + V.CHILD_SUFFIX)
+        self.proc, self.child = None, None
+
+    def tearDown(self):
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                self.proc.kill()
+                self.proc.wait(30)
+            self.proc.stdout.close()
+        if self.child_file.exists():  # a failed assertion must not leave the test process running
+            try:
+                V.stop_orphan_child(self.lock)
+            except OSError:
+                pass
+
+    def run_validate(self, *args):
+        cp = subprocess.run([PY, str(self.repo / "scripts" / "validate.py"), *args], cwd=self.repo, env=self.env,
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        return cp.returncode, cp.stdout + cp.stderr
+
+    def wait_for_child(self, seconds=60):
+        """Wait until the second check's process is recorded: the first check has finished by then."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if self.child_file.exists():
+                try:
+                    self.child = json.loads(self.child_file.read_text(encoding="utf-8"))
+                except ValueError:
+                    self.child = None
+                if self.child and self.child.get("pid") and V.pid_alive(self.child["pid"]):
+                    return self.child["pid"]
+            time.sleep(0.05)
+        return None
+
+    def test_hard_kill_keeps_completed_checks_leaves_a_stale_lock_and_recovery_stops_only_the_child(self):
+        self.proc = subprocess.Popen([PY, str(self.repo / "scripts" / "validate.py"), "--tests", "quick", "sleeper"],
+                                     cwd=self.repo, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True, encoding="utf-8", errors="replace")
+        child_pid = self.wait_for_child()
+        self.assertIsNotNone(child_pid, "the isolated validation run started its second check")
+        self.proc.kill()  # hard kill: no signal handler, no finally, no lock release, no child cleanup
+        self.proc.wait(30)
+        self.assertNotEqual(self.proc.returncode, 0)
+        self.assertTrue(V.pid_alive(child_pid), "the killed run left its test process behind")
+        pointer = json.loads((self.lockdir / "latest.json").read_text(encoding="utf-8"))
+        report = json.loads(pathlib.Path(pointer["report"]).read_text(encoding="utf-8"))
+        results = {r["id"]: r["status"] for r in report["results"]}
+        self.assertEqual(results["quick"], "PASSED", "completed results are preserved")
+        self.assertEqual(results["sleeper"], "NOT_EXECUTED", "unfinished coverage stays NOT_EXECUTED")
+        self.assertNotEqual(report["summary"]["STATUS"].split(" ")[0], "PASS", "no false complete PASS")
+        code, out = self.run_validate("--lock-status")
+        self.assertEqual(code, 0, out)
+        self.assertIn("LOCK_STATUS: STALE", out)
+        code, out = self.run_validate("--reclaim-stale-lock")
+        self.assertEqual(code, 0, out)
+        self.assertIn("RECLAIM: RECLAIMED", out)
+        self.assertFalse(self.lock.exists())
+        self.assertFalse(self.child_file.exists())
+        deadline = time.time() + 30
+        while V.pid_alive(child_pid) and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(V.pid_alive(child_pid), "the recorded test process was stopped")
+        self.child = None
+        code, out = self.run_validate("--failed", "--plan", "--report", pointer["report"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("sleeper", out, "the interrupted coverage is picked up, not dropped")
+        code, out = self.run_validate("--tests", "quick")
+        self.assertEqual(code, 0, out)
+        self.assertIn("STATUS: PASS", out)
+
+    def test_a_recycled_pid_is_never_stopped_by_recovery(self):
+        other = subprocess.Popen([PY, "-c", "import time; time.sleep(120)"])
+        self.addCleanup(lambda: (other.poll() is None and other.kill(), other.wait(30)))
+        lock = self.tmp / "reuse" / V.LOCK_NAME
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text('{"pid": 1, "run_id": "x"}', encoding="utf-8")
+        info = lock.with_name(lock.name + V.CHILD_SUFFIX)
+        info.write_text(json.dumps({"pid": other.pid, "pid_created": "win:1"}), encoding="utf-8")
+        self.assertIsNone(V.stop_orphan_child(lock), "a recycled pid must never be signalled")
+        self.assertIsNone(other.poll())
+        info.write_text(json.dumps({"pid": other.pid, "pid_created": V.process_start_time(other.pid)}), encoding="utf-8")
+        self.assertEqual(V.stop_orphan_child(lock), other.pid)
+        other.wait(30)
+        self.assertIsNotNone(other.poll())
 
 
 if __name__ == "__main__":

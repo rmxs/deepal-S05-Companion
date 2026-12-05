@@ -754,7 +754,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["type"], "form")
         self.assertEqual(result["step_id"], "confirm")
         self.assertEqual([key.schema for key in result["data_schema"].schema],
-                         ["name", "powertrain", "car_color", "iso_wheels"])
+                         ["name", "powertrain", "drive", "car_color", "iso_wheels"])
         result = await flow.async_step_confirm({"name": " "})
         self.assertEqual(result["errors"]["name"], "name_required")
         result = await flow.async_step_confirm({"name": "My car"})

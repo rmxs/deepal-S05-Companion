@@ -19,6 +19,9 @@ ENTITY = re.compile(r"^notify\.[a-z0-9_]+$")
 IDENTITY = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 DEFAULT = {"enabled": False, "rules": []}
 _LOGGER = logging.getLogger(__name__)
+# A delivery that reached nobody is retried a bounded number of times with a growing wait, so a phone or the Mobile App data
+# that is briefly unavailable does not use up an alert. A recipient skipped by its own condition is never retried.
+RETRY_WAITS = (60, 120, 240)
 
 
 PARKED_PRESETS = ("unlocked", "open", "lights", "climate", "comfort")
@@ -659,7 +662,7 @@ class NotificationEngine:
         await self.db("put", self.runtime.vehicle, "local_notification_state", self.state)
         await self.db("put", self.runtime.vehicle, "local_notification_history", self.history)
 
-    async def deliver(self, rule, preview, token, test=False, silent=False, index=1):
+    async def deliver(self, rule, preview, token, test=False, silent=False, index=1, only=None, announce=True):
         severity = rule["severity"]
         soft = silent or severity == "info"
         data = deepcopy(rule["data"])
@@ -692,15 +695,18 @@ class NotificationEngine:
                 if not test and service in rule.get("recipient_conditions", {}):
                     allowed = str(await self.render(rule["recipient_conditions"][service], await self.context(rule, index))).strip().lower() == "true"
                     if not allowed:
-                        return {"device": service, "status": "skipped"}
+                        return {"device": service, "service": service, "status": "skipped"}
                 async with asyncio.timeout(15):
                     resolved = await self.send_to_recipient(service, {"title": (("[" + tr(self.hass, "Test") + "] ") if test else "") + preview["title"], "message": preview["message"], "data": deepcopy(data)})
-                return {"device": resolved, "status": "accepted"}
+                return {"device": resolved, "service": service, "status": "accepted"}
             except Exception as error:
-                return {"device": service, "status": "error", "error": str(error)[:300] or type(error).__name__}
-        outcomes = await asyncio.gather(*(send(service) for service in rule["devices"]))
+                # Everything that did not leave the integration is a temporary delivery failure: the caller keeps it owed.
+                return {"device": service, "service": service, "status": "error", "error": str(error)[:300] or type(error).__name__}
+        targets = [service for service in rule["devices"] if only is None or service in only]
+        outcomes = await asyncio.gather(*(send(service) for service in targets))
         status = "skipped" if outcomes and all(d["status"] == "skipped" for d in outcomes) else "error" if outcomes and all(d["status"] == "error" for d in outcomes) else "partial" if any(d["status"] == "error" for d in outcomes) else "sent"
-        await self.record(rule, "test" if test else status, title=preview["title"], message=preview["message"], deliveries=outcomes)
+        if announce:
+            await self.record(rule, "test" if test else status, title=preview["title"], message=preview["message"], deliveries=outcomes)
         return outcomes
 
     async def any_recipient_allowed(self, rule, index=1):
@@ -902,19 +908,51 @@ class NotificationEngine:
                         self.state[rule["id"]] = {"last": state.get("last", 0)}
                         continue
                     if rule["id"] in self.baseline:
-                        # Already true when the engine started (or before its sensors loaded): not a new event.
-                        continue
+                        # Already true when the engine started (or before its sensors loaded): not a new event. A delivery a
+                        # restart interrupted after only some recipients had it is still owed, so it is completed.
+                        if not state.get("retry"):
+                            continue
+                        self.baseline.discard(rule["id"])
                     if state.get("since") is None:
                         state["since"] = now
-                    if state.get("dismissed") or now - state["since"] < rule["delay"]:
+                    from homeassistant.util import dt as dt_util
+                    quiet = quiet_now(rule["quiet"], dt_util.now().strftime("%H:%M")) and rule["severity"] != "critical"
+                    if state.get("dismissed"):
+                        state.pop("retry", None)
+                        continue
+                    # A delivery that reached only some recipients is completed for the rest: no new send count, no second
+                    # notification for a phone that already has it, and the recipients its own condition excluded stay out.
+                    owed_to = state.get("retry")
+                    if owed_to:
+                        if now < owed_to.get("at", 0):
+                            continue
+                        owed = [device for device in rule["devices"]
+                                if device not in owed_to.get("skipped", ()) and device not in state.get("delivered", ())]
+                        if not owed:
+                            state.pop("retry", None)
+                            continue
+                        outcomes = await self.deliver(rule, preview, state.get("token", ""), silent=quiet,
+                                                     index=state.get("count", 1), only=owed, announce=False)
+                        state["delivered"] = sorted({*state.get("delivered", ()),
+                                                     *(row["service"] for row in outcomes if row["status"] == "accepted")})
+                        failed = [row for row in outcomes if row["status"] == "error"]
+                        attempt = owed_to.get("attempts", 1)
+                        if failed and attempt < len(RETRY_WAITS):
+                            state["retry"] = {**owed_to, "attempts": attempt + 1, "at": now + RETRY_WAITS[attempt]}
+                        else:
+                            state.pop("retry", None)
+                            if failed:
+                                await self.record(rule, "error", error=failed[0].get("error", ""), deliveries=outcomes)
+                            else:
+                                await self.record(rule, "partial" if len(state["delivered"]) < len(rule["devices"]) else "sent", deliveries=outcomes)
+                        continue
+                    if now - state["since"] < rule["delay"]:
                         continue
                     count = state.get("count", 0)
                     if count >= rule["max_sends"] or (count and (not rule["repeat"] or now - state.get("last", 0) < rule["repeat"])):
                         continue
                     if not count and now - state.get("last", 0) < rule["cooldown"]:
                         continue
-                    from homeassistant.util import dt as dt_util
-                    quiet = quiet_now(rule["quiet"], dt_util.now().strftime("%H:%M")) and rule["severity"] != "critical"
                     if quiet and rule["quiet"]["mode"] == "skip":
                         # Hold, do not consume a send: a problem that outlasts quiet hours must still be reported.
                         if not state.get("held"):
@@ -931,9 +969,23 @@ class NotificationEngine:
                     state.pop("waiting", None)
                     state["token"] = "DEEPAL_COMPANION_DISMISS_" + uuid.uuid4().hex
                     state.update(count=count + 1, last=now)
+                    state.pop("delivered", None)
+                    state.pop("retry", None)
                     # Persist the attempt before sending: a restart must not duplicate it.
                     await self.persist()
-                    await self.deliver(rule, preview, state["token"], silent=quiet, index=count + 1)
+                    outcomes = await self.deliver(rule, preview, state["token"], silent=quiet, index=count + 1)
+                    accepted = [row["service"] for row in outcomes if row["status"] == "accepted"]
+                    failed = [row for row in outcomes if row["status"] == "error"]
+                    if accepted:
+                        state["delivered"] = sorted(set(accepted))
+                    if failed:
+                        if not accepted:
+                            # Nothing reached anybody (the phone or the Mobile App data is briefly unavailable): the alert is
+                            # not used up, so a reminder that outlasts the outage is still sent; the cooldown spaces the tries.
+                            state.update(count=count, last=now)
+                            state.pop("delivered", None)
+                        state["retry"] = {"at": now + RETRY_WAITS[0], "attempts": 1,
+                                          "skipped": [row["service"] for row in outcomes if row["status"] == "skipped"]}
                 except Exception as error:
                     message = str(error)[:300]
                     if state.get("error") != message:

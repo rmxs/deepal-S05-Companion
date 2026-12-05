@@ -52,7 +52,3 @@ The Companion car-and-remote icon was generated for this project and is distribu
 - **Inter** and **JetBrains Mono** font assets, distributed through Fontsource: **SIL Open Font License 1.1**. Their copyright and licence notices are included in `licenses/Inter-OFL.txt` and `licenses/JetBrains-Mono-OFL.txt` within the component.
 
 - **Tailwind CSS**, Tailwind Labs, Inc.: generated interface styles include Tailwind CSS under its **MIT** licence. The copyright and licence notice is included in `licenses/Tailwind-CSS-MIT.txt` within the component. Source: https://tailwindcss.com.
-
-## Buy Me a Coffee button
-
-The support button uses Buy Me a Coffee branding from https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png to link to https://buymeacoffee.com/leftk. This third-party branding is not covered by the Companion code licence.

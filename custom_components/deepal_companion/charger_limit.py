@@ -60,6 +60,34 @@ POWER_UNITS = {"kw": 1000.0, "mw": 0.001, "MW": 1000000.0, "w": 1.0}   # the pow
 ENERGY_UNITS = {"wh": 0.001, "kwh": 1.0, "MWh": 1000.0}  # the energy sensor unit -> kWh (no unit counts as kWh)
 SESSION = re.compile(r"once|session|this charge|charge energy|per charge|sesi[oó]n|sitzung")  # an energy sensor whose name says it counts this charge
 TOTAL = re.compile(r"total|forward|lifetime|import|accumulated|sum")  # a lifetime counter, never 'kWh this charge'
+# Energy counters whose integration documents them as the energy of the current charging session. Verified against the
+# integration's own documentation and source, not guessed from a name or a state class:
+#   v2c charge_energy (UnitOfEnergy.KILO_WATT_HOUR, TOTAL_INCREASING, ENERGY) - Home Assistant V2C documentation:
+#   "charge_energy: Energy transferred to your car during the current charging session."
+# Home Assistant's TOTAL_INCREASING does not mean a lifetime meter: it is a total that "periodically restarts counting
+# from 0" (developers.home-assistant.io, sensor state classes), which a per-session counter does on every charge.
+SESSION_KEYS = frozenset({("v2c", "charge_energy")})
+
+
+def energy_verdict(text, state_class=None, known_session=False, has_last_reset=False):
+    """What an energy sensor's reading means: 'session' (this charge), 'cumulative' (a running total that does not start
+    at 0 for each charge) or 'unknown'. From metadata only - never from the current value, a single reading or a reset.
+    A verified per-session counter (SESSION_KEYS) wins over its name, because names are translated and editable."""
+    text = str(text or "").lower()
+    session_name, total_name = bool(SESSION.search(text)), bool(TOTAL.search(text))
+    if known_session:
+        return "session"
+    if total_name and not session_name:
+        return "cumulative"
+    if total_name and session_name:
+        return "unknown"  # both words: nothing says which one wins, so do not tell the owner it is fine
+    if session_name:
+        return "session"
+    if has_last_reset:
+        return "cumulative"  # a total that restarts on a schedule or an external reset is not one charge's energy
+    if state_class in ("total", "total_increasing"):
+        return "unknown"  # an accumulating counter with no evidence either way
+    return "session"  # a momentary measurement does not accumulate, so its reading is the energy of this charge
 EXPECT = 90             # seconds after our own release in which a "charging allowed" reading is not a manual restart
 PLUG_UNKNOWN = 600      # seconds the plug sensor may be unknown while a stop is held before the limit reports it
 INTERVAL = 15
@@ -136,8 +164,9 @@ def classify(entries):
     the power sensor and the energy sensor. 'on_stops' is True when turning the control on (or locking it) stops the
     charging; 'sure' says whether that came from the entity type or its name (False means the owner should check).
     The power sensor: a name with 'power' and 'total' wins, else the first power sensor.
-    The energy sensor: a session-like name first, else the first energy sensor that is not a lifetime total, else none
-    (a total counter would show a wrong 'kWh this charge')."""
+    The energy sensor: a counter verified as the energy of this charge first (SESSION_KEYS), then a session-like name,
+    else the first energy sensor that is not a total; a total (or nothing) leaves it empty for the owner to choose
+    (a running total would show a wrong 'kWh this charge')."""
     best = None
     power_found = []
     energy_found = []
@@ -149,7 +178,8 @@ def classify(entries):
         if domain == "sensor" and device_class == "power":
             power_found.append((entity_id, text))
         if domain == "sensor" and device_class == "energy":
-            energy_found.append((entity_id, text))
+            known = (str(entry.get("platform") or ""), str(entry.get("translation_key") or "")) in SESSION_KEYS
+            energy_found.append((entity_id, text, known, None))
         if domain not in CONTROL_DOMAINS:
             continue
         found_stop, found_allow = STOP_WORDS.search(text), ALLOW_WORDS.search(text)
@@ -224,7 +254,8 @@ def find_command(entries, state_of):
         elif domain == "sensor" and device_class == "power":
             power_found.append((entity_id, text.lower()))
         elif domain == "sensor" and device_class == "energy":
-            energy_found.append((entity_id, text.lower(), attrs.get("state_class")))
+            known = (str(entry.get("platform") or ""), str(entry.get("translation_key") or "")) in SESSION_KEYS
+            energy_found.append((entity_id, text.lower(), known, attrs.get("state_class")))
         elif domain == "sensor" and any(is_charging_value(o) for o in (attrs.get("options") or []) if isinstance(o, str)):
             if status is None or "status" in text.lower() or "state" in text.lower():
                 status = entity_id
@@ -236,9 +267,8 @@ def find_command(entries, state_of):
         found.update(control=stops[0], start_button=starts[0] if starts else None)
     else:
         return None
-    # the energy of this charge: a measurement or a session name, never the lifetime-style total_increasing counter
-    energy = (next((e for e, text, cls in energy_found if cls != "total_increasing" and not TOTAL.search(text)), None)
-              or _pick_energy([(e, t) for e, t, cls in energy_found if cls != "total_increasing"]))
+    # the energy of this charge: a verified per-session counter, a measurement or a session name - never a running total
+    energy = _pick_energy(energy_found)
     found.update(power=_pick_power(power_found), status=status, energy=energy)
     return found
 
@@ -252,13 +282,16 @@ def _pick_power(found):
 
 
 def _pick_energy(found):
-    """found: [(entity_id, lower-case text)]. A session-like name first, else the first energy sensor that is not a
-    lifetime total. Only totals (or nothing) leaves the energy sensor empty for the owner to choose."""
-    for entity_id, text in found:
-        if SESSION.search(text) and not TOTAL.search(text):
+    """found: [(entity_id, lower-case text, verified session counter, state_class or None)]. A counter verified as this
+    charge's energy first, then a session-like name, then a sensor that is not a total at all. A confirmed total (or
+    nothing) leaves the energy sensor empty for the owner to choose: a total would show a wrong 'kWh this charge'."""
+    # A counter verified against its integration's documentation (SESSION_KEYS) is a per-charge counter by definition,
+    # so it wins over a merely session-like name; an ambiguous (unknown) counter is never treated as verified.
+    for entity_id, text, known, state_class in found:
+        if known:
             return entity_id
-    for entity_id, text in found:
-        if not TOTAL.search(text):
+    for entity_id, text, known, state_class in found:
+        if energy_verdict(text, state_class, known) == "session":
             return entity_id
     return None
 
@@ -284,7 +317,8 @@ def device_entries(hass, device_id):
     for e in er.async_entries_for_device(registry, device_id):
         if e.disabled_by:
             continue
-        out.append({"entity_id": e.entity_id, "name": e.name or e.original_name or "", "device_class": e.device_class or e.original_device_class or ""})
+        out.append({"entity_id": e.entity_id, "name": e.name or e.original_name or "", "device_class": e.device_class or e.original_device_class or "",
+                    "platform": e.platform or "", "translation_key": e.translation_key or ""})
     return out
 
 
@@ -870,18 +904,48 @@ class ChargerLimit:
         """The energy sensor in kWh (Wh is converted, no unit counts as kWh), None when unknown."""
         return scaled(self.get(self.config["energy"]), ENERGY_UNITS)
 
-    def energy_is_total(self):
-        """True when the chosen energy sensor looks like a lifetime counter (it would show a wrong 'kWh this charge')."""
-        state = self.get(self.config["energy"])
-        if state is None:
-            return False
+    def registry_meta(self, entity):
+        """Stable entity-registry metadata of a sensor (platform, translation key, name). It is there even while the sensor
+        is temporarily unavailable, and it survives a renamed entity, so it is the best evidence for what it measures."""
+        try:
+            from homeassistant.helpers import entity_registry as er
+            entry = er.async_get(self.hass).async_get(entity)
+            if entry is not None:
+                return {"platform": entry.platform or "", "translation_key": entry.translation_key or "",
+                        "name": entry.name or entry.original_name or ""}
+        except Exception:  # noqa: BLE001 - without the registry the state's own attributes are used
+            pass
+        return {}
+
+    def energy_semantics(self):
+        """What the chosen energy sensor's reading means: 'session' (this charge), 'cumulative' (a running total that does
+        not start at 0 for each charge), 'unknown' (nothing says which), or None when no sensor is chosen. Decided from
+        stable metadata - the verified integration translation key, device and state class, last_reset and the name - and
+        never from the current value, so a single reading of 0.0 kWh cannot decide it."""
+        entity = self.config.get("energy")
+        if not entity:
+            return None
+        state = self.get(entity)
         attrs = getattr(state, "attributes", None) or {}
-        text = (str(self.config["energy"]) + " " + str(attrs.get("friendly_name") or "")).lower()
-        session = bool(SESSION.search(text))  # a session counter (Tuya 'Session energy') may be total_increasing but resets every charge
-        return (attrs.get("state_class") == "total_increasing" and not session) or bool(TOTAL.search(text) and not session)
+        meta = self.registry_meta(entity)
+        text = " ".join([str(entity), str(attrs.get("friendly_name") or ""), str(meta.get("name") or "")])
+        known = (str(meta.get("platform") or ""), str(meta.get("translation_key") or "")) in SESSION_KEYS
+        return energy_verdict(text, attrs.get("state_class"), known, bool(attrs.get("last_reset")))
+
+    def energy_is_total(self):
+        """True when the chosen energy sensor counts a running total (it would show a wrong 'kWh this charge')."""
+        return self.energy_semantics() == "cumulative"
+
+    def energy_unverified(self):
+        """True when nothing shows whether the sensor starts again for each charge. Uncertain, not a confirmed problem."""
+        return self.energy_semantics() == "unknown"
 
     def energy_reading(self):
-        """The energy of this charge: the live sensor, or the reading kept when the limit stopped the charger."""
+        """The energy of this charge: the live sensor, or the reading kept when the limit stopped the charger. None when the
+        sensor's semantics are not 'session' (a running total or an unproven counter): its absolute reading is never shown
+        as this charge's energy."""
+        if self.energy_is_total() or self.energy_unverified():
+            return None
         live = self.energy_kwh()
         return live if live is not None else self.state.get("energy_at_stop")
 

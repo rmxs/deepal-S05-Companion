@@ -105,6 +105,10 @@ window.__DEEPAL_COMPANION_UI = {
   normalize: config => mergeConfig(config, {}),
   resolveId,
   format: hass => haFmt(hass),
+  /* Page-level regional presentation, always from the effective Home Assistant settings (never a Companion setting). */
+  dateOnly: (iso, hass, long) => haDateOnly(iso, hass, long),
+  money: (hass, value, currency, digits) => haMoney(hass, value, currency, digits),
+  numberLocale: hass => haNumberLocale(hass),
   loadEnergy,
   notificationContext: {T, resolveId, TIRES, DIAG, OPEN_ITEMS},
   settingsCss: SETTINGS_CSS,

@@ -330,14 +330,18 @@ module.exports=async page=>{
     /* DST: Athens clocks go forward on 2026-03-29 (a 23 h day); two drives, one over each midnight */
     const d1=U(2026,2,28,21,50),d2=U(2026,2,28,22,0),d3=U(2026,2,28,22,20),e1=U(2026,2,29,20,50),e2=U(2026,2,29,21,0),e3=U(2026,2,29,21,10);
     const dst=run([[d1,1000],[d2,1004],[d3,1012],[e1,1012],[e2,1017],[e3,1020]],[[d1,'on'],[d3,'off'],[e1,'on'],[e3,'off']],'Europe/Athens',U(2026,2,27,22,0),3);
-    /* no odometer sample strictly inside the drive: it cannot be placed in time, the old behaviour (start day) stays */
+    /* no odometer sample strictly inside the drive: the distance is shared by elapsed time (an estimate) and conserved */
     const fb=run([[a,1000],[c,1012]],[[a,'on'],[c,'off']],'UTC',U(2026,0,1),2);
-    return {utc,inside,dst,fb};
+    const g1=U(2026,0,1,23,30),g2=U(2026,0,2,1,0),sixty=run([[g1,2000],[g2,2060]],[[g1,'on'],[g2,'off']],'UTC',U(2026,0,1),2);
+    const m1=U(2026,0,1,12,0),m2=U(2026,0,3,12,0),multi=run([[m1,0],[m2,96]],[[m1,'on'],[m2,'off']],'UTC',U(2026,0,1),3);
+    return {utc,inside,dst,fb,sixty,multi};
   });
   assert.deepEqual(split.utc,[4,8],'a drive over midnight is split by the odometer samples (23:50=1000, 00:00=1004, 00:20=1012)');
   assert.deepEqual(split.inside,[3,0],'a drive inside a day keeps its distance');
   assert.deepEqual(split.dst,[4,13,3],'DST day: parts follow the Home Assistant day boundaries and add up to 20 km');
-  assert.deepEqual(split.fb,[12,0],'no sample inside the drive: the whole distance stays on the start day');
+  assert.deepEqual(split.fb,[4,8],'no sample inside the drive: shared by elapsed time, 12 km conserved');
+  assert.deepEqual(split.sixty,[20,40],'60 km from 23:30 to 01:00 without samples: 20 + 40');
+  assert.deepEqual(split.multi,[24,48,24],'a two-day drive without samples is shared by elapsed time: 96 km conserved');
   const match=await page.evaluate(()=>{
     const M=window.__DEEPAL_COMPANION_ENERGY.matchBackendRow,p=n=>({cost:n});
     return {
@@ -430,4 +434,19 @@ module.exports=async page=>{
   console.log('PASS: costs tab totals and currencies, weekly columns, the This month list (Free, Not priced, newest first, no profiles button), and the Per day table.');
   console.log('PASS: HA-zone day boundaries across DST, no browser-time fallback, and aggregate estimate marker.');
   console.log('PASS: odometer split at midnight, session matching, autosave close/conflict/cleanup, cost states, charger vs battery side, active time.');
+  /* the daily chart uses ONE energy basis: charger side only when every session shown has it, else battery side for all */
+  const chart=await page.evaluate(()=>{
+    const EN=window.__DEEPAL_COMPANION_ENERGY,now=Date.UTC(2026,5,10,12),h=36e5,fmt=window.__DEEPAL_COMPANION_UI.format({locale:{language:'en'},config:{time_zone:'UTC'}});
+    const series=rows=>{const d=document.createElement('div');d.innerHTML=EN.renderChargingChart(rows,'en',now,{fmt,currency:'EUR'});return JSON.parse(d.querySelector('.cc-charts').dataset.ccSeries).map(x=>x.energy).filter(Boolean);};
+    const both=[{s:now-30*h,e:now-29*h,kwh:8,pricing:{energy:10,cost:2}},{s:now-29.5*h,e:now-29*h,kwh:5,pricing:{energy:6,cost:1}}];
+    const mixed=[{s:now-30*h,e:now-29*h,kwh:8,pricing:{energy:10,cost:2}},{s:now-29.5*h,e:now-29*h,kwh:5}];
+    const batt=[{s:now-30*h,e:now-29*h,kwh:8},{s:now-29.5*h,e:now-29*h,kwh:5}];
+    const gaps=[{s:now-30*h,e:now-29*h,kwh:null,pricing:{energy:null}},{s:now-29.5*h,e:now-29*h,kwh:0},{s:now-60*h,e:now-59*h,kwh:4}];
+    return {both:series(both),mixed:series(mixed),batt:series(batt),gaps:series(gaps)};
+  });
+  assert.deepEqual(chart.both,[16],'every session has the charger side: the day is the sum of charger sides');
+  assert.deepEqual(chart.mixed,[13],'one session lacks the charger side: the whole day is on the battery side (8+5), never 10+5');
+  assert.deepEqual(chart.batt,[13],'battery-side-only days add the battery side');
+  assert.deepEqual(chart.gaps,[4],'missing and zero energy add nothing and never become a number');
+  console.log('PASS: the daily charging chart keeps one energy basis per chart.');
 };

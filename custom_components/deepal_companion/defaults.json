@@ -5,6 +5,7 @@
   "image_scale": 1.2,
   "hero_space": "standard",
   "image_aspect": null,
+  "drive": "2wd",
   "powertrain": "auto",
   "fuel_max": 0,
   "confirm": [
@@ -83,7 +84,8 @@
     "power_status",
     "charge_status",
     "charge_plan",
-    "charger_limit"
+    "charger_limit",
+    "next_service"
   ],
   "info_custom": [],
   "entities": {},

@@ -51,7 +51,9 @@ const styles=`
 .tl-node{position:relative;z-index:1;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;color:rgb(var(--tone));background:var(--ds-card);box-shadow:inset 0 0 0 40px rgba(var(--tone),.14)}
 .tl-node ha-icon{--mdc-icon-size:16px}
 .tl-card{display:grid;gap:1px;padding:3px 0 0;border:0;border-radius:0;background:none;color:var(--ds-fg);font:inherit;text-align:left;width:100%;box-sizing:border-box;min-width:0}
-button.tl-card{cursor:pointer}
+/* a timeline entry never moves when it is pressed or opened; only its details expand downwards */
+button.tl-card{cursor:pointer;scale:none;transform:none;transition:none}
+.carlog-tile{scale:none;transform:none}
 .tl-top{display:flex;align-items:baseline;gap:8px}
 .tl-top strong{flex:1;min-width:0}
 .tl-top time{font-size:12px;color:var(--ds-fg2);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -63,9 +65,10 @@ button.tl-card[aria-expanded=true] .tl-chev{transform:rotate(180deg)}
 .tl-item.important .tl-card,.tl-item.critical .tl-card{padding-left:8px;border-left:2px solid rgb(var(--ds-warn))}
 .tl-item.critical .tl-card{border-left-color:rgb(var(--ds-bad))}
 .tl-item.important .tl-card strong,.tl-item.critical .tl-card strong{font-weight:600}
-.tl-steps{list-style:none;margin:6px 0 2px;padding:2px 2px 0;display:grid}
+.tl-steps{list-style:none;margin:6px 0 2px;padding:2px 0 0 16px;display:grid}
 .tl-steps[hidden]{display:none}
-.tl-steps li{display:grid;grid-template-columns:62px 16px minmax(0,1fr);column-gap:10px;padding:4px 0;font-size:12.5px;color:var(--ds-fg)}
+/* the child list stays next to its group: a short time, the dot rail, then the text, not a column pushed to the middle */
+.tl-steps li{display:grid;grid-template-columns:max-content 16px minmax(0,1fr);column-gap:8px;padding:4px 0;font-size:12.5px;color:var(--ds-fg)}
 .tl-steps time{font-size:12px;color:var(--ds-fg2);font-variant-numeric:tabular-nums;white-space:nowrap;padding-top:2px}
 .tl-dot{position:relative;display:block}
 .tl-dot::before{content:"";position:absolute;left:3px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--ds-card);border:2px solid rgb(var(--tone,var(--ds-info)))}
@@ -84,6 +87,64 @@ const CATS=[['all','mdi:pulse','All'],['security','mdi:shield-lock-outline','Sec
 const ABOUT={security:'Locking and unlocking, doors, trunk, hood and windows, and a warning when the car is left unlocked.',charging:'Cable connected or disconnected, and each charge with its start and end level and duration.',others:'Warning lights, key battery, tyre alarms, lost connection or data, and preconditioning.'};
 const SEVC={info:'var(--ds-info)',important:'var(--ds-warn)',critical:'var(--ds-bad)'};
 const RANK={info:0,important:1,critical:2};
+/* Home Assistant's own formatter (same output as the rest of Companion), with a locale fallback: a formatter that is missing
+   or returns nothing must never leave a blank timestamp or a separator with nothing after it. */
+let formatCache=null;
+function panelFormat(hass){
+  if(formatCache&&formatCache.hass===hass)return formatCache.out;
+  let f=null;try{f=window.__DEEPAL_COMPANION_UI?.format?.(hass)||null;}catch(_){f=null;}
+  const locale=(hass&&hass.locale&&hass.locale.language)||'en';
+  const zone=(hass&&hass.locale&&hass.locale.time_zone)||(hass&&hass.config&&hass.config.time_zone)||undefined;
+  const intl=(opts,ms)=>{try{return new Intl.DateTimeFormat(locale,{...opts,...(zone?{timeZone:zone}:{})}).format(new Date(ms));}catch(_){return '';}};
+  const wrap=(fn,fallback)=>(value,...rest)=>{let out='';try{out=fn?fn(value,...rest)||'':'';}catch(_){out='';}return !out||out==='—'?fallback(value,...rest)||'':out;};
+  /* the same names the shared formatter uses, so a caller never asks for a function this object does not have */
+  const wdm=wrap(f?.wdm,ms=>intl({weekday:'long',day:'numeric',month:'long'},ms));
+  const wdh=wrap(f?.wdh,ms=>intl({weekday:'short',day:'numeric',hour:'2-digit',minute:'2-digit'},ms));
+  const out={hm:wrap(f?.hm,(ms,r)=>intl({hour:'2-digit',minute:'2-digit',...(r?{second:'2-digit'}:{})},ms)),
+    date:wrap(f?.date,ms=>intl({day:'2-digit',month:'2-digit',year:'numeric'},ms)),
+    dm:wrap(f?.dm,ms=>intl({day:'numeric',month:'short'},ms)),wdm,wdh,wd:wdm,dt:wdh};
+  formatCache={hass,out};return out;
+}
+/* One grouped entry's wording, shared by the Car logs timeline and the Control Center preview: the preview must describe the
+   same session the same way, so the grouping exists once. Rows of one session (a charge, a preconditioning run, a parking
+   session) become one entry. Pure: no DOM, no state. */
+export function carLogGroup(rows,{t,format}){
+  const byTime=[...rows].sort((a,b)=>a.time-b.time),first=byTime[0],last=byTime[byTime.length-1];
+  const label=row=>{const m=/^(.*) (opened|closed|cleared)$/.exec(row.title);return m&&row.kind!=='precondition'?t('{0} '+m[2],t(m[1])):t(row.title);};
+  const level=(a,b)=>(a!=null&&b!=null?Math.round(a)+'% → '+Math.round(b)+'%':b!=null?Math.round(b)+'%':a!=null?Math.round(a)+'%':'');
+  const span=minutes=>minutes>=60?t('{0} h {1} min',Math.floor(minutes/60),minutes%60):t('{0} min',minutes);
+  const isCharge=rows.some(r=>r.kind==='charging_start'||r.kind==='charging_end'),isPre=rows.some(r=>r.kind==='precondition');
+  const end=isCharge?byTime.find(r=>r.kind==='charging_end'):isPre?byTime.find(r=>!/ on$/.test(r.title)):null;
+  const cat=isCharge?'charging':isPre?'others':rows.some(r=>r.cat==='security')?'security':'others',sev=rows.reduce((m,r)=>RANK[r.sev]>RANK[m]?r.sev:m,'info'),d=end?.detail||{};
+  const lockRow=[...rows].sort((a,b)=>b.time-a.time).find(r=>r.kind==='locked'||r.kind==='unlocked');
+  let head,sub,badge,when;
+  if(isCharge){
+    const startLevel=d.start_level??byTime.find(r=>r.kind==='charging_start')?.detail?.level;
+    head=end?(d.level!=null?t('Charging ended at {0}%',Math.round(d.level)):t('Charging ended')):t('Charging');
+    sub=end?[d.kwh?t('+{0} kWh',d.kwh):'',level(startLevel,d.level)].filter(Boolean).join(' · '):[level(null,first.detail?.level),t('in progress')].filter(Boolean).join(' · ');
+    badge=end&&d.minutes!=null?span(d.minutes):'';
+    when=end?format.hm(first.time*1000)+'–'+format.hm(last.time*1000):format.hm(first.time*1000);
+  }else if(isPre){
+    head=t('Preconditioning');
+    sub=end?[end.detail?.temperature!=null?end.detail.temperature+' °C':'',label(end)].filter(Boolean).join(' · '):t('in progress');
+    badge=end&&d.minutes!=null?span(d.minutes):'';
+    when=end?format.hm(first.time*1000)+'–'+format.hm(last.time*1000):format.hm(first.time*1000);
+  }else if(cat==='others'&&!lockRow){
+    /* a single warning (key battery, tyre, lost connection): its own title, no parking summary */
+    head=label(last);sub='';badge='';when=format.hm(last.time*1000);
+  }else{
+    head=lockRow?.kind==='locked'?t('Parked & secured'):rows.some(r=>r.kind==='unlocked')?t('Unlocked & opened'):t('Doors and windows');
+    const parts=[],n=kind=>rows.filter(r=>r.kind===kind).length;
+    const add=(count,key)=>{if(count)parts.push(t(key,count));};
+    add(n('door_closed'),'Doors closed: {0}');add(n('door_open'),'Doors opened: {0}');add(n('window_closed'),'Windows closed: {0}');add(n('window_open'),'Windows opened: {0}');
+    for(const k of ['trunk_open','trunk_closed','hood_open','hood_closed']){const r=rows.find(x=>x.kind===k);if(r)parts.push(label(r));}
+    const lastLock=[...rows].sort((a,b)=>b.time-a.time).find(r=>r.kind==='locked'||r.kind==='unlocked');
+    if(lastLock)parts.push(lastLock.kind==='locked'?t('Doors locked'):t('Doors unlocked'));
+    sub=parts.join(' · ');badge=t('{0} changes',rows.length);when=format.hm(last.time*1000);
+  }
+  const icon=isCharge?'mdi:ev-station':isPre?'mdi:fan':lockRow?.kind==='locked'?'mdi:lock-outline':'mdi:car-door';
+  return {head,sub,badge,when,cat,sev,icon,tone:sev==='critical'?'var(--ds-bad)':sev==='important'?'var(--ds-warn)':(TONES[cat]||TONES.security),first:first.time,last:last.time,changes:rows.length};
+}
 let views=0; /* each mounted car log gets its own id prefix, so two views never share an element id */
 export async function mountCarLog(panel,stage){
   const t=(...args)=>panel.t(...args);
@@ -93,7 +154,7 @@ export async function mountCarLog(panel,stage){
   const q=selector=>host.querySelector(selector);
   let dead=false,busy=false,again=false,timer=null,soon=null,unsub=null,data=null,filter=null,failure='',range='30',all=[],fresh=true,older={more:false,before:null};
   const uid='carlog'+(++views),owner={...panel.selected},open=new Set(),dayOpen=new Map(); /* dayOpen: day key -> expanded, only for days the user toggled; the newest day is open by default */
-  const F=()=>window.__DEEPAL_COMPANION_UI.format(panel._hass);
+  const F=()=>panelFormat(panel._hass);
   const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;};
   const icon=(name,cls)=>{const i=document.createElement('ha-icon');i.setAttribute('icon',name);i.setAttribute('aria-hidden','true');if(cls)i.className=cls;return i;};
   const title=row=>{const m=/^(.*) (opened|closed|cleared)$/.exec(row.title);return m&&row.kind!=='precondition'?t('{0} '+m[2],t(m[1])):t(row.title);};
@@ -180,32 +241,12 @@ export async function mountCarLog(panel,stage){
     return parts.join(' · ');
   }
   function groupItem(session,rows){
-    const asc=[...rows].sort((a,b)=>a.time-b.time),first=asc[0],last=asc[asc.length-1],f=F();
-    const isCharge=rows.some(r=>r.kind==='charging_start'||r.kind==='charging_end'),isPre=rows.some(r=>r.kind==='precondition');
-    const end=isCharge?asc.find(r=>r.kind==='charging_end'):isPre?asc.find(r=>!/ on$/.test(r.title)):null;
-    const cat=isCharge?'charging':isPre?'others':'security',sev=worst(rows),d=end?.detail||{};
-    let head,sub,badge,when;
-    if(isCharge){
-      const startLevel=d.start_level??asc.find(r=>r.kind==='charging_start')?.detail?.level;
-      head=end?(d.level!=null?t('Charging ended at {0}%',Math.round(d.level)):t('Charging ended')):t('Charging');
-      sub=end?[d.kwh?t('+{0} kWh',d.kwh):'',levelText(startLevel,d.level)].filter(Boolean).join(' · '):[levelText(null,first.detail?.level),t('in progress')].filter(Boolean).join(' · ');
-      badge=end&&d.minutes!=null?span(d.minutes):'';
-      when=end?f.hm(first.time*1000)+'–'+f.hm(last.time*1000):f.hm(first.time*1000);
-    }else if(isPre){
-      head=t('Preconditioning');
-      sub=end?[end.detail?.temperature!=null?end.detail.temperature+' °C':'',title(end)].filter(Boolean).join(' · '):t('in progress');
-      badge=end&&d.minutes!=null?span(d.minutes):'';
-      when=end?f.hm(first.time*1000)+'–'+f.hm(last.time*1000):f.hm(first.time*1000);
-    }else{
-      const lockRow=[...rows].sort((a,b)=>b.time-a.time).find(r=>r.kind==='locked'||r.kind==='unlocked');
-      head=lockRow?.kind==='locked'?t('Parked & secured'):rows.some(r=>r.kind==='unlocked')?t('Unlocked & opened'):t('Doors and windows');
-      sub=parkSummary(rows);badge=t('{0} changes',rows.length);when=f.hm(last.time*1000);
-    }
-    const item=el('div','tl-item '+sev);
-    const n=el('span','tl-node');n.style.setProperty('--tone',tone({sev,cat}));n.append(icon(isCharge?'mdi:ev-station':isPre?'mdi:fan':(lockRow=>lockRow?.kind==='locked'?'mdi:lock-outline':'mdi:car-door')([...rows].sort((a,b)=>b.time-a.time).find(r=>r.kind==='locked'||r.kind==='unlocked'))));
+    const g=carLogGroup(rows,{t,format:F()});
+    const item=el('div','tl-item '+g.sev);
+    const n=el('span','tl-node');n.style.setProperty('--tone',g.tone);n.append(icon(g.icon));
     const card=el('button','tl-card');card.type='button';card.setAttribute('aria-expanded',open.has(session)?'true':'false');
-    const top=el('div','tl-top');top.append(el('strong',null,head));if(badge)top.append(el('span','tl-badge',badge));top.append(el('time',null,when),icon('mdi:chevron-down','tl-chev'));
-    card.append(top);if(sub)card.append(el('p',null,sub));
+    const top=el('div','tl-top');top.append(el('strong',null,g.head));if(g.badge)top.append(el('span','tl-badge',g.badge));top.append(el('time',null,g.when),icon('mdi:chevron-down','tl-chev'));
+    card.append(top);if(g.sub)card.append(el('p',null,g.sub));
     const steps=stepList(rows,session);card.append(steps);
     card.onclick=()=>{const on=!open.has(session);on?open.add(session):open.delete(session);card.setAttribute('aria-expanded',on?'true':'false');steps.hidden=!on;};
     item.append(n,card);return item;
