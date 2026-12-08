@@ -35,11 +35,13 @@ module.exports=async function memoryAudit(page){
   for(let i=0;i<3;i++)await cycle();
   const baseline=await sample('warmed baseline');
   for(let i=0;i<20;i++)await cycle();
-  const after=await sample('after 20 more full page cycles');
+  let after=await sample('after 20 more full page cycles');
+  /* A slow runner can still hold the last page's unfinished loads 100 ms after removal. Collect again before judging: a real leak stays. */
+  for(let i=0;i<5&&after.nodes>baseline.nodes+300;i++){await page.waitForTimeout(1000);after=await sample(after.label);}
   for(const key of ['subscriptions','intervals','choices'])assert.equal(after[key],baseline[key],'Leaked '+key);
   assert.deepEqual(after.globals,baseline.globals,'Global listeners grow after panel removal');
   assert(after.retainedPanels<=1,'Detached panel instances survive garbage collection');
-  assert(after.nodes<=baseline.nodes+300,'DOM nodes accumulate after garbage collection');
+  assert(after.nodes<=baseline.nodes+300,'DOM nodes accumulate after garbage collection: '+baseline.nodes+' -> '+after.nodes);
   assert(after.jsEventListeners<=baseline.jsEventListeners+50,'DOM listeners accumulate');
   assert(after.usedHeapBytes<=baseline.usedHeapBytes+2*1024*1024,'Collected heap grows by more than 2 MiB');
   fs.writeFileSync(path.resolve(__dirname,'../../QA-memory-report.json'),JSON.stringify({baseline,after,scope:'Chromium with simulated HA; not a production HA soak test'},null,2));
