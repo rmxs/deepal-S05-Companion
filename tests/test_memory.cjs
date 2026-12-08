@@ -26,6 +26,11 @@ module.exports=async function memoryAudit(page){
     });
   }
   async function sample(label){
+    /* Chromium's computed-style cache can keep the last removed page alive through an SVG mask (url(#id)) until the cache is
+       next cleared, at a moment that differs between machines (1031 or 3914 nodes for the same page). A root font-size change
+       clears it, so every sample measures the same state and no closed page may remain. */
+    await page.evaluate(async()=>{const root=document.documentElement,frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      root.style.fontSize='17px';document.body.offsetWidth;await frame();root.style.fontSize='';document.body.offsetWidth;await frame();});
     await page.waitForTimeout(100);await cdp.send('HeapProfiler.collectGarbage');await cdp.send('HeapProfiler.collectGarbage');
     const dom=await cdp.send('Memory.getDOMCounters'),heap=await cdp.send('Runtime.getHeapUsage');
     const globals=await cdp.send('Runtime.evaluate',{expression:'Object.fromEntries([...["window","document"].map(name=>[name,Object.fromEntries(Object.entries(getEventListeners(globalThis[name])).map(([type,rows])=>[type,rows.length]))])])',includeCommandLineAPI:true,returnByValue:true});
@@ -35,12 +40,10 @@ module.exports=async function memoryAudit(page){
   for(let i=0;i<3;i++)await cycle();
   const baseline=await sample('warmed baseline');
   for(let i=0;i<20;i++)await cycle();
-  let after=await sample('after 20 more full page cycles');
-  /* A slow runner can still hold the last page's unfinished loads 100 ms after removal. Collect again before judging: a real leak stays. */
-  for(let i=0;i<5&&after.nodes>baseline.nodes+300;i++){await page.waitForTimeout(1000);after=await sample(after.label);}
+  const after=await sample('after 20 more full page cycles');
   for(const key of ['subscriptions','intervals','choices'])assert.equal(after[key],baseline[key],'Leaked '+key);
   assert.deepEqual(after.globals,baseline.globals,'Global listeners grow after panel removal');
-  assert(after.retainedPanels<=1,'Detached panel instances survive garbage collection');
+  assert.equal(after.retainedPanels,0,'Detached panel instances survive garbage collection');
   assert(after.nodes<=baseline.nodes+300,'DOM nodes accumulate after garbage collection: '+baseline.nodes+' -> '+after.nodes);
   assert(after.jsEventListeners<=baseline.jsEventListeners+50,'DOM listeners accumulate');
   assert(after.usedHeapBytes<=baseline.usedHeapBytes+2*1024*1024,'Collected heap grows by more than 2 MiB');
