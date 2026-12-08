@@ -9,7 +9,7 @@
  * (MIT) — see THIRD_PARTY_NOTICES.md in the card folder.
  */
 (() => {
-const CARD_VERSION = "2.1.0"; // the build overwrites this with the package version
+const CARD_VERSION = "2.1.1"; // the build overwrites this with the package version
 const CARD_CREDIT = "Made with ♥ in Greece · L.K.";
 const TAG = "deepal-companion-card";
 const SETTINGS_TAG = "deepal-companion-settings";
@@ -777,7 +777,7 @@ const I18N = {
     return new Promise((res) => {
       if (LANGS[code]) return res(true);
       const s = document.createElement("script");
-      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261208-04`; s.async = true;
+      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261208-05`; s.async = true;
       s.onload = () => res(!!LANGS[code]); s.onerror = () => res(false);
       document.head.appendChild(s);
     });
@@ -1699,7 +1699,7 @@ ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off
 .pc.cpq .cpc { grid-template-rows:auto 1fr; } .pc.cpq .cpc > .lab { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:32px; min-width:0; }
 .pc.cpq .cpc input[type=time], .pc.cpq .cpfb { height:52px; min-height:52px; box-sizing:border-box; margin:0; width:100%; min-width:0; }
 .pc.cpq .cpfb { flex-wrap:nowrap; flex-direction:row; align-items:center; justify-content:space-between; gap:5px; padding:0 8px; overflow:hidden; } .pc.cpq .cpfb b { flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:5px; margin:0; text-align:left; font-size:12px; line-height:1.2; white-space:nowrap; } .pc.cpq .cpfb em { font-style:normal; min-width:0; overflow:hidden; text-overflow:ellipsis; } .pc.cpq .cpfb b em { flex:0 1 auto; } .pc.cpq .cpfb .i { flex:none; width:16px; height:16px; --mdc-icon-size:16px; color: rgb(var(--ds-ac)); } .pc.cpq .cpfb span { flex:none; font-size:10px; line-height:1.2; white-space:nowrap; }
-.cpsave { width:100%; margin-top:14px; min-height:48px; border:0; border-radius: var(--ctl-cta); background: rgb(var(--ds-ac)); color:rgb(var(--ds-ac-ink)); font:inherit; font-size:15px; font-weight:600; cursor:pointer; } .cpsave:disabled { background: var(--ds-soft); color: var(--ds-fg2); box-shadow: inset 0 0 0 1px var(--ds-line); cursor:default; } .cptz { margin:8px 0 0; text-align:center; font-size:11px; line-height:1.3; color: var(--ds-fg2); opacity:.8; }
+.cpsave { width:100%; margin-top:14px; min-height:48px; border:0; border-radius: var(--ctl-cta); background: rgb(var(--ds-ac)); color:rgb(var(--ds-ac-ink)); font:inherit; font-size:15px; font-weight:600; cursor:pointer; } .cpsave:disabled { background: var(--ds-soft); color: var(--ds-fg2); box-shadow: inset 0 0 0 1px var(--ds-line); cursor:default; } .cptz { margin:8px 0 0; text-align:center; font-size:11px; line-height:1.3; color: var(--ds-fg2); opacity:.8; } .cpne { margin:10px 2px 0; font-size:12px; line-height:1.35; color: var(--ds-fg2); }
 .lkask { margin-top:14px; padding:14px; border-radius:var(--cp-item-r); border:1px solid var(--cp-off-line); background: var(--cp-off-bg); animation: lkask .22s ease-out; } .lkask.w { border-color: rgba(var(--ds-warn), .45); background: rgba(var(--ds-warn), .08); } .lkask b { display:block; font-size:15px; color: var(--ds-fg); } .lkask p { margin:4px 0 12px; font-size:13px; color: var(--ds-fg2); }
 .lkbtn { display:flex; gap:10px; } .lkbtn button { flex:1; min-height:48px; border-radius:var(--cp-item-r); border:1px solid var(--cp-off-line); background:transparent; color: var(--ds-fg); font:inherit; font-size:15px; font-weight:600; cursor:pointer; } .lkbtn button.go { color: var(--cp-accent); background: var(--cp-on-bg); border-color: var(--cp-on-line); } .lkask.w .lkbtn button.go { color: rgb(var(--ds-warn)); background: rgba(var(--ds-warn), .16); border-color: rgba(var(--ds-warn), .5); }
 @keyframes lkask { from { opacity:0; transform: translateY(10px); } to { opacity:1; transform:none; } } @media (prefers-reduced-motion:reduce) { .lkask { animation:none; } }
@@ -2569,7 +2569,7 @@ class DeepalS05Card extends HTMLElement {
       hass: () => this._hass, preview: () => this._isCompanionPreview, previewMode: () => this._previewMode, fmtNum: (v, d) => this._fmtNum(v, d),
       toast: (m, t) => this._toast(m, t), failToast: (e) => this._failToast(e), closeSheet: () => this._closeSheet(), force: () => this._force(),
       style: () => this._pcStyle, /* the preconditioning panel stylesheet is shared with that sheet, so the card loads and keeps it */
-      loadStyle: async () => { try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261208-04`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; } } });
+      loadStyle: async () => { try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261208-05`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; } } });
   }
   _planHas() { return this._charging().planHas(); }
   _planOn() { return this._charging().planOn(); }
@@ -2665,7 +2665,7 @@ class DeepalS05Card extends HTMLElement {
     if (h && h.user && h.user.is_admin === false) return fail("Notifications are only available to administrators.");
     try {
       const request = (op, data) => h.companionRequest(op, data);
-      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261208-04`), request("notifications_history", { limit: 5 })]);
+      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261208-05`), request("notifications_history", { limit: 5 })]);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._nfAct = mod.mountActivity(host, request, { loaderHtml, loaderCss:LOADER_CSS, format:haFmt, t: T, compact: true, unread: this._nfOpenUnread || 0 }, (m, err) => this._toast(m, err ? "error" : undefined),()=>this._hass);
@@ -2685,7 +2685,7 @@ class DeepalS05Card extends HTMLElement {
     const gone = () => this._pcEl !== d, h = this._hass;
     if (!h || !h.companionRequest) { d.innerHTML = `<p class="hint">${esc(T("Preconditioning needs the Deepal Companion integration."))}</p>`; return; }
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261208-04`);
+      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261208-05`);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._pcAct = mod.mountPrecondition(host, { request: (op, data) => h.companionRequest(op, data), t: T, loaderHtml, loaderCss: LOADER_CSS, mode: "quick", admin: !!(this._rawHass || this._hass)?.user?.is_admin, onMore: (section) => this._openPreconditionSettings(section),
@@ -3913,7 +3913,7 @@ function loadEnergy() {
     const bad = () => { _enP = null; res(false); };
     if (Eg() && Eg().init) return ok();
     const sc = document.createElement("script");
-    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261208-04`; sc.async = true; sc.onload = ok; sc.onerror = bad;
+    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261208-05`; sc.async = true; sc.onload = ok; sc.onerror = bad;
     document.head.appendChild(sc);
   }));
 }
@@ -5890,24 +5890,27 @@ class CompanionCharging {
   planOn() { return this.deps.s("switch.charge_schedule") === "on"; }
   planFullHas() { return !!this.deps.obj("switch.charge_schedule_to_full"); }
   planFull() { return this.planFullHas() && this.deps.s("switch.charge_schedule_to_full") === "on"; }
+  /* A car without the Until full switch (S05 EV) takes a plan with only a start time, like the car and the Deepal app do: the End
+     field may stay empty and the car then charges until it is done. True when this draft is such a plan. */
+  planEndless(q) { return !!q && !q.full && !q.end && !this.planFullHas(); }
   /* Deepal Alternative marks a plan saved in the Deepal app or on the car (S05 PHEV) as not controllable: the car rejects changing it from Home Assistant. A missing attribute (BEV, older versions) means controllable. */
   planLocked() { return (this.deps.obj("switch.charge_schedule") || {}).attributes?.controllable === false; }
   /* The editor is read only for a plan set in the app or car, or for a user without permission to control the plan. */
   planReadOnly() { return this.planLocked() || this.planDenied(); }
   planVal(on, a, b, full) { return on && a && (full || b) ? (full ? T("From {0}", a) : `${a}–${b}`) : T("Off"); }
-  planTime(k) { const v = this.deps.s("time." + k); return v ? String(v).slice(0, 5) : ""; }
+  planTime(k) { const v = String(this.deps.s("time." + k) || "").slice(0, 5); return /^\d\d:\d\d$/.test(v) ? v : ""; } /* "" for unknown: a plan without an end reports none */
   planBtn() {
     if (!this.planHas() || this.deps.config().plan_button === false) return "";
     const on = this.planOn();
     return `<button class="cpb${on ? " on" : ""}" data-plan aria-label="${esc(T("Charge plan"))}" title="${esc(T("Charge plan"))}">${ico("plan")}${on ? '<i class="cpd"></i>' : ""}</button>`;
   }
-  planSub(q) { return q.on ? (q.full ? T("Charging from {0} until full", q.start || "--:--") : T("Charging {0}–{1}", q.start || "--:--", q.end || "--:--")) : T("Off"); }
+  planSub(q) { return q.on ? (this.planEndless(q) ? T("From {0}", q.start || "--:--") : q.full ? T("Charging from {0} until full", q.start || "--:--") : T("Charging {0}–{1}", q.start || "--:--", q.end || "--:--")) : T("Off"); }
   /* The Deepal app refuses a plan whose end is less than 30 minutes after its start (across midnight too). */
   planGap(a, b) { const m = (t) => { const [h, n] = String(t).split(":").map(Number); return h * 60 + n; }; return ((m(b) - m(a)) % 1440 + 1440) % 1440; }
   /* Save stays off until something differs from what the car has now (switch, start, end or Until full). */
   planChanged(q) { const full = this.planFull(); return q.on !== this.planOn() || q.start !== this.planTime("charge_schedule_start") || !!q.full !== full || (!q.full && q.end !== this.planTime("charge_schedule_end")); }
   planSyncSave() { const sv = this.planEl?.querySelector("[data-plan-save]"); if (sv) sv.disabled = !!this.busy || this.planReadOnly() || !this.planOk(this.draft) || !this.planChanged(this.draft); }
-  planOk(q) { return !!q.start && (!!q.full || (!!q.end && this.planGap(q.start, q.end) >= 30)); }
+  planOk(q) { return !!q.start && (!!q.full || this.planEndless(q) || (!!q.end && this.planGap(q.start, q.end) >= 30)); }
   async planPaint() {
     const d = this.planEl; if (!d) return;
     if (this.deps.style() === undefined) { /* the time fields and labels are the preconditioning panel's own, so its stylesheet is reused */
@@ -5922,12 +5925,13 @@ class CompanionCharging {
     /* End: a small "Until full" pill sits on the End card; when on, the time field becomes "Until full / No cutoff" */
     const pill = hasFull ? `<button type="button" class="cpfp${q.full ? " on" : ""}" data-plan-full aria-pressed="${q.full ? "true" : "false"}" aria-label="${esc(T("Charge until full"))}" title="${esc(T("No end time: the car charges until the battery is full."))}"${dis}>${esc(T("Until full"))}</button>` : "";
     const endCard = `<div class="f cpc"><div class="lab"><span>${esc(T("End"))}</span>${pill}</div>${q.full ? `<div class="cpfb"><b>${ico("battery")}<em>${esc(T("Until full"))}</em></b><span>${esc(T("No cutoff"))}</span></div>` : `<input type="time" data-plan-t="end" aria-label="${esc(T("End"))}" value="${esc(q.end)}"${dis}>`}</div>`;
+    const endless = !hasFull ? `<p class="cpne" data-plan-endless${this.planEndless(q) ? "" : ' style="display:none"'}>${esc(T("No end time: the car charges until the battery is full."))}</p>` : "";
     d.innerHTML = `<style>${this.deps.style()}</style>${lk ? `<p class="lkh" data-plan-locked>${esc(T("This plan was set in the Deepal app or in the car. Turn it off there first, then set it here."))}</p>` : denied ? `<p class="lkh" data-plan-denied>${esc(T("You do not have permission to change the charge plan."))}</p>` : ""}<button class="cpr${q.on ? " on" : ""}" data-plan-sw role="switch" aria-checked="${q.on}"${dis}><span>${esc(T("Scheduled charging"))}<small data-plan-sub>${esc(this.planSub(q))}</small></span><i class="sw ${q.on ? "on" : ""}"></i></button>
-      <div class="pc cpq"><div class="two">${fld("Start", "start")}${endCard}</div></div>
+      <div class="pc cpq"><div class="two">${fld("Start", "start")}${endCard}</div></div>${endless}
       <button class="cpsave" data-plan-save${lk || denied || this.busy || !this.planOk(q) || !this.planChanged(q) ? " disabled" : ""}>${esc(T("Save plan"))}</button>${ptz ? `<p class="cptz">${esc(T("Car time zone"))} ${esc(ptz)}</p>` : ""}`;
     const fb = d.querySelector("[data-plan-full]");
     if (fb) fb.addEventListener("click", () => { this.draft.full = !this.draft.full; this.planPaint(); d.querySelector("[data-plan-full]")?.focus({ preventScroll: true }); });
-    d.querySelectorAll("[data-plan-t]").forEach((i) => i.addEventListener("input", () => { this.draft[i.dataset.planT] = i.value; this.planSyncSave(); const sub = d.querySelector("[data-plan-sub]"); if (sub) sub.textContent = this.planSub(this.draft); }));
+    d.querySelectorAll("[data-plan-t]").forEach((i) => i.addEventListener("input", () => { this.draft[i.dataset.planT] = i.value; this.planSyncSave(); const sub = d.querySelector("[data-plan-sub]"); if (sub) sub.textContent = this.planSub(this.draft); const note = d.querySelector("[data-plan-endless]"); if (note) note.style.display = this.planEndless(this.draft) ? "" : "none"; }));
   }
   async planAct(b) {
     const q = this.draft; if (!q || this.busy || this.planReadOnly()) return;
@@ -5945,11 +5949,11 @@ class CompanionCharging {
   }
   /* What is wrong with a draft before anything is sent ("" when it can be sent). Shared with the Control Center's plan editor. */
   planProblem(q) {
-    const full = !!q.full && this.planFullHas(), tm = /^\d\d:\d\d$/;
+    const full = !!q.full && this.planFullHas(), tm = /^\d\d:\d\d$/, open = this.planEndless(q);
     if (this.planLocked()) return T("This plan was set in the Deepal app or in the car. Turn it off there first, then set it here.");
     if (this.planDenied()) return T("You do not have permission to change the charge plan.");
-    if (!tm.test(q.start) || (!full && !tm.test(q.end))) return T(full ? "Choose a start time." : "Choose a start and end time.");
-    if (!full && this.planGap(q.start, q.end) < 30) return T("The end time must be at least 30 minutes after the start time.");
+    if (!tm.test(q.start) || (!full && !open && !tm.test(q.end))) return T(full || open ? "Choose a start time." : "Choose a start and end time.");
+    if (!full && !open && this.planGap(q.start, q.end) < 30) return T("The end time must be at least 30 minutes after the start time.");
     return "";
   }
   /* The commands for a valid draft: the Deepal schedule service, then the Until full switch when it changes. Shared with the
@@ -5960,8 +5964,14 @@ class CompanionCharging {
     const old = this.planTime("charge_schedule_end"), m = (t) => { const [h, n] = t.split(":").map(Number); return h * 60 + n; };
     const plus8 = (() => { const v = (m(q.start) + 480) % 1440; return String(Math.floor(v / 60)).padStart(2, "0") + ":" + String(v % 60).padStart(2, "0"); })();
     const end = tm.test(q.end) && this.planGap(q.start, q.end) >= 30 ? q.end : (tm.test(old) && this.planGap(q.start, old) >= 30 ? old : plus8);
-    const change = this.planFullHas() && full !== this.planFull();
+    const change = this.planFullHas() && full !== this.planFull(), open = this.planEndless(q);
     const h = this.deps.hass();
+    /* No end time on a car without the Until full switch: the Deepal schedule service always needs an end, so only the Companion
+       backend can send it (it asks Deepal Alternative for a plan without an end, as the car and the Deepal app save it). */
+    if (open) {
+      if (!h.companionRequest) throw new Error(T("A plan without an end time needs the Deepal Companion integration."));
+      await h.companionRequest("plan_set", { start_time: q.start, end_time: end, enabled: !!q.on, no_end: true }); return;
+    }
     /* The backend checks the user's permission on the plan entities and sends the same two commands (the schedule service, then the Until full switch when it changes). Without the Companion backend the card sends them itself. */
     if (h.companionRequest) { await h.companionRequest("plan_set", { start_time: q.start, end_time: end, enabled: !!q.on, ...(change ? { until_full: full } : {}) }); return; }
     await h.callService("deepal", "set_charge_schedule", { start_time: q.start, end_time: end, enabled: !!q.on });
@@ -6444,7 +6454,7 @@ function companionCurveUpdate(){
   if(this._chargingCurve){this._chargingCurve.update();return;}
   if(!this._curveLoad){
     const token={};this._curveLoad=token;
-    import('/deepal_companion/frontend/charging-curve.js?v=2.1.0&rev=20261208-04').then(module=>{
+    import('/deepal_companion/frontend/charging-curve.js?v=2.1.1&rev=20261208-05').then(module=>{
       if(this._curveLoad!==token||!this.isConnected)return;
       this._curveLoad=null;this._chargingCurve=module.mountCurve(this);this._chargingCurve.update();
     }).catch(()=>{if(this._curveLoad===token){this._curveLoad=null;this._toast('Charging curve could not be loaded.','error');}});

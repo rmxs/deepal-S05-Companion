@@ -9,7 +9,7 @@
  * (MIT) — see THIRD_PARTY_NOTICES.md in the card folder.
  */
 (() => {
-const CARD_VERSION = "2.1.0"; // the build overwrites this with the package version
+const CARD_VERSION = "2.1.1"; // the build overwrites this with the package version
 const CARD_CREDIT = "Made with ♥ in Greece · L.K.";
 const TAG = "deepal-s05-card";
 const SETTINGS_TAG = "deepal-s05-settings";

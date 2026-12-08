@@ -244,6 +244,70 @@ class Permissions(unittest.TestCase):
             self.assertIsInstance(error, ValueError, data)
             self.assertEqual(calls, [])
 
+    def _no_end(self, data, entities=None, module=True):
+        """Run a no-end save on an EV (no Until full switch) with a stand-in for Deepal Alternative's schedule function."""
+        sent, logged = [], []
+
+        async def fake_set(coordinator, vehicle, start, end, enabled, tz, **kw):
+            sent.append((vehicle.car_id, start, end, enabled, tz))
+        names = ("custom_components", "custom_components.deepal", "custom_components.deepal.charge_schedule")
+        saved = {name: sys.modules.get(name) for name in names}
+        for name in names:
+            sys.modules[name] = ModuleType(name)
+        if module:
+            sys.modules[names[2]].async_set_charge_schedule = fake_set
+            sys.modules[names[2]].ha_gmt_offset = lambda hass: "GMT+01:00"
+        else:
+            sys.modules.pop(names[2])
+        ev = {k: v for k, v in ENTITIES.items() if k != "full"} if entities is None else entities
+        coordinator = SimpleNamespace(vehicles=[SimpleNamespace(car_id="other"), SimpleNamespace(car_id="car")])
+        info = {"entities": ev, "coordinator": coordinator, "car_id": "car"}
+        runtime = SimpleNamespace(plan_log=SimpleNamespace(add=lambda event, **f: logged.append((event, f))))
+        hass = make_hass(OK_STATES)
+        try:
+            with patch.object(plan_health, "plan_info", return_value=info):
+                try:
+                    result = asyncio.run(plan_health.set_plan(hass, runtime, FakeUser(True, True), data))
+                except Exception as error:  # noqa: BLE001 - the tests look at the error type
+                    result = error
+        finally:
+            for name, old in saved.items():
+                if old is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = old
+        return result, hass.services.calls, sent, logged
+
+    def test_ev_saves_a_plan_with_only_a_start_time(self):
+        result, calls, sent, logged = self._no_end({"start_time": "00:10", "enabled": True, "no_end": True})
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(calls, [])
+        self.assertEqual(sent, [("car", "0010", None, True, "GMT+01:00")])
+        self.assertEqual(logged, [("service", {"service": "deepal.set_charge_schedule", "entities": [], "data": {"enabled": True, "start_time": "00:10", "end_time": ""}})])
+
+    def test_ev_no_end_ignores_an_end_time_that_is_too_close(self):
+        result, calls, sent, _ = self._no_end({"start_time": "00:10", "end_time": "00:20", "enabled": True, "no_end": True})
+        self.assertEqual((result, calls, len(sent)), ({"ok": True}, [], 1))
+
+    def test_ev_switching_an_endless_plan_off_uses_the_schedule_service(self):
+        result, calls, sent, _ = self._no_end({"start_time": "23:00", "enabled": False, "no_end": True})
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(calls, [("deepal", "set_charge_schedule", {"start_time": "23:00", "end_time": "07:00", "enabled": False})])
+        self.assertEqual(sent, [])
+
+    def test_no_end_is_refused_on_a_car_with_the_until_full_switch(self):
+        result, calls, sent, _ = self._no_end({"start_time": "23:00", "enabled": True, "no_end": True}, entities=ENTITIES)
+        self.assertIsInstance(result, ValueError)
+        self.assertEqual((calls, sent), ([], []))
+
+    def test_no_end_needs_a_start_time_and_a_deepal_that_supports_it(self):
+        result, calls, sent, _ = self._no_end({"start_time": "", "enabled": True, "no_end": True})
+        self.assertIsInstance(result, ValueError)
+        self.assertEqual((calls, sent), ([], []))
+        result, calls, sent, _ = self._no_end({"start_time": "23:00", "enabled": True, "no_end": True}, module=False)
+        self.assertIsInstance(result, ValueError)
+        self.assertIn("Deepal Alternative", str(result))
+
     def test_plan_access_reports_the_rule_for_the_buttons(self):
         info = {"entities": ENTITIES}
         with patch.object(plan_health, "plan_info", return_value=info):
