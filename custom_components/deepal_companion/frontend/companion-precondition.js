@@ -5,7 +5,7 @@
  * Every place reads and writes the same backend settings (precondition_get / precondition_set), so a toggle changed
  * in one place is what the others show. Commands go only to the backend controller: no retries or timers here
  * decide anything about the vehicle. */
-import { climateControls, comfortControls, liveClimate, CLIMATE_CSS } from "./precondition-controls.js?v=2.1.0&rev=20261208-05";
+import { climateControls, comfortControls, liveClimate, CLIMATE_CSS } from "./precondition-controls.js?v=2.1.1&rev=20261208-05";
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 /* The card popup's own seat and steering wheel icons (source/card.js, ICONS), so both places look the same. */
