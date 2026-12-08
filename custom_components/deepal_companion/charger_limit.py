@@ -403,23 +403,16 @@ def power_fits(entity_id, text=""):
 
 
 def device_words(device, lookup=None):
-    """Name, maker and model of a device for matching. A child device (ChildDeviceEntry) has no manufacturer or model
-    of its own; Home Assistant stops providing them in 2027.9, so they are read with a default and, only when the
-    attribute is missing, taken from the parent device (via_device_id). Every other device, with or without a parent,
-    gives exactly the same words as before."""
+    """Name, maker and model of a device for matching. Only a child device (ChildDeviceEntry) has parent_device_id. It
+    has no maker or model of its own, and merely asking for them (hasattr too) makes Home Assistant warn that this
+    stops working in 2027.9, so they are read from its parent."""
     if device is None:
         return []
-    words = [getattr(device, "name_by_user", None), getattr(device, "name", None)]
-    parent = None
-    for field in ("manufacturer", "model"):
-        missing = not hasattr(device, field)  # only a child entry lacks the attribute itself
-        value = getattr(device, field, None)
-        if missing and lookup is not None and getattr(device, "via_device_id", None):
-            if parent is None:
-                parent = lookup(device.via_device_id)
-            value = getattr(parent, field, None) if parent is not None else None
-        words.append(value)
-    return words
+    source, parent_id = device, getattr(device, "parent_device_id", None)
+    if parent_id:
+        source = lookup(parent_id) if lookup is not None else None
+    return [getattr(device, "name_by_user", None), getattr(device, "name", None),
+            getattr(source, "manufacturer", None), getattr(source, "model", None)]
 
 
 def _context(hass):

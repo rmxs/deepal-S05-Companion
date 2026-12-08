@@ -5,7 +5,12 @@
 ### Fixes
 
 **Charge plan**
-- On the S05 EV a charge plan can now be saved with only a start time. Leave **End** empty and the car charges from the start time until it is done, as in the car and the Deepal app. The S05 PHEV keeps its **Until full** button.
+- On the S05 EV a charge plan can now be saved with only a start time. Leave **End** empty and the car charges from the start time until it is done, as in the car and the Deepal app. The S05 PHEV keeps its **Until full** button. Not yet confirmed on a real S05 EV.
+
+**Charger limit**
+- Home Assistant no longer logs a warning that the Charger limit reads a field which stops working in 2027.9. For a charger that is a child device, its maker and model are now taken from its parent device.
+
+Restart Home Assistant after the update, then refresh the browser (Ctrl+F5) or clear the app cache.
 
 ## 2.1.0 — Stable
 

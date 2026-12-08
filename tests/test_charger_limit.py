@@ -1359,10 +1359,17 @@ class RecipientTests(Base):
 
 class DeviceWordsTests(unittest.TestCase):
     def test_a_child_device_without_maker_or_model_does_not_break_matching(self):
-        class Child:  # like Home Assistant's ChildDeviceEntry: no manufacturer or model attribute at all
-            name_by_user, name, via_device_id = None, "Garage charger", "parent"
+        asked = []
+
+        class Child:  # like Home Assistant's ChildDeviceEntry: parent_device_id, and a warning shim for the rest
+            name_by_user, name, parent_device_id = None, "Garage charger", "parent"
+
+            def __getattr__(self, attr):  # Home Assistant answers None and logs "does not exist on child devices"
+                asked.append(attr)
+                return None
         parent = SimpleNamespace(manufacturer="Feyree", model="EV charger")
         self.assertEqual(cl.device_words(Child(), {"parent": parent}.get), [None, "Garage charger", "Feyree", "EV charger"])
+        self.assertEqual(asked, [], "nothing a child device lacks is asked of it")
         self.assertEqual(cl.device_words(Child(), lambda ident: None), [None, "Garage charger", None, None])
         self.assertEqual(cl.device_words(Child()), [None, "Garage charger", None, None])
         plain = SimpleNamespace(name_by_user="Wallbox", name="wb", manufacturer="Acme", model="X1", via_device_id="parent")
