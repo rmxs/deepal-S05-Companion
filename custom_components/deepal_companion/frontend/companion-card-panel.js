@@ -1,4 +1,4 @@
-import "/deepal_companion/frontend/companion-card.js?v=2.1.1&rev=20261208-05";
+import "/deepal_companion/frontend/companion-card.js?v=2.1.1&rev=20261208-07";
 
 const TAG = "deepal-companion-card";
 const selectionKey = hass => "deepal-companion-selection:" + String(hass?.user?.id || "local");

@@ -1,5 +1,4 @@
-/* Energy tile for one card: the battery/fuel tile in the stats row (ring or half gauge, ranges, SOC and fuel %, charge-limit tick and
-   Limit pill, charging roll), its exclusive styles and the animation-keeping write of the stats row. Pure functions: the card passes
+/* Energy tile for one card: the battery/fuel tile in the stats row (ring or half gauge, ranges, SOC and fuel %, charge-limit tick, charging roll), its exclusive styles and the animation-keeping write of the stats row. Pure functions: the card passes
    its values in (energyTileMarkup) and the charger limit comes from Charging Controls as limitOn; the plan button is its markup.
    Function declarations, so the card stylesheet can include energyTileCss() although this file comes later in the bundle. */
 function energyTileCss() {
@@ -13,7 +12,7 @@ function energyTileCss() {
 .gauge .c .gf { display:inline-flex; align-items:center; gap:2px; font-size:15px; font-weight:700; letter-spacing:-.02em; margin-top:2px; } .gauge .c .gf svg.i { width:14px; height:14px; transform:none; overflow:visible; }
 .gauge .c small { font-size:12px; font-weight:500; color: var(--ds-fg2); }
 .gauge .c .lim { margin-top:2px; font-size:10.5px; font-weight:500; letter-spacing:0; line-height:1.2; color: var(--ds-fg2); white-space:nowrap; } .gauge .c .lim b { font-weight:700; color: var(--ds-fg); opacity:.85; } /* charge limit under the fuel percentage: quiet text, the value a little stronger */
-.gauge .c.hl { padding-bottom:16px; box-sizing:border-box; } .t2.batt { position:relative; } .t2.batt .lim-pill { position:absolute; left:12px; bottom:10px; padding:2px 8px; border-radius:999px; background:rgba(var(--ds-ac),.16); color:var(--ds-fg); font-size:11px; font-weight:500; line-height:1.3; white-space:nowrap; pointer-events:none; z-index:2; } /* with the limit line the stack sits higher, so the last line stays inside the tile */
+.gauge .c.hl { padding-bottom:16px; box-sizing:border-box; } .t2.batt { position:relative; }
 .t2.batt[data-eui=gauge] { container-type:inline-size; } .t2.batt[data-eui=gauge] > .lg:not(.hv) { display:none; }
 .hg { position:relative; width:100%; margin-top:6px; pointer-events:none; }
 .t2 .lg.hv { flex-direction:row; justify-content:space-between; gap:6px; margin-top:6px; }
@@ -67,9 +66,9 @@ function energyLiquidY(pct) {
   return 50 - (lo + hi) / 2;
 }
 /* The tile markup. m: bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging, leftTxt, remaining (charge time left), chargeTarget,
-   limitOn, energyUi, energySheet, chgRoll, batteryId, planButton. */
+   limitOn, energyUi, energySheet, chgRoll, batteryId, planButton, limitButton. */
 function energyTileMarkup(m) {
-  const { bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging, leftTxt, remaining, chargeTarget, limitOn, energyUi, energySheet, chgRoll: rollOn, batteryId, planButton } = m;
+  const { bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging, leftTxt, remaining, chargeTarget, limitOn, energyUi, energySheet, chgRoll: rollOn, batteryId, planButton, limitButton } = m;
   const num = (n) => (n === null ? "--" : Math.round(n)), cl = (x) => (x === null ? 0 : Math.min(100, Math.max(0, x)));
   const chgSub = "";
   /* Circle: the percentage corresponds to the VISIBLE arc (from the bottom edge of the tile to the right edge), not the whole circle */
@@ -78,7 +77,6 @@ function energyTileMarkup(m) {
   const oEnd = at(o0, o1, bat);
   const clOn = limitOn; /* the limit is on only in live mode: when it is off there is no tick and no pill */
   const tgState = UI.chargeTarget(bat, charging, remaining, chargeTarget), tgMark = tgState && tgState.goal < 100 ? (() => { const a = Math.min(at(o0, o1, tgState.goal), o1 - 8.6) * Math.PI / 180, /* never behind the tile edge */ ln = (cls) => `<line class="${cls}" x1="${f1(50 + 41.0 * Math.cos(a))}" y1="${f1(50 + 41.0 * Math.sin(a))}" x2="${f1(50 + 47.0 * Math.cos(a))}" y2="${f1(50 + 47.0 * Math.sin(a))}"/>`; return ln(clOn ? "tg" : "tg off"); })() : ""; /* live limit: info colour; off or dry run: a muted tick, so the target still shows */ /* the limit tick is a plain white notch inside the battery band (ring r 44, stroke 8.5: band 39.75 to 48.25), from radius 41.0 to 47.0 so it keeps about 1.25 units of clearance on each edge; no halo or outline, and it never reaches the plan clock. A 100 % limit is the end of the ring itself (at the tile edge), so it gets no tick */
-  const limPill = tgState && clOn && tgState.goal < 100 ? `<span class="lim-pill">${esc(T("Limit {0}%", tgState.goal))}</span>` : ""; /* shown only while the limit is on; bottom-left of the tile */
   const flow = charging && bat !== null && bat < 99.5 ? `<circle class="fg" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(o1 - oEnd)} 360" stroke-dashoffset="-${f1(oEnd)}"/><circle class="fp" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="25 360" style="--fs:-${f1(oEnd)};--fe:-${f1(Math.max(oEnd, o1 - 25))}"/>` : "";
   /* Liquid style (the third choice): the outer ring itself is the battery reservoir, filled from the bottom up both sides.
      Waves and bubbles move only while charging, the level moves smoothly between REPORTED readings only (nothing is
@@ -122,7 +120,7 @@ function energyTileMarkup(m) {
         ${energyUi === "liquid" ? lqMarkup : `<div class="gauge"><svg viewBox="0 0 100 100" aria-hidden="true">
           <circle class="tr" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(o1 - o0)} 360" stroke-dashoffset="-${f1(o0)}"/><circle class="ev" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(oEnd - o0)} 360" stroke-dashoffset="-${f1(o0)}"/>${flow}${tgMark}
           ${fu ? `<circle class="tr" cx="50" cy="50" r="33" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(i1 - i0)} 360" stroke-dashoffset="-${f1(i0)}"/><circle class="fu" cx="50" cy="50" r="33" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(at(i0, i1, fuelPct) - i0)} 360" stroke-dashoffset="-${f1(i0)}"/>` : ""}</svg>
-          <div class="c"><span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${fu ? `<span class="gf" style="color:rgb(${fuRgb})">${fuelPct === null ? "--" : Math.round(cl(fuelPct))}<small>%</small></span>` : ""}</div></div>`}${limPill}`}</div>${planButton}</div>`;
+          <div class="c"><span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${fu ? `<span class="gf" style="color:rgb(${fuRgb})">${fuelPct === null ? "--" : Math.round(cl(fuelPct))}<small>%</small></span>` : ""}</div></div>`}`}</div>${planButton}${limitButton || ""}</div>`;
 }
 /* Liquid style: the level and the fuel ring glide from the previous REPORTED reading to the new one (Web Animations on the
    fresh nodes). A rewrite of the row for another reason continues a running glide at its point. Nothing is ever animated past

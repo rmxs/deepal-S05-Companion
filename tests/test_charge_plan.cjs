@@ -28,12 +28,13 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
   ok("the plan button stays clear of the tile content at "+w+" px", await q(()=>{const r=e=>e.getBoundingClientRect(),b=r(card.shadowRoot.querySelector(".t2w > .cpb")),t=card.shadowRoot.querySelector(".t2.batt"),tr=r(t);const hit=x=>!(b.right<=x.left||b.left>=x.right||b.bottom<=x.top||b.top>=x.bottom);return b.left>=tr.left&&b.bottom<=tr.bottom+1&&[...t.querySelectorAll(".lg,.gauge,.hg,.tt")].every(e=>!hit(r(e)))}));}
  /* Energy tile charge limit: a neutral notch across the battery band at the exact goal angle, clear of the plan clock, and a "Limit N%" line under the fuel percentage that stays inside the tile and clear of the other text. Normal and charging, narrow and wide tiles, every 5 % step. */
  {await q(()=>{window.__H0=card._hass;});const setChg=chg=>page.evaluate(chg=>{const h=card._hass,s={...h.states},now=new Date().toISOString();for(const k of ["charging","charger_plugged"])s["binary_sensor.s05_"+k]={...s["binary_sensor.s05_"+k],state:chg?"on":"off"};s["sensor.s05_remaining_charge_time_h_mm"]={entity_id:"sensor.s05_remaining_charge_time_h_mm",state:"01:20",attributes:{},last_changed:now,last_updated:now};card.hass={...h,states:s};},chg);
-  const probe=()=>q(()=>{const sr=card.shadowRoot,R=e=>e.getBoundingClientRect(),t=R(sr.querySelector(".t2.batt")),cb=sr.querySelector(".t2w > .cpb"),b=cb&&R(cb),ln=sr.querySelector(".gauge line.tg"),lb=sr.querySelector(".t2.batt .lim-pill"),g=R(sr.querySelector(".gauge svg")),k=g.width/100;
-   const out={ticks:sr.querySelectorAll(".gauge line.tg").length,label:lb?lb.textContent:null,bold:null,gap:null,ang:null,inTile:true,clash:false,stroke:ln?getComputedStyle(ln).stroke:null,cap:ln?getComputedStyle(ln).strokeLinecap:null,halo:sr.querySelectorAll(".gauge line.tgh").length};
-   if(ln&&b){const p=[1,2].map(i=>[+ln.getAttribute("x"+i),+ln.getAttribute("y"+i)]);out.gap=Math.min(...[0,.5,1].map(f=>{const x=g.left+(p[0][0]+(p[1][0]-p[0][0])*f)*k,y=g.top+(p[0][1]+(p[1][1]-p[0][1])*f)*k;return Math.hypot(x-(b.left+b.width/2),y-(b.top+b.height/2))-b.width/2;}));out.ang=Math.atan2(p[1][1]-50,p[1][0]-50)*180/Math.PI;out.r=[Math.hypot(p[0][0]-50,p[0][1]-50),Math.hypot(p[1][0]-50,p[1][1]-50)];}
+  const probe=()=>q(()=>{const sr=card.shadowRoot,R=e=>e.getBoundingClientRect(),t=R(sr.querySelector(".t2.batt")),cb=sr.querySelector(".t2w > .cpb"),b=cb&&R(cb),ln=sr.querySelector(".gauge line.tg"),lb=sr.querySelector(".t2w > .cpl"),lbn=sr.querySelector(".t2w > .cpl .cpn"),g=R(sr.querySelector(".gauge svg")),k=g.width/100;
+   const out={ticks:sr.querySelectorAll(".gauge line.tg").length,label:lbn?lbn.textContent:null,icon:!!(lb&&lb.querySelector("svg,.i")&&!lbn),bold:null,gap:null,ang:null,inTile:true,clash:false,stroke:ln?getComputedStyle(ln).stroke:null,cap:ln?getComputedStyle(ln).strokeLinecap:null,halo:sr.querySelectorAll(".gauge line.tgh").length};
+   if(ln&&b){const p=[1,2].map(i=>[+ln.getAttribute("x"+i),+ln.getAttribute("y"+i)]);const lbr=lb&&R(lb);out.gap=Math.min(...[b,lbr].filter(Boolean).flatMap(b=>[0,.5,1].map(f=>{const x=g.left+(p[0][0]+(p[1][0]-p[0][0])*f)*k,y=g.top+(p[0][1]+(p[1][1]-p[0][1])*f)*k;return Math.hypot(x-(b.left+b.width/2),y-(b.top+b.height/2))-b.width/2;})));out.ang=Math.atan2(p[1][1]-50,p[1][0]-50)*180/Math.PI;out.r=[Math.hypot(p[0][0]-50,p[0][1]-50),Math.hypot(p[1][0]-50,p[1][1]-50)];}
    if(lb){const l=R(lb),hit=(a,c)=>!(a.right<=c.left||a.left>=c.right||a.bottom<=c.top||a.top>=c.bottom),clip=sr.querySelector(".t2.batt .ts.chg"),cr=clip&&R(clip);out.inTile=l.left>=t.left&&l.right<=t.right-4&&l.top>=t.top&&l.bottom<=t.bottom-4;
     const txt=[...sr.querySelectorAll(".gauge .c > span, .t2.batt .ts b, .t2.batt .lg span, .t2.batt .tt")].map(e=>{const r=document.createRange();r.selectNodeContents(e);const x=r.getBoundingClientRect(),c=cr&&e.closest(".ts");return {left:x.left,right:x.right,top:c?Math.max(x.top,cr.top):x.top,bottom:c?Math.min(x.bottom,cr.bottom):x.bottom};}).filter(o=>o.bottom>o.top);
-    out.clash=txt.some(o=>hit(o,l))||(b&&hit(b,l));out.font=parseFloat(getComputedStyle(lb).fontSize);}
+    const cx=l.left+l.width/2,cy=l.top+l.height/2,rad=l.width/2,near=o=>Math.hypot(Math.max(o.left-cx,0,cx-o.right),Math.max(o.top-cy,0,cy-o.bottom))<rad-.01; /* the button is a circle: its corner does not count as covered */
+    out.clash=txt.some(near)||(b&&hit(b,l));out.font=lbn?parseFloat(getComputedStyle(lbn).fontSize):0;}
    return out;});
   const GD=40,GS=1.5,rad=x=>x*180/Math.PI,rp=44*GS,o0=180-rad(Math.asin(GD/rp))-4,o1=360-rad(Math.acos(GD/rp))+4;
   let worst=99,bad=[];
@@ -42,9 +43,10 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
   for(const vw of [300,390,600]){await page.evaluate(vw=>{card.style.width=vw+"px"},vw);
    for(const chg of [false,true]){await setChg(chg);
     for(const tg of [0,45,50,55,60,65,70,75,80,85,90,95,97,99,100]){await page.evaluate(tg=>{card._c.charge_target=tg;card._force();},tg);await page.waitForTimeout(60);const m=await probe(),id=vw+"/"+(chg?"charging":"normal")+"/"+tg;
-     if(tg<50){if(m.ticks||m.label!==null)bad.push(id+": no tick or label when the limit is off or out of range");continue;}
-     if(tg===100){if(m.ticks||m.label!==null)bad.push(id+": no tick or pill at 100 % (the ring end is the limit)");continue;}
-     if(m.label!=="Limit "+tg+"%")bad.push(id+": label "+m.label+" / "+m.bold);
+     /* the Limit pill is gone: the selected limit is the number in the round button beside the clock, or the no-limit icon (Off, 100 %) */
+     if(tg<1||tg===100){if(m.ticks||m.label!==null||!m.icon)bad.push(id+": no tick and the no-limit icon when there is no limit (Off, 100 %): "+m.label+" / "+m.icon);continue;}
+     if(m.label!==String(tg))bad.push(id+": limit button shows "+m.label);
+     if(tg<50){if(m.ticks)bad.push(id+": no tick below 50 %");continue;}
      if(!m.inTile||m.clash)bad.push(id+": label clipped or overlapping");
      if(m.font<10||m.font>12)bad.push(id+": label font "+m.font);
      
@@ -73,7 +75,7 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
  await page.evaluate(()=>card.shadowRoot.querySelector(".t2w > .cpb").click());await page.waitForTimeout(300);
  ok("tile button opens popup, not Energy", await q(()=>card._planSheet===true&&!card._enSheet));
  await q(()=>card._closeSheet());
- ok("button hidden when plan_button is false", await q(()=>{card._c.plan_button=false;card._force();return true}) && await page.waitForTimeout(300).then(()=>q(()=>!card.shadowRoot.querySelector(".t2w > .cpb"))));
+ ok("plan button hidden when plan_button is false; the limit button takes the corner", await q(()=>{card._c.plan_button=false;card._force();return true}) && await page.waitForTimeout(300).then(()=>q(()=>{const sr=card.shadowRoot,l=sr.querySelector(".t2w > .cpl"),t=sr.querySelector(".t2.batt").getBoundingClientRect();return !sr.querySelector(".t2w > .cpb:not(.cpl)")&&!!l&&Math.abs(t.right-l.getBoundingClientRect().right-8)<1.5})));
  await q(()=>{card._c.plan_button=true;card._planSheet=true;card._planDraft=null;card._force()});await page.waitForTimeout(400);
  ok("label says Plan is on + sub", await q(()=>{const r=card.shadowRoot.querySelector(".cpr");return r.textContent.includes("Scheduled charging")&&r.textContent.includes("Charging 23:00–07:00")}));
  await q(()=>{const st=document.createElement("style");st.textContent="input[type=time]::-webkit-datetime-edit{min-width:120px}";card.shadowRoot.append(st)});

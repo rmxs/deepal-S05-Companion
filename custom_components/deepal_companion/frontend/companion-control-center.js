@@ -4,9 +4,9 @@
    read and saved by exactly one controller. This is the only application: the old page addresses (#card, #sessions,
    #notifications ...) are routes into its workspaces (#control-center/<workspace>), handled by the panel's openRoute.
    Widget figures come from the existing backend operations; nothing is priced, aggregated over currencies or rounded here. */
-import { preconditionStatus as canonicalPreconditionStatus } from "./companion-precondition.js?v=2.1.1&rev=20261208-05";
-import { carLogGroup } from "./companion-car-log.js?v=2.1.1&rev=20261208-05";
-import { climateControls, comfortControls, liveClimate, CLIMATE_CSS } from "./precondition-controls.js?v=2.1.1&rev=20261208-05";
+import { preconditionStatus as canonicalPreconditionStatus } from "./companion-precondition.js?v=2.1.1&rev=20261208-07";
+import { carLogGroup } from "./companion-car-log.js?v=2.1.1&rev=20261208-07";
+import { climateControls, comfortControls, liveClimate, CLIMATE_CSS } from "./precondition-controls.js?v=2.1.1&rev=20261208-07";
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DAY = 86400000;
 /* Keep in step with source/colour-tokens.json (the card's single colour source; dark and light shades). */
@@ -1077,6 +1077,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .w-energy{gap:6px}
 .w-energy .cmb{gap:8px}
 .w-energy .cmb .hero b{font-size:27px}
+.w-energy .cmb .hero-cost b{font-size:19px}
 .w-energy .cmb .hero small{font-size:11px}
 .w-energy .cmb-split{gap:8px}
 .w-energy .cmb-part{padding:8px 10px;border-radius:12px;gap:2px}
@@ -1091,7 +1092,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   /* §31: in the shared row the total sits beside the two summary cards instead of stacking three tall blocks; the
      "fuel bought, not consumed" note keeps its own line under the total, so nothing is hidden. */
   .w-energy .cmb{grid-template-columns:minmax(0,.95fr) minmax(0,1.15fr);align-items:center;column-gap:10px;row-gap:2px}
-  .w-energy .cmb>.hero{grid-column:1;grid-row:1}
+  .w-energy .cmb>.cmb-top{grid-column:1;grid-row:1}
   .w-energy .cmb>.cmb-split{grid-column:2;grid-row:1/span 2}
   .w-energy .cmb>.cmb-note{grid-column:1;grid-row:2}
   /* the three widgets' inner blocks lose a few pixels so the shared row lands in the compact band (no content removed) */
@@ -1148,6 +1149,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 /* Combined (PHEV) */
 .cmb{display:grid;gap:10px}
 .cmb .hero b{font-size:34px}
+.cmb .hero[data-state=empty] b{font-size:20px}
 .cmb-split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .cmb-part{display:grid;gap:3px;align-content:start;padding:10px 12px;border-radius:14px;border:1px solid var(--cc-line);background:var(--cc-soft);min-width:0}
 .cmb-part[data-k=elec]{--k:var(--pc-charge,45,212,170)}.cmb-part[data-k=fuel]{--k:var(--ds-info,121,173,255)}
@@ -1694,9 +1696,7 @@ class ControlCenter extends HTMLElement {
     const charging = this.data.charging, fuel = this.data.fuel;
     const period = charging?.period || null;
     const seg = (group, items, current, attr) => '<div class="seg" role="group" aria-label="' + escape(group) + '">' + items.map(([value, label]) => '<button type="button" data-act="' + attr + ':' + value + '" aria-pressed="' + String(current === value) + '">' + escape(this.t(label)) + '</button>').join("") + '</div>';
-    const legend = mode === "combined"
-      ? '<span><i style="background:rgb(var(--pc-charge,45,212,170))"></i>' + escape(this.t("Electricity")) + '</span><span><i style="background:var(--c-paid)"></i>' + escape(this.t("Fuel")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced (not in the bars)")) + '</span>'
-      : mode === "fuel"
+    const legend = mode === "fuel"
       ? (fuel?.summary?.count ? '<span><i style="background:rgb(var(--ds-info,121,173,255))"></i>' + escape(this.t("Litres refuelled")) + '</span>' : "")
       : '<span><i class="k-free"></i>' + escape(this.t("Free")) + '</span><span><i class="k-paid"></i>' + escape(this.t("Paid")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced")) + '</span>';
     const provenance = mode === "charging" && period?.battery_estimated ? this.t(period.battery_estimated === 1 ? "{0} charge uses estimated battery energy" : "{0} charges use estimated battery energy", period.battery_estimated)
@@ -1744,7 +1744,9 @@ class ControlCenter extends HTMLElement {
     return ["combined", "charging", "fuel"].includes(saved) ? saved : "combined";
   }
   setEnergyView(mode) { this.energyMode = mode; try { localStorage.setItem("deepal_cc_energy_view", mode); } catch (_) { /* private mode: this visit only */ } }
-  /* Combined: recorded expenses first, then electricity and fuel side by side, each in its own unit. */
+  /* Combined: the energy taken in first (free charging included: this is Energy Insights, not only expenses), the recorded
+     expenses beside it, then electricity and fuel side by side, each in its own unit. kWh and litres are never added: a car
+     that charged leads with kWh and names the litres bought on the line below; one that only refuelled leads with litres. */
   combinedHero() {
     const ex = this.expenseTotals();
     if (!ex) return '<div class="hero2"><div class="hero"><b>' + this.skeleton("120px") + '</b></div></div>';
@@ -1752,11 +1754,40 @@ class ControlCenter extends HTMLElement {
     const paidPrice = this.isAmount(ex.averagePaid) && !p.unpriced ? this.money(ex.averagePaid, ex.currency) + "/kWh" : "";
     const fuelPrice = this.isAmount(s.average_price) ? this.money(s.average_price, ex.fuelCur) + "/L" : "";
     const part = (k, icon, label, value, lines) => '<div class="cmb-part" data-k="' + k + '"><span class="cmb-l">' + this.icon(icon) + escape(label) + '</span><b>' + escape(value) + '</b>' + lines.filter(Boolean).map(line => '<small>' + escape(line) + '</small>').join("") + '</div>';
-    return '<div class="cmb" data-partial="' + ex.partial + '"><div class="hero"><b>' + escape(ex.total) + '</b><small>' + escape(this.t("Total recorded expenses") + (ex.partial ? " · " + this.t("partial: {0} not priced", this.n(ex.elecUnknown + ex.fuelUnknown, 0)) : ex.mixed ? " · " + this.t("Different currencies are not added") : "")) + '</small></div>'
+    const sessions = Number(p.sessions || 0), litres = Number(s.litres || 0);
+    const sessionText = this.t(sessions === 1 ? "{0} session" : "{0} sessions", this.n(sessions, 0));
+    const fuelText = this.t(ex.fuelCount === 1 ? "{0} refuelling" : "{0} refuellings", this.n(ex.fuelCount, 0));
+    const energy = sessions
+      ? '<div class="hero cmb-energy"><b>' + this.n(p.energy, 1) + '</b><em>kWh</em><small>' + escape([this.t("Delivered") + " · " + sessionText, ex.fuelCount ? this.t("{0} L purchased", this.n(litres, 1)) + " · " + fuelText : ""].filter(Boolean).join(" · ")) + '</small></div>'
+      : ex.fuelCount
+      ? '<div class="hero cmb-energy"><b>' + this.n(litres, 1) + '</b><em>L</em><small>' + escape(this.t("Litres refuelled") + " · " + fuelText) + '</small></div>'
+      : '<div class="hero cmb-energy" data-state="empty"><b>' + escape(this.t("No charges or refuelling")) + '</b></div>';
+    /* nothing cost anything but something was recorded (free charging): a confirmed zero in currency, not "No expenses" */
+    const knownZero = !ex.partial && !ex.mixed && !Number(this.data.expenses?.total?.amount || 0) && (sessions > 0 || ex.fuelCount > 0);
+    const costValue = knownZero ? (this.money(0, ex.currency) || ex.total) : ex.total;
+    const freeShare = Number(p.energy) > 0 ? Math.round((Number(p.free_energy || 0) / Number(p.energy)) * 100) : 0;
+    const costNote = this.t("Total recorded expenses") + (ex.partial ? " · " + this.t("partial: {0} not priced", this.n(ex.elecUnknown + ex.fuelUnknown, 0)) : ex.mixed ? " · " + this.t("Different currencies are not added") : freeShare > 0 ? " · " + this.t("{0}% free charging", this.n(freeShare, 0)) : "");
+    const tone = ex.partial || ex.mixed ? "warn" : knownZero && sessions ? "ok" : "";
+    return '<div class="cmb" data-partial="' + ex.partial + '"><div class="hero2 cmb-top">' + energy + '<div class="hero hero-cost" data-tone="' + tone + '"><b>' + escape(costValue) + '</b><small>' + escape(costNote) + '</small></div></div>'
       + '<div class="cmb-split">'
-      + part("elec", "mdi:lightning-bolt-outline", this.t("Electricity"), this.costValue(p), [p.sessions ? this.n(p.energy, 1) + " kWh · " + this.t(p.sessions === 1 ? "{0} session" : "{0} sessions", this.n(p.sessions, 0)) : this.t("No charges in this period"), p.unpriced ? this.t("{0} not priced", p.unpriced) : paidPrice ? this.t("Average paid price") + " " + paidPrice : p.free_sessions && p.free_sessions === p.sessions ? this.t("Free charging") : ""])
-      + part("fuel", "mdi:gas-station-outline", this.t("Fuel"), !ex.fuelCount ? this.t("No records") : ex.fuelUnknown && !ex.fuelCost ? "—" : (ex.fuelUnknown ? "≥ " : "") + this.money(ex.fuelCost, ex.fuelCur), [ex.fuelCount ? this.t("{0} L purchased", this.n(s.litres || 0, 1)) + " · " + this.t(ex.fuelCount === 1 ? "{0} refuelling" : "{0} refuellings", this.n(ex.fuelCount, 0)) : this.t("No refuelling in this period"), ex.fuelUnknown ? this.t("{0} not priced", ex.fuelUnknown) : fuelPrice ? this.t("Average price") + " " + fuelPrice : ""])
+      + part("elec", "mdi:lightning-bolt-outline", this.t("Electricity"), this.costValue(p), [sessions ? this.n(p.energy, 1) + " kWh · " + sessionText : this.t("No charges in this period"), p.unpriced ? this.t("{0} not priced", p.unpriced) : paidPrice ? this.t("Average paid price") + " " + paidPrice : p.free_sessions && p.free_sessions === p.sessions ? this.t("Free charging") : ""])
+      + part("fuel", "mdi:gas-station-outline", this.t("Fuel"), !ex.fuelCount ? this.t("No records") : ex.fuelUnknown && !ex.fuelCost ? "—" : (ex.fuelUnknown ? "≥ " : "") + this.money(ex.fuelCost, ex.fuelCur), [ex.fuelCount ? this.t("{0} L purchased", this.n(litres, 1)) + " · " + fuelText : this.t("No refuelling in this period"), ex.fuelUnknown ? this.t("{0} not priced", ex.fuelUnknown) : fuelPrice ? this.t("Average price") + " " + fuelPrice : ""])
       + '</div><p class="note cmb-note">' + escape(this.t("Fuel bought, not fuel consumed. Litres and kWh are never added.")) + '</p></div>';
+  }
+  /* The Combined chart metric: Energy (default) or Cost, kept in this browser like the view. */
+  combinedMetric() {
+    let saved = this.combinedMetricChoice; if (!saved) { try { saved = localStorage.getItem("deepal_cc_combined_metric"); } catch (_) { saved = null; } }
+    return saved === "cost" ? "cost" : "energy";
+  }
+  setCombinedMetric(metric) { this.combinedMetricChoice = metric === "cost" ? "cost" : "energy"; try { localStorage.setItem("deepal_cc_combined_metric", this.combinedMetricChoice); } catch (_) { /* private mode: this visit only */ } }
+  /* Combined energy: electricity in kWh per day (free, paid and not priced, as on Charging) and, when the car refuelled, the
+     litres per day in a chart of their own below. The two units never share an axis and are never added. */
+  combinedEnergyChart(range) {
+    if (!this.data.charging || !this.data.fuel) return '<div class="chart sk" style="height:170px"></div>';
+    const charged = this.chargeRows(this.data.charging).length > 0;
+    const refuelled = (this.data.fuel?.rows || []).some(row => { if (!row || row.deleted || row.status === "dismissed") return false; const time = Number(row.t ?? row.time); return Number.isFinite(time) && time >= range.start && time <= range.end; });
+    if (!charged && !refuelled) return '<div class="empty">' + this.icon("mdi:chart-bar") + '<span>' + escape(this.t("No charges or refuelling")) + '</span></div>';
+    return (charged ? this.chargeChart(this.data.charging, range) : "") + (refuelled ? this.fuelChart(this.data.fuel, range) : "");
   }
   /* The one daily expense model (BF-23), computed by the backend (expenses_get): every Home Assistant calendar day of the period
      with the priced electricity and fuel amounts, the record counts and the records whose price is unknown (never counted as
@@ -1803,7 +1834,7 @@ class ControlCenter extends HTMLElement {
   energyChartHtml(mode, range, compact = false) {
     const charging = this.data.charging, fuel = this.data.fuel;
     this.chartCompact = compact;
-    try { return mode === "combined" ? this.combinedChart(range) : mode === "fuel" ? this.fuelChart(fuel, range) : this.chargeChart(charging, range); } finally { this.chartCompact = false; }
+    try { return mode === "combined" ? this.combinedEnergyChart(range) : mode === "fuel" ? this.fuelChart(fuel, range) : this.chargeChart(charging, range); } finally { this.chartCompact = false; }
   }
   /* One prominent delivered-energy figure; the cost and free share beside it; the session count as supporting text. */
   chargeHero(charging, period) {
@@ -2198,7 +2229,7 @@ class ControlCenter extends HTMLElement {
           + '<p class="hz-fn">' + escape(this.t("“Sent” means Home Assistant accepted the alert; it does not confirm that the phone received it. A failed send shows its error below.")) + '</p>'
           + '<button type="button" class="hz-link" data-act="open:alerts">' + this.icon("mdi:help-circle-outline", "lead") + '<span><strong>' + escape(this.t("Why isn’t an alert sending?")) + '</strong><small>' + escape(this.t("Open the alert in the Alert Center and choose “Why isn’t it sending?”")) + '</small></span>' + this.icon("mdi:chevron-right") + '</button></div><div class="hz-embed"></div>';
         const holder = document.createElement("section"); holder.className = "design-history"; this.healthShadow(box.querySelector(".hz-embed")).append(holder);
-        const { mountActivity } = await import("./notification-activity.js?v=2.1.1&rev=20261208-05");
+        const { mountActivity } = await import("./notification-activity.js?v=2.1.1&rev=20261208-07");
         if (!alive()) return;
         const activity = mountActivity(holder, (op, data) => this.req(op, data), this.UI, (message, error) => this.page.status?.(message, error ? "error" : "success"), () => this.hass);
         activity.set(res.activity || { rows: (res.history || []).slice(0, 5), total: (res.history || []).length, has_more: false, readonly: true });
@@ -2225,7 +2256,7 @@ class ControlCenter extends HTMLElement {
       if (area === "climate") {
         box.innerHTML = '<div class="hz-embed"></div>';
         const inner = document.createElement("div"); this.healthShadow(box.querySelector(".hz-embed")).append(inner);
-        const module = await import("./companion-precondition.js?v=2.1.1&rev=20261208-05");
+        const module = await import("./companion-precondition.js?v=2.1.1&rev=20261208-07");
         if (!alive()) return;
         const UI = this.UI, handle = box.__handle = module.mountPrecondition(inner, { request: (op, data) => this.req(op, data), t: UI.t, loaderHtml: UI.loaderHtml, loaderCss: sheetLoaderCss(), mode: "diagnostics", admin: this.admin(), notify: (message, error) => this.page.status?.(message, error ? "error" : "success"), getHass: () => this.hass, onMore: null });
         (this.healthHandles ||= []).push(handle);
@@ -2497,10 +2528,10 @@ class ControlCenter extends HTMLElement {
       quiet: ["Quiet hours", "compact", null, "mdi:weather-night", "Alerts wait until these hours end", "security"],
       comfort: ["Comfort defaults", "standard", null, "mdi:car-seat-heater", "Temperature, duration, seats and steering wheel", "climate"],
       charge: ["Charge target", "standard", null, "mdi:ev-plug-type2", "Set the maximum charge level for the vehicle", "charge"],
-      "charger-setup": ["Charger Setup", "task", async body => (await import("./companion-charger.js?v=2.1.1&rev=20261208-05")).mountCharger(this.page, body), "mdi:ev-station", "Charger, sensors and stop control", "charge"],
-      maintenance: ["Maintenance", "task", async (body, options = {}) => (await import("./companion-maintenance.js?v=2.1.1&rev=20261208-05")).mountMaintenance(this.page, body, { embedded: true, open: kind => this.open(kind), head: over => this.sheetHead(over), view: options.record ? "record" : options.view }), "mdi:wrench-outline", "Service, history and configuration", "service"],
-      activity: ["Car logs", "wide", async body => (await import("./companion-car-log.js?v=2.1.1&rev=20261208-05")).mountCarLog(this.page, body), "mdi:history", "Vehicle activity timeline", "security"],
-      diagnostics: ["Health", "task", async (body, options = {}) => (await import("./companion-health.js?v=2.1.1&rev=20261208-05")).mountHealth(this.page, body, { focus: options.focus }), "mdi:heart-pulse", "System checks, diagnostics and reports", "health"],
+      "charger-setup": ["Charger Setup", "task", async body => (await import("./companion-charger.js?v=2.1.1&rev=20261208-07")).mountCharger(this.page, body), "mdi:ev-station", "Charger, sensors and stop control", "charge"],
+      maintenance: ["Maintenance", "task", async (body, options = {}) => (await import("./companion-maintenance.js?v=2.1.1&rev=20261208-07")).mountMaintenance(this.page, body, { embedded: true, open: kind => this.open(kind), head: over => this.sheetHead(over), view: options.record ? "record" : options.view }), "mdi:wrench-outline", "Service, history and configuration", "service"],
+      activity: ["Car logs", "wide", async body => (await import("./companion-car-log.js?v=2.1.1&rev=20261208-07")).mountCarLog(this.page, body), "mdi:history", "Vehicle activity timeline", "security"],
+      diagnostics: ["Health", "task", async (body, options = {}) => (await import("./companion-health.js?v=2.1.1&rev=20261208-07")).mountHealth(this.page, body, { focus: options.focus }), "mdi:heart-pulse", "System checks, diagnostics and reports", "health"],
       energy: ["Energy", "full", null, "mdi:lightning-bolt", "Charging, costs and session history", "charge"],
       fuel: ["Fuel & Refuelling", "full", null, "mdi:gas-station-outline", "Refuelling, costs and consumption", "neutral"],
       plan: ["Charge Plan", "standard", null, "mdi:clock-outline", "Scheduled charging (vehicle)", "charge"],
@@ -2610,7 +2641,7 @@ class ControlCenter extends HTMLElement {
        is the same Alert Center limited to its Quiet hours section: one model, one draft, one validation and one save. */
     if (kind === "alerts" || kind === "quiet") {
       try {
-        const handle = await (await import("./companion-alert-center.js?v=2.1.1&rev=20261208-05")).mountAlertCenter(this, body, sheet, kind === "quiet" ? { ...options, only: "quiet", onSaved: () => { if (this.sheetOpen && this.sheetKind === "quiet") this.closeSheet(); } } : options);
+        const handle = await (await import("./companion-alert-center.js?v=2.1.1&rev=20261208-07")).mountAlertCenter(this, body, sheet, kind === "quiet" ? { ...options, only: "quiet", onSaved: () => { if (this.sheetOpen && this.sheetKind === "quiet") this.closeSheet(); } } : options);
         if (!this.sheetOpen || this.sheetKind !== kind) { handle?.destroy?.(); return; }
         this.sheetHandle = handle;
       } catch (error) { body.innerHTML = '<p role="alert">' + escape(this.UI?.tError?.(error?.message) || error?.message || String(error)) + '</p>'; }
@@ -2822,7 +2853,7 @@ class ControlCenter extends HTMLElement {
     const sheetKind = this.sheetKind, record = this.pcNow = { host, handle: null };
     slot.replaceWith(host);
     try {
-      const module = await import("./companion-precondition.js?v=2.1.1&rev=20261208-05");
+      const module = await import("./companion-precondition.js?v=2.1.1&rev=20261208-07");
       if (this.pcNow !== record || !this.sheetOpen || this.sheetKind !== sheetKind) return;
       const UI = this.UI;
       record.handle = module.mountPrecondition(inner, { request: (op, data) => this.req(op, data), t: UI.t, loaderHtml: UI.loaderHtml, loaderCss: sheetLoaderCss(), mode: "quick", admin: this.admin(), notify: (message, error) => this.page.status?.(message, error ? "error" : "success"), getHass: () => this.hass, onMore: null });
@@ -2907,7 +2938,7 @@ class ControlCenter extends HTMLElement {
   }
   async loadComfort() {
     if (this.comfortIcons) return;
-    try { const mod = await import("./companion-precondition.js?v=2.1.1&rev=20261208-05"); this.comfortIcons = mod.COMFORT_ICON_SVG; this.cycleComfort = mod.cycleComfortLevel; }
+    try { const mod = await import("./companion-precondition.js?v=2.1.1&rev=20261208-07"); this.comfortIcons = mod.COMFORT_ICON_SVG; this.cycleComfort = mod.cycleComfortLevel; }
     catch (_) { this.comfortIcons = {}; } /* without the module the editor still works, the buttons only lose their glyphs */
   }
   openSchedule(item) {
@@ -3294,8 +3325,10 @@ class ControlCenter extends HTMLElement {
   /* Combined (plug-in hybrid): the same period's electricity and fuel together; each keeps its own unit and editor
      (Charging and Fuel tabs). Nothing here is a new calculation: the figures are the backend's period totals. */
   combinedWorkspace(range) {
-    return '<div class="en-cmb">' + this.combinedHero() + '<section class="en-card en-chart"><header><h3>' + escape(this.t("Recorded expenses per day")) + '</h3></header>' + this.combinedChart(range)
-      + '<div class="legend"><span><i style="background:rgb(var(--pc-charge,45,212,170))"></i>' + escape(this.t("Electricity")) + '</span><span><i style="background:var(--c-paid)"></i>' + escape(this.t("Fuel")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced (not in the bars)")) + '</span></div></section>'
+    const cost = this.combinedMetric() === "cost";
+    return '<div class="en-cmb">' + this.combinedHero() + '<section class="en-card en-chart"><header><h3>' + escape(this.t(cost ? "Recorded expenses per day" : "Energy per day")) + '</h3>' + this.metricSeg("combined", cost ? "cost" : "energy", [["energy", "Energy"], ["cost", "Cost"]]) + '</header>' + (cost ? this.combinedChart(range) : this.combinedEnergyChart(range))
+      + '<div class="legend">' + (cost ? '<span><i style="background:rgb(var(--pc-charge,45,212,170))"></i>' + escape(this.t("Electricity")) + '</span><span><i style="background:var(--c-paid)"></i>' + escape(this.t("Fuel")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced (not in the bars)")) + '</span>'
+        : '<span><i class="k-free"></i>' + escape(this.t("Free")) + '</span><span><i class="k-paid"></i>' + escape(this.t("Paid")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced")) + '</span>') + '</div></section>'
       + '<div class="en-foot"><button type="button" class="ghost" data-eact="tab:charging">' + this.icon("mdi:ev-station") + escape(this.t("Charging sessions")) + '</button><button type="button" class="ghost" data-eact="tab:fuel">' + this.icon("mdi:gas-station-outline") + escape(this.t("Refuellings")) + '</button></div></div>';
   }
   kpiTile(icon, tone, label, value, sub = "") {
@@ -3513,7 +3546,7 @@ class ControlCenter extends HTMLElement {
   async mountSessionCurve(row) {
     const state = this.energy;
     try {
-      const [module, data] = await Promise.all([import("./charging-curve.js?v=2.1.1&rev=20261208-05"), this.req("session_curve", { session_id: row.id })]);
+      const [module, data] = await Promise.all([import("./charging-curve.js?v=2.1.1&rev=20261208-07"), this.req("session_curve", { session_id: row.id })]);
       if (!this.energy || this.energy.detail !== row) return;
       const box = this.shadowRoot.querySelector(".cc-sheet [data-curve]"); if (!box) return;
       box.replaceChildren();
@@ -3604,7 +3637,7 @@ class ControlCenter extends HTMLElement {
     if (!button) return;
     const action = button.dataset.act || "";
     try {
-      if (action === "add-dashboard") { import("./companion-dashboard.js?v=2.1.1&rev=20261208-05").then(module => module.showDashboardAdd(this.page)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
+      if (action === "add-dashboard") { import("./companion-dashboard.js?v=2.1.1&rev=20261208-07").then(module => module.showDashboardAdd(this.page)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
       if (action.startsWith("view:")) { this.go(action.slice(5)); return; }
       if (action === "close" || action === "sheet:cancel") { this.closeSheet(); return; }
       if (action === "dismiss") { this.closeSheet(false, false, true); return; }
@@ -3639,6 +3672,7 @@ class ControlCenter extends HTMLElement {
     if (act === "sedit") { this.editSession(state.detail); return; }
     if (act === "sdelete") { this.deleteSession(state.detail); return; }
     if (act.startsWith("tab:")) { state.tab = act.slice(4); this.paintEnergy(); return; }
+    if (act === "metric" && control.dataset.which === "combined") { this.setCombinedMetric(control.dataset.value); this.paintEnergy(); return; }
     if (act === "metric") { state[control.dataset.which === "fuel" ? "fuelMetric" : "chargeMetric"] = control.dataset.value === "cost" ? "cost" : control.dataset.which === "fuel" ? "quantity" : "energy"; this.paintEnergy(); return; }
     if (act === "more") { this.loadSessions(true); return; }
     if (act === "day-clear") { state.day = null; this.paintEnergy(); return; }

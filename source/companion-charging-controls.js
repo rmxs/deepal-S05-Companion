@@ -37,6 +37,17 @@ class CompanionCharging {
     const on = this.planOn();
     return `<button class="cpb${on ? " on" : ""}" data-plan aria-label="${esc(T("Charge plan"))}" title="${esc(T("Charge plan"))}">${ico("plan")}${on ? '<i class="cpd"></i>' : ""}</button>`;
   }
+  /* The charge limit button beside the clock: a round button that shows the selected limit as a number (97), or the no-limit icon
+     when there is none (Off, or 100 %). It opens the Control Center's own Charge target window (card.js navigates to it), so the
+     card has no second limit editor. The number is accent coloured while the limiter is live. Shown when the Companion backend
+     is there (the limit itself runs in the backend), and in the settings preview. */
+  limitBtn() {
+    const h = this.deps.hass(); if (!h || (!h.companionRequest && !this.deps.preview())) return "";
+    const demo = this.clDemo(), raw = Math.round(Number(this.deps.config().charge_target)), t = demo && !(raw >= 1) ? 80 : raw;
+    const set = Number.isFinite(t) && t >= 1 && t < 100, live = (this.clCurrent() || {}).mode === "live";
+    const name = T("Charge limit") + ": " + (set ? t + "%" : T("Off"));
+    return `<button class="cpb cpl${set && live ? " on" : ""}" data-limit aria-label="${esc(name)}" title="${esc(name)}">${set ? `<b class="cpn">${t}</b>` : ico("nolimit")}</button>`;
+  }
   planSub(q) { return q.on ? (this.planEndless(q) ? T("From {0}", q.start || "--:--") : q.full ? T("Charging from {0} until full", q.start || "--:--") : T("Charging {0}–{1}", q.start || "--:--", q.end || "--:--")) : T("Off"); }
   /* The Deepal app refuses a plan whose end is less than 30 minutes after its start (across midnight too). */
   planGap(a, b) { const m = (t) => { const [h, n] = String(t).split(":").map(Number); return h * 60 + n; }; return ((m(b) - m(a)) % 1440 + 1440) % 1440; }

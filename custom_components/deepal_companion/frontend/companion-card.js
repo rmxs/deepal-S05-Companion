@@ -429,6 +429,7 @@ const SEAT = '<path class="k" fill-rule="evenodd" d="M4.6 5.2C4.1 3.3 5.2 1.7 7 
 const ICONS = {
   wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
   plan: "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>",
+  nolimit: '<path d="M12 12c-1.8-2.6-3.4-4-5.2-4a4 4 0 0 0 0 8c1.8 0 3.4-1.4 5.2-4zm0 0c1.8 2.6 3.4 4 5.2 4a4 4 0 0 0 0-8c-1.8 0-3.4 1.4-5.2 4z"/>',
   poweron: "<path d=\"M12 3v9M7 5.5a8 8 0 1 0 10 0\"/><circle class=\"k\" cx=\"19\" cy=\"19\" r=\"3\"/>",
   poweroff: "<path d=\"M12 3v9M7 5.5a8 8 0 1 0 10 0M3 3l18 18\"/>",
   wallbox: "<rect x=\"5\" y=\"3\" width=\"12\" height=\"18\" rx=\"2\"/><path d=\"M17 8h2l2 2v7a2 2 0 0 1-4 0M8 18h6\"/><path class=\"a\" d=\"M12 6 8 12h3l-1 4 5-7h-3z\"/>",
@@ -777,7 +778,7 @@ const I18N = {
     return new Promise((res) => {
       if (LANGS[code]) return res(true);
       const s = document.createElement("script");
-      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261208-05`; s.async = true;
+      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261208-07`; s.async = true;
       s.onload = () => res(!!LANGS[code]); s.onerror = () => res(false);
       document.head.appendChild(s);
     });
@@ -1353,7 +1354,7 @@ ha-card[data-pfx="neon"] .act .ring { display:none; } ha-card[data-pfx="neon"] .
 .t2.tempc .ts b { font-size: 24px; line-height: 1.05; } /* inside temperature value only */
 /* The title is a .tt, the same class as the 30 px icons, which gave the title a 30 px box: 14 px of empty space under the word. The title now sizes to its text, and the first line sits 6 px below it. */
 .t2.tempc .tt, .t2.batt .tt { width:auto; height:auto; } .t2.tempc .ts, .t2.batt .ts { margin-top: 6px; }
-.t2w:has(> .cpb) > .t2.batt .tt, .t2w:has(> .cpb) > .t2.batt .lg { margin-right:28px; } /* the plan button sits in the top-right corner: keep the title and range rows out of its column */
+.t2w:has(> .cpb) > .t2.batt .tt, .t2w:has(> .cpb) > .t2.batt .lg { margin-right:28px; } .t2w:has(> .cpb + .cpl) > .t2.batt .tt { margin-right:64px; } /* the plan button sits in the top-right corner: keep the title and range rows out of its column */
 .t2.batt .lg:not(.hv) { margin-top:7px; gap:.4px; } .t2.batt .lg span { line-height:1; } /* the two range rows share the Temperature tile's lines: 7 px puts "115" on the "Inside" line (both tops at the same y), and the .4 px gap puts "492" on the 22 °C line, so the two rows are as far apart as Inside and 22 °C (measured at 390 px: 14.9 px both sides) */
 .t2 .ts.chg, .t2 .ts.chg b { color: rgb(var(--ds-ac)); } .t2.batt .ts { max-width: 58%; } .t2 .ts .sub { font-size: 12px; color: var(--ds-fg2); }
 /* "Charging now" ↔ time remaining: fast upward scroll with blur (6 s cycle, ~2.5 s rest). --d keeps the phase the same when the tile is rebuilt. */
@@ -1683,7 +1684,7 @@ ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off
 .lksw button:disabled { opacity:.6; cursor:default; } .lksw button.go { color: var(--cp-accent); background: var(--cp-on-bg); box-shadow: inset 0 0 0 1px var(--cp-on-line); } .lkh.q { color: var(--ds-fg); font-weight:600; font-size:14px; }
 .btn.ic { display:flex; align-items:center; justify-content:center; gap:8px; } .btn.ic .i { --is:20px; }
 .t2.batt { position:relative; } .t2w { position:relative; display:flex; min-width:0; } .t2w > .t2 { flex:1; min-width:0; } @container (min-width:176px) { .t2w:has(> .cpb) .gauge { right:-30px; bottom:-49px; } .t2w:has(> .cpb) .gauge .c.hl { padding-bottom:22px; } } /* on a wide tile the ring would touch the clock button, so it sits a little lower and further left (the limit tick stays clear of the clock at every value) */ /* the plan button sits beside the tile, not inside it, so the two controls never nest */
-.cpb { position:absolute; top:8px; right:8px; z-index:3; width:28px; height:28px; padding:0; border-radius:50%; border:1px solid var(--ds-line); background: var(--ds-soft); color: var(--ds-fg2); display:flex; align-items:center; justify-content:center; cursor:pointer; } .cpb .i { --is:17px; } .cpb.on { color: rgb(var(--ds-ac)); border-color: rgba(var(--ds-ac), .5); }
+.cpb { position:absolute; top:7px; right:8px; z-index:3; width:28px; height:28px; padding:0; border-radius:50%; border:1px solid var(--ds-line); background: var(--ds-soft); color: var(--ds-fg2); display:flex; align-items:center; justify-content:center; cursor:pointer; } .cpb .i { --is:17px; } .t2w > .cpb + .cpl { right:44px; } .cpn { font-size:11.5px; font-weight:700; letter-spacing:-.03em; line-height:1; font-variant-numeric:tabular-nums; } .cpb.cpl.on { background: rgba(var(--ds-ac), .14); } /* the limit button sits left of the clock; its number or no-limit icon is centred in the same 28 px circle */ .cpb.on { color: rgb(var(--ds-ac)); border-color: rgba(var(--ds-ac), .5); }
 .tile[data-plan] { position:relative; cursor:pointer; } .tile[data-plan] .cpd { top:10px; right:12px; }
 .tile[data-cl-tile] { cursor:default; } .tile[data-cl-tile="stopped"] { cursor:pointer; } .tile[data-cl-tile="paused"] .i, .tile[data-cl-tile="unavailable"] .i, .tile[data-cl-tile="no_target"] .i { color: rgb(var(--ds-warn)); } .tile[data-cl-tile="failed"] .i { color: rgb(var(--ds-bad)); }
 .cpd { position:absolute; top:-2px; right:-2px; width:9px; height:9px; border-radius:50%; background: rgb(var(--ds-ac)); } .cpd::after { content:""; position:absolute; inset:0; border-radius:50%; background: rgb(var(--ds-ac)); animation: cppulse 1.8s ease-out infinite; }
@@ -2569,7 +2570,7 @@ class DeepalS05Card extends HTMLElement {
       hass: () => this._hass, preview: () => this._isCompanionPreview, previewMode: () => this._previewMode, fmtNum: (v, d) => this._fmtNum(v, d),
       toast: (m, t) => this._toast(m, t), failToast: (e) => this._failToast(e), closeSheet: () => this._closeSheet(), force: () => this._force(),
       style: () => this._pcStyle, /* the preconditioning panel stylesheet is shared with that sheet, so the card loads and keeps it */
-      loadStyle: async () => { try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261208-05`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; } } });
+      loadStyle: async () => { try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261208-07`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; } } });
   }
   _planHas() { return this._charging().planHas(); }
   _planOn() { return this._charging().planOn(); }
@@ -2655,6 +2656,13 @@ class DeepalS05Card extends HTMLElement {
     history.pushState(null, "", "/deepal-companion#preconditioning" + (section ? "/" + section : ""));
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
   }
+  /* The limit button on the Energy tile opens the Control Center's Charge target window (#control-center/charge): the same window and code
+     as there, nothing is copied into the card. The settings preview never leaves its page. */
+  _openChargeTarget() {
+    if (this._isCompanionPreview) return;
+    history.pushState(null, "", "/deepal-companion#control-center/charge");
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
   _openDashboard() {
     history.pushState(null, "", "/deepal-companion");
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
@@ -2665,7 +2673,7 @@ class DeepalS05Card extends HTMLElement {
     if (h && h.user && h.user.is_admin === false) return fail("Notifications are only available to administrators.");
     try {
       const request = (op, data) => h.companionRequest(op, data);
-      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261208-05`), request("notifications_history", { limit: 5 })]);
+      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261208-07`), request("notifications_history", { limit: 5 })]);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._nfAct = mod.mountActivity(host, request, { loaderHtml, loaderCss:LOADER_CSS, format:haFmt, t: T, compact: true, unread: this._nfOpenUnread || 0 }, (m, err) => this._toast(m, err ? "error" : undefined),()=>this._hass);
@@ -2685,7 +2693,7 @@ class DeepalS05Card extends HTMLElement {
     const gone = () => this._pcEl !== d, h = this._hass;
     if (!h || !h.companionRequest) { d.innerHTML = `<p class="hint">${esc(T("Preconditioning needs the Deepal Companion integration."))}</p>`; return; }
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261208-05`);
+      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261208-07`);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._pcAct = mod.mountPrecondition(host, { request: (op, data) => h.companionRequest(op, data), t: T, loaderHtml, loaderCss: LOADER_CSS, mode: "quick", admin: !!(this._rawHass || this._hass)?.user?.is_admin, onMore: (section) => this._openPreconditionSettings(section),
@@ -3475,7 +3483,7 @@ class DeepalS05Card extends HTMLElement {
     /* Energy tile: markup, gauges, charge-limit tick and charging roll in source/companion-energy-tile.js; the card passes its values in. */
     const energyTile = energyTileMarkup({ bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging: v.charging, leftTxt, remaining: this._s("sensor.remaining_charge_time_h_mm"),
       chargeTarget: c.charge_target, limitOn: this._clCurrent()?.mode === "live", energyUi: c.energy_ui, energySheet: c.energy_sheet, chgRoll: c.chg_roll,
-      batteryId: this._id("sensor.battery_level"), planButton: this._planBtn() });
+      batteryId: this._id("sensor.battery_level"), planButton: this._planBtn(), limitButton: this._charging().limitBtn() });
     const statsMarkup = `
       ${c.climate_ui === "circle" ? `<div class="t2 tempc" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="${esc(T("Climate"))}">
         <div class="tt">${esc(T("Temperature"))}</div>
@@ -3614,9 +3622,10 @@ class DeepalS05Card extends HTMLElement {
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-seats]")) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; this._view = "seats"; this._force(); });
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-ms]")) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; this._stSheet = "__maintenance"; this._force(); });
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-plan]")) return; e.stopPropagation(); this._planSheet = true; this._planDraft = null; this._force(); });
+    root.addEventListener("click", (e) => { if (!e.target.closest("[data-limit]")) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; this._openChargeTarget(); });
     root.addEventListener("click", (e) => { const t = e.target.closest("[data-cl-tile]"); if (!t || t.dataset.clTile !== "stopped") return; e.stopPropagation(); this._clAsk(); });
     root.addEventListener("pointerdown", (e) => {
-      if (e.button > 0 || e.target.closest("[data-id],[data-tp],[data-more],[data-himore],.hpanel,[data-page],[data-plan],[data-ms],[data-seats],[data-cl-resume]")) return;
+      if (e.button > 0 || e.target.closest("[data-id],[data-tp],[data-more],[data-himore],.hpanel,[data-page],[data-plan],[data-limit],[data-ms],[data-seats],[data-cl-resume]")) return;
       const t = e.target.closest("[data-ent],[data-open]"); if (!t) return;
       st = { t, x: e.clientX, y: e.clientY, held: false };
       st.timer = setTimeout(() => { if (st) { st.held = true; try { navigator.vibrate && navigator.vibrate(15); } catch (_) {} this._hold(st.t); } }, 520);
@@ -3913,7 +3922,7 @@ function loadEnergy() {
     const bad = () => { _enP = null; res(false); };
     if (Eg() && Eg().init) return ok();
     const sc = document.createElement("script");
-    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261208-05`; sc.async = true; sc.onload = ok; sc.onerror = bad;
+    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261208-07`; sc.async = true; sc.onload = ok; sc.onerror = bad;
     document.head.appendChild(sc);
   }));
 }
@@ -5904,6 +5913,17 @@ class CompanionCharging {
     const on = this.planOn();
     return `<button class="cpb${on ? " on" : ""}" data-plan aria-label="${esc(T("Charge plan"))}" title="${esc(T("Charge plan"))}">${ico("plan")}${on ? '<i class="cpd"></i>' : ""}</button>`;
   }
+  /* The charge limit button beside the clock: a round button that shows the selected limit as a number (97), or the no-limit icon
+     when there is none (Off, or 100 %). It opens the Control Center's own Charge target window (card.js navigates to it), so the
+     card has no second limit editor. The number is accent coloured while the limiter is live. Shown when the Companion backend
+     is there (the limit itself runs in the backend), and in the settings preview. */
+  limitBtn() {
+    const h = this.deps.hass(); if (!h || (!h.companionRequest && !this.deps.preview())) return "";
+    const demo = this.clDemo(), raw = Math.round(Number(this.deps.config().charge_target)), t = demo && !(raw >= 1) ? 80 : raw;
+    const set = Number.isFinite(t) && t >= 1 && t < 100, live = (this.clCurrent() || {}).mode === "live";
+    const name = T("Charge limit") + ": " + (set ? t + "%" : T("Off"));
+    return `<button class="cpb cpl${set && live ? " on" : ""}" data-limit aria-label="${esc(name)}" title="${esc(name)}">${set ? `<b class="cpn">${t}</b>` : ico("nolimit")}</button>`;
+  }
   planSub(q) { return q.on ? (this.planEndless(q) ? T("From {0}", q.start || "--:--") : q.full ? T("Charging from {0} until full", q.start || "--:--") : T("Charging {0}–{1}", q.start || "--:--", q.end || "--:--")) : T("Off"); }
   /* The Deepal app refuses a plan whose end is less than 30 minutes after its start (across midnight too). */
   planGap(a, b) { const m = (t) => { const [h, n] = String(t).split(":").map(Number); return h * 60 + n; }; return ((m(b) - m(a)) % 1440 + 1440) % 1440; }
@@ -6026,8 +6046,7 @@ class CompanionCharging {
 /* The Control Center's plan editor reuses this class for the plan state and commands (no second implementation). */
 if (window.__DEEPAL_COMPANION_UI) window.__DEEPAL_COMPANION_UI.ChargingControls = CompanionCharging;
 
-/* Energy tile for one card: the battery/fuel tile in the stats row (ring or half gauge, ranges, SOC and fuel %, charge-limit tick and
-   Limit pill, charging roll), its exclusive styles and the animation-keeping write of the stats row. Pure functions: the card passes
+/* Energy tile for one card: the battery/fuel tile in the stats row (ring or half gauge, ranges, SOC and fuel %, charge-limit tick, charging roll), its exclusive styles and the animation-keeping write of the stats row. Pure functions: the card passes
    its values in (energyTileMarkup) and the charger limit comes from Charging Controls as limitOn; the plan button is its markup.
    Function declarations, so the card stylesheet can include energyTileCss() although this file comes later in the bundle. */
 function energyTileCss() {
@@ -6041,7 +6060,7 @@ function energyTileCss() {
 .gauge .c .gf { display:inline-flex; align-items:center; gap:2px; font-size:15px; font-weight:700; letter-spacing:-.02em; margin-top:2px; } .gauge .c .gf svg.i { width:14px; height:14px; transform:none; overflow:visible; }
 .gauge .c small { font-size:12px; font-weight:500; color: var(--ds-fg2); }
 .gauge .c .lim { margin-top:2px; font-size:10.5px; font-weight:500; letter-spacing:0; line-height:1.2; color: var(--ds-fg2); white-space:nowrap; } .gauge .c .lim b { font-weight:700; color: var(--ds-fg); opacity:.85; } /* charge limit under the fuel percentage: quiet text, the value a little stronger */
-.gauge .c.hl { padding-bottom:16px; box-sizing:border-box; } .t2.batt { position:relative; } .t2.batt .lim-pill { position:absolute; left:12px; bottom:10px; padding:2px 8px; border-radius:999px; background:rgba(var(--ds-ac),.16); color:var(--ds-fg); font-size:11px; font-weight:500; line-height:1.3; white-space:nowrap; pointer-events:none; z-index:2; } /* with the limit line the stack sits higher, so the last line stays inside the tile */
+.gauge .c.hl { padding-bottom:16px; box-sizing:border-box; } .t2.batt { position:relative; }
 .t2.batt[data-eui=gauge] { container-type:inline-size; } .t2.batt[data-eui=gauge] > .lg:not(.hv) { display:none; }
 .hg { position:relative; width:100%; margin-top:6px; pointer-events:none; }
 .t2 .lg.hv { flex-direction:row; justify-content:space-between; gap:6px; margin-top:6px; }
@@ -6095,9 +6114,9 @@ function energyLiquidY(pct) {
   return 50 - (lo + hi) / 2;
 }
 /* The tile markup. m: bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging, leftTxt, remaining (charge time left), chargeTarget,
-   limitOn, energyUi, energySheet, chgRoll, batteryId, planButton. */
+   limitOn, energyUi, energySheet, chgRoll, batteryId, planButton, limitButton. */
 function energyTileMarkup(m) {
-  const { bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging, leftTxt, remaining, chargeTarget, limitOn, energyUi, energySheet, chgRoll: rollOn, batteryId, planButton } = m;
+  const { bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging, leftTxt, remaining, chargeTarget, limitOn, energyUi, energySheet, chgRoll: rollOn, batteryId, planButton, limitButton } = m;
   const num = (n) => (n === null ? "--" : Math.round(n)), cl = (x) => (x === null ? 0 : Math.min(100, Math.max(0, x)));
   const chgSub = "";
   /* Circle: the percentage corresponds to the VISIBLE arc (from the bottom edge of the tile to the right edge), not the whole circle */
@@ -6106,7 +6125,6 @@ function energyTileMarkup(m) {
   const oEnd = at(o0, o1, bat);
   const clOn = limitOn; /* the limit is on only in live mode: when it is off there is no tick and no pill */
   const tgState = UI.chargeTarget(bat, charging, remaining, chargeTarget), tgMark = tgState && tgState.goal < 100 ? (() => { const a = Math.min(at(o0, o1, tgState.goal), o1 - 8.6) * Math.PI / 180, /* never behind the tile edge */ ln = (cls) => `<line class="${cls}" x1="${f1(50 + 41.0 * Math.cos(a))}" y1="${f1(50 + 41.0 * Math.sin(a))}" x2="${f1(50 + 47.0 * Math.cos(a))}" y2="${f1(50 + 47.0 * Math.sin(a))}"/>`; return ln(clOn ? "tg" : "tg off"); })() : ""; /* live limit: info colour; off or dry run: a muted tick, so the target still shows */ /* the limit tick is a plain white notch inside the battery band (ring r 44, stroke 8.5: band 39.75 to 48.25), from radius 41.0 to 47.0 so it keeps about 1.25 units of clearance on each edge; no halo or outline, and it never reaches the plan clock. A 100 % limit is the end of the ring itself (at the tile edge), so it gets no tick */
-  const limPill = tgState && clOn && tgState.goal < 100 ? `<span class="lim-pill">${esc(T("Limit {0}%", tgState.goal))}</span>` : ""; /* shown only while the limit is on; bottom-left of the tile */
   const flow = charging && bat !== null && bat < 99.5 ? `<circle class="fg" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(o1 - oEnd)} 360" stroke-dashoffset="-${f1(oEnd)}"/><circle class="fp" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="25 360" style="--fs:-${f1(oEnd)};--fe:-${f1(Math.max(oEnd, o1 - 25))}"/>` : "";
   /* Liquid style (the third choice): the outer ring itself is the battery reservoir, filled from the bottom up both sides.
      Waves and bubbles move only while charging, the level moves smoothly between REPORTED readings only (nothing is
@@ -6150,7 +6168,7 @@ function energyTileMarkup(m) {
         ${energyUi === "liquid" ? lqMarkup : `<div class="gauge"><svg viewBox="0 0 100 100" aria-hidden="true">
           <circle class="tr" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(o1 - o0)} 360" stroke-dashoffset="-${f1(o0)}"/><circle class="ev" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(oEnd - o0)} 360" stroke-dashoffset="-${f1(o0)}"/>${flow}${tgMark}
           ${fu ? `<circle class="tr" cx="50" cy="50" r="33" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(i1 - i0)} 360" stroke-dashoffset="-${f1(i0)}"/><circle class="fu" cx="50" cy="50" r="33" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(at(i0, i1, fuelPct) - i0)} 360" stroke-dashoffset="-${f1(i0)}"/>` : ""}</svg>
-          <div class="c"><span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${fu ? `<span class="gf" style="color:rgb(${fuRgb})">${fuelPct === null ? "--" : Math.round(cl(fuelPct))}<small>%</small></span>` : ""}</div></div>`}${limPill}`}</div>${planButton}</div>`;
+          <div class="c"><span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${fu ? `<span class="gf" style="color:rgb(${fuRgb})">${fuelPct === null ? "--" : Math.round(cl(fuelPct))}<small>%</small></span>` : ""}</div></div>`}`}</div>${planButton}${limitButton || ""}</div>`;
 }
 /* Liquid style: the level and the fuel ring glide from the previous REPORTED reading to the new one (Web Animations on the
    fresh nodes). A rewrite of the row for another reason continues a running glide at its point. Nothing is ever animated past
@@ -6454,7 +6472,7 @@ function companionCurveUpdate(){
   if(this._chargingCurve){this._chargingCurve.update();return;}
   if(!this._curveLoad){
     const token={};this._curveLoad=token;
-    import('/deepal_companion/frontend/charging-curve.js?v=2.1.1&rev=20261208-05').then(module=>{
+    import('/deepal_companion/frontend/charging-curve.js?v=2.1.1&rev=20261208-07').then(module=>{
       if(this._curveLoad!==token||!this.isConnected)return;
       this._curveLoad=null;this._chargingCurve=module.mountCurve(this);this._chargingCurve.update();
     }).catch(()=>{if(this._curveLoad===token){this._curveLoad=null;this._toast('Charging curve could not be loaded.','error');}});

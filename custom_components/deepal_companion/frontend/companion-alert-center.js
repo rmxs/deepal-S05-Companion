@@ -15,9 +15,9 @@
      preset button (Basic, Recommended, All) changes only which rules are on; the message editors insert the placeholders the
      engine supports at the cursor; the icon picker offers searchable Material Design icons (mdi:) from the one icon list.
    - options.only='quiet' is the Quiet hours sheet: the same model, draft, validation and save as the Quiet hours tab. */
-import {createNotificationRules} from './notification-rules.js?v=2.1.1&rev=20261208-05';
-import {readNotifications,compileNotifications} from './notification-model.js?v=2.1.1&rev=20261208-05';
-import {LIVE_KINDS,LIVE_ICONS,LIVE_GROUPS,LIVE_OPEN_ITEMS} from './companion-live.js?v=2.1.1&rev=20261208-05';
+import {createNotificationRules} from './notification-rules.js?v=2.1.1&rev=20261208-07';
+import {readNotifications,compileNotifications} from './notification-model.js?v=2.1.1&rev=20261208-07';
+import {LIVE_KINDS,LIVE_ICONS,LIVE_GROUPS,LIVE_OPEN_ITEMS} from './companion-live.js?v=2.1.1&rev=20261208-07';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const GROUPS={charge:['Charging events','mdi:lightning-bolt'],security:['Security & openings','mdi:shield-lock-outline'],tires:['Tyres','mdi:tire'],vehicle:['Vehicle warnings','mdi:car-info'],energy:['Battery & Range','mdi:battery-medium'],other:['Other alerts','mdi:bell-outline']};
@@ -230,7 +230,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     const inner=document.createElement('div');shadow.append(inner);
     const record=pc={host,handle:null};slot.replaceWith(host);
     try{
-      const module=await import('./companion-precondition.js?v=2.1.1&rev=20261208-05');
+      const module=await import('./companion-precondition.js?v=2.1.1&rev=20261208-07');
       if(dead||pc!==record)return;
       record.handle=module.mountPrecondition(inner,{request:(op,data)=>cc.req(op,data),t:UI.t,loaderHtml:UI.loaderHtml,loaderCss:UI.loaderCss,mode:'notifications',admin:cc.admin(),notify:(message,error)=>panel.status?.(message,error?'error':'success'),getHass:()=>panel._hass,onMore:null});
     }catch(_){inner.textContent=t('Could not load preconditioning.');}

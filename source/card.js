@@ -1220,6 +1220,13 @@ class DeepalS05Card extends HTMLElement {
     history.pushState(null, "", "/deepal-companion#preconditioning" + (section ? "/" + section : ""));
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
   }
+  /* The limit button on the Energy tile opens the Control Center's Charge target window (#control-center/charge): the same window and code
+     as there, nothing is copied into the card. The settings preview never leaves its page. */
+  _openChargeTarget() {
+    if (this._isCompanionPreview) return;
+    history.pushState(null, "", "/deepal-companion#control-center/charge");
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
   _openDashboard() {
     history.pushState(null, "", "/deepal-companion");
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
@@ -2040,7 +2047,7 @@ class DeepalS05Card extends HTMLElement {
     /* Energy tile: markup, gauges, charge-limit tick and charging roll in source/companion-energy-tile.js; the card passes its values in. */
     const energyTile = energyTileMarkup({ bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging: v.charging, leftTxt, remaining: this._s("sensor.remaining_charge_time_h_mm"),
       chargeTarget: c.charge_target, limitOn: this._clCurrent()?.mode === "live", energyUi: c.energy_ui, energySheet: c.energy_sheet, chgRoll: c.chg_roll,
-      batteryId: this._id("sensor.battery_level"), planButton: this._planBtn() });
+      batteryId: this._id("sensor.battery_level"), planButton: this._planBtn(), limitButton: this._charging().limitBtn() });
     const statsMarkup = `
       ${c.climate_ui === "circle" ? `<div class="t2 tempc" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="${esc(T("Climate"))}">
         <div class="tt">${esc(T("Temperature"))}</div>
@@ -2179,9 +2186,10 @@ class DeepalS05Card extends HTMLElement {
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-seats]")) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; this._view = "seats"; this._force(); });
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-ms]")) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; this._stSheet = "__maintenance"; this._force(); });
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-plan]")) return; e.stopPropagation(); this._planSheet = true; this._planDraft = null; this._force(); });
+    root.addEventListener("click", (e) => { if (!e.target.closest("[data-limit]")) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; this._openChargeTarget(); });
     root.addEventListener("click", (e) => { const t = e.target.closest("[data-cl-tile]"); if (!t || t.dataset.clTile !== "stopped") return; e.stopPropagation(); this._clAsk(); });
     root.addEventListener("pointerdown", (e) => {
-      if (e.button > 0 || e.target.closest("[data-id],[data-tp],[data-more],[data-himore],.hpanel,[data-page],[data-plan],[data-ms],[data-seats],[data-cl-resume]")) return;
+      if (e.button > 0 || e.target.closest("[data-id],[data-tp],[data-more],[data-himore],.hpanel,[data-page],[data-plan],[data-limit],[data-ms],[data-seats],[data-cl-resume]")) return;
       const t = e.target.closest("[data-ent],[data-open]"); if (!t) return;
       st = { t, x: e.clientX, y: e.clientY, held: false };
       st.timer = setTimeout(() => { if (st) { st.held = true; try { navigator.vibrate && navigator.vibrate(15); } catch (_) {} this._hold(st.t); } }, 520);

@@ -127,9 +127,9 @@ module.exports = async page => {
       const tile = card.shadowRoot.querySelector('.t2.batt'), t = tile.getBoundingClientRect(), g = tile.querySelector('.lq').getBoundingClientRect(), x = g.left + g.width / 2, y = g.top + g.height / 2;
       const gap = b => Math.hypot(Math.max(b.left - x, 0, x - b.right), Math.max(b.top - y, 0, y - b.bottom)) - g.width * .49;
       const text = n => { const range = document.createRange(); range.selectNodeContents(n); const b = range.getBoundingClientRect(), roll = n.closest('.ts'); if (!roll) return b; const w = roll.getBoundingClientRect(); return { left: b.left, right: b.right, top: w.top, bottom: w.bottom, width: b.width }; };
-      const left = [...tile.querySelectorAll('.tt, .ts b, .lg > span, .lim-pill')].filter(n => n.getClientRects().length).map(n => ({ what: n.textContent, gap: Math.round(gap(text(n)) * 10) / 10, out: text(n).right > t.right }));
-      const clock = card.shadowRoot.querySelector('.cpb').getBoundingClientRect();
-      out.push({ language, width, kind, size: Math.round(g.width), tile: Math.round(t.height), pill: !!tile.querySelector('.lim-pill'), marker: (() => { const ghost = tile.querySelector('.lq path.lq-gh:not(.off)'), lv = tile.querySelector('.lq'); return !!ghost && !!ghost.closest('[clip-path]') && parseFloat(ghost.closest('.lq-lm').style.transform.slice(11)) < Number(lv.dataset.y); })(),
+      const left = [...tile.querySelectorAll('.tt, .ts b, .lg > span')].filter(n => n.getClientRects().length).map(n => ({ what: n.textContent, gap: Math.round(gap(text(n)) * 10) / 10, out: text(n).right > t.right }));
+      const clock = card.shadowRoot.querySelector('.cpb').getBoundingClientRect(), lim = card.shadowRoot.querySelector('.t2w > .cpl').getBoundingClientRect();
+      out.push({ language, width, kind, size: Math.round(g.width), tile: Math.round(t.height), pill: card.shadowRoot.querySelector('.t2w > .cpl .cpn')?.textContent === '97', limit: Math.round((Math.hypot(lim.left + lim.width / 2 - x, lim.top + lim.height / 2 - y) - g.width * .49 - lim.width / 2) * 10) / 10, marker: (() => { const ghost = tile.querySelector('.lq path.lq-gh:not(.off)'), lv = tile.querySelector('.lq'); return !!ghost && !!ghost.closest('[clip-path]') && parseFloat(ghost.closest('.lq-lm').style.transform.slice(11)) < Number(lv.dataset.y); })(),
         hidden: Math.round((g.bottom - tile.getBoundingClientRect().bottom + 1) / g.width * 1000) / 1000,
         bleed: Math.round((g.right - t.right) / g.width * 1000) / 1000, hits: left.filter(r => r.gap < 0 || r.out), clock: Math.round((Math.hypot(clock.left + clock.width / 2 - x, clock.top + clock.height / 2 - y) - g.width * .49 - clock.width / 2) * 10) / 10,
         cut: [...tile.querySelectorAll('.lq .c > span')].filter(n => n.getClientRects().length && text(n).right > t.right - 1).map(n => n.textContent), fuelRing: kind === 'ev' || g.left + g.width * .851 <= t.right,
@@ -140,9 +140,9 @@ module.exports = async page => {
   });
   for (const row of edge) {
     const where = JSON.stringify(row);
-    assert.deepEqual(row.hits, [], 'no text meets the gauge: ' + where); assert.ok(row.clock >= 0, 'the plan clock is clear: ' + where);
+    assert.deepEqual(row.hits, [], 'no text meets the gauge: ' + where); assert.ok(row.clock >= 0, 'the plan clock is clear: ' + where); assert.ok(row.limit >= 0, 'the limit button is clear of the ring: ' + where);
     assert.deepEqual(row.cut, [], 'no percentage is clipped: ' + where); assert.ok(row.fuelRing, 'the petrol ring is whole: ' + where);
-    assert.ok(row.bleed >= .01 && row.bleed <= .145, 'edge-mounted: ' + where); assert.ok(row.pill && row.marker, 'the Limit pill stays and the ghost liquid reaches above the level, inside the ring: ' + where);
+    assert.ok(row.bleed >= .01 && row.bleed <= .145, 'edge-mounted: ' + where); assert.ok(row.pill && row.marker, 'the limit button shows 97 (the pill is gone) and the ghost liquid reaches above the level, inside the ring: ' + where);
     assert.ok(Math.abs(row.hidden - 1 / 12) < .02, 'the tile edge cuts the same twelfth of the circle at every width (the level is mapped to it): ' + where);
     assert.ok(row.scroll <= 0, 'no horizontal overflow: ' + where); assert.equal(row.tile, edge.find(x => x.width === row.width).tile, 'one tile height per width, in every language: ' + where);
   }

@@ -51,12 +51,18 @@ module.exports = async page => {
       const ex=c.expenseTotals();
       const out={range:[range.start_time,range.end_time],elec:sum(d=>d.elec),fuel:sum(d=>d.fuel),kwh,rowsN:rows.length,nE:sum(d=>d.nElec),nF:sum(d=>d.nFuel),unknownE:sum(d=>d.unknownElec),
         hero:text(c.combinedHero()),chargeHero:text(c.chargeHero(c.data.charging,c.data.charging.period)),fuelHero:text(c.fuelHero(c.data.fuel)),exTotal:ex.total,exHasFuel:ex.hasFuel,
-        charts:[text(c.combinedChart(range)),text(c.chargeChart(c.data.charging,range)),text(c.costChart('charging',range)),text(c.fuelChart(c.data.fuel,range)),text(c.costChart('fuel',range))],
+        charts:[text(c.combinedChart(range)),text(c.chargeChart(c.data.charging,range)),text(c.costChart('charging',range)),text(c.fuelChart(c.data.fuel,range)),text(c.costChart('fuel',range)),text(c.combinedEnergyChart(range))],
         unitCombined:unit(c.combinedChart(range)),unitCharge:unit(c.chargeChart(c.data.charging,range)),unitChargeCost:unit(c.costChart('charging',range)),unitFuel:unit(c.fuelChart(c.data.fuel,range)),unitFuelCost:unit(c.costChart('fuel',range))};
-      /* nothing cost anything: Combined stays a money chart in currency, with a note, never kWh */
+      /* nothing cost anything: the Combined Cost chart stays in currency, with a note, never kWh (the Energy chart shows the kWh) */
       c.data.charging={...charging,chart_rows:rows.map(r=>({...r,pricing:{...r.pricing,cost:0},split:{paid:0,free:r.split.paid+r.split.free,unpriced:0}})),period:{...charging.period,cost:0,paid_sessions:0,free_sessions:12}};
       c.data.fuel={available:true,currency:'EUR',summary:{litres:0,count:0,cost:0,unpriced_count:0},rows:[]};c.data.expenses=window.__fakeExpenses({start_time:range.start_time,end_time:range.end_time},c.data.charging,c.data.fuel,c);
       const zero=c.combinedChart(range); out.zeroUnit=unit(zero); out.zeroText=text(zero);
+      /* Combined is Energy Insights first: free charging shows its kWh in the hero and the Energy chart, the cost is a confirmed zero */
+      out.freeHero=text(c.combinedHero()); const freeEnergy=c.combinedEnergyChart(range); out.freeEnergyUnit=unit(freeEnergy); out.freeEnergyText=text(freeEnergy);
+      out.freeBars=(()=>{const t=document.createElement('template');t.innerHTML=freeEnergy;return t.content.querySelectorAll('.c-bar').length})();
+      out.freeUnits=(()=>{const t=document.createElement('template');t.innerHTML=freeEnergy;return [...t.content.querySelectorAll('.c-unit')].map(u=>u.textContent)})();
+      out.freeWidget=text(c.energyChartHtml('combined',range,true));
+      out.mixedUnits=(()=>{c.data.fuel={available:true,currency:'EUR',summary:{litres:25,count:1,cost:50,unpriced_count:0},rows:[{t:dayStart(14)+9*3600000,litres:25,total:50}]};const t=document.createElement('template');t.innerHTML=c.combinedEnergyChart(range);return [...t.content.querySelectorAll('.c-unit')].map(u=>u.textContent)})();
       Date.now=realNow; c.periodOffset=0; return out;
     })()`);
   assert.deepEqual(fx.range, ['2026-11-01T00:00:00.000Z', '2026-11-30T23:59:59.999Z'], 'November boundaries');
@@ -81,6 +87,12 @@ module.exports = async page => {
   assert.equal(fx.unitChargeCost, fx.unitCombined, 'the charging cost chart uses the same currency unit as Combined'); assert.equal(fx.unitFuelCost, fx.unitCombined, 'and so does the fuel cost chart');
   assert.ok(fx.zeroUnit && !/kWh/.test(fx.zeroUnit) && !/kWh/.test(fx.zeroText), 'zero expenses: Combined keeps its currency axis and never switches to kWh: ' + fx.zeroUnit);
   assert.match(fx.zeroText, /No recorded expenses/, 'with an explicit note');
+  assert.match(fx.freeHero, /69[.,]9\s*kWh/, 'free charging only: Combined leads with the 69.9 kWh delivered: ' + fx.freeHero);
+  assert.match(fx.freeHero, /0[.,]00/, 'and a confirmed zero cost'); assert.ok(!/No expenses/.test(fx.freeHero), 'never "No expenses" when energy was charged');
+  assert.match(fx.freeHero, /\d+\s?% free charging/, 'the free share is named');
+  assert.equal(fx.freeEnergyUnit, 'kWh', 'the Combined Energy chart is in kWh'); assert.equal(fx.freeBars, 11, 'one bar per charging day, free ones included');
+  assert.deepEqual(fx.freeUnits, ['kWh'], 'no litres chart without refuelling'); assert.deepEqual(fx.mixedUnits, ['kWh', 'L'], 'with refuelling, litres get their own chart (never on the kWh axis)');
+  assert.equal(fx.freeWidget, fx.freeEnergyText, 'the Overview widget shows the Combined Energy chart');
 
   /* ---------- partial pricing, deleted records, same day, empty vs unavailable ---------- */
   const edge = await ev(`(()=>{
