@@ -9,8 +9,12 @@ Runtime = importlib.import_module("companion_lifecycle.runtime").VehicleRuntime
 const = importlib.import_module("companion_lifecycle.const")
 
 
-def car(rate):
-    return types.SimpleNamespace(last_states={}, charger_entities={"sensor.charger"}, hub=types.SimpleNamespace(update_rate=rate))
+def car(rate, refuel=False):
+    """Stand-in for VehicleRuntime with what _sample reads. The refuel heartbeat uses the real method, so its rule is tested."""
+    runtime = types.SimpleNamespace(last_states={}, charger_entities={"sensor.charger"}, hub=types.SimpleNamespace(update_rate=rate),
+                                    entities={"fuel": "sensor.fuel", "volume": None}, refuel_enabled=lambda: refuel)
+    runtime._refuel_heartbeat_entities = types.MethodType(Runtime._refuel_heartbeat_entities, runtime)
+    return runtime
 
 
 def feed(runtime, entity, now, state):
@@ -52,6 +56,15 @@ class UpdateRate(unittest.TestCase):
         five = car(300)
         self.assertTrue(feed(five, "sensor.charger", 1000, "7"))
         self.assertTrue(feed(five, "sensor.charger", 1300, "7"))
+
+    def test_fuel_sensor_gets_the_heartbeat_only_while_refuel_detection_is_on(self):
+        off, on = car(0), car(0, refuel=True)
+        for runtime in (off, on):
+            self.assertTrue(feed(runtime, "sensor.fuel", 1000, "40"))
+        self.assertFalse(feed(off, "sensor.fuel", 1300, "40"), "no extra saves when detection is off")
+        self.assertFalse(feed(on, "sensor.fuel", 1100, "40"))
+        self.assertTrue(feed(on, "sensor.fuel", 1300, "40"), "five-minute heartbeat while detection is on")
+        self.assertEqual(on._refuel_heartbeat_entities(), {"sensor.fuel"})
 
 
 if __name__ == "__main__":

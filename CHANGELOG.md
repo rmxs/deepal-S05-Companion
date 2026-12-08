@@ -1,5 +1,145 @@
 # Changelog
 
+## 2.1.0 — Stable
+
+The biggest update since 2.0.0. The separate Companion pages are now one application, the **Control Center**, and it comes with a full **Maintenance** schedule, a **Charger limit** that can stop your own charger, and refuelling and cost tracking for plug-in hybrids.
+
+> **Before you update:** this version upgrades your saved data to a new database format that 2.0.0 cannot open. Make a backup first. Restart Home Assistant after the update, then refresh the browser (Ctrl+F5) or clear the app cache.
+
+### What's New
+
+**Number chips**
+- Your own chips for `number` and `input_number` entities can now set a value: tap the chip and pick it (**Choose value**, the default for new number chips). An optional **Allowed values** list per chip limits the choice (for example 6, 8, 10, 13, 16, 32); without it the entity's minimum, maximum and step are used. Long press still opens More info.
+
+**Control Center**
+- One application with three destinations: **Overview**, **Settings** and **Health**.
+- The **Overview** shows costs and energy for the period, the next service, Energy Insights, preconditioning, the charging target and Charge plan, charging sessions, quick alerts, recent car activity, maintenance and upcoming actions. A "Needs attention" notice points out problems.
+- Tapping a widget opens its editor, so each setting has one place.
+- **Card & appearance** is now a studio: edit your card beside a live preview that never sends a command to the car. Profiles can be switched, renamed, duplicated, created and deleted there.
+- **Comfort defaults:** set the default temperature, duration, seats and steering wheel for preconditioning.
+
+**Energy, fuel and costs**
+- **Energy** has Combined, Charging and Fuel views by week, month or the last 30 days (an electric car shows Charging). Pick a day to see its summary and sessions, compare with the previous period, or switch to a table.
+- Charts can show quantity or cost. Litres and kWh are never added together, and a missing price is never shown as zero.
+- **Per day cards** show distance, consumption, charged energy, battery start and end, trips, driving time, charging time and cost, and can be sorted.
+- **Costs view:** one month at a time, split into Electricity and Fuel, with cost per km when every charge and refuelling of the month is priced.
+- **Refuelling detection (plug-in hybrid):** petrol fill-ups are noticed even with the dashboard closed. Enter the litres and total paid, or add, correct, dismiss, delete and undo entries yourself. Fill-ups from the last 12 months are found once. Fuel used and average consumption are shown too.
+- **Charging Sessions:** one workspace with all-time totals, location filter, sorting, cards or table, editing and the saved charging curves. Cost totals are calculated by Companion in Home Assistant.
+- **Apply to past charges:** after changing a charging profile's price or Free setting, apply it to earlier charges from a date you choose.
+- **Battery & petrol history:** battery and petrol level over time with the lowest, highest and latest readings and what the car was doing.
+- **Range window:** tap the range on the card to see your real range on a full battery, based on your own driving.
+
+**Charger limit**
+- Stops your own charger when the car reaches the target you set (presets 70, 80 and 90%, or a slider from 50 to 99%). **Dry run** shows what it would do without touching the charger.
+- Works with a switch or lock, and with Feyree (Tuya Local) wallboxes that take Start and Stop commands. Companion suggests the controls and sensors for your charger.
+- **Test stop** checks that your charger really stops and starts again. A failed stop tells you why, in Health and on your phone.
+- Charging alerts stay quiet while the limit holds the charger on purpose, and "Charge limit reached" follows your target.
+
+**Maintenance**
+- A service schedule for the Deepal S05 (electric and plug-in hybrid), based on the manuals and calculated from the odometer.
+- Record services, keep a history with workshop, cost and notes, and see what is due next. Normal and, for the plug-in hybrid, severe driving conditions are supported. A new **Drivetrain** setting covers AWD items.
+- An optional **Next Service** tile on the card shows the remaining distance and days in a compact form and turns amber or red as a service approaches.
+- **Service reminders** on your phone, a chosen number of days or kilometres ahead, when due and when overdue.
+
+**Preconditioning and comfort**
+- Set seat heating or ventilation and the steering wheel in schedules and when you start preconditioning. What a session switched on is switched off when it ends.
+- Small chips on the Temperature tile show active seat and steering-wheel heating.
+
+**Card and car view**
+- A third Energy tile style, **Liquid**: a round battery reservoir at the right edge of the tile, with liquid that moves while charging.
+- The **Liquid** Energy gauge sits about 10 px higher and further left, so more of it shows.
+- The Energy tile marks your charge limit with a short mark on **Ring** and a faint layer of liquid on **Liquid**: coloured while the Charger limit is on (blue on Ring), grey while it is off, and none at 100 %. The liquid fills the visible part of the ring, so a low battery is clearly visible.
+- While charging, tap the location row under the charging curve to change the location.
+- A **Black** car colour, a choice of which side of the car faces you, and a redrawn **Tyres** view with a value beside each wheel.
+- A separate **Status** tile, and more icons for your own sensors (car, charger, switch, socket, garage door, power).
+
+**Documentation**
+- New 2.1 feature pictures in the README, made by a reusable generator in `docs/showcase`.
+
+### Improvements
+
+**Alerts and notifications**
+- The **Alert Center** is rebuilt with rules by category, a focused editor per alert, an icon search and buttons that insert live values into your message.
+- Duplicate custom alerts, add up to eight conditions to a rule, send a test and ask why an alert is not sending.
+- A recommended setup for new users, and Basic, Recommended and All quick setups that keep your wording and phones.
+- Redesigned **Quiet hours** with a timeline of the quiet period.
+- The Live climate notification can wait until the car is parked.
+
+**Charge plan**
+- The vehicle card and Control Center show the same plan, including "from 23:00 until full", and Health tells you when the car's plan differs from what you asked for.
+
+**Car logs and Health**
+- Car logs are grouped into collapsible days and load older entries on demand.
+- Health has clearer reports, a Sensors view of every car entity, and a Maintenance check. Old one-off warnings can be dismissed, and a missing check says "Not checked".
+
+**Usability, performance and language**
+- Works from small phones to wide desktop screens, with better contrast in light and dark themes and larger touch controls.
+- Pop-up windows can be dragged down or closed by tapping outside.
+- Long history charts use much less memory and no longer hold up recording.
+- Saving card settings is faster. Card settings are reorganised into Layout, Appearance, Controls, Charging, Vehicle and Advanced.
+- Dates, numbers and currency follow your Home Assistant settings.
+- A smaller download: the unused files and fonts of the old notification screen are removed.
+- German, Greek, Spanish and Italian cover the new screens, backend error messages are translated, and German uses the formal "Sie".
+
+**Safety and privacy**
+- Preconditioning, seat commands and Charge plan changes now check that the signed-in user may control the entities involved.
+- Notification buttons such as Lock work only for a user with permission, only for the car that sent them, and an old or reused button does nothing.
+
+### Bug Fixes
+
+**Card & appearance**
+- On a phone, scrolling the studio let the card profile row and the settings show above and through the Edit / Live preview switch. The switch now stays directly under the header on a solid background.
+
+**Charging and costs**
+- A solar dip or a paused charge with the cable still in started a new session or sent "Charging complete". It now stays one charge until the cable is removed.
+- The daily charging chart could add charger energy of one session to battery energy of another. It now uses one basis and says which.
+- Power and energy sensors in MW, mW or MWh, or with units in other letter case, were ignored. They are now converted correctly.
+- Charging costs used a fixed euro sign. They now use your currency.
+- Totals with unpriced charges could read as zero or free. They now show a dash or say how many are not priced.
+- Charging time left given in plain minutes now reads in hours and minutes.
+- A short cloud dropout no longer marks a whole charge as incomplete.
+- A restart during a charge no longer counts the offline time as charging time.
+- One damaged stored hour no longer breaks a whole history chart. It is left out and reported.
+
+**Settings**
+- Entity fields in Card & appearance (custom chip, action target, and entity mapping when Home Assistant's own picker is not loaded) now search your entities by name or id as you type. On iPhone they offered no suggestions and the id had to be typed by hand.
+- **Sensor mapping is out of the way.** Sensors are found automatically, in any Home Assistant language, and Settings just says so. If one is missing, the choice opens by itself; otherwise it sits behind **Change a sensor**: pick the value, see which entity it reads now, and search entities of the same kind with your car's first. Removing a saved choice, or deleting its sensor, goes back to automatic. **Use this entity** confirms when it has saved, and says why when there is nothing to save.
+
+**Notifications**
+- "Left open or unlocked" and Live climate could leave a stray message on iPhone when they ended.
+- Alerts no longer fire from an old state after a restart, failed live updates are no longer retried every 15 seconds, and a phone removed from an alert has its notification cleared.
+
+**Card and pages**
+- With Home Assistant in another language, preconditioning, live status and the Until full switch could fail to find the car's entities.
+- The Odometer and 30-day figures in the statistics window were incomplete or differed between tabs.
+- The rear-right window opened on the wrong side, short turn signals did not blink fully, and sky backgrounds changed size or ended in a hard edge.
+- The Tyres view could stay empty until the page was reloaded.
+- The charging curve no longer makes the page jump or the card grow, also when it reloads during a charge.
+- The vehicle health ring text no longer overlaps or gets cut off on narrow phones.
+- A parked car with a working connection no longer shows an old-data warning.
+- Closing a pop-up with × on a phone sometimes did nothing.
+- A custom tap action can no longer be confirmed for an unavailable entity.
+- An unreadable settings store at start-up could overwrite your saved settings with defaults.
+- Closed dashboard pages are now released from memory.
+
+### Breaking Changes & Migration
+
+- **Database upgrade:** saved data moves to database version 3. Existing data is kept. To go back to 2.0.0, restore a backup made before the update.
+- **Classic pages retired:** the separate pages and their tab menu are replaced by the Control Center, which now opens by default.
+- **Old links keep working:** addresses such as `#card`, `#charging`, `#sessions`, `#notifications`, `#preconditioning`, `#logs` and `#health` open the matching Control Center screen. You do not need to change dashboards or bookmarks.
+- **Charge plan permissions:** a non-administrator needs permission to control the plan's switch and times (and Until full, if used). Without it the plan is read-only.
+- **Removed settings:** the custom "My diagnostics" sensor list and the separate icon colour of the bottom tiles are gone. Those icons follow your theme colour.
+- **Moved settings:** car colour and wheels are under Vehicle, and the car's look is now shared by all display profiles.
+
+### Compatibility & Known Limitations
+
+- Home Assistant 2026.7.0 or later and [Deepal Alternative v1.9.0](https://github.com/Sunek0/ha-deepal-alternative/releases/tag/v1.9.0) or later, as for 2.0.0.
+- The Charger limit has not been tried on every kind of charger. Start with Dry run. The Feyree and Tuya cloud EV charger setups have not been confirmed on real hardware.
+- Ending live notifications has not yet been confirmed on a real iPhone.
+- The export file includes refuellings, but importing it does not restore them yet.
+- Refuelling amounts are estimates from your car's sensors until you enter the real figures.
+- Maintenance intervals for the reduction gear oils, front transmission oil, cabin air filter and A/C parts are time-based only. This is an interpretation of the manuals, so check your service book.
+
 ## 2.0.0 — Charge plan, Car logs, statistics, theme colour and notification colours
 
 > **Before you update:** upgrade [Deepal Alternative to v1.9.0](https://github.com/Sunek0/ha-deepal-alternative/releases/tag/v1.9.0) first. Some card functions, such as the Charge plan, need it.

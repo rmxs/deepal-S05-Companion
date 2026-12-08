@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Deepal Companion feature banner</title>
+<style>
+  /* One 1920x1080 promotional banner. build.cjs calls render(banner) once per entry of banners.json. */
+  @font-face { font-family: Inter; font-weight: 100 900; src: url("../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2"); }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { width: 1920px; height: 1080px; overflow: hidden; background: #0b0e11; color: #f5f7f8; font-family: Inter, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  #stage { position: relative; width: 1920px; height: 1080px; --accent: #2dd4aa;
+    background:
+      radial-gradient(900px 760px at var(--glow-x) var(--glow-y), color-mix(in srgb, var(--accent) 26%, transparent), transparent 72%),
+      linear-gradient(160deg, #12161a 0%, #0b0e11 55%, #08090b 100%); }
+  .arc { position: absolute; width: 2400px; height: 2400px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--accent) 85%, transparent);
+    -webkit-mask-image: linear-gradient(115deg, transparent 12%, #000 26%, transparent 46%); filter: drop-shadow(0 0 14px color-mix(in srgb, var(--accent) 45%, transparent)); }
+  .brand { position: absolute; top: 72px; display: flex; align-items: center; gap: 20px; }
+  .brand i { width: 6px; height: 52px; border-radius: 3px; background: var(--accent); }
+  .brand b { display: block; font-size: 30px; font-weight: 700; letter-spacing: -.3px; }
+  .brand b span { color: var(--accent); }
+  .brand small { display: block; margin-top: 4px; font-size: 20px; color: #98a2ab; }
+  .copy { position: absolute; }
+  .category { font-size: 26px; font-weight: 600; letter-spacing: 8px; text-transform: uppercase; color: var(--accent); }
+  h1 { margin-top: 30px; font-size: 92px; line-height: 1.06; font-weight: 800; letter-spacing: -2.6px; text-wrap: balance; }
+  p { margin-top: 36px; font-size: 34px; line-height: 1.5; color: #b6bec6; text-wrap: pretty; }
+  .rule { width: 112px; height: 8px; margin-top: 44px; border-radius: 4px; background: var(--accent); }
+
+  [data-layout="left"] .brand, [data-layout="left"] .copy { left: 120px; }
+  [data-layout="left"] .copy, [data-layout="right"] .copy { top: 260px; bottom: 80px; display: flex; flex-direction: column; justify-content: center; }
+  [data-layout="left"] .copy { width: 700px; }
+  [data-layout="right"] .brand, [data-layout="right"] .copy { left: 1100px; }
+  [data-layout="right"] .copy { width: 700px; }
+  [data-layout="top"] .brand { left: 120px; }
+  [data-layout="top"] .copy { top: 150px; left: 260px; width: 1400px; text-align: center; }
+  [data-layout="top"] h1 { margin-top: 20px; font-size: 76px; letter-spacing: -2px; }
+  [data-layout="top"] p { max-width: 1160px; margin: 22px auto 0; font-size: 29px; }
+  [data-layout="top"] .rule { display: none; }
+
+  #shots { position: absolute; display: flex; align-items: center; justify-content: center; gap: 48px; }
+  [data-layout="left"] #shots { left: 900px; top: 60px; width: 920px; height: 960px; }
+  [data-layout="right"] #shots { left: 100px; top: 60px; width: 920px; height: 960px; }
+  [data-layout="top"] #shots { left: 100px; top: 440px; width: 1720px; height: 760px; align-items: flex-start; } /* a wide interface may run off the bottom edge */
+
+  .frame { flex: none; position: relative; overflow: hidden; background: #17191c;
+    box-shadow: 0 50px 90px -30px rgba(0,0,0,.85), 0 18px 40px -18px rgba(0,0,0,.7), 0 0 0 1px rgba(255,255,255,.10), 0 0 60px -20px color-mix(in srgb, var(--accent) 45%, transparent); }
+  .frame img { position: absolute; display: block; max-width: none; }
+  .frame.window { border-radius: 22px; }
+  .frame.card { border-radius: 36px; }
+  .frame.phone { border-radius: 52px; box-shadow: 0 0 0 10px #1c1f23, 0 0 0 11px rgba(255,255,255,.16), 0 50px 90px -24px rgba(0,0,0,.9), 0 0 70px -10px color-mix(in srgb, var(--accent) 35%, transparent); }
+
+  /* The hero at the top of the README: title, laptop, phone and the car itself. */
+  #hero { display: none; position: absolute; inset: 0; }
+  [data-layout="hero"] > .brand, [data-layout="hero"] > .copy, [data-layout="hero"] > #shots { display: none; }
+  [data-layout="hero"] #hero { display: block; }
+  #hero h1 { position: absolute; left: 90px; top: 50px; margin: 0; font-size: 94px; letter-spacing: -3px; white-space: nowrap; }
+  #hero h2 { position: absolute; left: 92px; top: 168px; font-size: 42px; font-weight: 400; color: #dbe1e6; letter-spacing: -.5px; }
+  #hero .badge { position: absolute; left: 90px; top: 236px; display: flex; align-items: center; gap: 14px; height: 60px; padding: 0 30px 0 24px; border-radius: 30px;
+    border: 1.5px solid color-mix(in srgb, var(--accent) 70%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); font-size: 27px; font-weight: 500; }
+  #hero .badge i { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
+  #hero .car { position: absolute; right: -70px; top: -30px; width: 760px; aspect-ratio: var(--car-ratio); -webkit-mask-image: linear-gradient(180deg, #000 78%, transparent); }
+  #hero .car img { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #hero .lid { position: absolute; left: 90px; top: 330px; width: 1148px; padding: 18px 18px 20px; border-radius: 28px 28px 10px 10px; background: #07080a;
+    box-shadow: 0 0 0 2px #3a3f45, 0 50px 100px -20px rgba(0,0,0,.9), 0 0 90px -20px color-mix(in srgb, var(--accent) 45%, transparent); }
+  #hero .lid img { display: block; width: 100%; height: 696px; object-fit: cover; object-position: top; border-radius: 8px; }
+  #hero .deck { position: absolute; left: 30px; top: 1064px; width: 1268px; height: 16px; border-radius: 0 0 22px 22px; background: linear-gradient(#8b939b, #3a3f45); }
+  #hero .phone { position: absolute; left: 1290px; top: 300px; width: 380px; height: 822px; overflow: hidden; border-radius: 58px; background: #17191c;
+    box-shadow: 0 0 0 11px #121418, 0 0 0 13px #4a5058, 0 50px 90px -20px rgba(0,0,0,.95); }
+  #hero .phone img { display: block; width: 100%; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="arc" id="arc-a"></div>
+  <div class="arc" id="arc-b"></div>
+  <div class="brand"><i></i><div><b>Deepal Companion <span>2.1</span></b><small>Home Assistant Integration</small></div></div>
+  <div class="copy"><div class="category"></div><h1></h1><p></p><div class="rule"></div></div>
+  <div id="shots"></div>
+  <div id="hero"><h1></h1><h2></h2><div class="badge"><i></i><span></span></div><div class="car"></div><div class="lid"><img alt=""></div><div class="deck"></div><div class="phone"><img alt=""></div></div>
+</div>
+<script>
+  /* banner: { category, headline, text, accent, layout: "left"|"right"|"top",
+               shots: [{ src, frame: "window"|"card"|"phone", crop: [x, y, w, h] (0..1), scale }] } */
+  /* hero: { headline, text, badge, car: [layer images], shots: [desktop, phone] } */
+  const renderHero = async (banner, stage) => {
+    stage.style.setProperty('--glow-x', '1550px'); stage.style.setProperty('--glow-y', '300px');
+    Object.assign(document.getElementById('arc-a').style, { left: '560px', top: '-300px' });
+    Object.assign(document.getElementById('arc-b').style, { left: '-1500px', top: '700px' });
+    const hero = document.getElementById('hero');
+    hero.querySelector('h1').textContent = banner.headline;
+    hero.querySelector('h2').textContent = banner.text;
+    hero.querySelector('.badge span').textContent = banner.badge;
+    const car = hero.querySelector('.car'); car.textContent = '';
+    const layers = await Promise.all(banner.car.map(async src => { const img = new Image(); img.src = src; await img.decode(); return img; }));
+    car.style.setProperty('--car-ratio', layers[0].naturalWidth + ' / ' + layers[0].naturalHeight);
+    car.append(...layers);
+    for (const [selector, shot] of [['.lid img', banner.shots[0]], ['.phone img', banner.shots[1]]]) { const img = hero.querySelector(selector); img.src = shot.src; await img.decode(); }
+    await document.fonts.ready;
+  };
+  window.render = async banner => {
+    const stage = document.getElementById('stage'), layout = banner.layout || 'left';
+    stage.dataset.layout = layout;
+    stage.style.setProperty('--accent', banner.accent || '#2dd4aa');
+    stage.style.setProperty('--glow-x', { left: '1420px', right: '500px', top: '960px' }[layout]);
+    stage.style.setProperty('--glow-y', { left: '480px', right: '480px', top: '800px' }[layout]);
+    const arcs = layout === 'hero' ? [[0, 0], [0, 0]] : { left: [[700, -260], [-1500, 760]], right: [[-300, -420], [900, 800]], top: [[-1500, -300], [1100, 330]] }[layout];
+    ['arc-a', 'arc-b'].forEach((id, i) => Object.assign(document.getElementById(id).style, { left: arcs[i][0] + 'px', top: arcs[i][1] + 'px' }));
+    if (layout === 'hero') return renderHero(banner, stage);
+    for (const [selector, value] of [['.category', banner.category], ['h1', banner.headline], ['p', banner.text]]) document.querySelector(selector).textContent = value;
+
+    const host = document.getElementById('shots');
+    host.textContent = '';
+    const loaded = await Promise.all(banner.shots.map(async shot => {
+      const img = new Image(); img.src = shot.src; await img.decode();
+      const [x, y, w, h] = shot.crop || [0, 0, 1, 1];
+      return { shot, img, x, y, w, h, width: img.naturalWidth * w, height: img.naturalHeight * h };
+    }));
+    /* All shots of one banner share a height; the row is then shrunk until it fits its area. */
+    const area = host.getBoundingClientRect(), gap = 48;
+    const height = Math.min(area.height, ...loaded.map(l => l.height / (l.shot.scale || 1)));
+    const row = loaded.reduce((n, l) => n + l.width * height / l.height * (l.shot.scale || 1), 0) + gap * (loaded.length - 1);
+    const fit = Math.min(1, (area.width - 20) / row);
+    for (const l of loaded) {
+      const frame = document.createElement('div'), k = height * fit * (l.shot.scale || 1) / l.height;
+      frame.className = 'frame ' + (l.shot.frame || 'window');
+      frame.style.width = l.width * k + 'px'; frame.style.height = l.height * k + 'px';
+      Object.assign(l.img.style, { width: l.img.naturalWidth * k + 'px', height: l.img.naturalHeight * k + 'px', left: -l.img.naturalWidth * l.x * k + 'px', top: -l.img.naturalHeight * l.y * k + 'px' });
+      frame.append(l.img); host.append(frame);
+    }
+    await document.fonts.ready;
+  };
+</script>
+</body>
+</html>

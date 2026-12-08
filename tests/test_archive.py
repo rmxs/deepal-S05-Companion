@@ -85,7 +85,7 @@ class ArchiveTests(unittest.TestCase):
         reopened = Database(self.path)
         rows = reopened.sessions("one")
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["recovered_pricing"]["cost"], 3.66)
+        self.assertNotIn("recovered_pricing", rows[0])  # the backend prices recovered charges itself
         self.assertEqual(rows[0]["origin"], "recorder")
 
     def setUp(self):
@@ -163,7 +163,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(self.db.config("two", view)["config"]["powertrain"], "auto")
 
     def test_schema_version_is_read_from_the_database(self):
-        self.assertEqual(self.db.schema_version(), 2)
+        self.assertEqual(self.db.schema_version(), 3)
 
     def test_clone_rename_and_delete(self):
         view = self.views[0]["id"]
@@ -180,13 +180,6 @@ class ArchiveTests(unittest.TestCase):
         self.db.ensure_vehicle("two", "Other", self.source)
         with self.assertRaises(ValueError):
             self.db.patch_config("two", self.views[0]["id"], {"car_color": "red"})
-
-    def test_profile_reset_keeps_other_views(self):
-        self.db.patch_config("one", self.views[0]["id"], {"hero_space": "airy"})
-        self.db.patch_config("one", self.views[1]["id"], {"hero_space": "compact"})
-        self.db.patch_config("one", self.views[0]["id"], {}, True)
-        self.assertNotIn("hero_space", self.db.config("one", self.views[0]["id"])["config"])
-        self.assertEqual(self.db.config("one", self.views[1]["id"])["config"]["hero_space"], "compact")
 
     def test_persistent_readings_and_boundary(self):
         for stamp, state in ((100, 80), (200, 79), (300, 78)):
@@ -254,6 +247,13 @@ class HistoryBudgetTests(unittest.TestCase):
         self.assertEqual(rows[0]["lu"], base)
         self.assertEqual(rows[-1]["lu"], base + count - 1)
 
+    def test_read_snapshot_exposes_history_without_the_write_lock(self):
+        base = 2_000_000.0
+        with self.db.connect() as c:
+            c.execute("INSERT INTO readings VALUES(?,?,?,?,?)", ("one", "sensor.b", base + 1, "10", "%"))
+        out = self.db.read_snapshot(lambda snap: snap.history("one", ["sensor.b"], base, base + 60))
+        self.assertEqual(out["sensor.b"], [{"lu": base + 1, "s": "10"}])
+
     def test_short_window_is_returned_unchanged(self):
         base = 2_000_000.0
         with self.db.connect() as c:
@@ -261,6 +261,125 @@ class HistoryBudgetTests(unittest.TestCase):
                           [("one", "sensor.b", base + i, str(i), "%") for i in range(50)])
         rows = self.db.history("one", ["sensor.b"], base - 1, base + 50)["sensor.b"]
         self.assertEqual([r["lu"] for r in rows], [base + i for i in range(50)])
+
+
+class DamagedBlockTests(unittest.TestCase):
+    """One unreadable compressed hour must not hide the rest, must stay visible and must never be calculated from."""
+    NOW = 100 * 86400
+    FIRST = 10 * 86400  # the first of six stored hours, well older than the hot days
+    E, OTHER = "sensor.batt", "sensor.other"
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.db = Database(str(Path(self.dir.name) / "a.sqlite"))
+        self.db.initialize()
+        for car in ("one", "two"):
+            self.db.ensure_vehicle(car, car, {"prefix": "s05", "battery_entity": self.E})
+        with self.db.connect() as db:
+            db.executemany("INSERT INTO readings VALUES(?,?,?,?,?)",
+                           [(car, entity, self.FIRST + hour * 3600 + i * 300, str(hour * 10 + i), "%")
+                            for car in ("one", "two") for entity in (self.E, self.OTHER) for hour in range(6) for i in range(12)])
+        for car in ("one", "two"):
+            self.db.maintain_storage(car, self.NOW)
+
+    def damage(self, *hours, blob=b"not zlib at all"):
+        with self.db.connect() as db:
+            for hour in hours:
+                db.execute("UPDATE reading_blocks SET data=? WHERE vehicle='one' AND entity=? AND bucket=?", (blob, self.E, self.FIRST + hour * 3600))
+
+    def blocks(self):
+        with self.db.connect() as db:
+            return [tuple(r) for r in db.execute("SELECT * FROM reading_blocks ORDER BY vehicle,entity,bucket")]
+
+    def read(self, car="one", entity=None, **kw):
+        return self.db.history(car, [entity or self.E], self.FIRST - 1, self.FIRST + 6 * 3600, **kw)
+
+    def test_the_other_hours_are_returned_and_the_missing_one_is_marked(self):
+        whole = self.read()
+        self.assertNotIn("_damaged", whole)
+        for hours in ((2,), (0,), (5,), (1, 4), (2, 3)):
+            with self.subTest(hours=hours):
+                saved = self.blocks()
+                self.damage(*hours)
+                before = self.blocks()
+                out = self.read()
+                lost = {self.FIRST + h * 3600 for h in hours}
+                kept = [p for p in whole[self.E] if int(p["lu"] // 3600 * 3600) not in lost]
+                self.assertEqual([p for p in out[self.E] if p["s"] != "unavailable"], kept)
+                self.assertEqual([p["lu"] for p in out[self.E]], sorted(p["lu"] for p in out[self.E]))
+                runs = 1 if hours in ((2, 3),) else len(hours)
+                self.assertEqual(len(out["_damaged"]), runs)
+                self.assertEqual([p["lu"] for p in out[self.E] if p["s"] == "unavailable"], [g["start"] for g in out["_damaged"]])
+                self.assertEqual(self.blocks(), before, "damaged blocks are never rewritten")
+                with self.db.connect() as db:
+                    db.executemany("INSERT OR REPLACE INTO reading_blocks VALUES(?,?,?,?,?)", saved)
+
+    def test_every_kind_of_damage_and_a_fully_damaged_period(self):
+        import zlib
+        for blob in (b"junk", zlib.compress(b"not json"), zlib.compress(b'{"a":1}'), zlib.compress(b'[[1,2]]'), zlib.compress(b'[["x","1","%"]]'), zlib.compress(b'[[NaN,"1","%"]]')):
+            with self.subTest(blob=blob[:12]):
+                self.damage(*range(6), blob=blob)
+                out = self.read()
+                self.assertEqual([p["s"] for p in out[self.E]], ["unavailable"], "no readable data is not an empty or zero chart")
+                self.assertEqual(len(out["_damaged"]), 1)
+
+    def test_other_entities_and_vehicles_are_unaffected_and_hot_rows_still_win(self):
+        other, second = self.read(entity=self.OTHER), self.read("two")
+        self.damage(2)
+        self.assertEqual((self.read(entity=self.OTHER), self.read("two")), (other, second))
+        with self.db.connect() as db:
+            db.execute("INSERT INTO readings VALUES('one',?,?,?,?)", (self.E, self.FIRST + 2 * 3600 + 60, "77", "%"))
+        self.assertIn({"lu": self.FIRST + 2 * 3600 + 60, "s": "77"}, self.read()[self.E])
+
+    def test_point_budget_keeps_the_marker(self):
+        self.damage(2)
+        out = self.read(budget=10)
+        self.assertLessEqual(len(out[self.E]), 11)
+        self.assertEqual(sum(p["s"] == "unavailable" for p in out[self.E]), 1)
+
+    def test_an_old_reading_does_not_stand_in_for_a_damaged_hour(self):
+        self.damage(2)
+        out = self.db.history("one", [self.E], self.FIRST + 3 * 3600 - 1, self.FIRST + 3 * 3600 + 600)
+        self.assertEqual([p["s"] for p in out[self.E]], ["unavailable", "30", "31", "32"], "no value from the hour before the damaged one")
+
+    def test_calculations_and_exports_never_use_part_of_the_data(self):
+        window = ("k", self.E, self.FIRST + 3600, self.FIRST + 4 * 3600)
+        self.assertTrue(self.db.pricing_inputs("one", [window])["k"]["readings"])
+        self.damage(2)
+        self.assertEqual(self.db.pricing_inputs("one", [window])["k"]["readings"], [])
+        session = {"id": "s1", "s": (self.FIRST + 3600) * 1000, "e": (self.FIRST + 4 * 3600) * 1000, "live": False,
+                   "from": 20, "to": 60, "kwh": 8, "capacity": 20, "curve_entities": {"battery": self.E}}
+        self.db.save_session("one", session)
+        curve = self.db.session_curve("one", "s1", {})
+        self.assertTrue(curve["damaged"])
+        priced = calculate(session, {"profile": {"source": "power", "price": 0.2, "efficiency": 90}}, [], "kW")
+        self.assertEqual((priced["source"], priced["estimated"], priced["cost_estimated"]), ("fallback", True, True))
+        with self.assertRaises(RuntimeError):
+            self.db.export("one")
+        with self.assertRaises(RuntimeError):
+            self.db.last_fuel_volumes("one", self.E, self.FIRST + 5 * 3600)
+
+    def test_compaction_leaves_a_damaged_hour_alone_and_compacts_the_rest(self):
+        self.damage(2)
+        before = self.blocks()
+        with self.db.connect() as db:
+            db.executemany("INSERT INTO readings VALUES('one',?,?,?,?)",
+                           [(self.E, self.FIRST + h * 3600 + 7 + i, "1", "%") for h in (2, 3) for i in range(9)])
+        self.db.maintain_storage("one", self.NOW)
+        with self.db.connect() as db:
+            left = [r[0] // 3600 for r in db.execute("SELECT t FROM readings WHERE vehicle='one'")]
+        self.assertEqual(set(left), {(self.FIRST + 2 * 3600) // 3600})
+        damaged = [row for row in self.blocks() if row[0] == "one" and row[1] == self.E and row[2] == self.FIRST + 2 * 3600]
+        self.assertEqual(damaged, [row for row in before if row[:3] == ("one", self.E, self.FIRST + 2 * 3600)])
+
+    def test_health_finds_damage_that_no_chart_has_read(self):
+        self.assertIsNone(self.db.damaged_blocks("one", now=1000))
+        self.damage(1, 4)
+        self.assertIsNone(self.db.damaged_blocks("one", now=2000), "the full check runs at most every few hours")
+        self.assertEqual(self.db.damaged_blocks("one", now=1000 + 7 * 3600),
+                         {"count": 2, "first": self.FIRST + 3600, "last": self.FIRST + 4 * 3600})
+        self.assertIsNone(self.db.damaged_blocks("two", now=1000 + 7 * 3600))
 
 
 class ChargingTests(unittest.TestCase):
@@ -272,10 +391,88 @@ class ChargingTests(unittest.TestCase):
         engine.feed(1180, 70, True, 18.4)
         self.assertEqual(engine.feed(1240, 70, True, 18.4)[0]["to"], 70)
 
+    def test_active_time_counts_only_charging_not_the_hold(self):
+        engine = ChargingEngine()
+        step, now, row = 600, 1000, None
+        def run(seconds, charging, level):
+            nonlocal now, row
+            for _ in range(seconds // step):
+                now += step
+                row = engine.feed(now, level, charging, 18.4, plugged=True)[0]
+        row = engine.feed(now, 20, True, 18.4, plugged=True)[0]
+        run(3600, True, 30)
+        run(5 * 3600, False, 30)
+        run(3600, True, 40)
+        self.assertEqual(row["active_ms"], 2 * 3600 * 1000)
+        self.assertEqual(row["e"] - row["s"], 7 * 3600 * 1000)
+
+    def test_session_active_before_active_ms_existed_gets_no_partial_charging_time(self):
+        engine = ChargingEngine()
+        engine.feed(1000, 20, True, 18.4, plugged=True)
+        del engine.state["session"]["active_ms"]          # a session stored by a version that did not know active_ms
+        row = None
+        for i in range(1, 7):
+            row = engine.feed(1000 + i * 600, 20 + i, True, 18.4, plugged=True)[0]
+        self.assertNotIn("active_ms", row)                 # the card then shows the session length, never a half count
+        self.assertGreater(row["e"] - row["s"], 0)
+
+    def test_restart_during_a_charge_keeps_the_session_and_does_not_count_downtime_as_active(self):
+        import copy
+        engine = ChargingEngine()
+        engine.feed(1000, 20, True, 18.4, plugged=True)
+        row = engine.feed(1600, 22, True, 18.4, plugged=True)[0]
+        sid, start = row["id"], row["s"]
+        self.assertEqual(row["active_ms"], 600_000)
+        for i, now in enumerate((1900, 2500)):             # two restarts in a row, state restored from storage each time
+            engine = ChargingEngine(copy.deepcopy(engine.state))
+            row = engine.feed(now, 23 + i, True, 18.4, plugged=True)[0]
+        self.assertEqual((row["id"], row["s"]), (sid, start))              # same session, original start kept
+        self.assertEqual(row["active_ms"], 600_000)                        # downtime not confirmed as charging
+        self.assertEqual(row["unverified_ms"], 300_000 + 600_000)          # but kept as explicit uncertainty
+        row = engine.feed(3100, 25, True, 18.4, plugged=True)[0]            # normal readings count again
+        self.assertEqual(row["active_ms"], 1_200_000)
+
+    def test_charge_that_ended_during_downtime_is_closed_once(self):
+        import copy
+        engine = ChargingEngine()
+        engine.feed(1000, 20, True, 18.4)
+        first = engine.feed(1600, 25, True, 18.4)[0]
+        engine = ChargingEngine(copy.deepcopy(engine.state))
+        closed = engine.feed(1600 + 3600, 30, False, 18.4)
+        self.assertEqual([r["id"] for r in closed], [first["id"]])
+        self.assertTrue(closed[0]["gap"] and not closed[0]["live"])
+        self.assertEqual(engine.feed(1600 + 3660, 30, False, 18.4), [])      # not finalised a second time
+
     def test_spike_tolerance_is_adjustable(self):
         engine = ChargingEngine()
         engine.feed(1000, 41, True, 18.4, jump=60)
         self.assertEqual(engine.feed(1060, 97, True, 18.4, jump=60)[0]["to"], 97)  # 56 points is within the allowed jump
+
+    def test_a_short_unknown_reading_does_not_invalidate_the_session(self):
+        engine = ChargingEngine()
+        engine.feed(1000, 20, True, 18.4)
+        engine.feed(1060, 21, None, 18.4)                    # one unknown reading, then the car answers again
+        row = engine.feed(1120, 22, True, 18.4)[0]
+        self.assertFalse(row["gap"], "a transient telemetry loss is not a discontinuity")
+        self.assertTrue(row["live"])
+        self.assertAlmostEqual(row["kwh"], 2 * 18.4 / 100)
+
+    def test_unknown_readings_that_outlast_the_gap_stay_marked(self):
+        engine = ChargingEngine()
+        engine.feed(1000, 20, True, 18.4)
+        engine.feed(1060, 21, None, 18.4)
+        row = engine.feed(1060 + 15 * 60, 22, None, 18.4)[0]  # still unreachable after the normal reading gap
+        self.assertTrue(row["gap"])
+        row = engine.feed(1060 + 20 * 60, 23, True, 18.4)[0]
+        self.assertTrue(row["gap"], "a confirmed discontinuity is never cleared")
+
+    def test_unknown_reading_followed_by_a_stop_needs_no_gap(self):
+        engine = ChargingEngine()
+        engine.feed(1000, 20, True, 18.4)
+        engine.feed(1060, 21, None, 18.4)
+        row = engine.feed(1120, 21, False, 18.4, plugged=False)[0]
+        self.assertFalse(row["gap"], "the session stopped normally just after a short unknown reading")
+        self.assertFalse(row["live"])
 
     def test_data_older_than_the_gap_limit_closes_the_session_as_a_gap(self):
         engine = ChargingEngine()
@@ -300,6 +497,52 @@ class ChargingTests(unittest.TestCase):
         engine.feed(1300, 30, False, 18.4)
         resumed = engine.feed(1500, 40, True, 18.4)[0]
         self.assertEqual(resumed["id"], first["id"])
+
+    def test_a_pause_while_the_cable_is_in_keeps_one_session(self):
+        engine = ChargingEngine()
+        first = engine.feed(1000, 20, True, 18.4, plugged=True)[0]
+        paused = engine.feed(1000 + 10 * 60, 30, False, 18.4, plugged=True)[0]
+        self.assertEqual(paused["id"], first["id"])
+        self.assertTrue(paused["live"], "a solar dip is not the end of the charge")
+        self.assertTrue(paused["held"], "it is paused, not charging: the summary must not call it live")
+        resumed = engine.feed(1000 + 20 * 60, 40, True, 18.4, plugged=True)[0]
+        self.assertEqual(resumed["id"], first["id"])
+        self.assertFalse(resumed.get("held"), "charging again clears the pause")
+        self.assertAlmostEqual(resumed["kwh"], 20 * 18.4 / 100)
+
+    def test_removing_the_cable_ends_the_session(self):
+        engine = ChargingEngine()
+        first = engine.feed(1000, 20, True, 18.4, plugged=True)[0]
+        engine.feed(1600, 80, False, 18.4, plugged=True)
+        ended = engine.feed(1700, 80, False, 18.4, plugged=False)[0]
+        self.assertEqual(ended["id"], first["id"])
+        self.assertFalse(ended["live"])
+        self.assertAlmostEqual(ended["kwh"], 60 * 18.4 / 100)
+        self.assertIsNone(engine.state["session"])
+
+    def test_the_hold_ends_after_a_day_even_when_the_cable_stays_in(self):
+        engine = ChargingEngine()
+        engine.feed(1000, 20, True, 18.4, plugged=True)
+        engine.feed(1600, 50, False, 18.4, plugged=True)
+        still, ended = None, None
+        for step in range(1, 24 * 6 + 1):   # a reading every ten minutes, so no data gap hides the hold
+            row = engine.feed(1600 + step * 600, 50, False, 18.4, plugged=True)[0]
+            if 1600 + step * 600 < 1600 + 24 * 3600:
+                still = row
+            else:
+                ended = row
+        self.assertTrue(still["live"], "the cable was never removed: it holds")
+        self.assertFalse(ended["live"])
+        self.assertIsNone(engine.state["session"])
+
+    def test_without_a_plug_reading_the_short_gap_rule_still_ends_it(self):
+        engine = ChargingEngine()
+        first = engine.feed(1000, 20, True, 18.4)[0]
+        ended = first
+        for minute in range(1, 17):
+            ended = engine.feed(1000 + minute * 60, 30, False, 18.4)[0]
+        self.assertEqual(ended["id"], first["id"])
+        self.assertFalse(ended["live"], "no plug reading: the old 15 minute gap ends the charge")
 
     def test_restart_recovers_active_session(self):
         engine = ChargingEngine()
@@ -331,10 +574,26 @@ class ChargingTests(unittest.TestCase):
         engine.feed(1000, 20, True, 18.4, True)
         self.assertTrue(engine.feed(1100, 30, True, 18.4, False)[0]["dc"])
 
-    def test_unknown_charging_state_is_marked_as_gap(self):
+    def test_unknown_charging_state_marks_a_gap_only_after_the_normal_reading_gap(self):
         engine = ChargingEngine()
         engine.feed(1000, 20, True, 18.4)
-        self.assertTrue(engine.feed(1100, 20, None, 18.4)[0]["gap"])
+        self.assertFalse(engine.feed(1060, 20, None, 18.4)[0]["gap"], "a single unknown reading is not a discontinuity")
+        self.assertTrue(engine.feed(1060 + 15 * 60, 20, None, 18.4)[0]["gap"])
+
+    def test_an_unreachable_spell_longer_than_the_gap_is_marked_when_the_car_comes_back(self):
+        for after in (False, True):  # it answers again charging, or already stopped
+            engine = ChargingEngine()
+            engine.feed(1000, 20, True, 18.4)
+            engine.feed(1060, 20, None, 18.4)
+            engine.feed(1060 + 14 * 60, 20, None, 18.4)  # the last heartbeat is still inside the gap
+            self.assertTrue(engine.feed(1060 + 15 * 60, 30, not after, 18.4, plugged=not after)[0]["gap"])
+
+    def test_a_clock_stepping_back_never_gives_a_negative_duration(self):
+        for charging, plugged in ((True, None), (False, True), (False, None), (False, False)):
+            engine = ChargingEngine()
+            engine.feed(10000, 20, True, 18.4)
+            for row in engine.feed(9000, 21, charging, 18.4, plugged=plugged):
+                self.assertGreaterEqual(row["e"], row["s"])
 
     def test_offline_car_does_not_split_one_charge(self):
         engine = ChargingEngine()
@@ -402,7 +661,9 @@ class PricingTests(unittest.TestCase):
 
     def test_all_power_and_energy_units_are_converted(self):
         for unit, source, reading, expected in (("W", "power", 2000, 2), ("kW", "power", 2, 2),
-                                                ("Wh", "total", 2000, 2), ("kWh", "total", 2, 2)):
+                                                ("MW", "power", .002, 2), ("mW", "power", 2000000, 2),
+                                                ("Wh", "total", 2000, 2), ("kWh", "total", 2, 2), ("kwh", "total", 2, 2),
+                                                ("MWh", "total", .002, 2), ("mWh", "total", 2000000, 2)):
             rows = [[i * 600000, reading * i / 6] for i in range(7)] if source == "total" else [[i * 600000, reading] for i in range(7)]
             result = calculate(self.g, {"profile": {**self.profile, "source": source}}, rows, unit)
             self.assertAlmostEqual(result["energy"], expected, msg=str((unit, result)))

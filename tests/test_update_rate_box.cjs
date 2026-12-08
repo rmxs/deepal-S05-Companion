@@ -3,8 +3,8 @@ const assert=require('assert');
    Live by default, saved and restored, disabled for non-administrators, and absent from the Notifications page. */
 module.exports=async page=>{
  const panel=page.locator('deepal-companion-panel'),widget=panel.locator('deepal-companion-settings');
- const openAdvanced=async()=>{await panel.evaluate(p=>p.navigateMode('settings'));await page.waitForFunction(()=>!!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('.profile-setup'),null,{timeout:8000});
-  await widget.locator('[data-tab="vehicle"]').click();await page.waitForFunction(()=>!document.querySelector('deepal-companion-panel').settings._tabLoading);
+ const openAdvanced=async()=>{await panel.evaluate(p=>p.navigateMode('settings'));await page.waitForFunction(()=>!!document.querySelector('deepal-companion-panel').settings?._cfg,null,{timeout:8000});
+  await widget.locator('[data-tab="advanced"]').click();await page.waitForFunction(()=>!document.querySelector('deepal-companion-panel').settings._tabLoading);
   await page.waitForFunction(()=>document.querySelector('deepal-companion-panel').settings.shadowRoot.querySelectorAll('[data-update-rate]').length===3,null,{timeout:8000});};
  const state=()=>widget.evaluate(w=>[...w.shadowRoot.querySelectorAll('[data-update-rate]')].map(b=>({t:b.textContent,on:b.classList.contains('on'),d:b.disabled,o:b.scrollWidth>b.clientWidth+1})));
  try{
@@ -24,11 +24,11 @@ module.exports=async page=>{
   await panel.evaluate(p=>p.navigateMode('notifications'));await openAdvanced();
   assert.deepEqual((await state()).map(r=>r.on),[false,false,true],'The saved rate is shown again after reopening');
   assert.equal(await page.evaluate(()=>window.testHass.callWS({type:'deepal_companion/request',op:'update_rate_set',data:{seconds:123}}).then(()=>false,()=>true)),true,'An unknown rate must be rejected');
-  await panel.evaluate(p=>p.navigateMode('notifications'));await page.waitForFunction(()=>!!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('.local-notifications')?.shadowRoot?.querySelector('.deepal-language-box'),null,{timeout:8000});
-  assert.equal(await panel.evaluate(p=>!!p.shadowRoot.querySelector('.local-notifications').shadowRoot.querySelector('.deepal-rate-box')),false,'The Notifications page has no update rate box');
+  await panel.evaluate(p=>p.navigateMode('notifications'));await panel.locator('.cc-sheet[data-kind="alerts"]').waitFor({timeout:15000});
+  assert.equal(await panel.locator('.deepal-rate-box').count(),0,'The notifications workspace has no update rate box');
   await page.evaluate(()=>{window.testHass.user.is_admin=false;});
   await openAdvanced();
-  await widget.locator('[data-tab="layout"]').click();await widget.locator('[data-tab="vehicle"]').click();
+  await widget.locator('[data-tab="layout"]').click();await widget.locator('[data-tab="advanced"]').click();
   await page.waitForFunction(()=>document.querySelector('deepal-companion-panel').settings.shadowRoot.querySelectorAll('[data-update-rate]').length===3,null,{timeout:8000});
   assert.deepEqual((await state()).map(r=>r.d),[true,true,true],'Disabled for non-administrators');
   assert.equal(await page.evaluate(()=>window.testHass.callWS({type:'deepal_companion/request',op:'update_rate_set',data:{seconds:0}}).then(()=>false,()=>true)),true,'A non-administrator must not change the rate');

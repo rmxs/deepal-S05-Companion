@@ -110,13 +110,120 @@ class RuntimePerformanceTests(unittest.IsolatedAsyncioTestCase):
         runtime = self.runtime(0)
         async def sessions():
             base = {"s": 1700000000000, "live": False, "kwh": 5}
-            return [{**base, "pricing": {"energy": 10, "cost": 0}}, {**base, "pricing": {"energy": 8, "cost": 4}}, {**base, "pricing": {"energy": None, "cost": None}}]
+            return [{**base, "pricing": {"energy": 10, "cost": 0, "free": True}}, {**base, "pricing": {"energy": 8, "cost": 4}}, {**base, "pricing": {"energy": None, "cost": None}}]
         runtime.priced_sessions = sessions
         module = importlib.import_module("companion_lifecycle.runtime")
         with patch.object(module.dt_util, "as_local", lambda value: value, create=True), patch.object(module.time, "time", return_value=1700000010):
             period = (await runtime.charging_dashboard())["period"]
         self.assertEqual((period["sessions"], period["free_sessions"], period["paid_sessions"], period["unpriced"]), (3, 1, 1, 1))
         self.assertEqual((period["energy"], period["free_energy"], period["paid_energy"], period["cost"]), (23, 10, 8, 4))
+
+    async def test_totals_that_include_an_estimated_cost_are_marked(self):
+        module = importlib.import_module("companion_lifecycle.runtime")
+        for estimated in (False, True):
+            runtime = self.runtime(0)
+            async def sessions():
+                base = {"s": 1700000000000, "live": False, "kwh": 5}
+                return [{**base, "pricing": {"energy": 8, "cost": 4, "cost_estimated": estimated}}]
+            runtime.priced_sessions = sessions
+            with patch.object(module.dt_util, "as_local", lambda value: value, create=True), patch.object(module.time, "time", return_value=1700000010):
+                result = await runtime.charging_dashboard()
+            self.assertEqual((result["cost_estimated"], result["period"]["cost_estimated"], result["chart_rows"][0]["pricing"]["cost_estimated"]), (estimated,) * 3)
+
+    async def test_dashboard_keeps_charger_and_battery_energy_apart_and_counts_free_by_flag(self):
+        runtime = self.runtime(0)
+        async def sessions():
+            base = {"s": 1700000000000, "live": False}
+            return [{**base, "kwh": 5, "pricing": {"energy": 10, "cost": 0, "free": True}},
+                    {**base, "kwh": 5, "pricing": {"energy": 8, "cost": 0, "free": False}},  # a price-0 tariff is not free
+                    {**base, "kwh": 6, "pricing": {"energy": None, "cost": None, "free": False}}]
+        runtime.priced_sessions = sessions
+        module = importlib.import_module("companion_lifecycle.runtime")
+        with patch.object(module.dt_util, "as_local", lambda value: value, create=True), patch.object(module.time, "time", return_value=1700000010):
+            result = await runtime.charging_dashboard()
+        period, day = result["period"], result["chart_rows"][0]
+        self.assertEqual((period["free_sessions"], period["paid_sessions"], period["free_energy"], period["paid_energy"]), (1, 1, 10, 8))
+        self.assertEqual((period["charger_energy"], period["battery_energy"], period["energy"], period["energy_mixed"]), (18, 6, 24, True))
+        self.assertEqual((day["pricing"]["charger_energy"], day["pricing"]["battery_energy"], day["pricing"]["energy_mixed"]), (18, 6, True))
+        self.assertEqual(day["split"], {"free": 10, "paid": 8, "unpriced": 6})
+        self.assertEqual((day["sessions"], day["unpriced_sessions"]), (3, 1), "the day carries its session and unpriced counts for the expense model")
+        self.assertEqual((result["charger_energy"], result["battery_energy"], result["energy"], result["energy_mixed"]), (18, 6, 24, True))
+
+    async def test_energy_sources_keep_basis_and_certainty_apart(self):
+        """BF-22L: charger-side energy estimated from the battery is never counted as measured by the charger.
+        Every session lands in exactly one class and the classes reconcile with the totals."""
+        runtime = self.runtime(0)
+        async def sessions():
+            base = {"s": 1700000000000, "live": False}
+            return [{**base, "kwh": 9, "pricing": {"energy": 10, "cost": 3, "source": "meter", "estimated": False}},      # direct charger meter, paid
+                    {**base, "kwh": 4, "pricing": {"energy": 5, "cost": 0, "free": True, "source": "receipt", "estimated": False}},  # receipt, free
+                    {**base, "kwh": 6, "pricing": {"energy": 7, "cost": None, "source": "power", "estimated": True}},     # charger power integral, unpriced
+                    {**base, "kwh": 18, "pricing": {"energy": 20, "cost": 4, "source": "battery", "estimated": True}},   # battery gain / efficiency, paid
+                    {**base, "kwh": 2, "pricing": {"energy": 2.5, "cost": None, "source": "fallback", "estimated": True}},  # sensor gap, battery estimate
+                    {**base, "kwh": 6, "pricing": {"energy": None, "cost": None, "source": "unassigned", "estimated": True}},  # battery side only
+                    {**base, "kwh": None, "pricing": {"energy": None, "cost": None, "source": "unassigned", "estimated": True}},  # unknown
+                    {**base, "kwh": 0, "pricing": {"energy": 0, "cost": 0, "source": "receipt", "estimated": False}}]     # zero energy, entered
+        runtime.priced_sessions = sessions
+        module = importlib.import_module("companion_lifecycle.runtime")
+        with patch.object(module.dt_util, "as_local", lambda value: value, create=True), patch.object(module.time, "time", return_value=1700000010):
+            result = await runtime.charging_dashboard()
+        for src in (result["energy_sources"], result["period"]["energy_sources"]):
+            self.assertEqual(src["charger_measured"], {"energy": 15, "sessions": 3})
+            self.assertEqual(src["charger_estimated"], {"energy": 7, "sessions": 1})
+            self.assertEqual(src["battery_estimated"], {"energy": 22.5, "sessions": 2})
+            self.assertEqual(src["battery_side"], {"energy": 6, "sessions": 1})
+            self.assertEqual(src["unknown"], {"energy": 0, "sessions": 1})
+            self.assertEqual(sum(item["sessions"] for item in src.values()), 8)
+            self.assertAlmostEqual(sum(item["energy"] for item in src.values()), result["energy"])
+        # the existing contract is unchanged: charger side (measured or estimated) vs battery side
+        self.assertEqual((result["charger_energy"], result["battery_energy"]), (44.5, 6))
+        period = result["period"]
+        self.assertEqual((period["paid_sessions"], period["free_sessions"], period["unpriced"]), (3, 1, 4))
+        self.assertEqual(period["battery_estimated"], 2)
+
+    def test_energy_class_rules(self):
+        pricing = importlib.import_module("companion_lifecycle.pricing")
+        self.assertEqual(pricing.energy_class({"energy": 3, "source": "meter"}), ("charger_measured", 3))
+        self.assertEqual(pricing.energy_class({"energy": 3, "source": "power"}), ("charger_estimated", 3))
+        self.assertEqual(pricing.energy_class({"energy": 3, "source": "battery"}), ("battery_estimated", 3))
+        self.assertEqual(pricing.energy_class({"energy": None}, 4), ("battery_side", 4))
+        self.assertEqual(pricing.energy_class({"energy": None}, 0), ("unknown", 0))
+        self.assertEqual(pricing.energy_class(None, None), ("unknown", 0))
+        self.assertEqual(pricing.energy_class({"energy": float("nan"), "source": "meter"}, None), ("unknown", 0))
+
+    async def test_pricing_free_flag_follows_the_profile_only(self):
+        runtime = self.runtime(1)
+        for record in self.settings["sessions"].values():
+            record["profile"]["free"] = True
+        free = (await runtime.priced_sessions())[0]["pricing"]
+        self.assertEqual((free["cost"], free["free"]), (0, True))
+        for record in self.settings["sessions"].values():
+            record["profile"].update(free=False, price=0)
+        runtime._summary_revision += 1
+        runtime.price_cache.clear()
+        zero = (await runtime.priced_sessions())[0]["pricing"]
+        self.assertEqual((zero["cost"], zero["free"]), (0, False))
+
+    async def test_concurrent_pricing_reads_wait_on_the_database_and_stay_isolated(self):
+        runtime = self.runtime(3)
+        gate = asyncio.Event()
+        original = runtime.hub.read_db
+        async def blocked(load):
+            await gate.wait()
+            return await original(load)
+        runtime.hub.read_db = blocked
+        first = asyncio.ensure_future(runtime.priced_sessions())
+        second = asyncio.ensure_future(runtime.priced_sessions())
+        await asyncio.sleep(0)
+        self.assertFalse(first.done() or second.done())
+        gate.set()
+        a, b = await asyncio.gather(first, second)
+        self.assertTrue(a and b)
+        self.assertEqual(a, b)
+        self.assertIsNot(a, b)
+        self.assertIsNot(a[0], b[0])
+        a[0]["pricing"]["cost"] = -1
+        self.assertNotEqual(b[0]["pricing"]["cost"], -1)
 
     def runtime(self, count):
         self.calls = []

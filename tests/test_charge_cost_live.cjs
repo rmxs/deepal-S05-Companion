@@ -11,16 +11,16 @@ module.exports=async page=>{
     const now=new Date().toISOString(),states=window.testHass.states,put=(id,value)=>{states[id]={...states[id],state:String(value),last_changed:now,last_updated:now};};
     put('sensor.s05_ac_charge_current',on?16:0);put('sensor.s05_charge_current',on?16:0);put('binary_sensor.s05_charging',on?'on':'off');put('binary_sensor.s05_charger_plugged',on?'on':'off');
     if(pct!=null)put('sensor.s05_battery_level',pct);
-    if(!on)document.getElementById('mobile')._ccSeen=0;
+    if(!on){const m=document.getElementById('mobile');if(m._chargeCost)m._chargeCost.seen=0;}
     document.getElementById('mobile').hass=window.testHass;
   },[on,pct]);
   const choose=async value=>{await block.locator('select').evaluate((select,v)=>select._compPicker.dispatchEvent(new CustomEvent('value-changed',{detail:{value:v},bubbles:true})),value);};
   const chipText=async()=>(await chip.textContent()).trim();
   const key=()=>page.evaluate(()=>String(Math.round(window.pageRows[0].s/1000)));
-  const original=await page.evaluate(()=>({hidden:window.views.mobile.hidden,curve:window.views.mobile.charge_curve,selector:window.views.mobile.charge_cost_selector,battery:window.testHass.states['sensor.s05_battery_level'].state}));
+  const original=await page.evaluate(()=>({hidden:window.views.mobile.hidden,selector:window.views.mobile.charge_cost_selector,battery:window.testHass.states['sensor.s05_battery_level'].state}));
   try{
     await page.evaluate(()=>{
-      window.views.mobile.hidden=[];window.views.mobile.charge_curve=false;delete window.views.mobile.charge_cost_selector;window.costs.sessions={};
+      window.views.mobile.hidden=['curve'];delete window.views.mobile.charge_cost_selector;window.costs.sessions={};
       const s=Date.now()-36e5;window.pageRows=[{id:'live-1',s,e:Date.now(),live:true,from:50,to:70,kwh:3.7,capacity:18.4,dc:false,pricing:{energy:null,cost:null,estimated:true},assignment:null}];
       window.subscribers.forEach(fn=>fn({vehicle_id:'car'}));
     });
@@ -102,17 +102,23 @@ module.exports=async page=>{
     await page.evaluate(()=>{delete window.views.mobile.charge_cost_selector;window.subscribers.forEach(fn=>fn({vehicle_id:'car'}));});
 
     /* 7. with the curve on, the cost is one slim bar at the foot of the curve, with icon-only buttons */
-    await page.evaluate(()=>{window.costs.sessions[String(Math.round(window.pageRows[0].s/1000))]={start:window.pageRows[0].s,capacity:18.4,profile:structuredClone(window.costs.profiles[0]),energy:null,total:null};window.views.mobile.charge_curve=true;window.subscribers.forEach(fn=>fn({vehicle_id:'car'}));});
+    await page.evaluate(()=>{window.costs.sessions[String(Math.round(window.pageRows[0].s/1000))]={start:window.pageRows[0].s,capacity:18.4,profile:structuredClone(window.costs.profiles[0]),energy:null,total:null};window.views.mobile.hidden=(window.views.mobile.hidden||[]).filter(x=>x!=='curve');window.subscribers.forEach(fn=>fn({vehicle_id:'car'}));});
     await setCharging(true,73);
     const inCurve=card.locator('.charging-curve-block [data-curve-cost] .charge-cost-live');await inCurve.waitFor();
     assert.equal(await card.locator('.charge-cost-live').count(),1,'One cost bar');
     const sub=(await inCurve.locator('[data-cc-sub]').textContent()).trim();
     assert(sub.startsWith('Home')&&sub.includes(homePrice+' €/kWh')&&sub.includes('kWh'),'Location, tariff and energy, got '+sub);
-    assert.equal((await inCurve.locator('[data-cc=change]').textContent()).trim(),'','Buttons are icons only');
+    const row=inCurve.locator('button[data-cc=change]');
+    assert.equal(await inCurve.locator('button').count(),1,'The whole row is the only button');
+    assert.equal(await row.locator('[data-cc-amount],[data-cc-sub]').count(),2,'The amount and details sit inside it');
+    assert((await row.evaluate(b=>Math.round(b.getBoundingClientRect().height)))<44,'The row is shorter than the old button row');
+    await row.focus();await page.keyboard.press('Enter');
+    assert.equal(await inCurve.locator('select').count(),1,'Enter on the row opens the selector');
+    await inCurve.locator('[data-cc=cancel]').click();await row.waitFor();
     assert.equal(await card.locator('.charging-curve-block .curve-note').count(),0,'The live curve carries no long note');
     const curveHeight=await card.locator('.charging-curve-block .curve-chart').evaluate(n=>Math.round(n.getBoundingClientRect().height/n.getBoundingClientRect().width*560));
     assert(curveHeight<=230,'The live curve is short, got '+curveHeight);
-    await page.evaluate(()=>{window.views.mobile.charge_curve=false;window.subscribers.forEach(fn=>fn({vehicle_id:'car'}));});
+    await page.evaluate(()=>{window.views.mobile.hidden=[...(window.views.mobile.hidden||[]),'curve'];window.subscribers.forEach(fn=>fn({vehicle_id:'car'}));});
     await card.locator('.charging-curve-block').waitFor({state:'detached'});
 
     /* 8. the charge stops: the strip and the chip go away; no vehicle command is ever sent */
@@ -123,39 +129,45 @@ module.exports=async page=>{
     assert.equal(await page.evaluate(()=>window.serviceCalls.length),0,'No vehicle command is ever sent');
 
     /* 9. the preview shows demo values and never writes */
-    const panel=page.locator('deepal-companion-panel'),preview=panel.locator('.live-preview deepal-companion-card');
+    const panel=page.locator('deepal-companion-panel');
     await panel.evaluate(async p=>{await p.select('car','mobile');});
-    await panel.locator('[name=preview_mode]').evaluate(s=>s._compPicker.dispatchEvent(new CustomEvent('value-changed',{detail:{value:'ac'},bubbles:true})));
+    await require('./cc_nav.cjs').studio(page);
+    const preview=panel.locator('.studio-preview deepal-companion-card');
+    await panel.locator('[data-studio="mode"]').selectOption('ac');
     const demo=preview.locator('.charge-cost-live');await demo.waitFor();
     assert.equal((await demo.locator('[data-cc-amount]').textContent()).trim(),'Not priced');
     await panel.evaluate(p=>{p.previewClicks=true;window.__DEEPAL_COMPANION_UI.applyPreview(p.preview,p._hass,p.previewMode||'ac',true);});
     const previewWrites=await writes(),previewFetches=await page.evaluate(()=>window.calls.filter(m=>m.op==='sessions_page').length);
     await demo.locator('select').evaluate(select=>select._compPicker.dispatchEvent(new CustomEvent('value-changed',{detail:{value:'home'},bubbles:true})));
     await demo.locator('[data-cc=save]').click();
-    await page.waitForFunction(()=>document.querySelector('deepal-companion-panel').shadowRoot.querySelector('.live-preview deepal-companion-card')?.shadowRoot.querySelector('.charge [data-cc-chip-amount]')?.textContent.includes('≈'));
+    await preview.locator('.charge [data-cc-chip-amount]').filter({hasText:'≈'}).first().waitFor({timeout:30000});
     assert.equal(await writes(),previewWrites,'The preview never saves');
     assert.equal(await page.evaluate(()=>window.calls.filter(m=>m.op==='sessions_page').length),previewFetches,'The preview never asks the backend for a session');
     await preview.locator('text=No costs were saved').first().waitFor();
 
-    /* 10. Status is drawn on the image: it is a line of the Vehicle image row, without its own row, arrows or handle */
-    await panel.evaluate(async p=>{await p.select('car','mobile');p.settings.tab='layout';p.settings._render();});
-    const settings=panel.locator('deepal-companion-settings'),status=settings.locator('.row[data-id=hero] .pin-sub');
+    /* 10. Status is its own tile right after the Vehicle image tile: no number, arrows or handle, and it moves with the image */
+    await panel.evaluate(async p=>{await p.select('car','mobile');});
+    /* a profile switch rebuilds the panel and closes the Studio, so reopen it before asking for the layout tab */
+    if(!await page.evaluate(()=>!!document.querySelector('deepal-companion-panel').settings))await require('./cc_nav.cjs').studio(page);
+    await panel.evaluate(async p=>{p.settings.tab='layout';p.settings._render();});
+    const settings=panel.locator('deepal-companion-settings'),status=settings.locator('.row.status-tile');
     await status.waitFor();
-    assert.equal(await settings.locator('.row[data-id=status]').count(),0,'Status has no row of its own');
-    assert.equal(await status.locator('[data-mv],.grip').count(),0,'Status has no arrows or handle');
+    assert.equal(await status.count(),1,'Status has one tile');
+    assert.equal(await status.locator('[data-mv],.grip,.pos').count(),0,'Status has no arrows, handle or number');
     const order=()=>panel.evaluate(p=>p.settings._cfg.order.slice());
     const saved=await order();assert.equal(saved.filter(x=>x==='status').length,1);
+    assert.equal(await settings.locator('.row[data-id=hero] + .row.status-tile').count(),1,'Status sits right after the Vehicle image');
     await settings.locator('[data-mv="sec|hero|1"]').dispatchEvent('click');await panel.evaluate(p=>p.queue);
-    let list=await order();assert.equal(list.indexOf('hero'),1,'The Vehicle image moved down');assert.equal(list.filter(x=>x==='status').length,1,'Status is kept once');
+    let list=await order();assert.equal(list.indexOf('hero'),1,'The Vehicle image moved down');assert.equal(list.indexOf('status'),2,'Status moved with the image');
     await settings.locator('[data-mv="sec|hero|-1"]').dispatchEvent('click');await panel.evaluate(p=>p.queue);
-    list=await order();assert.deepEqual(list,saved,'Moving back restores the saved order');
+    list=await order();assert.equal(list.indexOf('status'),list.indexOf('hero')+1,'Status is still after the image');
   }finally{
     await page.evaluate(o=>{delete window.views.mobile.order;
       delete window.pageRows;window.costs.sessions={};window.costsConflict=false;window.testHass.user={...window.testHass.user,is_admin:true};
-      for(const [key,value] of [['hidden',o.hidden],['charge_curve',o.curve],['charge_cost_selector',o.selector]]){if(value===undefined)delete window.views.mobile[key];else window.views.mobile[key]=value;}
+      for(const [key,value] of [['hidden',o.hidden],['charge_cost_selector',o.selector]]){if(value===undefined)delete window.views.mobile[key];else window.views.mobile[key]=value;}
       const states=window.testHass.states,now=new Date().toISOString();
       for(const [id,value] of [['sensor.s05_ac_charge_current',0],['sensor.s05_charge_current',0],['binary_sensor.s05_charging','off'],['binary_sensor.s05_charger_plugged','off'],['sensor.s05_battery_level',o.battery]])if(states[id])states[id]={...states[id],state:String(value),last_changed:now,last_updated:now};
-      const mobile=document.getElementById('mobile');if(mobile){mobile._ccSeen=0;mobile.hass=window.testHass;}
+      const mobile=document.getElementById('mobile');if(mobile){if(mobile._chargeCost)mobile._chargeCost.seen=0;mobile.hass=window.testHass;}
       document.querySelector('#cards').style.display='none';scrollTo(0,0);
       window.subscribers.forEach(fn=>fn({vehicle_id:'car'}));
     },original);

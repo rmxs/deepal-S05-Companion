@@ -11,7 +11,7 @@ for (const n of names) assert(Array.isArray(tokens[n]) && tokens[n].length === 3
 cp.execFileSync(process.execPath, ["scripts/build-tokens.cjs", "--check"], { stdio: "inherit" });
 
 // Files that may hold style text: sources and directly edited frontend files (generated bundles are covered by the build).
-const generated = new Set(["companion-card.js", "cost-design.js", "notification-design.js"]);
+const generated = new Set(["companion-card.js", "cost-design.js"]);
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(d + "/" + e.name) : [d + "/" + e.name]));
 const files = [...walk("source"), ...fs.readdirSync(front).map((f) => front + "/" + f)]
   .filter((f) => /\.(js|css|html)$/.test(f) && !generated.has(f.split("/").pop()) && !f.includes("/energy/") && !f.includes("/lang/"));
@@ -34,6 +34,6 @@ for (const f of files) {
     if (want.join() !== got.join()) problems.push(`${f}: fallback for --${m[1]}-${m[2]} is ${got.join(" ")}, token is ${want.join(" ")}`);
   }
 }
-assert.strictEqual(blocks, 4, `expected 4 generated blocks, found ${blocks}`);
+assert.strictEqual(blocks, 3, `expected 3 generated blocks, found ${blocks}`);
 assert.deepStrictEqual(problems, [], "\n" + problems.join("\n"));
 console.log(`Colour token drift test passed (${blocks} blocks, ${fallbacks} fallbacks checked).`);

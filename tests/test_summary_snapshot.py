@@ -45,6 +45,7 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         self.hub.lock = asyncio.Lock()
         self.hub.archive = self.archive
         self.hub.vehicles = {}
+        self.hub.history_slots = asyncio.Semaphore(2)
         self.hub.hass = types.SimpleNamespace(async_add_executor_job=lambda fn, *a: loop.run_in_executor(None, fn, *a))
         self.hold = None
         self.addCleanup(self.release_external)
@@ -242,6 +243,35 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         runtime._summary_revision += 1  # bump after the commit, as runtime.py does
         second = await runtime.summary_values()
         self.assertEqual(second["sessions"], 2)
+
+    async def test_long_history_reads_are_limited_to_two_at_a_time_even_when_cancelled(self):
+        built = Hub(types.SimpleNamespace(config=types.SimpleNamespace(path=lambda *parts: os.path.join(self.dir, "x"))))
+        self.assertEqual(built.history_slots._value, 2, "the integration's own hub carries the limit")
+        gate, running, peak, guard = threading.Event(), [0], [0], threading.Lock()
+        self.addCleanup(gate.set)
+        def load(snapshot):
+            with guard:
+                running[0] += 1
+                peak[0] = max(peak[0], running[0])
+            gate.wait(10)
+            with guard:
+                running[0] -= 1
+            return True
+        readers = [asyncio.create_task(self.hub.read_history(load)) for _ in range(6)]
+        for _ in range(500):
+            if running[0] >= 2:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(running[0], 2, "two reads start at once")
+        readers[0].cancel()  # the browser went away: its thread still runs, so it still counts
+        with contextlib.suppress(asyncio.CancelledError):
+            await readers[0]
+        await asyncio.sleep(0.05)
+        self.assertEqual((running[0], peak[0]), (2, 2))
+        self.assertEqual(await asyncio.wait_for(self.hub.read_db(lambda store: 1), 5), 1, "other reads are not queued")
+        gate.set()
+        self.assertEqual(await asyncio.wait_for(asyncio.gather(*readers[1:]), 10), [True] * 5)
+        self.assertEqual(peak[0], 2)
 
 
 if __name__ == "__main__":

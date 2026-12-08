@@ -1,54 +1,43 @@
 const assert=require('assert');
 /* Notification language box at the top of the Notifications page: same width, corners and colours as the Notifications card at phone and desktop widths,
    a saved choice that survives leaving and reopening the page, and refused for non-administrators. */
+/* Notification language in the Alert Center (Delivery): one select on the same card width as its neighbours at 390 and 1440 px, six
+   choices, a saved choice that survives closing and reopening, an unknown language refused by the backend, and refusal for
+   non-administrators (who do not see the Alert Center at all). Mocked backend only. */
 module.exports=async page=>{
- const panel=page.locator('deepal-companion-panel');
- const rootOf=()=>panel.evaluate(p=>p.shadowRoot.querySelector('.local-notifications')?.shadowRoot);
- const box=(sel)=>panel.evaluate((p,sel)=>{const r=p.shadowRoot.querySelector('.local-notifications').shadowRoot;const e=r.querySelector(sel);if(!e)return null;const b=e.getBoundingClientRect(),s=getComputedStyle(e);return {left:b.left,width:b.width,pad:s.padding,radius:s.borderTopLeftRadius,border:s.borderTopColor,bg:s.backgroundColor,select:!!e.querySelector('select')};},sel);
- const openNotifications=async()=>{await panel.evaluate(p=>p.navigateMode('notifications'));await page.waitForFunction(()=>!!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('.local-notifications')?.shadowRoot?.querySelector('.deepal-language-box'),null,{timeout:8000});};
- const setLanguage=async value=>{await panel.evaluate((p,v)=>{const s=p.shadowRoot.querySelector('.local-notifications').shadowRoot.querySelector('.deepal-language-box select');s.value=v;s.dispatchEvent(new Event('change'));},value);};
+ const nav=require('./cc_nav.cjs');
  const setAdmin=(admin,language)=>page.evaluate(([a,l])=>{window.testHass.user.is_admin=a;window.notificationLanguage=l;},[admin,language]);
- const selected=()=>panel.evaluate(p=>p.shadowRoot.querySelector('.local-notifications').shadowRoot.querySelector('.deepal-language-box select').value);
+ const openDelivery=async()=>{await nav.open(page,'alerts');await page.evaluate(()=>{const b=[...window.__dqa('[data-ac-tab]')].find(x=>x.dataset.acTab==='delivery');b?.click();});await page.waitForFunction(()=>!!window.__dq('select[data-ac-lang]'),null,{timeout:8000});};
+ await nav.deep(page);
  try{
   await setAdmin(true,'auto');
-  /* Phone width: the Notifications page uses the same side margins as the Settings page */
-  await page.setViewportSize({width:390,height:800});
-  await panel.evaluate(p=>p.navigateMode('settings'));await page.waitForFunction(()=>!!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('.profile-setup'),null,{timeout:8000});
-  const settingsBox=await panel.evaluate(p=>{const b=p.shadowRoot.querySelector('.profile-setup').getBoundingClientRect();return {left:b.left,width:b.width};});
-  await openNotifications();
-  const notifyBox=await panel.evaluate(p=>{const b=p.shadowRoot.querySelector('.local-notifications').shadowRoot.querySelector('.deepal-language-box').getBoundingClientRect();return {left:b.left,width:b.width};});
-  assert(Math.abs(notifyBox.left-settingsBox.left)<0.5&&Math.abs(notifyBox.width-settingsBox.width)<0.5,'Notifications side margins must match the Settings page at 390px: '+JSON.stringify({notifyBox,settingsBox}));
   for(const width of [390,1440]){
    await page.setViewportSize({width,height:800});
-   await openNotifications();
-   const language=await box('.deepal-language-box');
-   assert(language&&language.select,'The Notification language box must sit at the top of the page');
-   const reference=await panel.evaluate(p=>{const r=p.shadowRoot.querySelector('.local-notifications').shadowRoot;const c=[...r.querySelectorAll('.ha-card')].find(e=>(e.textContent||'').trim().startsWith('Notifications'));const b=c.getBoundingClientRect(),s=getComputedStyle(c);return {left:b.left,width:b.width,pad:s.padding,radius:s.borderTopLeftRadius,border:s.borderTopColor,bg:s.backgroundColor};});
-   assert(Math.abs(language.left-reference.left)<0.5&&Math.abs(language.width-reference.width)<0.5,'Language box must span the same width and left edge as the Notifications card at '+width+'px '+JSON.stringify({language,reference}));
-   assert.equal(language.pad,'16px','Language box padding must be the standard 16px at '+width+'px');
-   assert.equal(language.radius,reference.radius,'Language box corners must match at '+width+'px');
-   assert.equal(language.border,reference.border,'Language box border must match at '+width+'px');
-   assert.equal(language.bg,reference.bg,'Language box background must match at '+width+'px');
-   assert.equal(await panel.evaluate(p=>p.shadowRoot.querySelector('.local-notifications').shadowRoot.querySelector('.deepal-language-box select').options.length),6,'Six choices: Automatic, English, Ελληνικά, Deutsch, Español, Italiano');
+   await nav.close(page);await openDelivery();
+   const m=await page.evaluate(()=>{const s=window.__dq('select[data-ac-lang]'),card=s.closest('.ed-card'),cards=[...window.__dqa('.ed-card')].map(c=>c.getBoundingClientRect()),b=card.getBoundingClientRect();return {options:s.options.length,left:b.left,width:b.width,others:cards.filter(c=>c.height>0).map(c=>[c.left,c.width]),pad:getComputedStyle(card).padding};});
+   assert.equal(m.options,6,'Six choices: Automatic, English, Ελληνικά, Deutsch, Español, Italiano');
+   assert(m.others.every(([l,w])=>Math.abs(l-m.left)<0.5&&Math.abs(w-m.width)<0.5),'the language card spans the same width and left edge as the other Delivery cards at '+width+' px '+JSON.stringify(m));
   }
-  /* A saved choice is sent once, stored, and shown again after leaving the page */
-  await setLanguage('de');
+  /* A saved choice is sent once, stored, and shown again after leaving the workspace */
+  await page.evaluate(()=>{window.calls.length=0;const s=window.__dq('select[data-ac-lang]');s.value='de';s.dispatchEvent(new Event('change',{bubbles:true}));});
   await page.waitForFunction(()=>window.notificationLanguage==='de');
   assert(await page.evaluate(()=>window.calls.some(m=>m.op==='notification_language_set'&&m.data?.language==='de')),'The change must send notification_language_set');
-  await panel.evaluate(p=>p.navigateMode('settings'));await openNotifications();
-  assert.equal(await selected(),'de','The saved language must be shown again after reopening the page');
-  /* Unknown languages are refused by the integration and the box goes back to the saved value */
+  await nav.close(page);await openDelivery();
+  assert.equal(await page.evaluate(()=>window.__dq('select[data-ac-lang]').value),'de','The saved language must be shown again after reopening');
+  /* Unknown languages are refused by the integration and the saved value stays */
   const refused=await page.evaluate(()=>window.testHass.callWS({type:'deepal_companion/request',op:'notification_language_set',vehicle_id:'',view_id:'',data:{language:'fr'}}).then(()=>false,()=>true));
   assert.equal(refused,true,'An unknown language must be rejected');
   assert.equal(await page.evaluate(()=>window.notificationLanguage),'de','A rejected language must not change the saved choice');
-  /* Only an administrator may change the language: the integration refuses the change and the saved value stays */
+  /* Only an administrator may change the language: the integration refuses, and the Alert Center is not offered */
   await setAdmin(false,'de');
   const adminOnly=await page.evaluate(()=>window.testHass.callWS({type:'deepal_companion/request',op:'notification_language_set',vehicle_id:'',view_id:'',data:{language:'it'}}).then(()=>false,()=>true));
   assert.equal(adminOnly,true,'A non-administrator must not change the language');
   assert.equal(await page.evaluate(()=>window.notificationLanguage),'de','A refused change must not alter the saved language');
+  await nav.close(page);await nav.open(page,'alerts');
+  assert.equal(await page.evaluate(()=>!!window.__dq('select[data-ac-lang]')),false,'a non-administrator gets no language control');
  }finally{
-  await setAdmin(true,'auto');
+  await setAdmin(true,'auto');await nav.close(page).catch(()=>{});
   await page.setViewportSize({width:1440,height:1050});
  }
- console.log('PASS: notification language box matches the Notifications card at 390 and 1440 px, saves the choice, rejects unknown languages and refuses non-administrators.');
+ console.log('PASS: notification language in the Alert Center matches its neighbours at 390 and 1440 px, saves the choice, rejects unknown languages and refuses non-administrators.');
 };

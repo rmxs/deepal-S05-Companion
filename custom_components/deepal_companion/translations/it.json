@@ -16,7 +16,8 @@
           "name": "Nome del veicolo",
           "powertrain": "Tipo di veicolo",
           "car_color": "Colore della carrozzeria",
-          "iso_wheels": "Cerchi"
+          "iso_wheels": "Cerchi",
+          "drive": "Trazione"
         }
       }
     },
@@ -99,6 +100,12 @@
         "cover": "20″ con coprimozzi",
         "open": "20″ senza coprimozzi",
         "pro": "18″ Pro"
+      }
+    },
+    "drive": {
+      "options": {
+        "2wd": "Due ruote motrici",
+        "awd": "Trazione integrale (AWD)"
       }
     }
   }

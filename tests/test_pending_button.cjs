@@ -16,7 +16,7 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
     s["lock.s05_doors"]=st("locked");s["cover.s05_windows"]=st("closed");s["cover.s05_trunk"]=st("closed");
     for(const k of ["front_left_door","front_right_door","rear_left_door","rear_right_door","hood","trunk","charger_plugged","charging","cloud_connection","climate_on","position_lamp","low_beam","high_beam"])s["binary_sensor.s05_"+k]=st(k==="cloud_connection"?"on":"off");
     s["sun.sun"]=st("above_horizon",{elevation:45});s["switch.s05_charge_schedule"]=st("on");s["switch.s05_charge_schedule_to_full"]=st("off");s["time.s05_charge_schedule_start"]=st("23:00:00",{time_zone:"GMT+02:00"});s["time.s05_charge_schedule_end"]=st("07:00:00");window.calls=[];for(const [id,o] of Object.entries(s))o.entity_id=id;
-    const hass={locale:{language:"en"},language:"en",user:{id:"a",is_admin:true},states:s,entities:{},devices:{},services:{},config:{time_zone:"UTC",unit_system:{temperature:"°C"}},connection:{subscribeMessage:async()=>()=>{}},callService:async(d,sv,x)=>{window.calls.push([d,sv,x])},callApi:async()=>({}),callWS:async m=>{if(m.type==="deepal_companion/request"&&m.op==="sessions")return [];if(m.type!=="deepal_companion/request")return {};if(m.op==="list")return [{id:"car",name:"Deepal S05"}];if(m.op==="config_get")return {vehicle_id:"car",view_id:"shot",view_name:"shot",revision:[1,1],config:{prefix:"s05",hero_style:"carview",hero_sky:"neon",car_color:"silver"},charge_prompt:null};return {};},themes:{darkMode:true}};
+    const hass={locale:{language:"en"},language:"en",user:{id:"a",is_admin:true},states:s,entities:{},devices:{},services:{},config:{time_zone:"UTC",unit_system:{temperature:"°C"}},connection:{subscribeMessage:async()=>()=>{}},callService:async(d,sv,x)=>{window.calls.push([d,sv,x])},callApi:async()=>({}),callWS:async m=>{if(m.type==="deepal_companion/request"&&m.op==="plan_set"){const d=m.data;window.calls.push(["deepal","set_charge_schedule",{start_time:d.start_time,end_time:d.end_time,enabled:d.enabled}]);if("until_full" in d)window.calls.push(["switch",d.until_full?"turn_on":"turn_off",{entity_id:"switch.s05_charge_schedule_to_full"}]);return {ok:true}}if(m.type==="deepal_companion/request"&&m.op==="sessions")return [];if(m.type!=="deepal_companion/request")return {};if(m.op==="list")return [{id:"car",name:"Deepal S05"}];if(m.op==="config_get")return {vehicle_id:"car",view_id:"shot",view_name:"shot",revision:[1,1],config:{prefix:"s05",hero_style:"carview",hero_sky:"neon",car_color:"silver"},charge_prompt:null};return {};},themes:{darkMode:true}};
     const c=document.createElement("deepal-companion-card");c.style.display="block";c.style.width=vw+"px";document.getElementById("w").append(c);
     c.setConfig({type:"custom:deepal-companion-card",view_id:"shot",info:["odometer","charge_plan"]});c.hass=hass;window.card=c;
    },{vw:390});
@@ -31,5 +31,21 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
   ok(lay+"/"+fx+": a clipping row leaves at least 12 px above the button for the effect",!!r&&(!r.clips||r.top>=12));
  }
  await q(()=>{for(const p of Object.values(card._pending))clearTimeout(p.timer);card._pending={}});
+ /* Security Controls (lockSheetMarkup + card _lockPick): presentation per state, confirmation, cancel, and the exact mocked service call */
+ const lk=await q(async()=>{window.calls=window.calls||[];window.calls.length=0;const out={};const html=()=>card._lockHtml();const set=v=>{card._hass.states["lock.s05_doors"]={...card._hass.states["lock.s05_doors"],state:v};};
+  card._c.confirm=[...new Set([...(card._c.confirm||[]),"unlock"])];
+  set("locked");out.locked=html();set("unlocked");out.unlocked=html();set("unavailable");out.unav=html();set("locked");
+  card._pending={lock:{before:"locked",t:Date.now(),sent:true,timer:setTimeout(()=>{},1e6)}};out.pend=html();clearTimeout(card._pending.lock.timer);card._pending={};
+  card._lockPick("unlock");out.ask=card._lockAsk;out.askHtml=html();out.callsAfterAsk=window.calls.length;
+  card._lockPick("no");out.afterNo=card._lockAsk;out.callsAfterNo=window.calls.length;
+  card._lockPick("unlock");card._lockPick("yes");await new Promise(r=>setTimeout(r,0));out.calls=JSON.parse(JSON.stringify(window.calls));
+  for(const p of Object.values(card._pending))clearTimeout(p.timer);card._pending={};clearTimeout(card._confirmTimer);return out;});
+ ok("lock: locked state shown, both sides enabled",/class="lkt">Locked</.test(lk.locked)&&!/disabled/.test(lk.locked));
+ ok("lock: unlocked state uses the warning style",/class="lkb w"/.test(lk.unlocked)&&/class="lkt">Unlocked</.test(lk.unlocked));
+ ok("lock: unavailable state disables the switch",/class="lkb b"/.test(lk.unav)&&/disabled/.test(lk.unav));
+ ok("lock: pending shows the waiting line and disables the switch",/Waiting for confirmation from the vehicle/.test(lk.pend)&&/disabled/.test(lk.pend));
+ ok("lock: unlock asks first, sends nothing",lk.ask==="unlock"&&/class="lkask w"/.test(lk.askHtml)&&lk.callsAfterAsk===0);
+ ok("lock: Cancel closes the question, sends nothing",lk.afterNo===null&&lk.callsAfterNo===0);
+ ok("lock: confirm sends exactly one lock.unlock to the mapped entity",lk.calls.length===1&&lk.calls[0][0]==="lock"&&lk.calls[0][1]==="unlock"&&JSON.stringify(lk.calls[0][2])===JSON.stringify({entity_id:"lock.s05_doors"}));
  console.log(errs.length?"page errors: "+errs.join(" | "):"no page errors");await b.close();server.close();process.exit(fails||errs.length?1:0);
 })();

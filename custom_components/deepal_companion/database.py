@@ -9,8 +9,9 @@ import sqlite3
 import time
 from uuid import uuid4
 
-from .const import DEFAULT_PROFILES, DEFAULT_PROMPT_MIN_GAIN, DEFAULT_PROMPT_RECENT, RANGES, SHARED_KEYS
-from .storage import HistoryStorage
+from .const import DEFAULT_HIDDEN, DEFAULT_PROFILES, DEFAULT_PROMPT_MIN_GAIN, DEFAULT_PROMPT_RECENT, FLAG_SECTIONS, RANGES, SHARED_KEYS, VIEW_LOOK_KEYS
+from .refuel import RefuelStorage
+from .storage import HOUR, HistoryStorage
 
 UNDO_DAYS = 30  # a deleted charge can be restored for this long
 HISTORY_POINT_BUDGET = 5000  # max points per entity returned by history(); longer windows are thinned
@@ -56,11 +57,56 @@ class _Snapshot:
     def config(self, vehicle, view=None):
         return self._archive.config(vehicle, view, db=self._db)
 
+    def refuels(self, vehicle, start=None, end=None):
+        return self._archive.refuels(vehicle, start, end, db=self._db)
+
+    def pending_refuels(self, vehicle):
+        return self._archive.pending_refuels(vehicle, db=self._db)
+
+    def refuel_summary(self, vehicle, start, end):
+        return self._archive.refuel_summary(vehicle, start, end, db=self._db)
+
+    def fuel_average(self, vehicle, odometer_entity):
+        return self._archive.fuel_average(vehicle, odometer_entity, db=self._db)
+
+    def last_fuel_volumes(self, vehicle, entity, before, capacity=None):
+        return self._archive.last_fuel_volumes(vehicle, entity, before, capacity, db=self._db)
+
+    def fuel_percent_series(self, vehicle, entity, capacity):
+        return self._archive.fuel_percent_series(vehicle, entity, capacity, db=self._db)
+
+    def fuel_volume_series(self, vehicle, entity):
+        return self._archive.fuel_volume_series(vehicle, entity, db=self._db)
+
+    def history(self, vehicle, entities, start, end):
+        return self._archive.history(vehicle, entities, start, end, db=self._db)
+
+    def damaged_blocks(self, vehicle):
+        return self._archive.damaged_blocks(vehicle, db=self._db)
+
     def summary(self, vehicle):
         return self._archive.summary(vehicle, db=self._db)
 
 
-class Database(HistoryStorage):
+VIEW_SCHEMA = 2  # marker in a profile's config: its visibility lives in `hidden` only
+
+
+def normalise_view(local):
+    """Fold the three old visibility booleans into `hidden` (a union, so the card shows what it showed before)."""
+    if local.get("_settings_schema") == VIEW_SCHEMA:
+        return local
+    local = dict(local)
+    add = [section for flag, section in FLAG_SECTIONS if local.get(flag) is False]
+    for flag, _ in FLAG_SECTIONS:
+        local.pop(flag, None)
+    if add:
+        base = list(local.get("hidden", DEFAULT_HIDDEN))
+        local["hidden"] = base + [section for section in add if section not in base]
+    local["_settings_schema"] = VIEW_SCHEMA
+    return local
+
+
+class Database(RefuelStorage, HistoryStorage):
     """Connections are short-lived; the caller serializes operations with an async lock."""
 
     def __init__(self, path: str):
@@ -109,7 +155,7 @@ class Database(HistoryStorage):
                 db.execute("PRAGMA auto_vacuum=INCREMENTAL")
             db.execute("PRAGMA journal_mode=WAL")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 2:
+            if version > 3:
                 raise RuntimeError("Archive was created by a newer Companion version")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS vehicles (
@@ -152,7 +198,17 @@ class Database(HistoryStorage):
                     start REAL NOT NULL, end REAL NOT NULL, created REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS reading_exclusions_time ON reading_exclusions(vehicle,entity,start);
-                PRAGMA user_version=2;
+                -- version 3: petrol refuellings of a plug-in hybrid (refuel.py); older tables are untouched
+                CREATE TABLE IF NOT EXISTS refuels (
+                    id TEXT NOT NULL, vehicle TEXT NOT NULL REFERENCES vehicles(id), t REAL NOT NULL, detected REAL,
+                    volume_before REAL, volume_after REAL, litres_estimated REAL, litres_corrected REAL,
+                    total REAL, currency TEXT NOT NULL DEFAULT '', source TEXT NOT NULL, quality TEXT NOT NULL,
+                    dismissed INTEGER NOT NULL DEFAULT 0, deleted REAL,
+                    created REAL NOT NULL, updated REAL NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(vehicle,id)  -- ids come from the refuel time, so two cars can share one
+                );
+                CREATE INDEX IF NOT EXISTS refuels_time ON refuels(vehicle,t);
+                PRAGMA user_version=3;
             """)
             if "deleted" not in {r["name"] for r in db.execute("PRAGMA table_info(sessions)")}:
                 db.execute("ALTER TABLE sessions ADD COLUMN deleted REAL")  # when a user removed the charge; NULL = kept
@@ -196,10 +252,12 @@ class Database(HistoryStorage):
 
     def list_vehicles(self, db=None):
         with self._use(db) as db:
+            views = {}  # one query for every vehicle's profiles, kept in rowid order per vehicle
+            for v in db.execute("SELECT id, name, revision, vehicle FROM views ORDER BY rowid"):
+                views.setdefault(v["vehicle"], []).append({"id": v["id"], "name": v["name"], "revision": v["revision"]})
             return [
                 {"id": r["id"], "name": r["name"], "config": json.loads(r["config"]),
-                 "views": [{"id": v["id"], "name": v["name"], "revision": v["revision"]}
-                           for v in db.execute("SELECT * FROM views WHERE vehicle=? ORDER BY rowid", (r["id"],))]}
+                 "views": views.get(r["id"], [])}
                 for r in db.execute("SELECT * FROM vehicles ORDER BY created")
             ]
 
@@ -218,18 +276,20 @@ class Database(HistoryStorage):
             shared = {k: v for k, v in shared.items() if not k.startswith("_")}
             # Car colour and wheels became vehicle-wide: until one is saved at vehicle level, every profile
             # uses the value already chosen in the oldest profile that has one (nothing is overwritten).
-            for key in ("car_color", "iso_wheels"):
+            for key in (*VIEW_LOOK_KEYS, "charge_target"):  # the charging target is vehicle-wide too (the limiter reads it)
                 if key not in shared:
                     for row in db.execute("SELECT config FROM views WHERE vehicle=? ORDER BY rowid", (vehicle,)):
                         local = json.loads(row["config"])
                         if key in local:
                             shared[key] = local[key]
                             break
+            local = normalise_view(json.loads(v["config"]))
+            local.pop("_settings_schema", None)
             return {"vehicle_id": vehicle, "view_id": v["id"], "view_name": v["name"],
                     "revision": [car["revision"], v["revision"]],
-                    "config": {**json.loads(v["config"]), **shared}}
+                    "config": {**local, **shared}}
 
-    def patch_config(self, vehicle, view, patch, reset=False, expected_revision=None):
+    def patch_config(self, vehicle, view, patch, expected_revision=None):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             v = db.execute("SELECT * FROM views WHERE vehicle=? AND id=?", (vehicle, view)).fetchone()
@@ -240,7 +300,7 @@ class Database(HistoryStorage):
                 raise ValueError("Settings changed elsewhere. Reload before saving.")
             common = json.loads(car["config"])
             original = json.loads(car["config"])
-            local = {} if reset else json.loads(v["config"])
+            local = normalise_view(json.loads(v["config"]))
             for key, value in patch.items():
                 if key in SHARED_KEYS:
                     common[key] = value
@@ -289,6 +349,53 @@ class Database(HistoryStorage):
             db.execute("INSERT INTO kv VALUES(?,?,?) ON CONFLICT(vehicle,key) DO UPDATE SET value=excluded.value",
                        (vehicle, key, encode(value)))
 
+    def add_interrupted_shutdown(self, vehicle, event):
+        """Append one interrupted shutdown to the vehicle's record, in one transaction. Writing the same event again
+        (a late or repeated write) changes nothing. Kept in kv; no schema change."""
+        from .health import SHUTDOWN_EVENTS, shutdown_history
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT value FROM kv WHERE vehicle=? AND key='archive_incomplete_shutdown'", (vehicle,)).fetchone()
+            try:
+                stored = json.loads(row["value"]) if row else None
+            except ValueError:
+                stored = "unreadable"
+            history = shutdown_history(stored)
+            if any(known.get("id") == event["id"] for known in history["events"]):
+                return
+            events = [*history["events"], event]
+            record = {"version": 2, "at": event["at"], "write": event["write"], "events": events[-SHUTDOWN_EVENTS:],
+                      "dropped": history["dropped"] + max(0, len(events) - SHUTDOWN_EVENTS)}
+            db.execute("INSERT INTO kv VALUES(?,?,?) ON CONFLICT(vehicle,key) DO UPDATE SET value=excluded.value",
+                       (vehicle, "archive_incomplete_shutdown", encode(record)))
+
+    def dismiss_health(self, vehicle, ident, key):
+        """Remember that the owner dismissed one health event (check id -> fingerprint). Stored in kv; no schema change."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT value FROM kv WHERE vehicle=? AND key='health_dismissed'", (vehicle,)).fetchone()
+            current = json.loads(row["value"]) if row else {}
+            if not isinstance(current, dict):
+                current = {}
+            current[str(ident)] = str(key)
+            db.execute("INSERT INTO kv VALUES(?,?,?) ON CONFLICT(vehicle,key) DO UPDATE SET value=excluded.value",
+                       (vehicle, "health_dismissed", encode(current)))
+        return current
+
+    def user_flag(self, user, name):
+        """A small yes/no kept for one Home Assistant user (for example a dismissed hint). Stored in kv under the first vehicle."""
+        with self.connect() as db:
+            row = db.execute("SELECT value FROM kv WHERE key=? LIMIT 1", ("user_flag:" + name + ":" + user,)).fetchone()
+            return bool(row and json.loads(row["value"]))
+
+    def set_user_flag(self, user, name):
+        with self.connect() as db:
+            if db.execute("SELECT 1 FROM kv WHERE key=? LIMIT 1", ("user_flag:" + name + ":" + user,)).fetchone():
+                return
+            first = db.execute("SELECT id FROM vehicles ORDER BY id LIMIT 1").fetchone()
+            if first:
+                db.execute("INSERT INTO kv VALUES(?,?,?)", (first["id"], "user_flag:" + name + ":" + user, encode(True)))
+
     def sample(self, vehicle, entity, t, state, unit=""):
         with self.connect() as db:
             db.execute("INSERT OR REPLACE INTO readings VALUES(?,?,?,?,?)", (vehicle, entity, t, str(state), unit))
@@ -315,9 +422,11 @@ class Database(HistoryStorage):
             db.execute("INSERT INTO kv VALUES(?,?,?) ON CONFLICT(vehicle,key) DO UPDATE SET value=excluded.value",
                        (vehicle, "costs", encode(value)))
 
-    def record_update(self, vehicle, samples, sessions, engine):
-        """Commit telemetry, sessions and restart state together, or none of them."""
+    def record_update(self, vehicle, samples, sessions, engine, refuels=()):
+        """Commit telemetry, sessions, detected refuels and restart state together, or none of them."""
         with self.connect() as db:
+            for record in refuels:
+                self.upsert_detected(db, vehicle, record, record.get("quality", "confirmed"), None, record.get("source", "sensor"))
             db.executemany("INSERT OR REPLACE INTO readings VALUES(?,?,?,?,?)",
                            [(vehicle, entity, t, str(state), unit) for entity, t, state, unit in samples])
             for data in sessions:
@@ -385,17 +494,36 @@ class Database(HistoryStorage):
         result = {}
         with self._use(db) as db:
             for key, entity, start, end in requests:
-                rows = self._history_rows(db, vehicle, entity, start, end, apply_exclusions=False)  # billing ignores curve edits
-                unit = self._prior_reading(db, vehicle, entity, end, unit_only=True)
-                result[key] = {"readings": [[r["t"] * 1000, r["state"]] for r in rows], "unit": unit["unit"] if unit else ""}
+                bad = []
+                rows = self._history_rows(db, vehicle, entity, start, end, apply_exclusions=False, damaged=bad)  # billing ignores curve edits
+                unit = self._prior_reading(db, vehicle, entity, end, unit_only=True, damaged=[])
+                # Part of a meter history is never integrated: the charge is priced as one without meter readings (estimated).
+                result[key] = {"readings": [] if bad else [[r["t"] * 1000, r["state"]] for r in rows], "unit": unit["unit"] if unit else ""}
         return result
 
-    def history(self, vehicle, entities, start, end, db=None, budget=HISTORY_POINT_BUDGET):
-        result = {}
+    def history(self, vehicle, entities, start, end, db=None, budget=HISTORY_POINT_BUDGET, strict=False):
+        """Chart readings per entity. Hours that cannot be read are left out, each run of them marked with an
+        "unavailable" point and listed under "_damaged"; strict (exports) raises DamagedBlock instead."""
+        result, damaged = {}, []
         with self._use(db) as conn:
             for entity in entities:
-                rows = self._history_rows(conn, vehicle, entity, start, end)
-                result[entity] = [{"lu": r["t"], "s": r["state"]} for r in (thin_rows(rows, budget) if budget else rows)]
+                bad = None if strict else []
+                rows = self._history_rows(conn, vehicle, entity, start, end, damaged=bad)
+                gaps = []
+                for hour in sorted(bad or ()):
+                    if gaps and hour <= gaps[-1][1]:
+                        gaps[-1][1] = hour + HOUR
+                    else:
+                        gaps.append([hour, hour + HOUR])
+                known = {r["t"] for r in rows}
+                markers = [{"lu": max(s, start), "s": "unavailable"} for s, _ in gaps if max(s, start) not in known]
+                if budget:
+                    rows = thin_rows(rows, max(2, budget - len(markers)))
+                points = [{"lu": r["t"], "s": r["state"]} for r in rows]
+                result[entity] = sorted(points + markers, key=lambda p: p["lu"]) if markers else points
+                damaged += [{"entity_id": entity, "start": max(s, start), "end": min(e, end)} for s, e in gaps]
+        if damaged:
+            result["_damaged"] = damaged  # not an entity id: readers of single entities are not affected
         return result
 
     def save_session(self, vehicle, data):
@@ -430,8 +558,8 @@ class Database(HistoryStorage):
                         db.execute("UPDATE sessions SET data=? WHERE id=?", (encode(saved), existing["id"]))
                     continue
                 data = {k: row[k] for k in ("s", "e", "from", "to", "kwh", "capacity")}
-                data.update(id=uuid4().hex, live=False, origin="recorder", dc=bool(row.get("dc", False)), gap=False,
-                            recovered_pricing=row.get("pricing"), recovered_assignment=row.get("assignment"))
+                # A price the browser worked out is never stored: the backend prices every session itself (pricing.calculate).
+                data.update(id=uuid4().hex, live=False, origin="recorder", dc=bool(row.get("dc", False)), gap=False)
                 if row.get("curve"):
                     data["curve"] = row["curve"]
                 db.execute("INSERT INTO sessions(id,vehicle,start,end,active,data) VALUES(?,?,?,?,?,?)", (data["id"], vehicle, start, end, 0, encode(data)))
@@ -512,25 +640,27 @@ class Database(HistoryStorage):
             for entity in entities:
                 db.execute("INSERT INTO reading_exclusions VALUES(?,?,?,?,?)", (vehicle, entity, start, end, created))  # raw readings are kept
 
-    def session_curve(self, vehicle, ident, entities, db=None, budget=HISTORY_POINT_BUDGET):
+    def session_curve(self, vehicle, ident, entities, db=None, budget=HISTORY_POINT_BUDGET, strict=False):
         with self._use(db) as conn:
             row = conn.execute("SELECT data FROM sessions WHERE vehicle=? AND id=?", (vehicle, ident)).fetchone()
             if not row:
                 raise ValueError("Charging session was not found")
             session = json.loads(row["data"])
-            series = {}
+            series, damaged = {}, False
             for role, entity in session.get("curve_entities", entities).items():
                 if entity:
-                    series[role] = self.history(vehicle, [entity], session["s"]/1000, session["e"]/1000, db=conn, budget=budget).get(entity, [])
+                    found = self.history(vehicle, [entity], session["s"]/1000, session["e"]/1000, db=conn, budget=budget, strict=strict)
+                    series[role], damaged = found.get(entity, []), damaged or "_damaged" in found
         for role, readings in session.get("curve", {}).items():
             if readings:
                 series[role] = [{"lu": t/1000, "s": value} for t, value in readings]
         mode = ("DC" if session["dc"] else "AC") if isinstance(session.get("dc"), bool) else None
-        return {"series": series, "start": session["s"], "end": session["e"], "session_id": session["id"], "mode": mode}
+        return {"series": series, "start": session["s"], "end": session["e"], "session_id": session["id"], "mode": mode,
+                **({"damaged": True} if damaged else {})}
 
     def reading_unit(self, vehicle, entity, end=None):
         with self.connect() as db:
-            row = self._prior_reading(db, vehicle, entity, end if end is not None else time.time(), unit_only=True)
+            row = self._prior_reading(db, vehicle, entity, end if end is not None else time.time(), unit_only=True, damaged=[])
             return row["unit"] if row else ""
 
     def sessions(self, vehicle, start=None, end=None, include_curve=False, db=None):
@@ -599,7 +729,10 @@ class Database(HistoryStorage):
     def summary(self, vehicle, db=None):
         records = self.sessions(vehicle, db=db)
         completed = [s for s in records if not s["live"]]
-        return {"sessions": len(completed), "active": next((s for s in records if s["live"]), None),
+        # a charge paused with the cable still in is not a live charge, but it is still one open session
+        active = next((s for s in records if s["live"] and not s.get("held")), None)
+        held = next((s for s in records if s["live"] and s.get("held")), None)
+        return {"sessions": len(completed), "active": active, "held": held,
                 "battery_kwh": round(sum(s.get("kwh") or 0 for s in completed), 4)}
 
     @staticmethod
@@ -646,7 +779,7 @@ class Database(HistoryStorage):
         session = pending[0]
         return {**{key: session.get(key) for key in ("id", "s", "e", "from", "to", "kwh", "live")},
                 "gain": session["to"] - session["from"], "more": len(pending) - 1,
-                "profiles": [{key: profile.get(key) for key in ("id", "name", "free", "price")}
+                "profiles": [{key: profile.get(key) for key in ("id", "name", "free", "price", "default")}
                              for profile in value.get("profiles", [])]}
 
     def schema_version(self):
@@ -687,6 +820,41 @@ class Database(HistoryStorage):
                        (vehicle, "costs", encode(value)))
             self._store_prompt_queue(db, vehicle, [i for i in self._prompt_queue(db, vehicle) if i != session])
 
+    def reprice_sessions(self, vehicle, profile_id, since, expected_profile):
+        """Give past charges of one profile its current price and Free setting (the "Apply to past charges" action).
+
+        Each assignment keeps a copy of its profile, so a later tariff change never re-prices old charges by itself.
+        This sets price and free in that copy for the charges of `profile_id` that started at or after `since` (milliseconds).
+        A charge with a total paid typed in by hand, or a manual charge, is left untouched. `expected_profile` is the
+        profile as the editor saw it: when another dashboard changed it since, nothing is written. Returns the count."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT value FROM kv WHERE vehicle=? AND key='costs'", (vehicle,)).fetchone()
+            value = json.loads(row["value"]) if row else {"profiles": [], "sessions": {}}
+            current = next((p for p in value.get("profiles", []) if p.get("id") == profile_id), None)
+            if current is None or profile_id == "manual":
+                raise ValueError("Charging session or profile was not found")
+            if expected_profile != current:
+                raise ValueError("Charging profiles changed elsewhere. Reload before saving.")
+            # Only the price and Free change: a charge keeps the sensor, source and efficiency it was measured with.
+            # The selection is the one the editor counts and asks about (energy.js repriceList), so the confirmed count
+            # is the updated count.
+            price, free = current.get("price"), bool(current.get("free"))
+            count = 0
+            for key, record in value.get("sessions", {}).items():
+                copy = record.get("profile") or {}
+                if copy.get("id") != profile_id or record.get("total") is not None:
+                    continue
+                if int(key) * 1000 < since:  # the key is the charge start in seconds
+                    continue
+                if bool(copy.get("free")) != free or copy.get("price") != price:
+                    copy["price"], copy["free"] = price, free
+                    count += 1
+            if count:
+                db.execute("INSERT INTO kv VALUES(?,?,?) ON CONFLICT(vehicle,key) DO UPDATE SET value=excluded.value",
+                           (vehicle, "costs", encode(value)))
+            return count
+
     def export(self, vehicle):
         cars = [v for v in self.list_vehicles() if v["id"] == vehicle]
         if not cars:
@@ -697,12 +865,15 @@ class Database(HistoryStorage):
             sessions = self.sessions(vehicle, include_curve=True, db=db)
             for session in sessions:
                 if session.get("curve_entities"):
-                    saved = self.session_curve(vehicle, session["id"], {}, db=db, budget=None)  # exports keep every point
+                    saved = self.session_curve(vehicle, session["id"], {}, db=db, budget=None, strict=True)  # exports keep every point
                     session["curve"] = {role: [[point["lu"]*1000, point["s"]] for point in series]
                                         for role, series in saved["series"].items()}
+            # Fuel refuellings, as the card's history shows them (not deleted, not dismissed). Version 1 stays: an older
+            # import ignores the key, and a file without it still imports.
+            refuels = self.refuels(vehicle, 0, time.time() + 86400, include_removed=False, db=db)
         return {"format": "deepal_companion", "version": 1, "exported": time.time(),
                 "vehicle": cars[0], "views": views, "costs": self.get(vehicle, "costs", {}),
-                "sessions": sessions,
+                "sessions": sessions, "refuels": refuels,
                 "notifications": self.get(vehicle, "local_notifications", {"enabled": False, "rules": []}),
                 "notification_history": self.get(vehicle, "local_notification_history", [])}
 

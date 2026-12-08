@@ -9,10 +9,12 @@ module.exports=async function memoryAudit(page){
   async function cycle(){
     await page.evaluate(async()=>{
       const root=document.getElementById('panel'),panel=document.createElement('deepal-companion-panel');root.append(panel);panel.hass=window.testHass;
-      for(let i=0;i<100&&!panel.preview;i++)await new Promise(r=>setTimeout(r,10));
-      if(!panel.preview)throw Error('Memory audit panel did not load');
-      for(const mode of ['notifications','history','chargers','settings']){panel.mode=mode;await panel.mount();}
-      const widget=panel.settings;widget._setTab('colours');widget._setTab('layout');
+      for(let i=0;i<100&&!panel.shadowRoot?.querySelector('deepal-companion-control-center');i++)await new Promise(r=>setTimeout(r,10));
+      const center=panel.shadowRoot?.querySelector('deepal-companion-control-center');
+      if(!center)throw Error('Memory audit panel did not load');
+      /* Every workspace, opened and replaced the way a visitor moves between them: the panel keeps no page state of its own. */
+      for(const kind of ['alerts','sessions','tariffs','card'])await center.open(kind);
+      const widget=panel.settings;widget._setTab('look');widget._setTab('layout');
       const card=panel.preview;card._enSheet=true;card._force();await new Promise(r=>setTimeout(r,20));card._closeSheet();
       const curve=await import('/deepal_companion/frontend/charging-curve.js?v=0.1.0');
       const dialog=curve.openCurveDialog(document,window.testHass,()=>Promise.resolve({start:1000,end:2000,mode:'AC',series:{ac:[{lu:1,s:'8'},{lu:2,s:'16'}]}}));

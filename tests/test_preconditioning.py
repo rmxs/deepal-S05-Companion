@@ -9,6 +9,16 @@ from types import ModuleType, SimpleNamespace
 import unittest
 from zoneinfo import ZoneInfo
 
+# The permission constants the notification action handler reads lazily, as the real Home Assistant provides them.
+_ha = ModuleType("homeassistant")
+_auth_pkg = ModuleType("homeassistant.auth")
+_permissions = ModuleType("homeassistant.auth.permissions")
+_const = ModuleType("homeassistant.auth.permissions.const")
+_const.POLICY_READ, _const.POLICY_CONTROL = "read", "control"
+_ha.auth, _auth_pkg.permissions, _permissions.const = _auth_pkg, _permissions, _const
+sys.modules.update({"homeassistant": _ha, "homeassistant.auth": _auth_pkg,
+                    "homeassistant.auth.permissions": _permissions, "homeassistant.auth.permissions.const": _const})
+
 package = ModuleType("dcpkg")
 package.__path__ = [str(Path(__file__).resolve().parents[1] / "custom_components/deepal_companion")]
 sys.modules.setdefault("dcpkg", package)
@@ -28,13 +38,15 @@ class FakeCar:
     def __init__(self, test):
         self.t, self.on, self.report, self.soc, self.charging = test, False, T0 - 60, 60.0, False
         self.fail, self.ignore, self.delay, self.calls, self.blind = [], 0, 10, [], False
+        self.contexts = []  # (service, entity, context) of every climate command
 
-    async def call(self, domain, service, data):
+    async def call(self, domain, service, data, context=None):
         if domain == "button":  # "Refresh vehicle data": a new report arrives
             self.refreshes = getattr(self, "refreshes", 0) + 1
             self.report = self.t.now
             return
         self.calls.append((service, data))
+        self.contexts.append((service, data["entity_id"], context))
         if self.fail:
             error = self.fail.pop(0)
             if error:
@@ -92,7 +104,12 @@ class Base(unittest.IsolatedAsyncioTestCase):
             self.tasks.append(task)
             return task
 
-        self.hass = SimpleNamespace(states=States(self.car), config=SimpleNamespace(time_zone="Europe/Athens"), async_create_task=create_task)
+        self.users = {"user": SimpleNamespace(is_admin=True, system_generated=False,
+                                               permissions=SimpleNamespace(check_entity=lambda entity, rule: True))}
+        async def get_user(user_id):
+            return self.users.get(user_id)
+        self.hass = SimpleNamespace(states=States(self.car), config=SimpleNamespace(time_zone="Europe/Athens"), async_create_task=create_task,
+                                    auth=SimpleNamespace(async_get_user=get_user))
         runtime = SimpleNamespace(hass=self.hass, vehicle="v1", config={"prefix": "s05"}, hub=SimpleNamespace(db=db))
         self.ctl = pc.Preconditioning(runtime, clock=lambda: self.now, sleep=sleep, call=self.car.call, notifier=notifier)
         self.ctl.config = pc.validate({"verify_timeout": 60, "retry_delay": 20, "scheduling_enabled": True,
@@ -540,7 +557,8 @@ class NotificationTests(Base):
         await self.settle()
         tags = {p["data"]["tag"] for p in self.sent}
         self.assertEqual(tags, {"deepal_companion_v1_precondition_status"})
-        self.assertEqual(self.sent[-1]["data"]["actions"][0]["action"], pc.ACTION_STOP)
+        self.assertEqual(self.sent[-1]["data"]["actions"][0]["action"], self.ctl.stop_token())
+        self.assertTrue(self.ctl.stop_token().startswith(pc.ACTION_STOP + "_"))
         self.assertNotIn("sticky", self.sent[-1]["data"])
 
     async def test_global_switch_off(self):
@@ -567,9 +585,77 @@ class NotificationTests(Base):
     async def test_notification_action_stops(self):
         await self.ctl.request_start(22, 15)
         await self.settle()
-        await self.ctl._action_event(SimpleNamespace(data={"action": pc.ACTION_STOP}))
+        await self.ctl._action_event(SimpleNamespace(data={"action": self.ctl.stop_token()},
+                                                     context=SimpleNamespace(user_id="user")))
         await self.settle()
         self.assertEqual(self.ctl.state["status"], "INACTIVE")
+
+    async def test_a_stop_tap_from_a_previous_session_is_refused(self):
+        await self.ctl.request_start(22, 15)
+        await self.settle()
+        old = self.ctl.stop_token()
+        self.assertIn(str(self.ctl.state["session_id"]), old)
+        await self.ctl._action_event(SimpleNamespace(data={"action": old}, context=SimpleNamespace(user_id="user")))
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")  # the current session's own token stops it
+        await self.ctl.request_start(22, 15)
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        sent = len(self.car.calls)
+        await self.ctl._action_event(SimpleNamespace(data={"action": old}, context=SimpleNamespace(user_id="user")))
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE", "a delayed tap from the finished session must not stop a new one")
+        self.assertEqual(len(self.car.calls), sent, "no command was sent")
+
+    async def test_a_stop_button_left_over_after_notifications_are_switched_off_does_nothing(self):
+        await self.ctl.request_start(22, 15)
+        await self.settle()
+        event = SimpleNamespace(data={"action": self.ctl.stop_token()}, context=SimpleNamespace(user_id="user"))
+        self.ctl.config["notify"]["enabled"] = False
+        await self.ctl._action_event(event)
+        self.ctl.config["notify"]["enabled"] = True
+        self.ctl.runtime.notifications = SimpleNamespace(config={"enabled": False})
+        await self.ctl._action_event(event)
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+
+    async def test_a_session_that_changes_while_the_user_is_looked_up_is_not_stopped(self):
+        await self.ctl.request_start(22, 15)
+        await self.settle()
+        event = SimpleNamespace(data={"action": self.ctl.stop_token()}, context=SimpleNamespace(user_id="user"))
+        lookup = self.ctl.hass.auth.async_get_user
+        async def slow(user_id):
+            self.ctl.state["session_id"] = "a-newer-session"
+            return await lookup(user_id)
+        self.ctl.hass.auth.async_get_user = slow
+        sent = len(self.car.calls)
+        await self.ctl._action_event(event)
+        await self.settle()
+        self.assertEqual((self.ctl.state["status"], len(self.car.calls)), ("ACTIVE", sent))
+
+    async def test_notification_action_needs_context_permission_and_this_vehicles_token(self):
+        await self.ctl.request_start(22, 15)
+        await self.settle()
+        await self.ctl._action_event(SimpleNamespace(data={"action": self.ctl.stop_token()}))
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE", "a missing user context stops nothing")
+        await self.ctl._action_event(SimpleNamespace(data={"action": pc.ACTION_STOP + "_othervehicle"},
+                                                     context=SimpleNamespace(user_id="user")))
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE", "another vehicle's token never matches")
+        own = self.ctl.runtime.vehicle
+        self.ctl.runtime.vehicle = "another-car"
+        foreign = self.ctl.stop_token()  # what the other car's notification carries, even with the same session id
+        self.ctl.runtime.vehicle = own
+        await self.ctl._action_event(SimpleNamespace(data={"action": foreign}, context=SimpleNamespace(user_id="user")))
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE", "the other car's real token never matches")
+        self.users["limited"] = SimpleNamespace(is_admin=False, system_generated=False,
+                                                permissions=SimpleNamespace(check_entity=lambda entity, rule: False))
+        await self.ctl._action_event(SimpleNamespace(data={"action": self.ctl.stop_token()},
+                                                     context=SimpleNamespace(user_id="limited")))
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE", "no control permission stops nothing")
 
 
 if __name__ == "__main__":
@@ -830,3 +916,523 @@ class RobustnessTests(Base):
         self.assertTrue(again["throttled"] and not again["fresh"])
         self.assertEqual(self.car.refreshes, before + 1, "a second press right away does not ask the car again")
         self.assertNotIn("climate", [call[0] for call in self.car.calls], "refreshing never touches the climate")
+
+
+class ComfortBase(Base):
+    """A car with seat and steering wheel entities; no tests of its own."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.extra = {"switch.s05_steering_wheel_heating": st("off"),
+                      "number.s05_front_left_seat_heating_level": st("0", {"max": 3}),
+                      "number.s05_front_left_seat_ventilation_level": st("2", {"max": 3}),
+                      "number.s05_front_right_seat_heating_level": st("0", {"max": 3})}
+        base_get, self.comfort_calls, self.comfort_fail = self.hass.states.get, [], []
+        self.hass.states.get = lambda entity: self.extra.get(entity) or base_get(entity)
+        car_call = self.car.call
+
+        self.comfort_contexts = []
+        async def call(domain, service, data, context=None):
+            if domain in ("switch", "number"):
+                self.comfort_calls.append((domain, service, data))
+                self.comfort_contexts.append((service, data["entity_id"], context))
+                if self.comfort_fail:
+                    error = self.comfort_fail.pop(0)
+                    if error:
+                        raise error
+                entity = data.get("entity_id")  # the car keeps what was just set, like a real one
+                if entity in self.extra:
+                    if domain == "switch":
+                        self.extra[entity] = st("on" if service == "turn_on" else "off", self.extra[entity].attributes)
+                    else:
+                        self.extra[entity] = st(str(data.get("value", 0)), self.extra[entity].attributes)
+                return
+            await car_call(domain, service, data, context)
+        self.ctl.call = call
+
+
+class ComfortTests(ComfortBase):
+    """Seats and steering wheel of a scheduled plan: stored with "no change" by default, sent only after the climate
+    start is confirmed, missing entities skipped, failures retried once quietly and shown in the plan's last run."""
+
+    def plan(self, comfort=None):
+        item = {"repeat": "daily", "time": "09:05", "duration": 10, "temperature": 21, "created": 1, "updated": 1}
+        if comfort is not None:
+            item["comfort"] = comfort
+        return pc.validate_schedule(item)
+
+    async def run_plan(self, comfort):
+        plan = self.plan(comfort)
+        self.ctl.config["schedules"] = [plan]
+        due = pc.occurrences(plan, ZoneInfo("Europe/Athens"), T0, T0 + 86400)[0][0]
+        self.now = due - 30
+        await self.run_to(due + 120)
+        return plan
+
+    def test_old_plans_get_no_change(self):
+        stored = {"schedules": [{"id": "old1", "name": "", "enabled": True, "repeat": "daily", "date": "", "days": [0], "time": "07:00",
+                                 "mode": "start", "duration": 10, "temperature": 21.0, "created": 1, "updated": 1}]}
+        self.assertEqual(pc.validate(stored)["schedules"][0]["comfort"], {})
+        self.assertEqual(self.plan({"steering_wheel": "", "driver_seat": None})["comfort"], {})
+        for bad in ({"steering_wheel": "max"}, {"driver_seat": "heat4"}, {"rear_seat": "off"}, ["on"]):
+            with self.assertRaises(ValueError):
+                self.plan(bad)
+
+    async def test_saving_from_an_older_page_keeps_the_plan_settings(self):
+        plan = self.plan({"steering_wheel": "on"})
+        self.ctl.config["schedules"] = [plan]
+        older = {k: v for k, v in plan.items() if k != "comfort"}
+        await self.ctl.save({"schedules": [{**older, "enabled": False}]})
+        self.assertEqual(self.ctl.config["schedules"][0]["comfort"], {"steering_wheel": "on"})
+
+    async def test_plan_without_settings_sends_nothing_extra(self):
+        await self.run_plan(None)
+        self.assertEqual(self.comfort_calls, [])
+        self.assertNotIn("comfort_result", self.kinds())
+
+    async def test_applied_after_confirmed_start_and_missing_entities_skipped(self):
+        plan = await self.run_plan({"steering_wheel": "on", "driver_seat": "heat2", "passenger_seat": "vent1"})
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        self.assertLess(self.kinds().index("comfort_result"), self.kinds().index("start_confirmed"), "sent after the start is confirmed")
+        self.assertEqual(self.comfort_calls, [
+            ("switch", "turn_on", {"entity_id": "switch.s05_steering_wheel_heating"}),
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_ventilation_level", "value": 0}),  # was on: switched off first
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_heating_level", "value": 2}),
+        ])  # the passenger has no ventilation entity: skipped, its heating (already 0) untouched
+        result = next(h for h in self.ctl.history if h["kind"] == "comfort_result")
+        self.assertEqual(result["applied"], ["driver_seat", "steering_wheel"])
+        self.assertEqual(result["skipped"], [{"item": "passenger_seat", "reason": "missing"}])
+        self.assertEqual(self.ctl.snapshot()["upcoming"][0]["comfort"]["session_id"], self.ctl.state["session_id"])
+        self.assertEqual(plan["id"], result["schedule_id"])
+
+    async def test_failure_is_retried_quietly_and_never_blocks_the_climate(self):
+        self.comfort_fail = [RuntimeError("timeout"), RuntimeError("timeout again")]
+        sent_before = len(self.sent)
+        await self.run_plan({"steering_wheel": "on"})
+        self.assertEqual(len(self.comfort_calls), 2, "one quiet retry")
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        result = next(h for h in self.ctl.history if h["kind"] == "comfort_result")
+        self.assertEqual(result["failed"][0]["item"], "steering_wheel")
+        titles = [p["title"] for p in self.sent[sent_before:]]
+        self.assertFalse(any("Retry" in t for t in titles), "no retry message")
+
+    async def test_a_seat_retry_does_not_hold_the_next_function(self):
+        """retry_delay is the climate's; a seat retry waits a few seconds, so the next seat is not held up for it."""
+        waits, inner = [], self.ctl.sleep
+
+        async def spy(seconds):
+            waits.append(seconds)
+            await inner(seconds)
+
+        self.ctl.sleep = spy
+        self.comfort_fail = [RuntimeError("timeout"), None]
+        await self.ctl.request_start(22, 10, comfort={"driver_seat": "heat2", "passenger_seat": "heat1"})
+        await self.settle()
+        self.assertIn(5, waits, "the seat retry waits five seconds")
+        self.assertNotIn(self.ctl.config["retry_delay"], waits, "not the climate's retry delay")
+        self.assertEqual(self.comfort_calls[-1][2]["entity_id"], "number.s05_front_right_seat_heating_level",
+                         "the passenger seat was sent right after the retry")
+
+    async def test_manual_start_without_a_choice_never_touches_seats(self):
+        self.ctl.config["schedules"] = [self.plan({"steering_wheel": "on"})]
+        await self.ctl.request_start(22, 10)
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        self.assertEqual(self.comfort_calls, [])
+
+    async def test_manual_start_with_a_choice_applies_it_after_the_confirmed_start(self):
+        """One move: Start carries the seats and wheel; they are sent once the climate is confirmed on."""
+        await self.ctl.request_start(22, 10, comfort={"steering_wheel": "on", "driver_seat": "heat3"})
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        self.assertLess(self.kinds().index("comfort_result"), self.kinds().index("start_confirmed"))
+        self.assertEqual(self.comfort_calls, [
+            ("switch", "turn_on", {"entity_id": "switch.s05_steering_wheel_heating"}),
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_ventilation_level", "value": 0}),  # exclusive: off first
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_heating_level", "value": 3}),
+        ])
+        result = next(h for h in self.ctl.history if h["kind"] == "comfort_result")
+        self.assertIsNone(result["schedule_id"])
+        self.assertEqual(result["applied"], ["driver_seat", "steering_wheel"])
+        with self.assertRaises(ValueError):
+            await self.ctl.request_start(22, 10, comfort={"driver_seat": "heat9"})
+
+    async def test_last_manual_choice_is_remembered(self):
+        await self.ctl.save({"manual_comfort": {"passenger_seat": "heat1", "steering_wheel": ""}})
+        self.assertEqual(self.ctl.config["manual_comfort"], {"passenger_seat": "heat1"})
+        self.assertEqual(pc.validate({})["manual_comfort"], {}, "older saved settings get no choice")
+        with self.assertRaises(ValueError):
+            await self.ctl.save({"manual_comfort": {"steering_wheel": "max"}})
+
+    def offs(self, start):
+        return [c for c in self.comfort_calls[start:]]
+
+    async def test_stop_button_turns_off_only_what_the_session_switched_on(self):
+        await self.ctl.request_start(22, 15, comfort={"steering_wheel": "on", "driver_seat": "heat2"})
+        await self.settle()
+        before = len(self.comfort_calls)
+        await self.ctl.request_stop()
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertEqual(sorted(self.offs(before), key=str), sorted([
+            ("switch", "turn_off", {"entity_id": "switch.s05_steering_wheel_heating"}),
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_heating_level", "value": 0}),
+        ], key=str), "the ventilation it only set to 0 and the passenger it never touched stay as they are")
+        off = next(h for h in self.ctl.history if h["kind"] == "comfort_off")
+        self.assertEqual((off["reason"], off["off"], off["failed"]), ("manual", ["driver_seat", "steering_wheel"], []))
+        self.assertNotIn("comfort_set", self.ctl.state)
+
+    async def test_time_up_turns_off_a_plans_seats_with_a_quiet_retry(self):
+        plan = await self.run_plan({"passenger_seat": "heat1"})
+        before = len(self.comfort_calls)
+        self.comfort_fail = [RuntimeError("busy"), None]
+        await self.run_to(self.now + 11 * 60)  # the plan runs 10 minutes
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertEqual(self.offs(before), [("number", "set_value", {"entity_id": "number.s05_front_right_seat_heating_level", "value": 0})] * 2)
+        off = next(h for h in self.ctl.history if h["kind"] == "comfort_off")
+        self.assertEqual((off["reason"], off["off"], off["schedule_id"]), ("duration", ["passenger_seat"], plan["id"]))
+
+    async def test_car_ending_the_climate_turns_the_seats_off(self):
+        await self.ctl.request_start(22, 15, comfort={"steering_wheel": "on"})
+        await self.settle()
+        before = len(self.comfort_calls)
+        self.car.on, self.car.report = False, self.now + 400
+        await self.run_to(self.now + 420)
+        self.assertIn("auto_shutdown", self.kinds())
+        self.assertEqual(self.offs(before), [("switch", "turn_off", {"entity_id": "switch.s05_steering_wheel_heating"})])
+        self.assertEqual(next(h for h in self.ctl.history if h["kind"] == "comfort_off")["reason"], "auto_shutdown")
+
+    async def test_nothing_switched_on_means_nothing_switched_off(self):
+        self.comfort_fail = [RuntimeError("x"), RuntimeError("y")]  # the wheel never came on
+        await self.ctl.request_start(22, 15, comfort={"steering_wheel": "on"})
+        await self.settle()
+        before = len(self.comfort_calls)
+        await self.ctl.request_stop()
+        await self.settle()
+        self.assertEqual(self.offs(before), [])
+        self.assertNotIn("comfort_off", self.kinds())
+
+    async def test_a_level_already_set_before_the_session_is_left_alone(self):
+        """Only what this session switched on is switched off again: a seat or wheel already at that level is not touched."""
+        self.extra["switch.s05_steering_wheel_heating"] = st("on")
+        self.extra["number.s05_front_left_seat_heating_level"] = st("2", {"max": 3})
+        self.extra["number.s05_front_left_seat_ventilation_level"] = st("0", {"max": 3})
+        await self.ctl.request_start(22, 15, comfort={"steering_wheel": "on", "driver_seat": "heat2"})
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        self.assertEqual(self.comfort_calls, [], "nothing to send: the car already reads that")
+        before = len(self.comfort_calls)
+        await self.ctl.request_stop()
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertEqual(self.offs(before), [], "left exactly as they were")
+        self.assertNotIn("comfort_off", self.kinds())
+
+    async def test_abandoned_session_turns_the_seats_off(self):
+        """A session that could never be verified still switches off what it switched on when it is given up."""
+        await self.ctl.request_start(22, 15, comfort={"driver_seat": "heat1"})
+        await self.settle()
+        before = len(self.comfort_calls)
+        self.car.on, self.car.report = None, self.now
+        self.ctl.state["deadline"] = self.now - 3601
+        self.ctl.state["stop_at"] = None
+        await self.ctl.tick()
+        await self.settle()
+        self.assertIn("session_abandoned", self.kinds())
+        self.assertEqual(self.offs(before), [("number", "set_value", {"entity_id": "number.s05_front_left_seat_heating_level", "value": 0})])
+
+    async def test_a_seat_changed_while_the_session_runs_goes_to_the_car_at_once(self):
+        """The buttons stay usable during a session: a tap changes the car now and stays part of the session."""
+        await self.ctl.request_start(22, 15, comfort={"driver_seat": "heat1"})
+        await self.settle()
+        before = len(self.comfort_calls)
+        snapshot = await self.ctl.set_comfort("driver_seat", "vent", 2)
+        self.assertEqual(self.comfort_calls[before:], [
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_heating_level", "value": 0}),
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_ventilation_level", "value": 2}),
+        ], "the other function goes off first, then the chosen level")
+        self.assertEqual(snapshot["state"]["comfort"]["driver_seat"], "vent2")
+        self.assertEqual([e["logical"] for e in snapshot["state"]["comfort_set"]],
+                         ["number.front_left_seat_ventilation_level"], "the heat it switched off is no longer booked")
+        await self.ctl.request_stop()
+        await self.settle()
+        self.assertEqual(self.comfort_calls[before + 2:], [
+            ("number", "set_value", {"entity_id": "number.s05_front_left_seat_ventilation_level", "value": 0}),
+        ], "only what the session switched on is switched off")
+        with self.assertRaises(ValueError):
+            await self.ctl.set_comfort("driver_seat", "vent", 1)
+
+    def test_editor_offers_only_existing_entities(self):
+        options = self.ctl.comfort_options()
+        self.assertEqual(options, {"steering_wheel": True, "driver_seat": {"heat": 3, "vent": 3}, "passenger_seat": {"heat": 3, "vent": 0}})
+        self.extra.clear()
+        self.assertEqual(self.ctl.comfort_options()["steering_wheel"], False)
+
+    def test_snapshot_has_no_live_levels_any_more(self):
+        self.assertNotIn("comfort_now", self.ctl.snapshot(), "the popup no longer controls the seats live")
+
+
+health = importlib.import_module("dcpkg.health")
+
+
+class AutoResolveTests(Base):
+    """An UNKNOWN status without an owned session is settled by a newer report of the car itself; never by a command."""
+
+    def calls(self):
+        return (list(self.car.calls), getattr(self.car, "refreshes", 0))
+
+    async def unconfirmed_external_stop(self):
+        self.car.on, self.car.report = True, self.now  # climate switched on outside Companion: no owned session
+        self.car.ignore = 3  # the gateway accepts the STOP, the car never reports OFF
+        await self.ctl.request_stop()
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "UNKNOWN")
+        self.assertFalse(self.ctl.state.get("owner"))
+        self.assertEqual(self.ctl.state["op_kind"], "stop")
+
+    async def test_off_after_stop_resolves(self):
+        await self.unconfirmed_external_stop()
+        before = self.calls()
+        self.now += 30
+        self.car.on, self.car.report = False, self.now  # the car itself reports OFF after the command
+        await self.ctl.tick()
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertEqual(self.ctl.state["confirmed"], "off")
+        entry = self.ctl.history[0]
+        self.assertEqual((entry["kind"], entry["command"], entry["observed"], entry["report"]), ("auto_resolved", "stop", "off", self.now))
+        self.assertEqual(health.precondition_checks(self.ctl)[0]["status"], "ok")
+        self.assertEqual(self.calls(), before, "no command and no refresh")
+
+    async def test_on_after_unowned_start_resolves_as_external(self):
+        self.ctl.state.update(status="UNKNOWN", op_kind=None, requested=None, owner=None, session_start=None,
+                              unknown_kind="start", last_command=self.now - 4000, last_error="x")
+        self.car.on, self.car.report = True, self.now
+        sent = len(self.sent)
+        await self.ctl.tick()
+        s = self.ctl.state
+        self.assertEqual((s["status"], s["confirmed"], s.get("owner")), ("INACTIVE", "on", None))
+        self.assertEqual((self.ctl.history[0]["kind"], self.ctl.history[0]["owner"]), ("auto_resolved", "external"))
+        self.assertEqual(len(self.sent), sent, "a plain resolution sends no phone notification")
+        await self.run_to(self.now + 1800)
+        self.assertEqual(self.car.calls, [], "external climate is never stopped")
+
+    async def test_on_after_stop_is_an_error_and_not_cleared(self):
+        await self.unconfirmed_external_stop()
+        before_row = health.precondition_checks(self.ctl)[0]
+        self.assertEqual(before_row["status"], "warning")
+        before = self.calls()
+        self.now += 30
+        self.car.report = self.now  # newer car report: still ON
+        await self.run_to(self.now + 900)
+        s = self.ctl.state
+        self.assertEqual(s["status"], "FAILED")
+        self.assertEqual(s["last_error"], "Climate is still on – the stop did not work")
+        row = health.precondition_checks(self.ctl)[0]
+        self.assertEqual(row["status"], "error")
+        self.assertNotEqual(row["dismiss_key"], before_row["dismiss_key"], "an earlier dismissal does not hide it")
+        self.assertEqual(sum(p["title"] == "Preconditioning stop failed" for p in self.sent), 1, "notified once")
+        self.assertEqual(self.calls(), before, "no automatic STOP")
+
+    async def test_fallback_report_time_does_not_resolve(self):
+        await self.unconfirmed_external_stop()
+        real = self.hass.states.get
+        self.car.on = False
+
+        def get(entity):
+            if entity == "sensor.s05_last_updated":
+                return st("unknown")
+            value = real(entity)
+            if entity in ("binary_sensor.s05_climate_on", "climate.s05_cabin_climate"):
+                value.last_updated = datetime.fromtimestamp(self.now, timezone.utc)  # only HA's write time is new
+            return value
+        self.hass.states.get = get
+        await self.run_to(self.now + 120)
+        self.assertEqual(self.ctl.state["status"], "UNKNOWN")
+        self.assertNotIn("auto_resolved", self.kinds())
+
+    async def test_report_older_than_the_command_does_not_resolve(self):
+        await self.unconfirmed_external_stop()
+        self.car.on, self.car.report = False, self.ctl.state["last_command"] - 5
+        await self.ctl.tick()
+        self.assertEqual(self.ctl.state["status"], "UNKNOWN")
+        self.car.on, self.car.report = True, self.ctl.state["last_command"] - 5
+        await self.ctl.tick()
+        self.assertEqual(self.ctl.state["status"], "UNKNOWN")
+
+    async def test_restart_before_any_command_resolves(self):
+        self.ctl.state.update(status="STARTING", op_id="x", op_kind="start", requested="on", pending_duration=15)
+        await self.ctl.recover()
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertIn("auto_resolved", self.kinds())
+        self.assertEqual(self.car.calls, [])
+
+    async def test_restart_during_unowned_stop_resolves_when_car_reports_off(self):
+        self.ctl.state.update(status="STOPPING", op_id="x", op_kind="stop", requested="off", last_command=self.now - 30)
+        self.car.report = self.now
+        await self.ctl.recover()
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertEqual(self.ctl.history[0]["kind"], "auto_resolved")
+        self.assertEqual(self.car.calls, [])
+
+    async def test_abandoned_session_resolves_later(self):
+        self.ctl.state.update(status="ACTIVE", owner="companion", session_start=self.now - 5000, deadline=self.now - 4000,
+                              op_kind="start", requested="on", last_command=self.now - 5000, session_id="s")
+        self.car.blind = True
+        await self.ctl.tick()
+        self.assertEqual(self.ctl.state["status"], "UNKNOWN")
+        self.assertIn("session_abandoned", self.kinds())
+        self.car.blind, self.car.on, self.car.report = False, False, self.now
+        await self.ctl.tick()
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertEqual(self.car.calls, [])
+
+    async def test_owned_session_stop_still_on_is_an_error_and_waits_before_the_next_stop(self):
+        await self.ctl.request_start(22, 15)
+        await self.settle()
+        self.assertEqual((self.ctl.state["status"], self.ctl.state["owner"]), ("ACTIVE", "companion"))
+        self.ctl.state["schedule_id"] = "plan1"  # a scheduled session: still only one phone message
+        self.car.ignore = 3  # STOP accepted by the gateway, the car stays ON
+        await self.ctl.request_stop()
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "UNKNOWN")
+        stops = [c[0] for c in self.car.calls].count("set_hvac_mode")
+        sent = len(self.sent)
+        self.now += 15
+        self.car.report = self.now  # newer car report: still ON
+        await self.ctl.tick()
+        await self.settle()
+        s = self.ctl.state
+        self.assertEqual((s["status"], s["owner"]), ("FAILED", "companion"), "not shown as a normal ACTIVE session")
+        self.assertEqual(s["last_error"], "Climate is still on – the stop did not work")
+        self.assertEqual([p["title"] for p in self.sent[sent:]], ["Preconditioning stop failed"], "one message, no schedule message")
+        failed_at = s["last_failure"]["time"]
+        s["deadline"] = self.now + 30  # the 15-minute limit arrives within the 5-minute pause
+        await self.run_to(failed_at + 285)
+        self.assertEqual([c[0] for c in self.car.calls].count("set_hvac_mode"), stops, "no STOP during the 5-minute pause")
+        await self.run_to(failed_at + 330)
+        self.assertEqual([c[0] for c in self.car.calls].count("set_hvac_mode"), stops + 1, "the existing limit stop runs once after the pause")
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+
+
+class EntityPermissionTests(ComfortBase):
+    """A user's Start, Stop and seat buttons act only on entities that user may control, under that user's context."""
+    CLIMATE, WHEEL, LEFT_HEAT = "climate.s05_cabin_climate", "switch.s05_steering_wheel_heating", "number.s05_front_left_seat_heating_level"
+    RIGHT_HEAT, LEFT_VENT = "number.s05_front_right_seat_heating_level", "number.s05_front_left_seat_ventilation_level"
+
+    def person(self, name, *allowed, active=True):
+        grants = set(allowed)
+        user = SimpleNamespace(is_admin=False, system_generated=False, is_active=active, grants=grants,
+                               permissions=SimpleNamespace(check_entity=lambda entity, rule: rule == "read" or entity in grants))
+        self.users[name] = user
+        return user, SimpleNamespace(user_id=name)
+
+    async def start_as(self, user, context, comfort=None):
+        result = await self.ctl.request_start(22, 15, comfort=comfort, user=user, context=context)
+        await self.settle()
+        return result
+
+    async def refused(self, coro):
+        sent = (len(self.car.calls), len(self.comfort_calls))
+        with self.assertRaises(PermissionError):
+            await coro
+        await self.settle()
+        self.assertEqual((len(self.car.calls), len(self.comfort_calls)), sent, "nothing was sent")
+
+    async def test_a_start_with_one_entity_not_permitted_sends_nothing(self):
+        for allowed, comfort in (((self.CLIMATE,), {"steering_wheel": "on"}), ((self.CLIMATE,), {"driver_seat": "heat2"}),
+                                 ((self.CLIMATE, self.LEFT_HEAT, self.LEFT_VENT), {"driver_seat": "heat2", "passenger_seat": "heat1"}),
+                                 ((self.WHEEL,), {"steering_wheel": "on"}), ((), None)):
+            user, context = self.person("limited", *allowed)
+            await self.refused(self.ctl.request_start(22, 15, comfort=comfort, user=user, context=context))
+        self.assertEqual(self.ctl.state["status"], "IDLE")
+
+    async def test_a_permitted_user_starts_and_stops_under_their_own_context(self):
+        user, context = self.person("driver", self.CLIMATE, self.WHEEL, self.LEFT_HEAT, self.LEFT_VENT)
+        await self.start_as(user, context, {"steering_wheel": "on", "driver_seat": "heat2"})
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        await self.ctl.request_stop(user=user, context=context)
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+        self.assertTrue(all(used is context for _, _, used in self.car.contexts), self.car.contexts)
+        self.assertEqual(len(self.comfort_contexts), 5, "vent off, heat on, wheel on, then both off")
+        self.assertTrue(all(used is context for _, _, used in self.comfort_contexts), self.comfort_contexts)
+
+    async def test_a_stop_by_a_climate_only_user_still_clears_the_session_seats_as_companion(self):
+        await self.ctl.request_start(22, 15, comfort={"steering_wheel": "on"})
+        await self.settle()
+        user, context = self.person("climate-only", self.CLIMATE)
+        await self.ctl.request_stop(user=user, context=context)
+        await self.settle()
+        self.assertEqual(self.car.contexts[-1], ("set_hvac_mode", self.CLIMATE, context))
+        self.assertEqual(self.comfort_contexts[-1], ("turn_off", self.WHEEL, None), "never under a user who may not control it")
+
+    async def test_permission_revoked_or_user_disabled_after_the_request_is_respected(self):
+        for change in (lambda user: user.grants.clear(), lambda user: setattr(user, "is_active", False)):
+            user, context = self.person("driver", self.CLIMATE)
+            sent = len(self.car.calls)
+            await self.ctl.request_start(22, 15, user=user, context=context)
+            change(user)
+            await self.settle()
+            self.assertEqual((self.ctl.state["status"], len(self.car.calls)), ("FAILED", sent))
+
+    async def test_a_revoked_stop_is_reported_failed_and_the_safety_stop_still_works(self):
+        user, context = self.person("driver", self.CLIMATE)
+        await self.start_as(user, context)
+        sent = len(self.car.calls)
+        await self.ctl.request_stop(user=user, context=context)
+        user.grants.clear()
+        await self.settle()
+        self.assertEqual((self.ctl.state["status"], len(self.car.calls)), ("FAILED", sent))
+        self.now += 400
+        await self.run_to(self.now + 900)  # the duration limit: Companion's own stop, with no user
+        self.assertEqual(self.car.contexts[-1], ("set_hvac_mode", self.CLIMATE, None))
+        self.assertEqual(self.ctl.state["status"], "INACTIVE")
+
+    async def test_a_seat_permission_lost_before_the_start_confirms_is_reported_not_sent(self):
+        user, context = self.person("driver", self.CLIMATE, self.WHEEL)
+        await self.ctl.request_start(22, 15, comfort={"steering_wheel": "on"}, user=user, context=context)
+        user.grants.discard(self.WHEEL)
+        await self.settle()
+        self.assertEqual((self.ctl.state["status"], self.comfort_calls), ("ACTIVE", []))
+        result = next(row for row in self.ctl.history if row["kind"] == "comfort_result")
+        self.assertEqual((result["applied"], [row["item"] for row in result["failed"]]), ([], ["steering_wheel"]))
+
+    async def test_seat_buttons_check_each_target_and_follow_a_renamed_entity(self):
+        await self.ctl.request_start(22, 15)
+        await self.settle()
+        user, context = self.person("left-only", self.CLIMATE, self.LEFT_HEAT)
+        await self.refused(self.ctl.set_comfort("passenger_seat", "heat", 1, user=user, context=context))
+        await self.refused(self.ctl.set_comfort("driver_seat", "heat", 1, user=user, context=context))  # the vent goes off first
+        user.grants.add(self.LEFT_VENT)
+        await self.ctl.set_comfort("driver_seat", "heat", 1, user=user, context=context)
+        self.assertTrue(all(used is context for _, _, used in self.comfort_contexts[-2:]))
+        original = self.ctl.entity
+        self.ctl.entity = lambda logical: "number.other" if logical == "number.front_left_seat_heating_level" else original(logical)
+        self.extra["number.other"] = st("1", {"max": 3})
+        await self.refused(self.ctl.set_comfort("driver_seat", "heat", 3, user=user, context=context))
+
+    async def test_a_schedule_needs_no_user(self):
+        await self.ctl.request_start(22, 15, source="schedule", schedule_id="s1", comfort={"steering_wheel": "on"})
+        await self.settle()
+        self.assertEqual(self.comfort_contexts, [("turn_on", self.WHEEL, None)])
+        self.assertEqual(self.car.contexts, [("set_temperature", self.CLIMATE, None)])
+
+    async def test_a_notification_stop_carries_the_tapping_context_and_a_failure_is_not_retried_blindly(self):
+        await self.ctl.request_start(22, 15)
+        await self.settle()
+        context = SimpleNamespace(user_id="user")
+        self.car.fail = [RuntimeError("offline")] * 5
+        sent = len(self.car.calls)
+        await self.ctl._action_event(SimpleNamespace(data={"action": self.ctl.stop_token()}, context=context))
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "FAILED")
+        self.assertLessEqual(len(self.car.calls) - sent, self.ctl.config["max_attempts"])
+        self.assertTrue(all(used is context for _, _, used in self.car.contexts[sent:]))
+
+    async def test_refresh_needs_the_refresh_button(self):
+        user, _ = self.person("climate-only", self.CLIMATE)
+        with self.assertRaises(PermissionError):
+            await self.ctl.refresh_now(user=user)
+        self.assertEqual(getattr(self.car, "refreshes", 0), 0)

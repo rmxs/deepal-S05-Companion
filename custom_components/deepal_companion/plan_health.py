@@ -23,6 +23,8 @@ from homeassistant.helpers.storage import Store
 from .const import PLAN_SIGNAL
 from .health import Msg, item
 
+TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
 PLACEHOLDER_ID = "1"   # the id of every plan saved in the Deepal app or on the car (not unique: a new save adds another)
 RETENTION = 7 * 86400  # the plan log keeps seven days
 MAX_ROWS = 2000        # safety cap on memory, far above a week of normal use
@@ -30,7 +32,12 @@ VIEW_LIMIT = 500       # newest entries sent to the page
 SAVE_DELAY = 30        # seconds to wait before writing the log, so a burst is saved once
 _LOGGER = logging.getLogger(__name__)
 SUFFIXES = {"switch": "_charge_schedule", "enabled": "_charge_schedule_enabled",
-            "start": "_charge_schedule_start", "end": "_charge_schedule_end"}
+            "start": "_charge_schedule_start", "end": "_charge_schedule_end",
+            # The Deepal Alternative "Charge schedule to full" switch (S05 PHEV). Its unique id and translation key are
+            # "charge_schedule_full", whatever language Home Assistant names the entity in.
+            "full": "_charge_schedule_full"}
+NO_VALUE = ("unknown", "unavailable", "none", "None", "null", "")
+REQUEST_GRACE = 180    # seconds a requested plan may take to show in the car's report before it counts as a difference
 WATCHED_SERVICES = {("deepal", "set_charge_schedule"), ("switch", "turn_on"), ("switch", "turn_off"),
                     ("switch", "toggle"), ("time", "set_value")}
 
@@ -124,6 +131,98 @@ def analyse(plans, switch_state):
             "mismatch": bool(shown) and switch_state in ("on", "off") and ha_on != bool(shown["active"])}
 
 
+def _minutes(text):
+    try:
+        hours, minutes = str(text).split(":")
+        return int(hours) * 60 + int(minutes)
+    except (TypeError, ValueError):
+        return None
+
+
+def describe_plan(switch, start, end, full, plans, full_supported):
+    """The one authoritative reading of the charge plan, shared by every surface (card, Control Center, agenda, Health).
+
+    switch: state of the schedule switch; start/end: the time entities as HH:MM or None; full: state of the Deepal
+    "Charge schedule to full" switch or None when this car has none; plans: the car's own plan list or None.
+    Returns kind (disabled, fixed, overnight, until_full, start_only, unknown), enabled (True/False/None), start, end,
+    until_full (True/False/None), full_supported/full_available, and until_full_source (switch, car, None).
+
+    Until full means the plan has a start and the car reports no end. It is never a battery percentage limit and no end
+    time is ever invented for it. A car without the switch still reports it through its plan list (no end), but then it
+    is only "start_only" (the capability to change it is unknown), never a made-up end.
+    """
+    shown = plans[0] if plans else None
+    enabled = True if switch == "on" else False if switch == "off" else (bool(shown["active"]) if shown else None)
+    if shown:
+        start, end = shown["start"] or start, shown["end"] or None
+    available = bool(full_supported) and full in ("on", "off")
+    if available:
+        until_full, source = full == "on", "switch"
+    elif shown and shown["start"]:
+        until_full, source = (False, "car") if shown["end"] else (None if not full_supported else True, "car")
+    else:
+        until_full, source = None, None
+    if until_full:
+        end = None  # the car reports no cutoff: show none
+    if enabled is None and not start:
+        kind = "unknown"
+    elif enabled is False:
+        kind = "disabled"
+    elif until_full:
+        kind = "until_full"
+    elif start and end:
+        a, b = _minutes(start), _minutes(end)
+        kind = "overnight" if a is not None and b is not None and b < a else "fixed"
+    elif start:
+        kind = "start_only"
+    else:
+        kind = "unknown"
+    return {"kind": kind, "enabled": enabled, "start": start or None, "end": end or None, "until_full": until_full,
+            "until_full_source": source, "full_supported": bool(full_supported), "full_available": available}
+
+
+def full_disagrees(plan, shown):
+    """True when the Until full switch says one thing and the car's own plan list the other (end time present or not)."""
+    return bool(plan and shown and shown["start"] and plan.get("until_full_source") == "switch"
+                and bool(shown["end"]) == bool(plan["until_full"]))
+
+
+def requested_plan(rows, entities):
+    """The newest plan Home Assistant asked for (from the plan log): enabled, start, end and, when the Until full
+    switch was used in the same request, until_full. None when nothing was requested."""
+    schedule = next((r for r in rows if r.get("event") == "service" and r.get("service") == "deepal.set_charge_schedule"), None)
+    if schedule is None:
+        return None
+    data = schedule.get("data") or {}
+    out = {"time": schedule["time"], "enabled": data.get("enabled"), "start": hhmm(data.get("start_time")) or None,
+           "end": hhmm(data.get("end_time")) or None, "until_full": None}
+    full_entity = entities.get("full")
+    if full_entity:
+        call = next((r for r in rows if r.get("event") == "service" and r.get("service") in ("switch.turn_on", "switch.turn_off")
+                     and full_entity in (r.get("entities") or []) and r["time"] >= schedule["time"] - 5), None)
+        if call is not None:
+            out["until_full"] = call["service"] == "switch.turn_on"
+    return out
+
+
+def compare_requested(requested, reported, now):
+    """Fields where the car's report differs from the newest request. A request younger than REQUEST_GRACE is not
+    compared yet (the car has not had time to answer). Until full is compared only when it was part of the request;
+    the end is compared only for a plan that was not requested as Until full."""
+    if not requested or now - requested["time"] < REQUEST_GRACE:
+        return []
+    out = []
+    if isinstance(requested.get("enabled"), bool) and reported["enabled"] is not None and requested["enabled"] != reported["enabled"]:
+        out.append("enabled")
+    if requested.get("start") and reported["start"] and requested["start"] != reported["start"]:
+        out.append("start")
+    if requested.get("until_full") is not None and reported["until_full"] is not None and requested["until_full"] != reported["until_full"]:
+        out.append("until_full")
+    elif requested.get("until_full") is None and requested.get("end") and reported["end"] and reported["until_full"] is not True and requested["end"] != reported["end"]:
+        out.append("end")
+    return out
+
+
 
 def plan_checks(info):
     """Health rows for the plan. No row when the vehicle has no charge plan entities."""
@@ -143,6 +242,8 @@ def plan_checks(info):
         return [item("plan", "warning", "Charge plan", Msg("{0} older plan record(s) are still active. The car follows only the first plan.", len(facts["older_active"])), fix)]
     if facts["mismatch"]:
         return [item("plan", "warning", "Charge plan", "The switch in Home Assistant and the car's newest plan disagree.", fix)]
+    if full_disagrees(info.get("plan"), shown):
+        return [item("plan", "warning", "Charge plan", "The Until full switch and the car's plan disagree.", fix)]
     if shown and shown["active"]:
         if not shown["end"]:
             return [item("plan", "ok", "Charge plan", Msg("Plan on, from {0} until full.", shown["start"]))]
@@ -164,9 +265,11 @@ def plan_info(runtime):
     plans = read_plans(coordinator, car_id) if coordinator else None
     state = hass.states.get(entities["switch"])
     times = {key: entity_time(hass.states.get(entities[key])) if key in entities else None for key in ("start", "end")}
+    full_state = hass.states.get(entities["full"]) if "full" in entities else None
     info = {"entities": entities, "coordinator": coordinator, "plans": plans, "times": times,
-            "switch": state.state if state else None}
+            "switch": state.state if state else None, "full": full_state.state if full_state else None}
     info["facts"] = analyse(plans, info["switch"]) if plans is not None else None
+    info["plan"] = describe_plan(info["switch"], times.get("start"), times.get("end"), info["full"], plans, "full" in entities)
     return info
 
 
@@ -360,7 +463,74 @@ def debug_view(runtime):
     rows.sort(key=lambda r: r["time"], reverse=True)
     facts = info["facts"] or {}
     shown = facts.get("shown")
-    return {"available": True, "pending": info["plans"] is None, "times": info.get("times") or {},
+    plan = info["plan"]
+    asked = requested_plan(rows, info["entities"])
+    now = time.time()
+    differs = compare_requested(asked, plan, now)
+    return {"available": True, "plan": plan, "requested": asked, "requested_differs": differs,
+            "requested_pending": bool(asked and not differs and now - asked["time"] < REQUEST_GRACE),
+            "mismatch_fields": (["enabled"] if facts.get("mismatch") else []) + (["until_full"] if full_disagrees(plan, shown) else []),
+            "pending": info["plans"] is None, "times": info.get("times") or {},
             "plans": info["plans"] or [], "shown": shown["id"] if shown else None,
             "active": [p["id"] for p in facts.get("active", [])], "switch": info["switch"],
             "mismatch": bool(facts.get("mismatch")), "log": rows[:VIEW_LIMIT], "retention_days": RETENTION // 86400, "now": int(time.time())}
+
+
+def plan_access(runtime, user):
+    """What this user may do with the charge plan. Changing the plan is a vehicle operation: it needs the same Home Assistant
+    permission as controlling the plan's own entities (administrators always have it). Never broader than that.
+
+    can_control is None when the car has no plan entities (nothing to control), else True or False.
+    """
+    from homeassistant.auth.permissions.const import POLICY_CONTROL
+    info = plan_info(runtime)
+    if info is None:
+        return {"can_control": None, "admin": bool(getattr(user, "is_admin", False)), "reason": "no_plan"}
+    ids = [info["entities"][key] for key in ("switch", "start", "end") if key in info["entities"]]
+    allowed = len(ids) == 3 and all(user.permissions.check_entity(eid, POLICY_CONTROL) for eid in ids)
+    return {"can_control": allowed, "admin": bool(getattr(user, "is_admin", False)), "reason": "" if allowed else "permission" if len(ids) == 3 else "entities"}
+
+
+async def set_plan(hass, runtime, user, data, context=None):
+    """The one authoritative way for the card and the Control Center to change the plan.
+
+    Sends exactly what the card always sent: deepal.set_charge_schedule (start, end, enabled), then the Until full switch when
+    "until_full" is given. Nothing is sent unless the user may control every entity involved, the entities exist and are
+    available, the plan is not locked (set in the app or car) and the times are valid.
+    """
+    from homeassistant.auth.permissions.const import POLICY_CONTROL
+    info = plan_info(runtime)
+    if info is None:
+        raise ValueError("This car has no charge plan")
+    entities = info["entities"]
+    if not all(key in entities for key in ("switch", "start", "end")):
+        raise ValueError("The charge plan entities of this car were not found")
+    wanted = {key: entities[key] for key in ("switch", "start", "end")}
+    full = data.get("until_full")
+    if full is not None:
+        if not isinstance(full, bool):
+            raise ValueError("Until full must be on or off")
+        if "full" not in entities:
+            raise ValueError("This car does not support Until full")
+        wanted["full"] = entities["full"]
+    start, end, enabled = data.get("start_time"), data.get("end_time"), data.get("enabled")
+    if not isinstance(start, str) or not TIME.match(start) or not isinstance(end, str) or not TIME.match(end):
+        raise ValueError("Choose a start and end time")
+    if not isinstance(enabled, bool):
+        raise ValueError("Scheduled charging must be on or off")
+    if not all(user.permissions.check_entity(eid, POLICY_CONTROL) for eid in wanted.values()):
+        raise PermissionError("You do not have permission to change this vehicle's charge plan")
+    for eid in wanted.values():
+        state = hass.states.get(eid)
+        if state is None or state.state == "unavailable":
+            raise ValueError("The charge plan is not available right now")
+    switch = hass.states.get(entities["switch"])
+    if (getattr(switch, "attributes", None) or {}).get("controllable") is False:
+        raise ValueError("This plan was set in the Deepal app or in the car. Turn it off there first, then set it here.")
+    gap = (_minutes(end) - _minutes(start)) % 1440
+    if gap < 30:
+        raise ValueError("The end time must be at least 30 minutes after the start time.")
+    await hass.services.async_call("deepal", "set_charge_schedule", {"start_time": start, "end_time": end, "enabled": enabled}, blocking=True, context=context)
+    if full is not None:
+        await hass.services.async_call("switch", "turn_on" if full else "turn_off", {"entity_id": entities["full"]}, blocking=True, context=context)
+    return {"ok": True}

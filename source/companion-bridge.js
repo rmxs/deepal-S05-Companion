@@ -60,6 +60,7 @@ function companionFacade(hass, card) {
             const unique = new Map(rows.map(r => [stamp(r), r]));
             combined[id] = [...unique.values()].filter(r => Number.isFinite(stamp(r))).sort((a,b)=>stamp(a)-stamp(b));
           }
+          if (archive.status === "fulfilled" && archive.value?._damaged) combined._companion_damaged = true; /* saved hours that could not be read */
           return combined;
         }
         return target.callWS(message);
@@ -89,14 +90,15 @@ DeepalS05Card.prototype.setConfig = function(config) {
   const previous=this._companion;
   if(previous&&previous.vehicle_id===config.vehicle_id&&previous.view_id===config.view_id){this._compInput=config;return;}
   if(previous?.vehicle_id&&this._compDirty&&this._rawHass){
-    companionQueueWrite(this,this._rawHass,{...previous},{patch:{...this._local},reset:!!this._compReset})
-      .catch(error=>{this._compPreviousSaveError=error.message||String(error);if(this._c)this._toast(this._compPreviousSaveError,"error");});
+    companionQueueWrite(this,this._rawHass,{...previous},{patch:{...this._local}})
+      .catch(error=>{this._compPreviousSaveError=tError(error.message||String(error));if(this._c)this._toast(this._compPreviousSaveError,"error");});
   }
   clearTimeout(this._compTimer);
   this._compUnsubscribe?.();this._compUnsubscribe=null;
   this._compGeneration=(this._compGeneration||0)+1;
   this._compChargePrompt=null;this.shadowRoot.querySelector('.charge-assignment-prompt')?.remove();
-  this._compFetching=false;this._compAgain=false;this._compSaving=false;this._compDirty=false;this._compReset=false;
+  this._compRefuelPrompt=null;this.shadowRoot.querySelector('.fuel-strip')?.remove();
+  this._compFetching=false;this._compAgain=false;this._compSaving=false;this._compDirty=false;
   this._local={};this._remoteErr=false;this._compLastLoaded=false;this._hview=null;
   this._companion = { vehicle_id: config.vehicle_id, view_id: config.view_id };
   this._compInput = config;
@@ -128,7 +130,10 @@ DeepalS05Card.prototype._loadRemote = async function() {
     this._companion={vehicle_id:owner.vehicle_id,view_id:response.view_id};
     this._compViewName=response.view_name;
     this._compChargePrompt=response.charge_prompt||null;this._renderChargePrompt?.();
-    const signature = JSON.stringify({...response,charge_prompt:undefined});
+    this._compRefuelPrompt=response.refuel_prompt||null;this._renderRefuelPrompt?.();
+    const maintenance=response.maintenance||null,maintenanceChanged=JSON.stringify(maintenance)!==JSON.stringify(this._compMaintenance||null);
+    this._compMaintenance=maintenance;if(maintenanceChanged&&this._c)this._force();
+    const signature = JSON.stringify({...response,charge_prompt:undefined,refuel_prompt:undefined,maintenance:undefined});
     // Local unsaved edits are never replaced by a subscription response.
     if (!this._compSaving && !this._compDirty && signature !== this._compConfigSignature) {
       this._compConfigSignature = signature;
@@ -143,57 +148,62 @@ DeepalS05Card.prototype._loadRemote = async function() {
     }
     if (!this._compUnsubscribe && this.isConnected) {
       const unsubscribe = await this._rawHass.connection.subscribeMessage(
-        message => { if (message.vehicle_id === this._companion.vehicle_id) this._loadRemote(); },
+        message => {
+          if (message.vehicle_id !== this._companion.vehicle_id) return;
+          /* A recording signal that changes nothing a card shows carries the same revision: skip the request (settings, costs and finished charges raise it). */
+          if (message.revision !== undefined && message.revision === this._compSeenRevision) return;
+          this._compSeenRevision = message.revision; this._loadRemote();
+        },
         {type:"deepal_companion/subscribe"}
       );
       if(this.isConnected&&generation===this._compGeneration)this._compUnsubscribe=unsubscribe;else unsubscribe();
     }
   } catch (error) {
     if(generation!==this._compGeneration)return;
+    this._compSeenRevision = undefined; /* a failed load must not hide the next signal */
     if (!this._c) {
       console.error("Deepal Companion could not load", error);
-      this.shadowRoot.innerHTML = '<ha-card style="padding:18px"><p style="margin:0 0 12px">Deepal Companion couldn’t load. Check that Home Assistant is reachable and try again.</p><button class="companion-retry" style="padding:8px 14px;cursor:pointer">Try again</button></ha-card>';
+      const tr = (key) => window.__DEEPAL_COMPANION_UI?.t?.(key) ?? key, esc = (text) => String(text).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+      this.shadowRoot.innerHTML = '<ha-card style="padding:18px"><p style="margin:0 0 12px">' + esc(tr("Deepal Companion couldn’t load. Check that Home Assistant is reachable and try again.")) + '</p><button class="companion-retry" style="padding:8px 14px;cursor:pointer">' + esc(tr("Try again")) + '</button></ha-card>';
       this.shadowRoot.querySelector(".companion-retry")?.addEventListener("click", () => this._loadRemote());
     }
-    else this._toast(readableError(error).message, "error");
+    else this._toast(tError(readableError(error).message), "error");
   } finally {
     if(generation===this._compGeneration){this._compFetching = false;
     if (this._compAgain) { this._compAgain = false; queueMicrotask(()=>this._loadRemote()); }}
   }
 };
 DeepalS05Card.prototype._lsKey = function() { return "deepal-companion-view:" + this._companion?.view_id; };
-DeepalS05Card.prototype._saveYaml = function(reset) {
+DeepalS05Card.prototype._saveYaml = function() {
   this._compDirty = true;
-  if (reset) this._compReset = true;
   clearTimeout(this._compTimer);
   this._compTimer = setTimeout(()=>this._doSaveYaml(), 300);
 };
 DeepalS05Card.prototype._doSaveYaml = async function() {
   if (this._compSaving || !this._rawHass || !this._compDirty) return;
-  const patch = { ...this._local }, reset = !!this._compReset;
+  const patch = { ...this._local };
   const generation=this._compGeneration,owner={...this._companion};
-  this._compReset = false; this._compSaving = true;
+  this._compSaving = true;
   try {
-    const response = await companionQueueWrite(this,this._rawHass,owner,{patch,reset});
+    const response = await companionQueueWrite(this,this._rawHass,owner,{patch});
     if(generation!==this._compGeneration)return;
     // Remove only settings that still equal the saved snapshot.
     for (const key of Object.keys(patch)) if (JSON.stringify(this._local[key]) === JSON.stringify(patch[key])) delete this._local[key];
-    this._compDirty = Object.keys(this._local).length > 0 || this._compReset;
+    this._compDirty = Object.keys(this._local).length > 0;
     this._yaml = {...response.config,type:"custom:deepal-companion-card",...this._companion};
     this._c = mergeConfig(this._yaml, this._local);
-    this._compConfigSignature = JSON.stringify({...response,charge_prompt:undefined});
+    this._compConfigSignature = JSON.stringify({...response,charge_prompt:undefined,refuel_prompt:undefined,maintenance:undefined});
     this._remoteErr = false;
-    if(reset){this._built=false;this._force();}
   } catch (error) {
     if(generation!==this._compGeneration)return;
     if(/changed elsewhere/i.test(error.message||"")){
       // Another editor saved first: drop this stale copy and show what is stored now.
-      this._local={};this._compDirty=false;this._compReset=false;this._remoteErr=false;this._compConfigSignature=null;
+      this._local={};this._compDirty=false;this._remoteErr=false;this._compConfigSignature=null;
       this._toast(T("Settings changed elsewhere and were reloaded. Please repeat your change."), "error");
       queueMicrotask(()=>this._loadRemote());
     } else {
     this._remoteErr = true; this._compDirty = true;
-    this._toast(T("Settings could not be saved") + ": " + (error.message || String(error)), "error");
+    this._toast(T("Settings could not be saved") + ": " + tError(error.message || String(error)), "error");
     }
   } finally {
     if(generation===this._compGeneration){this._compSaving = false;

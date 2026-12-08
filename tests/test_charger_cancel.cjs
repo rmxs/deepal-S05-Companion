@@ -25,7 +25,7 @@ module.exports=async page=>{
   assert.equal(await panel.evaluate(root=>root.costs.dirty),true,'A failed autosave keeps the change pending');
   await page.evaluate(()=>window.failCostSave=false);if(!(await home.evaluate(n=>n.open)))await home.locator('summary').click();await home.locator('[name=price]').fill('0.98');
   await page.waitForFunction(()=>!document.querySelector('deepal-companion-panel').costs.dirty&&window.costs.profiles[0].price===.98);
-  await panel.locator('[data-mode=history]').click();await panel.locator('.charge-session-list').waitFor();
-  await panel.locator('[data-mode=chargers]').click();await panel.locator('.cc-location-details').first().waitFor();
+  await page.evaluate(()=>document.querySelector('deepal-companion-panel').navigateMode('history'));await panel.locator('.charge-session-list').waitFor();
+  await page.evaluate(()=>document.querySelector('deepal-companion-panel').navigateMode('chargers'));await panel.locator('.cc-location-details').first().waitFor();
   console.log('PASS: collapsed/free locations; native name-first energy/power picker; autosave, failed-save recovery and picker autosave.');
 };

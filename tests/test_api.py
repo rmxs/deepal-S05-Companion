@@ -1,4 +1,5 @@
 """API contract tests with explicit lightweight HA interface doubles."""
+import copy
 import asyncio
 from datetime import datetime, timezone
 import importlib
@@ -48,6 +49,8 @@ class Connection:
         self.results.append(result)
     def send_error(self, ident, code, message):
         self.errors.append((code, message))
+    def context(self, msg):
+        return "context-of-" + str(msg["id"])
 
 
 class ApiTests(unittest.IsolatedAsyncioTestCase):
@@ -65,10 +68,11 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_preconditioning_commands_need_control_permission(self):
         started = []
-        async def request_start(temperature, duration, source=None):
-            started.append(source); return {"ok": True}
-        async def request_stop(source=None):
-            started.append("stop"); return {"ok": True}
+        async def request_start(temperature, duration, source=None, comfort=None, user=None, context=None):
+            started.append(source); started.append(comfort); passed.append((user is not None, str(context))); return {"ok": True}
+        async def request_stop(source=None, user=None, context=None):
+            started.append("stop"); passed.append((user is not None, str(context))); return {"ok": True}
+        passed = []
         self.hub.vehicles["car"].preconditioning = types.SimpleNamespace(entity=lambda logical: "climate.s05_cabin_climate", request_start=request_start, request_stop=request_stop, snapshot=lambda: {})
         def user(control):
             connection = Connection()
@@ -77,10 +81,12 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         for op in ("precondition_start", "precondition_stop"):
             refused = await self.request(op, {"temperature": 21, "duration": 10}, user(False))
             self.assertTrue(refused.errors and not refused.results, op + " must be refused without control permission")
-            allowed = await self.request(op, {"temperature": 21, "duration": 10}, user(True))
+            allowed = await self.request(op, {"temperature": 21, "duration": 10, "comfort": {"steering_wheel": "on"}}, user(True))
             self.assertTrue(allowed.results and not allowed.errors, allowed.errors)
-        self.assertEqual(started, ["manual", "stop"])
-        async def refresh_now():
+        self.assertEqual(started, ["manual", {"steering_wheel": "on"}, "stop"], "Start passes the seats and wheel on")
+        self.assertTrue(all(user and context.startswith("context-of-") for user, context in passed) and len(passed) == 2,
+                        "the requesting user and their own context reach the controller")
+        async def refresh_now(user=None):
             return {"fresh": True}
         self.hub.vehicles["car"].preconditioning.refresh_now = refresh_now
         refused = await self.request("precondition_refresh", {}, user(False))
@@ -89,6 +95,84 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(allowed.results and not allowed.errors, allowed.errors)
         reading = await self.request("precondition_get", {}, user(False))
         self.assertTrue(reading.results and not reading.errors, "reading the state needs only read access")
+
+    async def test_charge_plan_changes_use_one_backend_rule_for_every_entry_point(self):
+        """plan_set / plan_access / plan_debug_get reach the plan module with the calling user; its refusal is an unauthorized error."""
+        seen = []
+        async def set_plan(hass, runtime, user, data, context=None):
+            seen.append((user.is_admin, data, context))
+            if not user.permissions.check_entity("switch.plan", "control"):
+                raise PermissionError("You do not have permission to change this vehicle's charge plan")
+            return {"ok": True}
+        fake = types.ModuleType("companion_api_test.plan_health")
+        fake.set_plan = set_plan
+        fake.plan_access = lambda runtime, user: {"can_control": bool(user.permissions.check_entity("switch.plan", "control"))}
+        fake.debug_view = lambda runtime: {"available": True}
+        sys.modules["companion_api_test.plan_health"] = fake
+        try:
+            def user(admin, control):
+                connection = Connection(admin=admin)
+                connection.user.permissions.check_entity = lambda entity, rule: rule == "read" or control
+                return connection
+            data = {"start_time": "23:00", "end_time": "07:00", "enabled": True}
+            denied = await self.request("plan_set", data, user(False, False))
+            self.assertEqual([code for code, _ in denied.errors], ["unauthorized"])
+            for who in (user(True, True), user(False, True)):
+                allowed = await self.request("plan_set", data, who)
+                self.assertEqual(allowed.results, [{"ok": True}], allowed.errors)
+            self.assertEqual(seen[-1][2], "context-of-1", "the commands run in the user's own context")
+            self.assertEqual((await self.request("plan_access", {}, user(False, False))).results, [{"can_control": False}])
+            view = await self.request("plan_debug_get", {}, user(False, True))
+            self.assertEqual(view.results, [{"available": True, "access": {"can_control": True}}])
+        finally:
+            sys.modules.pop("companion_api_test.plan_health", None)
+
+    async def test_expenses_are_computed_by_the_backend_for_a_hybrid_and_an_electric_car(self):
+        runtime = self.hub.vehicles["car"]
+        calls = []
+        async def dashboard(start=None, end=None):
+            calls.append((start, end))
+            return {"period": {"sessions": 12, "energy": 69.9, "cost": 1.72, "unpriced": 0, "paid_sessions": 8, "paid_energy": 40.0, "free_sessions": 4, "free_energy": 29.9},
+                    "chart_rows": [{"s": 1_780_000_000_000, "pricing": {"cost": 1.72}, "sessions": 12, "unpriced_sessions": 0}]}
+        runtime.charging_dashboard = dashboard
+        self.hass.config = types.SimpleNamespace(currency="EUR", time_zone="UTC")
+        data = {"start_time": 1_779_900_000, "end_time": 1_780_100_000}
+        ev = (await self.request("expenses_get", data)).results[0]
+        self.assertEqual((ev["fuel"], ev["total"]["amount"], ev["total"]["state"]), (None, 1.72, "priced"))
+        runtime.has_fuel = lambda: True
+        self.db.create_refuel("car", 1_780_000_000_000, 25, 50.0, "EUR", True)
+        phev = await self.request("expenses_get", {**data, "previous_start_time": 1_779_700_000, "previous_end_time": 1_779_900_000}, Connection(admin=False))
+        self.assertFalse(phev.errors, phev.errors)
+        result = phev.results[0]
+        self.assertEqual((result["fuel"]["cost"], result["fuel"]["litres"], result["fuel"]["average_price"], result["total"]["amount"]), (50.0, 25.0, 2.0, 51.72))
+        self.assertIn("days", result)
+        self.assertEqual(result["previous"]["total"]["amount"], 1.72 + 0, "the previous period uses the same model (the double returns the same charges)")
+        self.assertNotIn("days", result["previous"])
+        self.assertTrue((await self.request("expenses_get", {"start_time": 0, "end_time": 90 * 86400})).errors, "a period is limited to 32 days")
+
+    async def test_history_never_takes_the_archive_write_lock(self):
+        calls = []
+        async def db(method, *args):
+            calls.append(method)
+            return getattr(self.db, method)(*args)
+        self.hub.db = db
+        result = await self.request('history', {'entity_ids': ['sensor.batt']})
+        self.assertFalse(result.errors)
+        self.assertNotIn('history', calls, "history must read a WAL snapshot, not hub.db's global write lock")
+
+    async def test_unread_state_is_per_user_and_not_administrator_only(self):
+        runtime = self.hub.vehicles["car"]
+        seen = []
+        async def unread(user, mark=False):
+            seen.append((user, mark))
+            return {"unread": 2}
+        runtime.notifications = types.SimpleNamespace(unread=unread)
+        plain = await self.request("notifications_unread", {"mark": True}, Connection(admin=False))
+        self.assertFalse(plain.errors)
+        self.assertEqual(plain.results, [{"unread": 2}])
+        self.assertEqual(seen, [("user", True)], "the user comes from the connection, never from the request")
+        refused = await self.request("notifications_get", connection=Connection(admin=False))
+        self.assertEqual(refused.errors[0][0], "unauthorized", "templates and devices stay administrator-only")
 
     async def test_history_requests_have_a_bounded_time_window(self):
         result = await self.request('history', {'entity_ids': ['sensor.batt'], 'start_time': 0, 'end_time': 4*365*86400})
@@ -153,8 +237,10 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         async def sessions(start, end):
             return self.db.sessions("car", start, end)
         runtime = types.SimpleNamespace(entry=types.SimpleNamespace(data={"battery_entity": "sensor.batt"}, options={}), refresh=refresh, priced_sessions=sessions)
-        self.hub = types.SimpleNamespace(db=db, read_db=read_db, vehicles={"car": runtime}, setting_keys={"car_color", "battery_kwh", "charge_target", "entities", "prefix", "companion_design", "companion_width", "charge_prompt_min_gain", "charge_prompt_recent", "charge_spike_jump"}, changed=lambda vehicle: None)
-        self.hass = types.SimpleNamespace(data={"deepal_companion": self.hub})
+        self.hub = types.SimpleNamespace(db=db, read_db=read_db, read_history=read_db, vehicles={"car": runtime}, setting_keys={"car_color", "battery_kwh", "charge_target", "entities", "prefix", "companion_design", "companion_width", "charge_prompt_min_gain", "charge_prompt_recent", "charge_spike_jump"}, changed=lambda vehicle: None)
+        runtime.hub, runtime.vehicle, runtime.config, runtime._summary_revision = self.hub, "car", {}, 0  # the real CompanionRuntime contract (runtime.py)
+        self.hass = types.SimpleNamespace(data={"deepal_companion": self.hub},
+                                          async_add_executor_job=lambda fn, *args: asyncio.get_running_loop().run_in_executor(None, fn, *args))
 
     async def asyncTearDown(self):
         self.tmp.cleanup()
@@ -166,6 +252,26 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         await api.request(self.hass, connection, {"id": 1, "type": "deepal_companion/request", "op": op, "vehicle_id": "car", "view_id": self.view, "data": data or {}, **extra})
         return connection
 
+    async def test_settings_get_reads_profile_vehicle_and_integration_in_one_call(self):
+        self.hub.update_rate = 300
+        self.hub.card_panel_in_sidebar = False
+        self.hub.card_panel_pin = {"vehicle_id": "", "view_id": "", "design": ""}
+        admin = await self.request("settings_get")
+        result = admin.results[0]
+        self.assertFalse(admin.errors)
+        self.assertEqual(result["profile"]["view_id"], self.view)
+        self.assertNotIn("_settings_schema", result["profile"]["config"])
+        self.assertNotIn("battery_entity", result["vehicle"]["config"])
+        self.assertEqual(result["integration"]["update_rate"], 300)
+        self.assertIn("language", result["integration"])
+        self.assertTrue(result["integration"]["can_edit"])
+        self.assertTrue(result["integration"]["card_panel"]["can_edit"])
+        # Without a vehicle the integration part still loads; a non-admin sees the same reads but cannot edit.
+        plain = await self.request("settings_get", connection=Connection(admin=False), vehicle_id=None)
+        self.assertFalse(plain.errors)
+        self.assertIsNone(plain.results[0]["profile"])
+        self.assertFalse(plain.results[0]["integration"]["can_edit"])
+
     async def test_charge_target_accepts_goals_and_rejects_out_of_range(self):
         accepted = await self.request('config_patch', {'patch': {'charge_target': 80}})
         self.assertTrue(accepted.results, accepted.errors)
@@ -173,6 +279,28 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         for bad in (101, -1, True):
             rejected = await self.request('config_patch', {'patch': {'charge_target': bad}})
             self.assertTrue(rejected.errors, 'charge_target %r must be refused' % (bad,))
+
+    async def test_charge_target_save_reaches_the_runtime_and_the_charger_limit(self):
+        runtime = self.hub.vehicles["car"]
+        runtime.config, runtime._summary_revision, evaluated = {"charge_target": 0}, 0, []
+        runtime.hub, runtime.vehicle = self.hub, "car"  # refuel_prompt reads pending refuels through the runtime
+        async def evaluate():
+            evaluated.append(runtime.config["charge_target"])
+        runtime.charger_limit = types.SimpleNamespace(evaluate=evaluate, _spawn=lambda coro: asyncio.ensure_future(coro))
+        done = await self.request('config_patch', {'patch': {'charge_target': 75}})
+        self.assertTrue(done.results, done.errors)
+        await asyncio.sleep(0)
+        self.assertEqual(runtime.config["charge_target"], 75)
+        self.assertEqual(evaluated, [75])
+
+    async def test_start_hint_dismissal_is_saved_per_user(self):
+        def as_user(ident, admin=True):
+            c = Connection(admin=admin); c.user.id = ident; return c
+        self.assertFalse((await self.request("user_hint_get", {}, as_user("a"))).results[0]["dismissed"])
+        self.assertTrue((await self.request("user_hint_dismiss", {}, as_user("a"))).results[0]["dismissed"])
+        self.assertTrue((await self.request("user_hint_get", {}, as_user("a"))).results[0]["dismissed"], "stays dismissed")
+        self.assertFalse((await self.request("user_hint_get", {}, as_user("b", admin=False))).results[0]["dismissed"], "other users still see it")
+        self.assertTrue((await self.request("user_hint_dismiss", {"hint": "other"}, as_user("b"))).errors, "only the known hint can be saved")
 
     async def test_all_views_are_listed(self):
         c = await self.request("list")
@@ -286,6 +414,46 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(c.errors)
         self.assertEqual(c.results[0]["config"]["car_color"], "blue")
 
+    async def test_config_patch_reloads_only_what_the_patch_touches(self):
+        runtime = self.hub.vehicles["car"]
+        calls = []
+        async def counted_refresh():
+            calls.append("refresh")
+        runtime.refresh = counted_refresh
+        runtime.hub, runtime.vehicle = self.hub, "car"  # refuel_prompt reads pending refuels through the runtime
+        # 1. The entity mapping changed: the full refresh runs once.
+        runtime._summary_revision = 0
+        result = await self.request("config_patch", {"patch": {"entities": {"batt": "sensor.battery_level"}}})
+        self.assertFalse(result.errors)
+        self.assertEqual(calls, ["refresh"])
+        # 2. A shared setting changed: no full refresh, the vehicle settings are read again and the summary revision moves.
+        calls.clear()
+        runtime._summary_revision = 0
+        runtime.config = "stale"
+        result = await self.request("config_patch", {"patch": {"battery_kwh": 60}})
+        self.assertFalse(result.errors)
+        self.assertEqual(calls, [])
+        self.assertEqual(runtime._summary_revision, 1)
+        self.assertEqual(runtime.config["battery_kwh"], 60)
+        # 3. A profile-only setting changed: nothing is reloaded.
+        calls.clear()
+        runtime._summary_revision = 0
+        runtime.config = "stale"
+        result = await self.request("config_patch", {"patch": {"companion_design": "tablet"}})
+        self.assertFalse(result.errors)
+        self.assertEqual(calls, [])
+        self.assertEqual(runtime._summary_revision, 0)
+        self.assertEqual(runtime.config, "stale")
+
+    async def test_session_import_row_errors_are_unchanged_through_the_op(self):
+        row = {"s": 1000000, "e": 2000000, "from": 20, "to": 80, "kwh": 11, "capacity": 18.4}
+        c = await self.request("sessions_import", {"rows": [{**row, "kwh": 501}]})
+        self.assertEqual(c.errors, [("invalid_format", "Invalid recovered session kwh")])
+        self.assertFalse(self.db.sessions("car"))
+        self.assertIsNone(api.validate_import_rows([row]))
+        with self.assertRaisesRegex(ValueError, "^Only completed, continuous sessions can be archived$"):
+            api.validate_import_rows([row, {**row, "live": True}])
+
     async def test_stale_cost_editor_cannot_overwrite_another_saved_receipt(self):
         from copy import deepcopy
         original = self.db.get("car", "costs", {})
@@ -305,6 +473,91 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         c = await self.request("config_patch", {"patch": {"companion_design": "tablet", "companion_width": 1000}})
         self.assertFalse(c.errors)
         self.assertEqual(c.results[0]["config"]["companion_width"], 1000)
+
+    async def test_subscription_event_carries_the_revision_cards_use_to_skip_fetches(self):
+        import companion_api_test.api as module_api
+        callbacks = []
+        original = module_api.async_dispatcher_connect
+        module_api.async_dispatcher_connect = lambda hass, signal, fn: (callbacks.append(fn), lambda: None)[1]
+        events = []
+        class Connection2(Connection):
+            subscriptions = {}
+            def send_event(self, ident, payload):
+                events.append(payload)
+        try:
+            module_api.subscribe(self.hass, Connection2(), {"id": 7})
+        finally:
+            module_api.async_dispatcher_connect = original
+        runtime = self.hub.vehicles["car"]
+        runtime.signal_revision = 4
+        callbacks[0]("car")
+        runtime.signal_revision = 5
+        callbacks[0]("car")
+        self.assertEqual([e["revision"] for e in events], [4, 5])
+        self.assertTrue(all(e["vehicle_id"] == "car" for e in events))
+
+    async def test_only_one_profile_can_be_suggested_for_new_charges(self):
+        current = self.db.get('car', 'costs')['profiles']
+        def attempt(flags):
+            profiles = copy.deepcopy(current)
+            for index, flag in flags.items():
+                profiles[index]['default'] = flag
+            return self.request('costs_set', {'changes': {'profiles': profiles}, 'expected_changes': {'profiles': current}})
+        self.assertTrue((await attempt({0: True, 1: True})).errors)
+        self.assertTrue((await attempt({0: 'yes'})).errors)
+        self.assertEqual([p.get('default') for p in self.db.get('car', 'costs')['profiles']], [None] * len(current))
+        self.assertFalse((await attempt({1: True})).errors)
+        self.assertEqual([p['id'] for p in self.db.get('car', 'costs')['profiles'] if p.get('default')], [current[1]['id']])
+
+    async def test_refuelling_needs_a_hybrid_and_an_administrator_to_change(self):
+        ev = (await self.request("refuel_list")).results[0]
+        self.assertEqual((ev["available"], ev["rows"]), (False, []))
+        self.assertTrue((await self.request("refuel_create", {"t": 1_780_000_000_000, "litres": 20, "total": 30})).errors)
+        runtime = self.hub.vehicles["car"]
+        runtime.has_fuel = lambda: True
+        runtime.refuel_enabled = lambda: True
+        runtime.hub, runtime.vehicle = self.hub, "car"  # refuel_prompt reads pending refuels through the runtime
+        self.assertEqual((await self.request("refuel_create", {"t": 1_780_000_000_000, "litres": 20}, Connection(admin=False))).errors[0][0], "unauthorized")
+        made = (await self.request("refuel_create", {"t": 1_780_000_000_000, "litres": 20, "total": 35.6})).results[0]["row"]
+        self.assertEqual((made["litres"], made["total"], made["currency"]), (20, 35.6, "EUR"))
+        for bad in ({"litres": 0}, {"litres": "x"}, {"total": -1}):
+            self.assertTrue((await self.request("refuel_save", {"id": made["id"], "changes": bad, "revision": made["revision"]})).errors)
+        self.assertTrue((await self.request("refuel_save", {"id": made["id"], "changes": {"total": 40}, "revision": made["revision"] + 5})).errors)
+        saved = (await self.request("refuel_save", {"id": made["id"], "changes": {"total": 40}, "revision": made["revision"]})).results[0]["row"]
+        self.assertEqual(saved["total"], 40)
+        listed = (await self.request("refuel_list", connection=Connection(admin=False))).results[0]
+        self.assertEqual((listed["summary"]["count"], listed["summary"]["cost"], listed["total"]["litres"]), (1, 40, 20))
+        self.assertEqual(listed["day_totals"], {"2026-05-28": {"total": 40, "currency": "EUR"}}, "the backend adds up the day (UTC without a HA time zone)")
+        self.assertTrue((await self.request("refuel_remove", {"id": made["id"], "action": "explode", "revision": saved["revision"]})).errors)
+        self.assertTrue((await self.request("refuel_remove", {"id": made["id"], "action": "delete"})).errors, "the revision is required")
+        self.assertTrue((await self.request("refuel_remove", {"id": made["id"], "action": "delete", "revision": 99})).errors)
+        removed = (await self.request("refuel_remove", {"id": made["id"], "action": "delete", "revision": saved["revision"]})).results[0]["row"]
+        self.assertIsNotNone(removed["deleted"])
+        self.assertEqual((await self.request("refuel_list")).results[0]["rows"], [])
+        self.assertTrue((await self.request("config_patch", {"patch": {"refuel_detection": "yes"}})).errors)
+
+    async def test_sessions_day_totals_only_when_asked(self):
+        plain = (await self.request("sessions", {})).results[0]
+        self.assertIsInstance(plain, list, "older cards keep the plain session list")
+        totals = (await self.request("sessions", {"day_totals": True})).results[0]
+        self.assertEqual(set(totals), {"rows", "day_totals"})
+        self.assertEqual(totals["rows"], plain)
+        self.assertIsInstance(totals["day_totals"], dict)
+
+    async def test_fuel_tank_capacity_is_validated(self):
+        self.hub.setting_keys = {*self.hub.setting_keys, "fuel_tank_l"}
+        for bad in (19, 121, True, "51"):
+            self.assertTrue((await self.request("config_patch", {"patch": {"fuel_tank_l": bad}})).errors, bad)
+        self.assertFalse((await self.request("config_patch", {"patch": {"fuel_tank_l": 60}})).errors)
+        self.assertEqual(self.db.list_vehicles()[0]["config"]["fuel_tank_l"], 60)  # one car, one tank: a vehicle setting
+
+    async def test_refuel_source_is_validated_and_a_vehicle_setting(self):
+        self.hub.setting_keys = {*self.hub.setting_keys, "refuel_source"}
+        for bad in ("litres", "", None, True, 1):
+            self.assertTrue((await self.request("config_patch", {"patch": {"refuel_source": bad}})).errors, bad)
+        self.assertFalse((await self.request("config_patch", {"patch": {"refuel_source": "volume"}})).errors)
+        self.assertEqual(self.db.list_vehicles()[0]["config"]["refuel_source"], "volume")  # one car, one fuel source
+        self.assertFalse((await self.request("config_patch", {"patch": {"refuel_source": "level"}})).errors)
 
     async def test_missing_field_is_named_in_plain_words(self):
         import companion_api_test.api as module_api

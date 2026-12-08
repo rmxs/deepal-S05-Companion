@@ -5,30 +5,73 @@ import asyncio
 from copy import deepcopy
 import hashlib
 import json
+import logging
 import math
 import re
 import time
 import uuid
 
+from .const import expected_entity, vehicle_entity
 from .phone_text import tr
 
 SERVICE = re.compile(r"^mobile_app_[a-z0-9_]+$")
 ENTITY = re.compile(r"^notify\.[a-z0-9_]+$")
 IDENTITY = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 DEFAULT = {"enabled": False, "rules": []}
+_LOGGER = logging.getLogger(__name__)
+# A delivery that reached nobody is retried a bounded number of times with a growing wait, so a phone or the Mobile App data
+# that is briefly unavailable does not use up an alert. A recipient skipped by its own condition is never retried.
+RETRY_WAITS = (60, 120, 240)
+
+
+async def action_user(hass, context):
+    """The Home Assistant user who tapped an actionable notification, or None.
+
+    The iOS and Android Companion apps both send the tapping user's context with
+    ``mobile_app_notification_action``. A missing, unknown or system-generated user is treated as
+    unauthorized: there is deliberately no weaker fallback, because the event itself can be fired
+    by anything with access to Home Assistant's event bus.
+    """
+    user_id = getattr(context, "user_id", None)
+    auth = getattr(hass, "auth", None)
+    get_user = getattr(auth, "async_get_user", None)
+    if not user_id or get_user is None:
+        return None
+    try:
+        user = await get_user(user_id)
+    except Exception:  # noqa: BLE001 - an auth failure must never authorize a command
+        return None
+    if user is None or getattr(user, "system_generated", False) or getattr(user, "is_active", True) is False:
+        return None  # a disabled account keeps its old permissions, so it must not authorize a command
+    return user
+
+
+def permitted(user, entity, policy="control"):
+    """Whether the user may use this entity. A permission error is a refusal, never a grant."""
+    if user is None or not isinstance(entity, str) or not entity:
+        return False
+    try:
+        from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
+        return bool(user.permissions.check_entity(entity, POLICY_CONTROL if policy == "control" else POLICY_READ))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def vehicle_key(vehicle):
+    """A short, stable key for one vehicle, safe inside a notification action (never the VIN itself)."""
+    return hashlib.sha256(str(vehicle).encode()).hexdigest()[:12]
 
 
 PARKED_PRESETS = ("unlocked", "open", "lights", "climate", "comfort")
 
 
-def migrate_parked(config, vehicle_config, has_entity):
+def migrate_parked(config, vehicle_config, has_entity, resolve=None):
     """Update saved alerts that still use the old "parked" check (power status off for a fixed time) to the current one:
     the car is off, or it is on but the odometer has not changed. Nothing has to be saved again by hand. Only the saved
     condition changes; the user's times, texts and switches stay as they are. Returns True when something changed."""
     changed = False
-    prefix, mapped = vehicle_config.get("prefix", "s05"), vehicle_config.get("entities", {})
-    power = mapped.get("sensor.power_status") or f"sensor.{prefix}_power_status"
-    odo = mapped.get("sensor.total_odometer") or f"sensor.{prefix}_total_odometer"
+    resolve = resolve or (lambda logical: vehicle_config.get("entities", {}).get(logical) or expected_entity(vehicle_config, logical))
+    power, odo = resolve("sensor.power_status"), resolve("sensor.total_odometer")
     if not has_entity(power) or not has_entity(odo):
         return changed
     old = re.compile(r"\(is_state\('" + re.escape(power) + r"', 'off'\) and \(now\(\) - states\." + re.escape(power) + r"\.last_changed\)\.total_seconds\(\) >= \d+\)")
@@ -41,10 +84,141 @@ def migrate_parked(config, vehicle_config, has_entity):
         delay = options.get("delay") if type(options.get("delay")) is int else int(rule.get("delay", 0)) // 60
         wait = options.get("wait") if type(options.get("wait")) is int else 30
         seconds = max(120, (max(wait, 10) - delay) * 60)
-        fresh = (f"(is_state('{power}', 'off') or (is_state('{power}', 'on') and (now() - states.{power}.last_changed).total_seconds() >= {seconds}"
-                 f" and (now() - states.{odo}.last_changed).total_seconds() >= {seconds}))")
+        fresh = (f"(is_state('{power}', 'off') or (is_state('{power}', 'on') and (states.{power} is not none and (now() - states.{power}.last_changed).total_seconds() >= {seconds})"
+                 f" and (states.{odo} is not none and (now() - states.{odo}.last_changed).total_seconds() >= {seconds})))")
         rule["condition"] = old.sub(lambda _: fresh, condition, count=1)
         changed = True
+    return changed
+
+
+READ_ENTITY = re.compile(r"""(?:states\.|states\(\s*['"]|states\[\s*['"]|is_state\(\s*['"]|state_attr\(\s*['"])([a-z_]+\.[a-z0-9_]+)""")  # car sensors an alert reads
+UNGUARDED_AGE = re.compile(r"(?<!is not none and )\(now\(\) - states\.([a-z0-9_]+\.[a-z0-9_]+)\.last_changed\)")
+
+
+def migrate_entity_guard(config):
+    """Add the "sensor exists" check in front of saved alert conditions that read states.<entity>.last_changed. Without it a
+    sensor that is not loaded yet (None, for example just after a Home Assistant restart) makes the condition a template
+    error. Only the guard is added: texts, times and switches stay as they are. Returns True when something changed."""
+    changed = False
+    for rule in config.get("rules", []):
+        condition = rule.get("condition", "")
+        if not isinstance(condition, str) or not UNGUARDED_AGE.search(condition):
+            continue
+        rule["condition"] = UNGUARDED_AGE.sub(lambda m: f"states.{m[1]} is not none and {m[0]}", condition)
+        changed = True
+    return changed
+
+
+def rename_entity_text(text, old, new):
+    """The text with the entity id `old` replaced by `new`, only where it is a whole entity id (binary_sensor.cable is
+    not found inside binary_sensor.cable_2 or my_binary_sensor.cable)."""
+    if not isinstance(text, str) or not old or old == new or old not in text:
+        return text
+    return re.sub(r"(?<![a-z0-9_])" + re.escape(old) + r"(?![a-z0-9_])", lambda _: new, text)
+
+
+def _rule_texts(rule):
+    """Every saved text of an alert rule that can name an entity: the condition, each string variable, each check's
+    test and show, and the builder's entity. Yields (holder, key) pairs."""
+    yield rule, "condition"
+    variables = rule.get("variables")
+    if isinstance(variables, dict):
+        for key, value in variables.items():
+            if isinstance(value, str):
+                yield variables, key
+    for check in rule.get("checks") or []:
+        if isinstance(check, dict):
+            yield check, "test"
+            yield check, "show"
+    builder = rule.get("builder")
+    if isinstance(builder, dict):
+        yield builder, "entity"
+
+
+def _rewrite_rule(rule, fix):
+    """Apply fix(text) to every entity-bearing text of the rule. Returns True when something changed."""
+    changed = False
+    for holder, key in list(_rule_texts(rule)):
+        text = holder.get(key)
+        if not isinstance(text, str):
+            continue
+        fixed = fix(text)
+        if fixed != text:
+            holder[key] = fixed
+            changed = True
+    return changed
+
+
+def rename_entity_in_rules(config, old, new):
+    """Follow a renamed entity in the saved alerts (condition, variables, checks, builder). Returns True when something
+    changed."""
+    changed = False
+    for rule in config.get("rules", []):
+        if isinstance(rule, dict) and _rewrite_rule(rule, lambda text: rename_entity_text(text, old, new)):
+            changed = True
+    return changed
+
+
+def migrate_renamed(config, vehicle_config, known, resolve):
+    """A car sensor renamed while Home Assistant was off: a saved alert still names the old id, which Home Assistant
+    does not know any more, while the car's entity for that role now resolves to another known id. The condition,
+    variables, checks and builder follow it. Returns True when something changed."""
+    changed = False
+    prefix = "." + (vehicle_config or {}).get("prefix", "s05") + "_"
+    saved = {value: logical for logical, value in ((vehicle_config or {}).get("entities") or {}).items() if value}
+    for rule in config.get("rules", []):
+        if not isinstance(rule, dict):
+            continue
+        names = []
+        for holder, key in _rule_texts(rule):
+            text = holder.get(key)
+            if not isinstance(text, str):
+                continue
+            if holder is rule.get("builder") and key == "entity":
+                names.append(text.strip())
+            else:
+                names.extend(READ_ENTITY.findall(text))
+        renames = {}
+        for entity in dict.fromkeys(n for n in names if n):
+            if known(entity):
+                continue
+            logical = saved.get(entity) or (entity.replace(prefix, ".", 1) if prefix in entity else None)
+            current = resolve(logical) if logical else ""
+            if current and current != entity and known(current):
+                renames[entity] = current
+
+        def fix(text, renames=renames):
+            for entity, current in renames.items():
+                text = rename_entity_text(text, entity, current)
+            return text
+        if renames and _rewrite_rule(rule, fix):
+            changed = True
+    return changed
+
+
+CABLE_TEST = re.compile(r"not\s+is_state\('([^']+)',\s*'off'\)")
+
+
+def migrate_charge_done(config, vehicle_config, has_entity, resolve=None):
+    """Correct saved "Charging complete" alerts that were written with the old test: it fired while the cable was still
+    in, so a solar dip or a charger pause below 100 % sent "Charging complete". Only the cable test in the saved
+    condition changes (still plugged -> unplugged); texts, times and switches stay as they are, and nothing has to be
+    saved again by hand. Returns True when something changed."""
+    changed = False
+    resolve = resolve or (lambda logical: vehicle_config.get("entities", {}).get(logical) or expected_entity(vehicle_config, logical))
+    plug = resolve("binary_sensor.charger_plugged")
+    if not has_entity(plug):
+        return changed
+    # The saved text may name the plug sensor under the expected id or under a renamed/mapped one, so the cable test is
+    # flipped wherever it appears instead of matching one exact string (either entity id is accepted).
+    for rule in config.get("rules", []):
+        if rule.get("preset") != "charge_done":
+            continue
+        condition = rule.get("condition", "")
+        flipped = CABLE_TEST.sub(lambda match: f"is_state('{match.group(1)}', 'off')", condition)
+        if flipped != condition:
+            rule["condition"] = flipped
+            changed = True
     return changed
 
 
@@ -179,6 +353,13 @@ def merge_config(base, theirs, mine):
     return {**merged, "rules": [rules[ident] for ident in order]}
 
 
+def apply_silent(data):
+    """The quiet-hours look of a push: passive, no sound, low priority. Shared by the alerts and the Charger limit messages."""
+    data["push"] = {"interruption-level": "passive", "sound": "none"}
+    data.update(importance="low", priority="normal", channel="Deepal Companion Silent")
+    return data
+
+
 def quiet_now(quiet, minute):
     if not quiet["enabled"] or quiet["from"] == quiet["to"]:
         return False
@@ -186,11 +367,26 @@ def quiet_now(quiet, minute):
     return start <= minute < end if start < end else minute >= start or minute < end
 
 
+LIMIT_GUARDED = ("charge_done", "plugged_idle", "charge_interrupted")  # the charger was stopped on purpose: these would only repeat what the Charger limit says
+_OWN_NUMBER = re.compile(r"(\| float\(0\) >= )(\d+)(?![\d.])\)")  # the battery level compared with the alert's own number (not the 0.5 A current check)
+
+
+def limit_condition(rule, goal):
+    """The saved "Charge limit reached" condition with the alert's own number replaced by the charging target (1-99 %).
+    Rules saved before the alert followed the target carry the number as text, so it is swapped when the rule is evaluated:
+    nothing has to be saved again. A condition that already follows the target (or has no number) is returned unchanged."""
+    condition = rule.get("condition", "")
+    if rule.get("preset") != "charge_target" or "charge_target_pct" in condition or not 1 <= goal <= 99:
+        return condition
+    return _OWN_NUMBER.sub(lambda m: m[1] + str(goal) + ")", condition, count=1)
+
+
 class NotificationEngine:
     def __init__(self, runtime):
         self.runtime, self.hass = runtime, runtime.hass
         self.config = deepcopy(DEFAULT)
         self.state, self.history = {}, []
+        self.baseline = set()  # rules whose condition has not yet been seen false since the engine started
         self.lock = asyncio.Lock()
         self.stopped = False
         self.unsub = None
@@ -200,7 +396,17 @@ class NotificationEngine:
         from homeassistant.helpers.event import async_track_time_interval
         from datetime import timedelta
         self.config = validate(await self.db("get", self.runtime.vehicle, "local_notifications", DEFAULT))
-        if migrate_parked(self.config, self.runtime.config, lambda entity: self.hass.states.get(entity) is not None):
+        corrected = migrate_parked(self.config, self.runtime.config, lambda entity: self.hass.states.get(entity) is not None,
+                                   lambda logical: vehicle_entity(self.runtime, logical))
+        if migrate_charge_done(self.config, self.runtime.config, lambda entity: self.hass.states.get(entity) is not None,
+                               lambda logical: vehicle_entity(self.runtime, logical)):
+            corrected = True
+        if migrate_entity_guard(self.config):
+            corrected = True
+        known = lambda entity: self.runtime.known_entity(entity) if hasattr(self.runtime, "known_entity") else self.hass.states.get(entity) is not None  # noqa: E731
+        if migrate_renamed(self.config, self.runtime.config, known, lambda logical: vehicle_entity(self.runtime, logical)):
+            corrected = True
+        if corrected:
             await self.db("put", self.runtime.vehicle, "local_notifications", self.config)
         self.state = await self.db("get", self.runtime.vehicle, "local_notification_state", {})
         self.history = await self.db("get", self.runtime.vehicle, "local_notification_history", [])
@@ -216,11 +422,21 @@ class NotificationEngine:
         # A pending duration must be observed again after restart. Sent/dismissed latches survive.
         for state in self.state.values():
             state["since"] = None
-        self.unsub = async_track_time_interval(self.hass, self.tick, timedelta(seconds=15))
+        self.arm_baseline()
+        self.unsub =async_track_time_interval(self.hass, self.tick, timedelta(seconds=15))
         self.event_unsub = self.hass.bus.async_listen("mobile_app_notification_action", self.action)
 
     async def db(self, *args):
         return await self.runtime.hub.db(*args)
+
+    async def rename_entity(self, old, new):
+        """Home Assistant renamed an entity: the saved alert conditions follow it, and the change is saved. Returns True
+        when a rule changed."""
+        async with self.lock:
+            if not rename_entity_in_rules(self.config, old, new):
+                return False
+            await self.db("put", self.runtime.vehicle, "local_notifications", self.config)
+            return True
 
     def recipients(self):
         """Discover enabled Mobile App notify entities without exposing push credentials."""
@@ -299,6 +515,12 @@ class NotificationEngine:
                      if self.state.get(old["id"], {}).get("count") and old.get("clear_on_resolve", True)
                      and (not config["enabled"] or old["id"] not in current or not current[old["id"]]["enabled"])]
             last_sent = {old["id"]: self.state[old["id"]].get("last", 0) for old in stale}
+            # A phone removed from an alert that is still on can no longer be reached by that alert's clear: clear it here.
+            dropped = [(old, [device for device in old["devices"] if device not in current[old["id"]]["devices"]])
+                       for old in self.config["rules"]
+                       if config["enabled"] and old["id"] in current and current[old["id"]]["enabled"]
+                       and old.get("clear_on_resolve", True) and self.state.get(old["id"], {}).get("count")]
+            dropped = [(old, gone) for old, gone in dropped if gone]
             # Editing never rearms an already-sent issue. Restart only its pending duration.
             self.state = {r["id"]: self.state.get(r["id"], {}) for r in config["rules"]}
             for old in stale:
@@ -310,6 +532,8 @@ class NotificationEngine:
             self.config = config
             for old in stale:
                 await self.clear_rule(old)
+            for old, gone in dropped:
+                await self.clear_rule(old, gone)
             if hasattr(self, "live"):
                 await self.live.tick()
             if hasattr(self, "live_status"):
@@ -317,9 +541,9 @@ class NotificationEngine:
             await self.persist()
             return merged
 
-    async def clear_rule(self, rule):
-        """Remove this rule's delivered notification from its devices."""
-        for service in rule["devices"]:
+    async def clear_rule(self, rule, devices=None):
+        """Remove this rule's delivered notification from its devices (or from `devices`, when a phone was removed)."""
+        for service in rule["devices"] if devices is None else devices:
             try:
                 async with asyncio.timeout(2):
                     await self.send_to_recipient(service, {"message": "clear_notification", "data": {"tag": notification_tag(self.runtime.vehicle, rule["id"])}})
@@ -333,11 +557,53 @@ class NotificationEngine:
         except Exception as error:
             raise ValueError("Notification template: " + str(error)[:300]) from error
 
+    def limit_quiet(self):
+        """True while the quiet hours of the first enabled alert that has quiet hours switched on are running. The Charger limit
+        uses it for its own non-critical messages (it has no quiet hours of its own)."""
+        rule = next((r for r in self.config.get("rules", []) if r.get("enabled") and (r.get("quiet") or {}).get("enabled")), None)
+        if rule is None:
+            return False
+        from homeassistant.util import dt as dt_util
+        return quiet_now(rule["quiet"], dt_util.now().strftime("%H:%M"))
+
+    def limit_vars(self):
+        """What the Charger limit is doing, for the alert conditions: the charging target (0 = none), whether the charger is
+        stopped on purpose, and whether it is stopped or about to be. The last two are True only when the limit will really
+        tell the phones itself (master switch on, a phone chosen), so no alert is lost when it cannot."""
+        limiter = getattr(self.runtime, "charger_limit", None)
+        try:
+            target = limiter.target() if limiter is not None else max(0, min(100, int(float(self.runtime.config.get("charge_target") or 0))))
+        except Exception:  # noqa: BLE001 - a bad value must never stop the alerts
+            target = 0
+        stopped = stopping = False
+        if limiter is not None:
+            try:
+                delivers = limiter.delivers()
+                stopped = bool(delivers and limiter.holds())
+                stopping = bool(delivers and limiter.stopping())
+            except Exception:  # noqa: BLE001
+                stopped = stopping = False
+        return {"charge_target_pct": target, "limit_stopped": stopped, "limit_stopping": stopping}
+
     async def context(self, rule, index=1):
-        context = {"repeat": {"index": index}}
+        context = {"repeat": {"index": index}, **self.limit_vars()}
         for key, template in rule["variables"].items():
             context[key] = await self.render(template, context)
         return context
+
+    def arm_baseline(self):
+        """After a start (and a Home Assistant restart, which resets every sensor's last_changed) a condition that is already true
+        is not a new event: a rule must be seen false, with its sensors loaded, before a later true can send."""
+        self.baseline = {rule["id"] for rule in self.config["rules"] if rule["enabled"]}
+
+    def sensors_ready(self, rule):
+        """False while a car sensor the alert reads is missing or has no value yet (for example just after a restart)."""
+        text = " ".join([str(rule.get("condition", "")), *map(str, rule.get("variables", {}).values())])
+        for entity in set(READ_ENTITY.findall(text)):
+            found = self.hass.states.get(entity)
+            if found is None or found.state in ("unknown", "unavailable"):
+                return False
+        return True
 
     async def preview(self, rule, index=1, samples=None):
         context = await self.context(rule, index)
@@ -345,7 +611,19 @@ class NotificationEngine:
         for key, example in (samples or {}).items():
             if key in context and not str(context[key]).strip():
                 context[key] = example
-        active = str(await self.render(rule["condition"], context)).strip().lower() == "true"
+        try:
+            active = str(await self.render(limit_condition(rule, context["charge_target_pct"]), context)).strip().lower() == "true"
+        except ValueError as error:
+            # A sensor that is not loaded (None, for example just after a Home Assistant restart) is not an error: the condition is not met.
+            if "'None'" not in str(error):
+                raise
+            _LOGGER.debug("Alert %s condition not checked, a sensor is not loaded yet: %s", rule.get("id"), error)
+            active = False
+        # Also for alerts saved before the guard existed (their condition has no limit_stopped): no second message for a stop the Charger limit already reported.
+        if active and rule.get("preset") in LIMIT_GUARDED and context["limit_stopped"]:
+            active = False
+        if active and rule.get("preset") == "charge_target" and context["limit_stopping"]:
+            active = False
         # Simple {name} placeholders coexist with advanced HA {{ templates }}.
         def simple(text):
             return re.sub(r"(?<!\{)\{([a-zA-Z_]\w*)\}(?!\})", lambda m: str(context.get(m[1], m[0])), text)
@@ -422,7 +700,7 @@ class NotificationEngine:
         await self.db("put", self.runtime.vehicle, "local_notification_state", self.state)
         await self.db("put", self.runtime.vehicle, "local_notification_history", self.history)
 
-    async def deliver(self, rule, preview, token, test=False, silent=False, index=1):
+    async def deliver(self, rule, preview, token, test=False, silent=False, index=1, only=None, announce=True):
         severity = rule["severity"]
         soft = silent or severity == "info"
         data = deepcopy(rule["data"])
@@ -435,8 +713,7 @@ class NotificationEngine:
             if data["push"].get("sound") == "default":
                 data["push"]["sound"] = {"name": "default", "critical": 1, "volume": 1.0}
         if silent:
-            data["push"] = {"interruption-level": "passive", "sound": "none"}
-            data.update(importance="low", priority="normal", channel="Deepal Companion Silent")
+            apply_silent(data)
         data.setdefault("importance", "low" if soft else "max" if severity == "critical" else "high")
         if not soft:
             data.setdefault("priority", "high")
@@ -456,15 +733,18 @@ class NotificationEngine:
                 if not test and service in rule.get("recipient_conditions", {}):
                     allowed = str(await self.render(rule["recipient_conditions"][service], await self.context(rule, index))).strip().lower() == "true"
                     if not allowed:
-                        return {"device": service, "status": "skipped"}
+                        return {"device": service, "service": service, "status": "skipped"}
                 async with asyncio.timeout(15):
                     resolved = await self.send_to_recipient(service, {"title": (("[" + tr(self.hass, "Test") + "] ") if test else "") + preview["title"], "message": preview["message"], "data": deepcopy(data)})
-                return {"device": resolved, "status": "accepted"}
+                return {"device": resolved, "service": service, "status": "accepted"}
             except Exception as error:
-                return {"device": service, "status": "error", "error": str(error)[:300] or type(error).__name__}
-        outcomes = await asyncio.gather(*(send(service) for service in rule["devices"]))
+                # Everything that did not leave the integration is a temporary delivery failure: the caller keeps it owed.
+                return {"device": service, "service": service, "status": "error", "error": str(error)[:300] or type(error).__name__}
+        targets = [service for service in rule["devices"] if only is None or service in only]
+        outcomes = await asyncio.gather(*(send(service) for service in targets))
         status = "skipped" if outcomes and all(d["status"] == "skipped" for d in outcomes) else "error" if outcomes and all(d["status"] == "error" for d in outcomes) else "partial" if any(d["status"] == "error" for d in outcomes) else "sent"
-        await self.record(rule, "test" if test else status, title=preview["title"], message=preview["message"], deliveries=outcomes)
+        if announce:
+            await self.record(rule, "test" if test else status, title=preview["title"], message=preview["message"], deliveries=outcomes)
         return outcomes
 
     async def any_recipient_allowed(self, rule, index=1):
@@ -492,16 +772,27 @@ class NotificationEngine:
             await self.persist()
             return {**preview, "deliveries": result, "priority_lifted": lifted}
 
+    def anchor(self):
+        """The vehicle's anchor entity: reading it is what proves access to this vehicle."""
+        entity = (getattr(self.runtime, "entities", None) or {}).get("batt")
+        return entity or vehicle_entity(self.runtime, "sensor.battery_level")
+
     async def action(self, event):
         token = event.data.get("action")
+        context = getattr(event, "context", None)
         if isinstance(token, str) and token.startswith("DEEPAL_COMPANION_LIVE_") and hasattr(self, "live_status") and not self.stopped:
-            await self.live_status.action(token)
+            await self.live_status.action(token, context)
             return
         if not isinstance(token, str) or not token.startswith(("DEEPAL_COMPANION_DISMISS_", "DEEPAL_COMPANION_LOCK_")) or not self.config["enabled"] or self.stopped:
             return
         lock_action = token.startswith("DEEPAL_COMPANION_LOCK_")
         match_token = token.replace("_LOCK_", "_DISMISS_") if lock_action else token
         async with self.lock:
+            # Only the Home Assistant user who tapped the notification may act, and only while that user may still use this
+            # vehicle. Both the user and the switches are read here, after any wait, so a revocation is respected.
+            user = await action_user(self.hass, context)
+            if user is None or self.stopped or not self.config["enabled"]:
+                return
             for ident, state in self.state.items():
                 if state.get("token") == match_token and not state.get("dismissed"):
                     rule = next((r for r in self.config["rules"] if r["id"] == ident), None)
@@ -510,15 +801,18 @@ class NotificationEngine:
                     if lock_action:
                         if "lock" not in rule["buttons"]:
                             return
-                        cfg = self.runtime.config
-                        entity = cfg.get("entities", {}).get("lock.doors", "lock." + cfg["prefix"] + "_doors")
+                        entity = vehicle_entity(self.runtime, "lock.doors")
+                        if not permitted(user, entity, "control"):
+                            return
                         try:
                             async with asyncio.timeout(15):
-                                await self.hass.services.async_call("lock", "lock", {"entity_id": entity}, blocking=True)
+                                await self.hass.services.async_call("lock", "lock", {"entity_id": entity}, blocking=True, context=context)
                         except Exception as error:
                             await self.record(rule, "error", error=str(error)[:300])
                             await self.persist()
                             return
+                    elif not permitted(user, self.anchor(), "read"):
+                        return  # dismissing the shared alert state needs access to this vehicle
                     state["dismissed"] = True
                     await self.record(rule, "locked" if lock_action else "dismissed")
                     await self.persist()
@@ -612,9 +906,11 @@ class NotificationEngine:
             step("quiet", "wait", "Quiet hours", "Quiet hours are on (" + rule["quiet"]["from"] + "-" + rule["quiet"]["to"] + "). The alert is held until they end.")
             return verdict("waiting", "Held until quiet hours end.")
         step("quiet", "pass", "Quiet hours", "Delivered silently during quiet hours." if quiet else "Not in quiet hours." if rule["quiet"]["enabled"] else "Not used.")
-        reachable = {r["svc"] for r in self.recipients()}
+        rows = self.recipients()
+        reachable = {row["svc"] for row in rows}
+        saved = {row["legacy_service"] for row in rows if row.get("legacy_service")}
         devices = rule["devices"]
-        usable = [d for d in devices if d in reachable or not reachable]
+        usable = [d for d in devices if d in reachable or d in saved or not reachable]
         if not devices:
             step("devices", "block", "Devices", "No device is chosen for this alert.")
             return verdict("no_recipient", "No device is chosen.")
@@ -658,21 +954,58 @@ class NotificationEngine:
                     preview = await self.preview(rule, state.get("count", 0) + 1)
                     state.pop("error", None)
                     if not preview["active"]:
+                        if rule["id"] in self.baseline and self.sensors_ready(rule):
+                            self.baseline.discard(rule["id"])
                         if state.get("count") and rule.get("clear_on_resolve", True):
                             await self.clear_rule(rule)
                         self.state[rule["id"]] = {"last": state.get("last", 0)}
                         continue
+                    if rule["id"] in self.baseline:
+                        # Already true when the engine started (or before its sensors loaded): not a new event. A delivery a
+                        # restart interrupted after only some recipients had it is still owed, so it is completed.
+                        if not state.get("retry"):
+                            continue
+                        self.baseline.discard(rule["id"])
                     if state.get("since") is None:
                         state["since"] = now
-                    if state.get("dismissed") or now - state["since"] < rule["delay"]:
+                    from homeassistant.util import dt as dt_util
+                    quiet = quiet_now(rule["quiet"], dt_util.now().strftime("%H:%M")) and rule["severity"] != "critical"
+                    if state.get("dismissed"):
+                        state.pop("retry", None)
+                        continue
+                    # A delivery that reached only some recipients is completed for the rest: no new send count, no second
+                    # notification for a phone that already has it, and the recipients its own condition excluded stay out.
+                    owed_to = state.get("retry")
+                    if owed_to:
+                        if now < owed_to.get("at", 0):
+                            continue
+                        owed = [device for device in rule["devices"]
+                                if device not in owed_to.get("skipped", ()) and device not in state.get("delivered", ())]
+                        if not owed:
+                            state.pop("retry", None)
+                            continue
+                        outcomes = await self.deliver(rule, preview, state.get("token", ""), silent=quiet,
+                                                     index=state.get("count", 1), only=owed, announce=False)
+                        state["delivered"] = sorted({*state.get("delivered", ()),
+                                                     *(row["service"] for row in outcomes if row["status"] == "accepted")})
+                        failed = [row for row in outcomes if row["status"] == "error"]
+                        attempt = owed_to.get("attempts", 1)
+                        if failed and attempt < len(RETRY_WAITS):
+                            state["retry"] = {**owed_to, "attempts": attempt + 1, "at": now + RETRY_WAITS[attempt]}
+                        else:
+                            state.pop("retry", None)
+                            if failed:
+                                await self.record(rule, "error", error=failed[0].get("error", ""), deliveries=outcomes)
+                            else:
+                                await self.record(rule, "partial" if len(state["delivered"]) < len(rule["devices"]) else "sent", deliveries=outcomes)
+                        continue
+                    if now - state["since"] < rule["delay"]:
                         continue
                     count = state.get("count", 0)
                     if count >= rule["max_sends"] or (count and (not rule["repeat"] or now - state.get("last", 0) < rule["repeat"])):
                         continue
                     if not count and now - state.get("last", 0) < rule["cooldown"]:
                         continue
-                    from homeassistant.util import dt as dt_util
-                    quiet = quiet_now(rule["quiet"], dt_util.now().strftime("%H:%M")) and rule["severity"] != "critical"
                     if quiet and rule["quiet"]["mode"] == "skip":
                         # Hold, do not consume a send: a problem that outlasts quiet hours must still be reported.
                         if not state.get("held"):
@@ -689,9 +1022,23 @@ class NotificationEngine:
                     state.pop("waiting", None)
                     state["token"] = "DEEPAL_COMPANION_DISMISS_" + uuid.uuid4().hex
                     state.update(count=count + 1, last=now)
+                    state.pop("delivered", None)
+                    state.pop("retry", None)
                     # Persist the attempt before sending: a restart must not duplicate it.
                     await self.persist()
-                    await self.deliver(rule, preview, state["token"], silent=quiet, index=count + 1)
+                    outcomes = await self.deliver(rule, preview, state["token"], silent=quiet, index=count + 1)
+                    accepted = [row["service"] for row in outcomes if row["status"] == "accepted"]
+                    failed = [row for row in outcomes if row["status"] == "error"]
+                    if accepted:
+                        state["delivered"] = sorted(set(accepted))
+                    if failed:
+                        if not accepted:
+                            # Nothing reached anybody (the phone or the Mobile App data is briefly unavailable): the alert is
+                            # not used up, so a reminder that outlasts the outage is still sent; the cooldown spaces the tries.
+                            state.update(count=count, last=now)
+                            state.pop("delivered", None)
+                        state["retry"] = {"at": now + RETRY_WAITS[0], "attempts": 1,
+                                          "skipped": [row["service"] for row in outcomes if row["status"] == "skipped"]}
                 except Exception as error:
                     message = str(error)[:300]
                     if state.get("error") != message:

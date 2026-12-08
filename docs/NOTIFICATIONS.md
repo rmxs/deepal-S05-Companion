@@ -2,7 +2,7 @@
 
 [README](../README.md) · [User guide](USAGE.md) · [All settings](SETTINGS.md)
 
-Use the separate **Notifications** page in the Companion sidebar dashboard for integration notifications.
+Integration notifications are set in the **Alert Center** (**Deepal Companion → Settings → Alert Center**, or **Alerts** under Quick access). It has **Rules** by category, **Delivery** (phones, tap target, notification language) and **Quiet hours**.
 
 ## Set up phone alerts
 
@@ -17,6 +17,8 @@ Use the separate **Notifications** page in the Companion sidebar dashboard for i
 9. Choose **Save Changes**.
 
 The device list comes from the Home Assistant Mobile App integration. Recheck your selection after replacing or registering a phone.
+
+**Quick start on a new install:** the Alert Center first shows a **Recommended setup** card. **Use recommended** turns on the master switch and the charging complete, car left unlocked and critical warning alerts, sent to your phone. With one phone, that phone is selected automatically. With several phones, Companion selects the one linked to your Home Assistant user through a person entity; otherwise choose your phone below. Every other alert stays off and you can change anything afterwards. The card disappears after the first save.
 
 ## Available alerts
 
@@ -42,7 +44,7 @@ Only settings relevant to the selected alert are shown. Some alerts need vehicle
 
 ## Preconditioning messages
 
-Messages about remote climate preconditioning have their own switch and event list under **Notifications → Preconditioning**. The same choices also appear on the vehicle card’s Preconditioning panel and on **Preconditioning → Notifications**; change them in one place and they change everywhere.
+Messages about remote climate preconditioning have their own switch and event list in the **Alert Center** under Climate, and this is the only place to change them. Preconditioning in the Control Center links here instead of repeating them. The vehicle card’s Preconditioning panel shows the same switch, so changing it in either place changes it everywhere.
 
 - **Phones:** chosen as pills, like the rest of this page, and shared with **Live climate**. Changing the phones in either place changes both.
 - **Events:** confirmed on and off, failures, unknown state, schedule results, a session ended by the car and battery protection are on by default. Requested starts and stops and retry warnings are off.
@@ -101,9 +103,15 @@ Choose **Why isn’t it sending?** on an alert. It lists every condition with �
 
 The preview shows the actions selected for that alert. Lock sends a real vehicle command.
 
+## Alerts and the Charger limit
+
+- **Charge limit reached** follows **Charge limit** (Charger setup). The alert shows "Follows Charge limit (N %)" and uses the current target without being saved again. Its own number is used only while the target is Off or 100 %.
+- While the Charger limit has the charger stopped on purpose, **Charging complete**, **Charging interrupted** and **Plugged in, but not charging** do not fire, and **Charge limit reached** is not sent while the limit is about to stop or has stopped. The limit sends one message instead ("Charge limit reached · N%"). This applies only when the limit is Live and can reach a phone (the master switch is on and an enabled alert has a device). In Dry run or Off, or without a phone, the alerts work as usual.
+- The limit's stopped, would-stop, released and paused messages are silent during the quiet hours of the first enabled alert that has quiet hours. A failure to stop or release is always loud.
+
 ## Set quiet hours
 
-1. Open **Notifications → Quiet hours**.
+1. Open **Alert Center → Quiet hours**.
 2. Enable quiet hours.
 3. Set the start and end times, including an overnight range such as 22:00–07:00.
 4. Select **Silent** or **No notification**.
@@ -124,18 +132,19 @@ A test does not turn the alert on or operate the car. Quiet alerts use sound for
 ## Live notifications on the Lock Screen
 
 > [!IMPORTANT]
-> **Live notifications stay visible on your phone while the dashboard is closed.** Companion supports iPhone **Live Activities** and Android **Live Updates**. They have their own box at the top of **Notifications**, separate from the other alerts, and every one is **off by default**.
+> **Live notifications stay visible on your phone while the dashboard is closed.** Companion supports iPhone **Live Activities** and Android **Live Updates**. They are listed in the **Alert Center** under **Rules**, separate from the other alerts, and every one is **off by default**.
 >
-> Updates use the car’s last reported readings. A faster setting does not make the vehicle integration poll the car faster, and without the live connection the car’s cloud is read about every 5 minutes, so very short events can be missed. **Data update rate** (Card Settings → Advanced) can only make updates slower, never faster than the car reports.
+> Updates use the car’s last reported readings. A faster setting does not make the vehicle integration poll the car faster, and without the live connection the car’s cloud is read about every 5 minutes, so very short events can be missed. **Data update rate** (Card Settings → Vehicle) can only make updates slower, never faster than the car reports.
 
 There are three Live notifications. Each opens its own page, so you only see the options that belong to it.
 
 | Notification | What it shows | Page options |
 | --- | --- | --- |
 | **Live charging** | Battery level and, if you want, time left while the car charges | Show time remaining; Update at most every (minutes); Update every (battery %) |
-| **Live climate** | Cabin temperature against the target while the climate is on. It disappears when the climate stops | Show target temperature; Show outside temperature; Show progress bar; Show running time; “Turn off” button; Update at most every (minutes); Wait before showing (minutes) |
+| **Live climate** | Cabin temperature against the target while the climate is on. It disappears when the climate stops | Only when the car is parked; Show target temperature; Show outside temperature; Show progress bar; Show running time; “Turn off” button; Update at most every (minutes); Count as parked after (minutes); Wait before showing (minutes) |
 | **Left open or unlocked** | One list of the doors, windows, bonnet, trunk or unlocked car. Items drop off as they are closed, and it disappears when everything is secure | Doors, Windows, Bonnet and Trunk switches; Unlocked car; Only when the car is parked; Show item count; Show time; “Lock vehicle” button; Wait before showing (minutes) |
 
+- **Only when the car is parked** on *Live climate* (on by default, also for saved settings without it) works the same way: nothing is shown while the car is moving, and a running climate notification ends when you drive off. Remote preconditioning with the car parked still shows. Turn the switch off to show the climate while driving. Saved settings you changed to off stay off.
 - **Only when the car is parked** (on by default) keeps *Left open or unlocked* quiet while you drive, and ends a running notification when you drive off. The car counts as parked when it is off, or on with the odometer unchanged for **Count as parked after** (6 minutes by default), so it does not flicker while you drive. **Wait before showing** defaults to 5 minutes and keeps the value you set, including 0. With the live connection of Deepal Alternative the car reports within seconds, so shorter values work; when the car is only polled it reports about every 5 minutes, so keep it at 5 minutes or more.
 - **Live charging** ends on your phone when the car stays unreachable longer than the reading age limit.
 - Each live notification adds one **started** and one **ended** entry to Recent activity.
@@ -145,10 +154,10 @@ Every page also has an **Alert enabled** switch, a **Title**, an **Icon**, a **S
 
 - The notification title shows only the useful information, for example “72% · 1 h 20 min left”.
 - **Icon** accepts Material Design icons only (names starting with `mdi:`). The phone app cannot show other icon sets, so other names are refused. The list offers the most useful ones and highlights the one in use.
-- Colours follow the card palette on the progress bar, the timer and the icon. In **Card Settings → Colours → Notification colours** you choose Red, Orange, Yellow or Green for each state: Left open or unlocked (red by default), Closed and locked, Climate and Charging (green by default).
+- Colours follow the card palette on the progress bar, the timer and the icon. In **Card & appearance → Advanced → Look → Colours** (Notification colours) you choose Red, Orange, Yellow or Green for each state: Left open or unlocked (red by default), Closed and locked, Climate and Charging (green by default).
 - When you lock the car, the notification ends on iPhone and Android. On iPhone the end command is sent again if iOS misses it.
 - The **Turn off** and **Lock vehicle** buttons are marked **Android only**, because iPhone Live Activities cannot show action buttons.
-- **When you tap a notification** sits in the same box as **Old data protection**. Choose the dashboard page the phone opens, or leave it empty to open the page the Home Assistant app shows by default. To open Companion, choose its page here. The **Card only page** button opens just the card (press it again to clear it). New installations use this page by default; an existing choice, including empty, is kept. The page works even when its sidebar entry is hidden. To show it in the sidebar, use **Card Settings → Advanced → Sidebar**.
+- **When you tap a notification** sits in the same box as **Old data protection**. Choose the dashboard page the phone opens, or leave it empty to open the page the Home Assistant app shows by default. To open Companion, choose its page here. The **Card only page** button opens just the card (press it again to clear it). New installations use this page by default; an existing choice, including empty, is kept. The page works even when its sidebar entry is hidden. To show it in the sidebar, use **Card & appearance → Vehicle → Sidebar**.
 
 ### Requirements
 
@@ -185,12 +194,12 @@ Alert titles and messages, button names and everything in the Live notifications
 
 ### Notification language
 
-At the top of the Notifications page, **Notification language** sets the language of every notification Companion writes: alerts, charging and live updates, and preconditioning. **Automatic** (the default) follows the Home Assistant language; you can also pick English, Greek, German, Spanish or Italian. Only administrators can change it. Texts you wrote yourself are sent as written.
+Under **Alert Center → Delivery**, **Notification language** sets the language of every notification Companion writes: alerts, charging and live updates, and preconditioning. **Automatic** (the default) follows the Home Assistant language; you can also pick English, Greek, German, Spanish or Italian. Only administrators can change it. Texts you wrote yourself are sent as written.
 
 
 ## Recent activity
 
-1. Open **Notifications → Recent activity**.
+1. Open **Health** and expand the **Notifications** report. The **Alert Center** overview also shows the latest sends.
 2. Review the five loaded entries and their result details.
 3. Use **Load more** to fetch older entries.
 4. Use an entry’s delete button to remove it, or **Delete all** to clear the activity list.

@@ -19,7 +19,7 @@
 
 1. Restart Home Assistant after the update.
 2. Fully reload the browser or reopen the Companion App.
-3. Reopen the page and choose **Try again**, if shown.
+3. Reopen the page and choose **Try again**, if shown. If the page does not load, it shows an error with **Try again** after 45 seconds.
 
 ## Card settings do not match Companion
 
@@ -31,16 +31,16 @@
 ## A control or reading is missing
 
 1. Check that its entity exists and has a valid state in Home Assistant.
-2. Check **Card Settings → Layout** for a hidden section or control.
-3. Check **Card Settings → Advanced → Entity mapping** if the wrong entity is being used.
-4. For paint and wheels, check **Card Settings → Advanced** and choose Car View in Appearance.
+2. Check **Card & appearance → Layout** for a hidden section or control.
+3. Check **Card & appearance → Advanced → Vehicle and sensors → Entity mapping** if the wrong entity is being used.
+4. For car colour and wheels, check **Card & appearance → Vehicle**, and choose Car View in **Appearance**.
 
 ## Charging text or the curve is missing
 
 1. Check the AC/DC current and charger-connected entities.
-2. Choose a charging text style under **Card Settings → Charging**.
-3. Enable **Card Settings → Layout → Sections → Charging curve** for the current-session graph.
-4. For an older curve, open **Sessions → Data options → Import older Recorder charges**.
+2. Choose a charging text style under **Card & appearance → Charging**.
+3. Enable **Card & appearance → Advanced → Charging records → Charging curve** for the current-session graph.
+4. For an older curve, open **Settings → Data management → Import older Recorder charges**.
 5. Reopen the saved charge’s curve.
 
 A saved curve needs recorded current readings. Readings already purged before import cannot be recovered.
@@ -56,7 +56,7 @@ Battery-based figures are marked as estimates. **Not priced** sessions do not co
 
 ## A phone notification does not arrive
 
-1. Open **Notifications** and select the correct Mobile App phone.
+1. Open **Alert Center → Delivery** and select the correct Mobile App phone.
 2. Check the master switch and the individual alert switch.
 3. Save changes and send a test.
 4. Confirm the phone allows Home Assistant notifications.
@@ -71,16 +71,17 @@ Battery-based figures are marked as estimates. **Not priced** sessions do not co
 3. **Stop or Start was “not confirmed” although the car did change:** Companion asks the car for a fresh report after every command. If the car still does not send one within the wait time (**General → Advanced: retries and checks**), the attempt counts as not confirmed. Increase **Wait for the car to answer**, and check the Deepal Alternative integration and the car’s mobile signal.
 4. **“The Deepal sign-in has expired”:** open Deepal Alternative in Home Assistant and sign in again.
 5. **“Deepal refused because too many commands were sent”:** wait a little. Companion pauses before trying again.
-6. **Start blocked by the battery:** check **Battery protection** on the Preconditioning page. The last battery reading is refreshed before every start. If the car still does not report its battery level, the start is blocked on purpose.
-7. **A schedule did not run:** check that **Scheduled preconditioning** is on (it is off by default), that the schedule is enabled, and **Notifications → Recent activity** for “skipped” or “missed”. A schedule that is more than five minutes late because Home Assistant was not running is recorded as missed.
+6. **Start blocked by the battery:** check **Battery protection** under **Settings → Automation protection**. The last battery reading is refreshed before every start. If the car still does not report its battery level, the start is blocked on purpose.
+7. **A schedule did not run:** check that **Scheduled preconditioning** is on (it is off by default), that the schedule is enabled, and the notification activity in **Health** for “skipped” or “missed”. A schedule that is more than five minutes late because Home Assistant was not running is recorded as missed.
 8. **Remote climate stops after 15 minutes:** this is the car’s own limit. Companion never extends it.
-8. **“Unknown operation” on the Preconditioning page:** restart Home Assistant after updating.
+9. **“Unknown operation” in Preconditioning:** restart Home Assistant after updating.
+10. **“Vehicle unavailable” or unknown values on a Home Assistant set to another language:** update to 2.1.0 or newer and restart Home Assistant. Companion now finds the car’s entities even when they have other names or the language is not English.
 
 ## A preconditioning notification does not arrive
 
-1. Open **Notifications → Preconditioning**, choose a phone and press **Send test notification**.
+1. Open **Alert Center → Rules → Preconditioning messages**, choose a phone and press **Send test notification**.
 2. “Sent to 1 of 1 phones” means Home Assistant accepted the message. Arrival on the phone is not confirmed, so also check the phone’s notification permission for the Home Assistant app.
-3. Check the event you expect is switched on, the main **Notifications** switch is on, and the phone is selected.
+3. Check the event you expect is switched on, the main notification switch is on, and the phone is selected.
 4. Check **Settings → System → Logs** for “Error sending notification”, and restart Home Assistant after an update.
 
 ## The lock time looks wrong
@@ -93,7 +94,7 @@ Battery-based figures are marked as estimates. **Not priced** sessions do not co
 
 ## The Deepal Card entry is missing from the sidebar
 
-1. It is hidden by default. An administrator can turn on **Card Settings → Advanced → Sidebar → Show “Deepal Card” in the sidebar**.
+1. It is hidden by default. An administrator can turn on **Card & appearance → Vehicle → Sidebar → Show “Deepal Card” in the sidebar**.
 2. Reload the browser after changing it.
 3. The page itself still opens at `/deepal-companion-card`, and notifications can open it.
 
@@ -113,22 +114,22 @@ Battery-based figures are marked as estimates. **Not priced** sessions do not co
 ## The connection badge shows Offline or No data
 
 1. **Offline** means Deepal Alternative reports the vehicle cloud connection as off or unavailable. Check that integration and its sign-in.
-2. **No data** means the connection sensor has no state yet or was not found. Check the entity prefix under **Card Settings → Advanced**.
+2. **No data** means the connection sensor has no state yet or was not found. Check the entity prefix under **Card & appearance → Vehicle**.
 
 ## The Settings gear is missing
 
 1. The gear is shown to Home Assistant administrators only.
-2. Check **Card Settings → Layout → On the image → Settings button**.
+2. Check **Card & appearance → Layout → On the image → Settings button**.
 
 ## Duplicate alerts arrive
 
-1. Check the selected receiving devices on **Notifications**.
+1. Check the selected receiving devices under **Alert Center → Delivery**.
 2. Review enabled rules and their repeat intervals.
 3. Check other Home Assistant notification rules if the same event is reported more than once.
 
 ## Fuel items are shown on an electric car, or missing on a hybrid
 
-1. Open **Card Settings → Advanced → Vehicle type**.
+1. Open **Card & appearance → Vehicle → Vehicle type**.
 2. **Automatic** treats the car as a hybrid when a fuel level, fuel range or fuel volume sensor exists for the vehicle prefix. If an electric car still shows fuel, check whether Deepal Alternative creates a fuel sensor for it; otherwise choose **Electric**.
 3. If a hybrid shows no fuel, make sure its fuel sensors exist and the prefix is correct, or choose **Plug-in hybrid**.
 4. Reload the page after changing the type. Choosing Electric only hides fuel items; no data is deleted.

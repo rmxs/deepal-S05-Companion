@@ -115,12 +115,16 @@ class CompanionSensor(SensorEntity):
     async def async_update(self) -> None:
         values = await self.runtime.summary_values()
         unpriced = values["unpriced"]
-        self._attr_native_value = values[self.key]
+        value = values[self.key]
+        if self.key == "cost" and values.get("sessions") and unpriced >= values["sessions"]:
+            value = None  # sessions exist but none is priced: unknown, not 0
+        self._attr_native_value = value
         self._attr_extra_state_attributes = {
             "archive": "Companion SQLite", "unpriced_sessions": unpriced,
             "cost_is_partial": bool(unpriced),
-            "energy_basis": "Estimated energy added to the battery",
         }
+        if self.key == "battery_kwh":
+            self._attr_extra_state_attributes["energy_basis"] = "Estimated energy added to the battery"
 
 
 class ArchiveStatusSensor(SensorEntity):

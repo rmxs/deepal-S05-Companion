@@ -1,0 +1,13 @@
+.tile { flex:1 0 auto; min-width: 88px; display:flex; align-items:center; gap:11px; padding:12px 15px; border-radius: min(var(--ds-tr), 16px); background: var(--ds-soft); border:1px solid var(--ds-line); }
+.tile .i { --is: 24px; color: rgb(var(--ds-ac, var(--ds-ok, 52,211,153))); }
+.tile .v { font-size:16px; font-weight:600; color: var(--ds-fg); white-space:nowrap; } .tile .v small { display:block; font-size:12px; font-weight:500; color: var(--ds-fg2); } .tile .l { font-size:13px; color: var(--ds-fg2); white-space:nowrap; }
+.tile[data-ms] { position:relative; cursor:pointer; } .tile[data-ms] .v .sub { font-size:12px; font-weight:500; color: var(--ds-fg2); margin-left:4px; }
+.tile[data-ms][data-tone="warn"] .v, .tile[data-ms][data-tone="warn"] .i { color: rgb(var(--ds-warn)); } .tile[data-ms][data-tone="bad"] .v, .tile[data-ms][data-tone="bad"] .i { color: rgb(var(--ds-bad)); }
+.tile[data-ms] .cpd { top:10px; right:12px; background: rgb(var(--ds-warn)); }
+.ms-sheet .msbody { display:grid; gap:8px; padding:4px 2px 2px; } .ms-sheet .msbody h4 { margin:8px 0 0; font-size:12px; letter-spacing:.05em; text-transform:uppercase; color: var(--ds-fg2); }
+.ms-sheet .msgrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } .ms-sheet .msgrid div { padding:8px 10px; border-radius:12px; background: var(--ds-soft); border:1px solid var(--ds-line); }
+.ms-sheet .msgrid small { display:block; font-size:11px; color: var(--ds-fg2); } .ms-sheet .msgrid b { display:block; font-size:14px; overflow-wrap:anywhere; }
+.ms-sheet .msr { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 10px; padding:8px 10px; border-radius:12px; background: var(--ds-soft); border:1px solid var(--ds-line); font-size:13px; }
+.ms-sheet .msr b { font-weight:600; text-align:right; } .ms-sheet .msr small { grid-column:1 / -1; color: var(--ds-fg2); font-size:11px; }
+.ms-sheet .msr[data-tone="warn"] b { color: rgb(var(--ds-warn)); } .ms-sheet .msr[data-tone="bad"] b { color: rgb(var(--ds-bad)); }
+.ms-sheet .msopen { display:block; margin-top:6px; padding:10px; text-align:center; border-radius:12px; border:1px solid var(--ds-line); color: var(--ds-fg); text-decoration:none; font-weight:600; }

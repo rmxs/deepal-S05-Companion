@@ -16,7 +16,8 @@
           "name": "Vehicle name",
           "powertrain": "Vehicle type",
           "car_color": "Paint colour",
-          "iso_wheels": "Wheels"
+          "iso_wheels": "Wheels",
+          "drive": "Drivetrain"
         }
       }
     },
@@ -99,6 +100,12 @@
         "cover": "20″ with covers",
         "open": "20″ without covers",
         "pro": "18″ Pro"
+      }
+    },
+    "drive": {
+      "options": {
+        "2wd": "Two-wheel drive",
+        "awd": "Four-wheel drive (AWD)"
       }
     }
   }

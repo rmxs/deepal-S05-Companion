@@ -19,6 +19,7 @@ import re
 import time
 import uuid
 
+from .const import vehicle_entity
 from .phone_text import tr
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,9 +51,18 @@ DEFAULT = {
     "battery": {"enabled": False, "min_soc": 20, "block_start": True, "auto_stop": True, "while_charging": True, "max_age": 1800},
     "notify": {"enabled": False, "devices": [], "live": True, "events": dict(EVENTS)},
     "schedules": [],
+    "manual_comfort": {},  # the seats and steering wheel last chosen for a manual Start (remembered like the temperature)
 }
 RANGES = {"default_duration": (1, MAX_SESSION_MIN), "max_attempts": (1, 3), "retry_delay": (10, 120), "verify_timeout": (30, 180)}
 HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+# Seats and steering wheel a schedule may set after its climate start is confirmed. A missing key means "no change",
+# so plans saved before this option behave exactly as before. Same entities and services as the card's seat chips.
+COMFORT_WHEEL = "switch.steering_wheel_heating"
+COMFORT_SEATS = {"driver_seat": ("number.front_left_seat_heating_level", "number.front_left_seat_ventilation_level"),
+                 "passenger_seat": ("number.front_right_seat_heating_level", "number.front_right_seat_ventilation_level")}
+COMFORT_SEAT_VALUE = re.compile(r"off|(heat|vent)[1-3]")
+COMFORT_ATTEMPTS = 2
+COMFORT_RETRY = 5  # seconds a seat or wheel retry waits: retry_delay is the climate's, and a seat must not hold the plan
 DEVICE = re.compile(r"(?:notify\.[a-z0-9_]+|mobile_app_[a-z0-9_]+)")
 ACTION_STOP = "DEEPAL_COMPANION_PRECONDITION_STOP"
 # Events that also appear in Notifications → Recent activity: (title, severity, icon)
@@ -114,16 +124,35 @@ def _temp(value, field="temperature"):
     return float(value)
 
 
+def validate_comfort(value):
+    """{"steering_wheel": "on"|"off", "driver_seat"/"passenger_seat": "off"|"heat1-3"|"vent1-3"}; absent = no change."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or set(value) - {"steering_wheel", *COMFORT_SEATS}:
+        raise ValueError("Invalid seat and steering wheel setting")
+    out = {}
+    for key, want in value.items():
+        if want in (None, ""):
+            continue  # no change
+        if key == "steering_wheel" and want not in ("on", "off"):
+            raise ValueError("Invalid steering wheel heating setting")
+        if key != "steering_wheel" and (not isinstance(want, str) or not COMFORT_SEAT_VALUE.fullmatch(want)):
+            raise ValueError("Invalid seat setting")
+        out[key] = want
+    return out
+
+
 def validate_schedule(item):
     if not isinstance(item, dict):
         raise ValueError("Invalid schedule")
-    allowed = {"id", "name", "enabled", "repeat", "date", "days", "time", "mode", "duration", "temperature", "created", "updated"}
+    allowed = {"id", "name", "enabled", "repeat", "date", "days", "time", "mode", "duration", "temperature", "comfort", "created", "updated"}
     if set(item) - allowed:
         raise ValueError("Unknown schedule field")
     out = {"id": item.get("id") or uuid.uuid4().hex[:12], "name": str(item.get("name", ""))[:60],
            "enabled": item.get("enabled", True), "repeat": item.get("repeat", "once"), "date": item.get("date", ""),
            "days": item.get("days", []), "time": item.get("time", ""), "mode": item.get("mode", "start"),
            "duration": item.get("duration", MAX_SESSION_MIN), "temperature": _temp(item.get("temperature", 22.0)),
+           "comfort": validate_comfort(item.get("comfort")),
            "created": item.get("created") or time.time(), "updated": item.get("updated") or time.time()}
     if not isinstance(out["id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", out["id"]):
         raise ValueError("Invalid schedule id")
@@ -164,6 +193,7 @@ def validate(value):
     if type(result["scheduling_enabled"]) is not bool:
         raise ValueError("Invalid scheduling switch")
     result["default_temperature"] = _temp(result["default_temperature"], "default temperature")
+    result["manual_comfort"] = validate_comfort(result["manual_comfort"])
     for key, (low, high) in RANGES.items():
         if type(result[key]) is not int or not low <= result[key] <= high:
             raise ValueError(f"Invalid {key.replace('_', ' ')}")
@@ -239,7 +269,7 @@ class Preconditioning:
     def __init__(self, runtime, *, clock=time.time, sleep=asyncio.sleep, call=None, notifier=None):
         self.runtime, self.hass = runtime, runtime.hass
         self.clock, self.sleep = clock, sleep
-        self.call = call or (lambda d, s, data: self.hass.services.async_call(d, s, data, blocking=True))
+        self.call = call or (lambda d, s, data, context=None: self.hass.services.async_call(d, s, data, blocking=True, context=context))
         self.notifier = notifier
         self.config = deepcopy(DEFAULT)
         self.state = self.blank_state()
@@ -314,6 +344,7 @@ class Preconditioning:
         for item in value.get("schedules", []) if isinstance(value, dict) else []:
             if isinstance(item, dict) and item.get("id") in old:
                 item.setdefault("created", old[item["id"]]["created"])
+                item.setdefault("comfort", old[item["id"]].get("comfort", {}))  # a page without this option keeps it
                 if {k: v for k, v in item.items() if k != "updated"} != {k: v for k, v in old[item["id"]].items() if k != "updated"}:
                     item["updated"] = self.clock()  # edited: runs before this moment are never reported missed
         merged = validate({**self.config, **value})
@@ -389,26 +420,32 @@ class Preconditioning:
 
     # -- vehicle readings
     def entity(self, logical):
-        mapped = self.runtime.config.get("entities", {}).get(logical)
-        return mapped or logical.replace(".", "." + self.runtime.config.get("prefix", "s05") + "_", 1)
+        return vehicle_entity(self.runtime, logical)
 
     def get(self, logical):
         return self.hass.states.get(self.entity(logical))
 
-    def report_time(self):
-        """Time of the latest vehicle report (sensor.last_updated), not when HA last wrote an entity."""
+    def car_report_time(self):
+        """Report time stated by the car itself (sensor.last_updated), or None. Never the HA write time."""
         state = self.get("sensor.last_updated")
         if state is not None and str(state.state).lower() not in UNKNOWN_STATES:
             try:
                 return datetime.fromisoformat(str(state.state)).timestamp()
             except ValueError:
                 pass
+        return None
+
+    def report_time(self):
+        """Time of the latest vehicle report (sensor.last_updated), not when HA last wrote an entity."""
+        car = self.car_report_time()
+        if car is not None:
+            return car
         flag = self.get("binary_sensor.climate_on") or self.get("climate.cabin_climate")
         value = getattr(flag, "last_reported", None) or getattr(flag, "last_updated", None)
         return value.timestamp() if isinstance(value, datetime) else None
 
     def climate(self):
-        """{'on': True/False/None, 'report': ts, 'current', 'target', 'available'}"""
+        """{'on': True/False/None, 'report': ts, 'car_report': ts from the car only (no HA fallback), 'current', 'target', 'available'}"""
         flag, main = self.get("binary_sensor.climate_on"), self.get("climate.cabin_climate")
         on = None
         if flag is not None and str(flag.state).lower() in ("on", "off"):
@@ -425,7 +462,8 @@ class Preconditioning:
                 return None
         current = num(self.get("sensor.inside_temperature"))
         target = (main.attributes or {}).get("temperature") if main is not None else None
-        return {"on": on, "report": self.report_time(), "current": current, "target": target, "available": available}
+        return {"on": on, "report": self.report_time(), "car_report": self.car_report_time(), "current": current, "target": target,
+                "available": available}
 
     def battery(self):
         """Traction battery SOC (sensor.battery_level; not fuel, not 12 V). Fresh only if the vehicle reported
@@ -458,11 +496,47 @@ class Preconditioning:
         return None
 
     # -- public commands (UI, schedules, notification actions all land here)
-    async def request_start(self, temperature=None, duration=None, *, source="manual", schedule_id=None, run_key=None):
+    # -- permissions: a user's operation acts only on entities that user may control; schedules and safety stops have no user
+    @staticmethod
+    def _require(user, entities, message):
+        """Refuse a user's request before anything is sent. user None means Companion itself (schedule, safety stop)."""
+        from .notifications import permitted
+        if user is not None and not all(permitted(user, entity, "control") for entity in entities):
+            raise PermissionError(message)
+
+    async def _permitted_now(self, context, entity):
+        """Whether the user behind this context may still control the entity, read again just before a command."""
+        user_id = getattr(context, "user_id", None)
+        get_user = getattr(getattr(self.hass, "auth", None), "async_get_user", None)
+        if not user_id or get_user is None:
+            return False
+        try:
+            user = await get_user(user_id)
+        except Exception:  # noqa: BLE001 - an auth failure must never authorize a command
+            return False
+        if user is None or getattr(user, "is_active", True) is False:
+            return False
+        from .notifications import permitted
+        return permitted(user, entity, "control")
+
+    async def _call(self, domain, service, data, context):
+        # The user's own context goes with their command, so Home Assistant attributes it and applies its own permissions.
+        await (self.call(domain, service, data) if context is None else self.call(domain, service, data, context=context))
+
+    def comfort_targets(self, comfort):
+        """The seat and wheel entities these settings would send a command to right now."""
+        return [self.entity(logical) for _, logical, domain, service, data in self.comfort_commands(comfort or {})
+                if domain is not None and not self._comfort_already(service, logical, data)]
+
+    async def request_start(self, temperature=None, duration=None, *, source="manual", schedule_id=None, run_key=None, comfort=None,
+                            user=None, context=None):
         temperature = _temp(self.config["default_temperature"] if temperature is None else temperature)
+        comfort = validate_comfort(comfort)  # seats and steering wheel, sent after the climate start is confirmed
         duration = self.config["default_duration"] if duration is None else duration
         if type(duration) is not int or not 1 <= duration <= MAX_SESSION_MIN:
             raise ValueError("Duration must be 1–15 minutes")
+        self._require(user, [self.entity("climate.cabin_climate")], "You do not have permission to control this vehicle's climate")
+        self._require(user, self.comfort_targets(comfort), "You do not have permission to control the seats or steering wheel of this vehicle")
         if self.state["status"] in START_PHASES:
             return {"accepted": False, "reason": "start_in_progress", **self.snapshot()}  # duplicate request
         if self.state["status"] in STOP_PHASES:
@@ -489,15 +563,17 @@ class Preconditioning:
         op = uuid.uuid4().hex[:12]
         self.state.update(status="START_REQUESTED", requested="on", op_id=op, op_kind="start", attempts=0, last_error=None,
                           schedule_id=schedule_id, run_key=run_key, temperature=temperature, battery_block=None,
-                          pending_duration=duration, source=source)
-        self.log("start_requested", op_id=op, source=source, temperature=temperature, duration=duration, schedule_id=schedule_id)
+                          pending_duration=duration, source=source, comfort=comfort or None)
+        self.log("start_requested", op_id=op, source=source, temperature=temperature, duration=duration, schedule_id=schedule_id,
+                 comfort=comfort or None)  # what the page sent with Start, so a missing seat command can be traced
         await self.notify("start_requested", "Starting preconditioning", "Target {0} °C", f"{temperature:g}", ongoing=True)
         await self.persist()
-        self.task = self.hass.async_create_task(self._run_start(self.gen, op, temperature, duration))
+        self.task = self.hass.async_create_task(self._run_start(self.gen, op, temperature, duration, context))
         return {"accepted": True, **self.snapshot()}
 
-    async def request_stop(self, *, source="manual", reason=None):
+    async def request_stop(self, *, source="manual", reason=None, user=None, context=None):
         """STOP always wins: it supersedes a pending START and cancels its retries."""
+        self._require(user, [self.entity("climate.cabin_climate")], "You do not have permission to control this vehicle's climate")
         if self.state["status"] in STOP_PHASES:
             return {"accepted": False, "reason": "stop_in_progress", **self.snapshot()}
         superseded = self.state["status"] in START_PHASES
@@ -510,16 +586,19 @@ class Preconditioning:
         self.log("stop_requested", op_id=op, source=source, reason=reason)
         await self.notify("stop_requested", "Stopping preconditioning", "", ongoing=True)
         await self.persist()
-        self.task = self.hass.async_create_task(self._run_stop(self.gen, op))
+        self.task = self.hass.async_create_task(self._run_stop(self.gen, op, context))
         return {"accepted": True, "superseded_start": superseded, **self.snapshot()}
 
     # -- workers
     def current(self, gen):
         return gen == self.gen and not self.stopped
 
-    async def _send(self, service, data):
+    async def _send(self, service, data, context=None):
+        entity = self.entity("climate.cabin_climate")
+        if context is not None and not await self._permitted_now(context, entity):
+            raise CommandError(self.tx("No permission to control this"), retry=False)
         try:
-            await asyncio.wait_for(self.call("climate", service, {"entity_id": self.entity("climate.cabin_climate"), **data}), 75)
+            await asyncio.wait_for(self._call("climate", service, {"entity_id": entity, **data}, context), 75)
         except asyncio.TimeoutError:
             raise CommandError("Command timed out") from None
         except asyncio.CancelledError:
@@ -552,8 +631,11 @@ class Preconditioning:
             await self.sleep(POLL)
         return False
 
-    async def refresh_now(self):
+    async def refresh_now(self, user=None):
         """The card's refresh button: ask the car for fresh data and wait for the new report. Never changes the climate."""
+        button = self.entity("button.refresh_vehicle_data")
+        if self.hass.states.get(button) is not None:
+            self._require(user, [button], "You do not have permission to refresh this vehicle's data")
         fresh, throttled = False, False
         if self.stopped or self.state.get("status") in (*START_PHASES, *STOP_PHASES):
             throttled = True
@@ -612,7 +694,7 @@ class Preconditioning:
             await self.sleep(POLL)
         return None
 
-    async def _run_start(self, gen, op, temperature, duration):
+    async def _run_start(self, gen, op, temperature, duration, context=None):
         async with self.lock:
             if not self.current(gen):
                 return
@@ -655,7 +737,7 @@ class Preconditioning:
                         return
                     fresh = self.climate()  # fresh state before every retry: never send a second ON blindly
                     if fresh["on"] is True and fresh["report"] and fresh["report"] >= self.state["last_command"] - REPORT_TOLERANCE:
-                        return await self._confirmed_start(gen, op, temperature, duration, attempt)
+                        return await self._confirmed_start(gen, op, temperature, duration, attempt, context)
                     if fresh["on"] is None:
                         return await self._unknown(gen, "Climate state cannot be read; not retrying", "start")
                     self.state.update(status="RETRYING_START")
@@ -665,7 +747,7 @@ class Preconditioning:
                 await self.persist()
                 sent = self.state["last_command"]
                 try:
-                    await self._send("set_temperature", {"temperature": temperature})  # Deepal: sets target AND turns on
+                    await self._send("set_temperature", {"temperature": temperature}, context)  # Deepal: sets target AND turns on
                 except CommandError as error:
                     if not self.current(gen):
                         return
@@ -685,13 +767,13 @@ class Preconditioning:
                 if not self.current(gen):
                     return
                 if result:
-                    return await self._confirmed_start(gen, op, temperature, duration, attempt)
+                    return await self._confirmed_start(gen, op, temperature, duration, attempt, context)
                 if attempt < max_attempts:
                     await self.sleep(self.config["retry_delay"])
             if self.current(gen):
                 await self._unknown(gen, "Climate ON could not be confirmed by the vehicle", "start")
 
-    async def _confirmed_start(self, gen, op, temperature, duration, attempt):
+    async def _confirmed_start(self, gen, op, temperature, duration, attempt, context=None):
         now = self.clock()
         # The real activation moment is between the command and this report; the command time is the safe
         # (earliest) estimate, so the 15-minute window is never estimated longer than the vehicle's.
@@ -708,8 +790,192 @@ class Preconditioning:
         if self.state.get("schedule_id"):
             await self.notify("schedule_result", "Scheduled preconditioning started", "", key="schedule")
         await self.persist()
+        comfort = self.state.get("comfort")  # chosen with the manual Start or stored in the plan
+        if comfort:
+            self.state["comfort_set"] = []
+            self._spawn(self._apply_comfort(self.state.get("schedule_id"), dict(comfort), self.state["session_id"], context))
 
-    async def _run_stop(self, gen, op):
+    # -- seats and steering wheel of a scheduled run (after the climate start is confirmed; never blocks the climate)
+    def _level_of(self, logical):
+        state = self.get(logical)
+        try:
+            return float(state.state)
+        except (AttributeError, TypeError, ValueError):
+            return None
+
+    def _comfort_top(self, state):
+        """The highest level one seat function offers (1-3), from the entity's own max."""
+        try:
+            return max(1, min(3, int(float((state.attributes or {}).get("max", 3)))))
+        except (TypeError, ValueError):
+            return 3
+
+    def comfort_options(self):
+        """What the plan editor may offer: only entities this car has. Seat values are the highest level (0 = none)."""
+        def top(logical):
+            state = self.get(logical)
+            return 0 if state is None else self._comfort_top(state)
+        return {"steering_wheel": self.get(COMFORT_WHEEL) is not None,
+                **{seat: {"heat": top(heat), "vent": top(vent)} for seat, (heat, vent) in COMFORT_SEATS.items()}}
+
+    def comfort_commands(self, comfort):
+        """[(item, logical, domain, service, data)] for one plan's settings. A missing entity has domain None."""
+        out, options = [], self.comfort_options()
+        if comfort.get("steering_wheel"):
+            missing = not options["steering_wheel"]
+            out.append(("steering_wheel", COMFORT_WHEEL, None if missing else "switch", "turn_" + comfort["steering_wheel"], {}))
+        for seat, (heat, vent) in COMFORT_SEATS.items():
+            want = comfort.get(seat)
+            if not want:
+                continue
+            kind, level = ("off", 0) if want == "off" else (want[:4], int(want[4:]))
+            wanted, other = [], []
+            for which, logical in (("heat", heat), ("vent", vent)):
+                if not options[seat][which]:
+                    if which == kind:
+                        out.append((seat, logical, None, None, None))
+                    continue
+                if kind not in ("off", which) and not (self._level_of(logical) or 0) > 0:
+                    continue  # the other function of this seat is already off: nothing to send
+                entry = (seat, logical, "number", "set_value", {"value": min(level, options[seat][which]) if which == kind else 0})
+                (wanted if which == kind else other).append(entry)
+            out.extend(other + wanted)  # the old function off first: a car with one combined comfort mode cannot undo the wanted one
+        return out
+
+    def _comfort_already(self, service, logical, data):
+        """True when the entity already reads what the plan asks for, so there is nothing to send and nothing to undo."""
+        state = self.get(logical)
+        if service in ("turn_on", "turn_off"):
+            return getattr(state, "state", None) == ("on" if service == "turn_on" else "off")
+        want = (data or {}).get("value")
+        level = self._level_of(logical)
+        return want is not None and level is not None and int(level) == want
+
+    async def _comfort_call(self, domain, service, logical, data, context=None):
+        """One seat or wheel command with one silent retry. Returns the error text, or None when it worked."""
+        error = None
+        for attempt in range(1, COMFORT_ATTEMPTS + 1):
+            entity = self.entity(logical)
+            if context is not None and not await self._permitted_now(context, entity):
+                return self.tx("No permission to control this")
+            try:
+                await asyncio.wait_for(self._call(domain, service, {"entity_id": entity, **data}, context), 75)
+                return None
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:  # noqa: BLE001 - a seat command never affects the climate
+                error = (str(err) or type(err).__name__)[:200]
+                if attempt < COMFORT_ATTEMPTS:
+                    await self.sleep(min(COMFORT_RETRY, self.config["retry_delay"]))
+        return error
+
+    async def _apply_comfort(self, schedule_id, comfort, session_id, context=None):
+        """Send each seat and wheel command, retry a failure once without any message, and record one result that the
+        plan's last run shows. Every function switched on is remembered in the session (comfort_set), so the end of the
+        session turns exactly those off again. A failure here never touches the climate session."""
+        applied, failed, skipped, late = [], [], [], []
+        for item, logical, domain, service, data in self.comfort_commands(comfort):
+            if domain is None:
+                skipped.append({"item": item, "reason": "missing"})
+                continue
+            if self.stopped or self.state.get("session_id") != session_id:
+                skipped.append({"item": item, "reason": "session_ended"})
+                continue
+            if self._comfort_already(service, logical, data):
+                # already like this before the session: this session did not switch it on, so its end leaves it alone
+                applied.append(item)
+                continue
+            error = await self._comfort_call(domain, service, logical, data, context)
+            if error is None:
+                applied.append(item)
+                if service == "turn_on" or (data or {}).get("value", 0) > 0:
+                    entry = {"item": item, "logical": logical, "domain": domain}
+                    if self.state.get("session_id") == session_id:
+                        self.state.setdefault("comfort_set", []).append(entry)
+                    else:
+                        late.append(entry)  # the session ended while this was being sent: switched off again below
+            else:
+                _LOGGER.warning("Preconditioning %s: %s %s failed: %s", schedule_id or "manual start", self.entity(logical), service, error)
+                failed.append({"item": item, "error": error})
+        self.log("comfort_result", schedule_id=schedule_id, session_id=session_id, applied=sorted(set(applied)),
+                 failed=failed, skipped=skipped)
+        if late:
+            await self._comfort_off(session_id, schedule_id, late, "session_ended")
+        await self.persist()
+
+    def _end_comfort(self, reason, context=None):
+        """The session ends: switch off every seat and wheel function this session switched on, and nothing else."""
+        items = self.state.pop("comfort_set", None)
+        if items:
+            self._spawn(self._comfort_off(self.state.get("session_id"), self.state.get("schedule_id"), list(items), reason, context))
+
+    async def _comfort_off(self, session_id, schedule_id, items, reason, context=None):
+        """Switch off what this session switched on. This is Companion's own clean-up: after a user's Stop it runs under
+        that user where they may control the entity, and otherwise as Companion, so no seat or wheel is left heating."""
+        off, failed = [], []
+        for entry in {e["logical"]: e for e in items}.values():
+            switch = entry["domain"] == "switch"
+            own = context if context is not None and await self._permitted_now(context, self.entity(entry["logical"])) else None
+            error = await self._comfort_call(entry["domain"], "turn_off" if switch else "set_value", entry["logical"], {} if switch else {"value": 0}, own)
+            if error is None:
+                off.append(entry["item"])
+            else:
+                _LOGGER.warning("Preconditioning %s: turning off %s failed: %s", schedule_id or "manual start", self.entity(entry["logical"]), error)
+                failed.append({"item": entry["item"], "error": error})
+        self.log("comfort_off", schedule_id=schedule_id, session_id=session_id, reason=reason, off=sorted(set(off)), failed=failed)
+        await self.persist()
+
+    async def set_comfort(self, area, kind, value, *, user=None, context=None):
+        """Change one seat or steering wheel function of the running session from the card popup's buttons.
+
+        The command goes to the car at once and is booked on the session, so its end switches off only what is still on.
+        area: a seat key or "steering_wheel"; kind: heat/vent for a seat; value: 0-3, or 0/1 for the wheel.
+        """
+        if self.state.get("owner") != "companion" or not self.state.get("session_id"):
+            raise ValueError("Start preconditioning before changing the seats")
+        options = self.comfort_options()
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            raise ValueError("Invalid seat level") from None
+        commands, choice = [], {}
+        if area == "steering_wheel":
+            if kind not in (None, "") or not options["steering_wheel"]:
+                raise ValueError("Invalid steering wheel setting")
+            commands.append(("steering_wheel", COMFORT_WHEEL, "switch", "turn_on" if value else "turn_off", {}))
+            choice["steering_wheel"] = "on" if value else "off"
+        else:
+            if area not in COMFORT_SEATS or kind not in ("heat", "vent") or not options[area][kind]:
+                raise ValueError("Invalid seat setting")
+            level = max(0, min(value, options[area][kind]))
+            heat, vent = COMFORT_SEATS[area]
+            logical, other = (heat, vent) if kind == "heat" else (vent, heat)
+            other_kind = "vent" if kind == "heat" else "heat"
+            if level and options[area][other_kind] and (self._level_of(other) or 0) > 0:
+                commands.append((area, other, "number", "set_value", {"value": 0}))  # the other function first: one comfort per seat
+            commands.append((area, logical, "number", "set_value", {"value": level}))
+            choice[area] = f"{kind}{level}" if level else "off"
+        self._require(user, [self.entity(logical) for _, logical, _, service, data in commands if not self._comfort_already(service, logical, data)],
+                      "You do not have permission to control the seats or steering wheel of this vehicle")
+        errors = []
+        for item, logical, domain, service, data in commands:
+            if self._comfort_already(service, logical, data):
+                continue  # already like that: nothing to send and nothing changes on the session
+            error = await self._comfort_call(domain, service, logical, data, context)
+            if error:
+                errors.append(error)
+                continue
+            held = [e for e in self.state.setdefault("comfort_set", []) if e.get("logical") != logical]
+            if service == "turn_on" or (data or {}).get("value", 0) > 0:
+                held.append({"item": item, "logical": logical, "domain": domain})
+            self.state["comfort_set"] = held
+        if errors:
+            raise ValueError(errors[0])
+        self.state["comfort"] = {**(self.state.get("comfort") or {}), **choice}
+        await self.persist()
+        return self.snapshot()
+
+    async def _run_stop(self, gen, op, context=None):
         async with self.lock:
             if not self.current(gen):
                 return
@@ -724,14 +990,14 @@ class Preconditioning:
                     return
                 reading = self.climate()  # recheck before each attempt; no STOP if the car is already off
                 if reading["on"] is False and reading["report"] and reading["report"] >= (self.state.get("last_command") or 0):
-                    return await self._confirmed_stop(gen, op, attempt, sent=False)
+                    return await self._confirmed_stop(gen, op, attempt, sent=False, context=context)
                 if attempt > 1:
                     await self._refresh(gen)  # fresh data first: the car may already be off
                     if not self.current(gen):
                         return
                     reading = self.climate()
                     if reading["on"] is False and reading["report"] and reading["report"] >= (self.state.get("last_command") or 0) - REPORT_TOLERANCE:
-                        return await self._confirmed_stop(gen, op, attempt, sent=True)
+                        return await self._confirmed_stop(gen, op, attempt, sent=True, context=context)
                     self.state["status"] = "RETRYING_STOP"
                     await self.notify("retry", "Retrying stop", "Attempt {0} of {1}", attempt, max_attempts, ongoing=True)
                 self.state.update(status="STOPPING", attempts=attempt, last_command=self.clock())
@@ -739,7 +1005,7 @@ class Preconditioning:
                 sent = self.state["last_command"]
                 try:
                     # Deepal Alternative does not advertise TURN_OFF (supported_features=1), so HA rejects climate.turn_off.
-                    await self._send("set_hvac_mode", {"hvac_mode": "off"})
+                    await self._send("set_hvac_mode", {"hvac_mode": "off"}, context)
                 except CommandError as error:
                     if not self.current(gen):
                         return
@@ -757,16 +1023,17 @@ class Preconditioning:
                 if not self.current(gen):
                     return
                 if result:
-                    return await self._confirmed_stop(gen, op, attempt, sent=True)
+                    return await self._confirmed_stop(gen, op, attempt, sent=True, context=context)
                 if attempt < max_attempts:
                     await self.sleep(self.config["retry_delay"])
             if self.current(gen):
                 await self._unknown(gen, "Climate OFF could not be confirmed by the vehicle", "stop")
 
-    async def _confirmed_stop(self, gen, op, attempt, sent):
+    async def _confirmed_stop(self, gen, op, attempt, sent, context=None):
         now = self.clock()
         reason = self.state.get("stop_reason")
         self.log("stop_confirmed", op_id=op, session_id=self.state.get("session_id"), attempts=attempt, command_sent=sent, reason=reason)
+        self._end_comfort(reason or "stopped", context)
         self.end_session("INACTIVE", now)
         self.state.update(last_stop_ok=now, last_retries=attempt - 1)
         self._refresh_later()
@@ -785,17 +1052,21 @@ class Preconditioning:
 
     def end_session(self, status, now):
         self.state.pop("session_odometer", None)
+        # A driver who took over keeps the seats as they are; the normal ends switch them off first (_end_comfort).
+        self.state.pop("comfort", None)
+        self.state.pop("comfort_set", None)
         self.state.update(status=status, confirmed="off", requested=None, op_kind=None, session_start=None, deadline=None, stop_at=None,
                           owner=None, recheck_at=None, session_id=None, schedule_id=None, missed_stop=False, stop_reason=None)
+        self.state.pop("unknown_kind", None)
 
-    async def _fail(self, gen, error, kind):
+    async def _fail(self, gen, error, kind, schedule_note=True):
         if not self.current(gen):
             return
         error = self.tx(error)
         self.state.update(status="FAILED", last_error=error, last_failure={"time": self.clock(), "kind": kind, "error": error})
         self.log(kind + "_failed", op_id=self.state["op_id"], error=error)
         await self.notify("failure", "Preconditioning start failed" if kind == "start" else "Preconditioning stop failed", error, end=True)
-        if self.state.get("schedule_id"):
+        if schedule_note and self.state.get("schedule_id"):
             await self.notify("schedule_result", "Scheduled preconditioning failed", error, key="schedule")
         if kind == "start" and self.state.get("owner") != "companion":
             self.state.update(requested=None, op_kind=None)
@@ -836,10 +1107,13 @@ class Preconditioning:
             if fresh_off:  # vehicle switched off on its own (15-minute limit or earlier)
                 self.log("auto_shutdown", session_id=self.state.get("session_id"), observed=reading["report"], before_deadline=reading["report"] < self.state["deadline"])
                 await self.notify("session_ended", "Preconditioning ended", "The vehicle turned the climate off.", end=True)
+                self._end_comfort("auto_shutdown")
                 self.end_session("INACTIVE", now)
                 await self.persist()
                 return
-            if self.state["status"] == "UNKNOWN" and reading["on"] is True and reading["report"] and reading["report"] > (self.state.get("last_command") or 0):
+            if await self._stop_still_on(reading):
+                return
+            if self.state["status"] == "UNKNOWN" and reading["on"] is True and reading["report"] and reading["report"] > (self.state.get("last_command") or 0)                     and self._unconfirmed_kind() != "stop":  # ON after an unconfirmed STOP is never shown as a normal session
                 self.state.update(status="ACTIVE", confirmed="on")
                 changed = True
             odo = self.get("sensor.total_odometer")
@@ -875,9 +1149,14 @@ class Preconditioning:
                     changed = True
                 if limit and now - self.state["deadline"] > 3600:  # give up holding a session nobody can verify
                     self.log("session_abandoned", session_id=self.state.get("session_id"))
+                    self._end_comfort("session_abandoned")  # its seats and wheel are switched off like any other end
+                    kind = self._unconfirmed_kind()
                     self.end_session("UNKNOWN", now)
+                    self.state["unknown_kind"] = kind  # end_session clears op_kind; a later car report resolves by it
                     changed = True
         else:
+            if self.state["status"] == "UNKNOWN" and await self._auto_resolve(reading, now):
+                return
             if reading["on"] is not None and self.state.get("confirmed") != ("on" if reading["on"] else "off"):
                 if reading["on"] and self.state.get("confirmed") is not None:
                     self.log("external_on")  # Deepal app or in-car: never stopped automatically here
@@ -886,6 +1165,53 @@ class Preconditioning:
         changed = await self.run_schedules(now) or changed
         if changed:
             await self.persist()
+
+    # -- an UNKNOWN status resolved by a later report of the car itself (read-only: never sends a command)
+    def _unconfirmed_kind(self):
+        """'start' or 'stop': the command whose result the car did not confirm."""
+        kind = self.state.get("op_kind")
+        if kind in ("start", "stop"):
+            return kind
+        requested = self.state.get("requested")
+        if requested in ("on", "off"):
+            return "start" if requested == "on" else "stop"
+        failure = self.state.get("last_failure") if isinstance(self.state.get("last_failure"), dict) else {}
+        kind = self.state.get("unknown_kind") or failure.get("kind")
+        return kind if kind in ("start", "stop") else "start"
+
+    def _fresh_car_report(self, reading):
+        """The car's own report time if it shows on/off and is newer than the unconfirmed command, else None.
+        The HA write-time fallback of report_time() never counts here."""
+        report = reading.get("car_report")
+        if reading.get("on") is None or not report:
+            return None
+        failure = self.state.get("last_failure") if isinstance(self.state.get("last_failure"), dict) else {}
+        since = self.state.get("last_command") or failure.get("time") or 0
+        return report if report > since else None
+
+    async def _stop_still_on(self, reading):
+        """A STOP the car did not confirm, and a newer car report says ON: an error, never cleared silently."""
+        if self.state["status"] != "UNKNOWN" or self._unconfirmed_kind() != "stop" or reading.get("on") is not True                 or self._fresh_car_report(reading) is None:
+            return False
+        gen = self.gen
+        self.state["confirmed"] = "on"
+        # new last_failure: a dismissal does not hide it; one phone message only (no extra schedule message)
+        await self._fail(gen, "Climate is still on – the stop did not work", "stop", schedule_note=False)
+        return True
+
+    async def _auto_resolve(self, reading, now):
+        """UNKNOWN without an owned session: a newer car report settles it (start: on or off; stop: off)."""
+        report = self._fresh_car_report(reading)
+        if report is None:
+            return False
+        if await self._stop_still_on(reading):
+            return True
+        kind, observed = self._unconfirmed_kind(), "on" if reading["on"] else "off"
+        self.log("auto_resolved", command=kind, observed=observed, report=report, owner="external" if reading["on"] else None)
+        self.end_session("INACTIVE", now)
+        self.state.update(confirmed=observed, last_error=None)
+        await self.persist()
+        return True
 
     async def run_schedules(self, now):
         if not self.config["scheduling_enabled"]:
@@ -920,7 +1246,8 @@ class Preconditioning:
                     await self.notify("battery", "Scheduled preconditioning skipped", self.reason_text(blocked), key="battery_block")
                     continue
                 remaining = max(1, min(schedule["duration"], int((begin + schedule["duration"] * 60 - now) // 60) or 1))
-                await self.request_start(schedule["temperature"], remaining, source="schedule", schedule_id=schedule["id"], run_key=key)
+                await self.request_start(schedule["temperature"], remaining, source="schedule", schedule_id=schedule["id"], run_key=key,
+                                         comfort=schedule.get("comfort"))
             if schedule["repeat"] == "once" and any(k.startswith(schedule["id"] + "@") for k in fired):
                 schedule["enabled"] = False
                 await self.db("put", self.runtime.vehicle, "precondition_config", self.config)
@@ -970,7 +1297,7 @@ class Preconditioning:
         tag = notification_tag(self.runtime.vehicle, "precondition_" + key)
         data = {"tag": tag, "group": "deepal_companion_precondition", "notification_icon": "mdi:fan"}
         if ongoing and key == "status" and self.state.get("owner") == "companion":
-            data["actions"] = [{"action": ACTION_STOP, "title": self.tx("Stop")}]  # the ongoing view itself is Live climate
+            data["actions"] = [{"action": self.stop_token(), "title": self.tx("Stop")}]  # the ongoing view itself is Live climate
         payload = {"title": title, "message": message or title, "data": data}
         deliveries = []
         for device in devices:
@@ -1014,9 +1341,33 @@ class Preconditioning:
         await self.persist()
         return {"deliveries": deliveries}
 
+    def stop_token(self):
+        """This vehicle's and this session's own Stop token.
+
+        The vehicle part stops one car's notification from stopping another car. The session part stops a notification
+        left over from an earlier session (or a delayed tap) from stopping the session running now.
+        """
+        from .notifications import vehicle_key
+        token = ACTION_STOP + "_" + vehicle_key(self.runtime.vehicle)
+        session = self.state.get("session_id")
+        return token + "_" + str(session) if session else token
+
+    def _stop_button_live(self, action):
+        """Whether this Stop button may still act: its session is running and its notifications are still switched on."""
+        engine = getattr(self.runtime, "notifications", None)
+        return (isinstance(action, str) and action == self.stop_token() and self.state.get("owner") == "companion"
+                and bool(self.state.get("session_id")) and bool(self.config["notify"]["enabled"])
+                and (engine is None or engine.config.get("enabled", True)))
+
     async def _action_event(self, event):
-        if event.data.get("action") == ACTION_STOP and self.state.get("owner") == "companion":
-            await self.request_stop(source="notification")
+        action = event.data.get("action")
+        if not self._stop_button_live(action):
+            return
+        from .notifications import action_user, permitted
+        user = await action_user(self.hass, getattr(event, "context", None))
+        if not permitted(user, self.entity("climate.cabin_climate"), "control") or not self._stop_button_live(action):
+            return
+        await self.request_stop(source="notification", user=user, context=event.context)
 
     # -- helpers
     def tz(self):
@@ -1053,7 +1404,10 @@ class Preconditioning:
             nxt = next_run(schedule, tz, now) if self.config["scheduling_enabled"] else None
             last = next((h for h in self.history if h.get("schedule_id") == schedule["id"] and h["kind"] in
                          ("start_confirmed", "start_failed", "start_unknown", "schedule_missed", "schedule_skipped", "start_blocked")), None)
-            upcoming.append({"id": schedule["id"], "next_start": nxt and nxt[0], "next_stop": nxt and nxt[1], "last": last})
+            comfort = None
+            if last and last["kind"] == "start_confirmed" and last.get("session_id"):
+                comfort = next((h for h in self.history if h.get("kind") == "comfort_result" and h.get("session_id") == last["session_id"]), None)
+            upcoming.append({"id": schedule["id"], "next_start": nxt and nxt[0], "next_stop": nxt and nxt[1], "last": last, "comfort": comfort})
         reading = self.climate()
         state = {k: v for k, v in self.state.items() if k != "fired"}
         remaining = None
@@ -1064,4 +1418,4 @@ class Preconditioning:
         config["notify"]["devices"] = self.devices()
         live = getattr(getattr(self.runtime, "notifications", None), "config", {}).get("live_climate", {})
         return {"config": config, "live_climate": bool(live.get("enabled")), "global_notifications": bool(getattr(getattr(self.runtime, "notifications", None), "config", {}).get("enabled", True)), "state": state, "climate": reading, "battery": {**self.battery(), "blocked": self.battery_blocks()},
-                "upcoming": upcoming, "history": self.history[:HISTORY_LIMIT], "estimated_remaining": remaining, "max_minutes": MAX_SESSION_MIN, "now": now}
+                "upcoming": upcoming, "comfort_options": self.comfort_options(), "history": self.history[:HISTORY_LIMIT], "estimated_remaining": remaining, "max_minutes": MAX_SESSION_MIN, "now": now}

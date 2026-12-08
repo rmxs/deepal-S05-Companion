@@ -2,20 +2,64 @@
 from __future__ import annotations
 
 import json
+import logging
+import math
 import time
 import zlib
 
 HOUR = 3600
 HOT_DAYS = 30
+VERIFY_EVERY = 6 * 3600  # how often Health reads every stored block again
+_LOGGER = logging.getLogger(__name__)
+
+
+class DamagedBlock(RuntimeError):
+    """A compressed hour of readings that cannot be read. The stored bytes are never changed or removed."""
 
 
 class HistoryStorage:
     @staticmethod
     def _unpack(blob):
-        return [{"t": t, "state": state, "unit": unit}
-                for t, state, unit in json.loads(zlib.decompress(blob))]
+        try:
+            rows = [{"t": t, "state": state, "unit": unit} for t, state, unit in json.loads(zlib.decompress(blob))]
+        except Exception as error:  # noqa: BLE001 - bad compression, text or shape: all mean this hour cannot be read
+            raise DamagedBlock("A stored hour of history is damaged") from error
+        if any(type(row["t"]) not in (int, float) or not math.isfinite(row["t"]) for row in rows):
+            raise DamagedBlock("A stored hour of history is damaged")
+        return rows
 
-    def _prior_reading(self, db, vehicle, entity, end, unit_only=False):
+    def _block(self, vehicle, entity, bucket, blob):
+        try:
+            return self._unpack(blob)
+        except DamagedBlock:
+            self._note_damage(vehicle, entity, bucket)
+            raise
+
+    def _note_damage(self, vehicle, entity, bucket):
+        """Remember a damaged block for Health. Each is logged once, and only the first few: never the contents."""
+        found = self.__dict__.setdefault("damaged", set())
+        if (vehicle, entity, bucket) not in found:
+            found.add((vehicle, entity, bucket))
+            if len(found) <= 5:
+                _LOGGER.warning("Companion history: the stored hour starting %s of %s is damaged and is left out", int(bucket), entity)
+
+    def damaged_blocks(self, vehicle, now=None, db=None):
+        """Every stored block of a vehicle that cannot be read: {"count", "first", "last"} (hour starts), or None.
+        The whole archive is read at most once every VERIFY_EVERY; damage found by other reads counts at once."""
+        now = time.time() if now is None else now
+        checked = self.__dict__.setdefault("_verified", {})
+        if now - checked.get(vehicle, -VERIFY_EVERY) >= VERIFY_EVERY:
+            with self._use(db) as conn:
+                for row in conn.execute("SELECT entity,bucket,data FROM reading_blocks WHERE vehicle=?", (vehicle,)):
+                    try:
+                        self._block(vehicle, row["entity"], row["bucket"], row["data"])
+                    except DamagedBlock:
+                        pass
+            checked[vehicle] = now
+        hours = [bucket for car, _, bucket in list(self.__dict__.get("damaged", ())) if car == vehicle]
+        return {"count": len(hours), "first": min(hours), "last": max(hours)} if hours else None
+
+    def _prior_reading(self, db, vehicle, entity, end, unit_only=False, damaged=None):
         extra = " AND unit<>''" if unit_only else ""
         row = db.execute("SELECT t,state,unit FROM readings WHERE vehicle=? AND entity=? AND t<=?" +
                          extra + " ORDER BY t DESC LIMIT 1", (vehicle, entity, end)).fetchone()
@@ -24,7 +68,15 @@ class HistoryStorage:
                                  "AND bucket<=? ORDER BY bucket DESC", (vehicle, entity, end)):
             if best and packed["bucket"] + HOUR <= best["t"]:
                 break
-            candidate = next((r for r in reversed(self._unpack(packed["data"]))
+            try:
+                stored = self._block(vehicle, entity, packed["bucket"], packed["data"])
+            except DamagedBlock:
+                if damaged is None:
+                    raise
+                damaged.append(packed["bucket"])
+                # What held at that time is unknown: an older reading must not stand in for it.
+                return best if best and best["t"] >= packed["bucket"] else None
+            candidate = next((r for r in reversed(stored)
                               if r["t"] <= end and (not unit_only or r["unit"])), None)
             if candidate:
                 if best is None or candidate["t"] > best["t"]:
@@ -32,19 +84,28 @@ class HistoryStorage:
                 break
         return best
 
-    def _history_rows(self, db, vehicle, entity, start, end, apply_exclusions=True):
+    def _history_rows(self, db, vehicle, entity, start, end, apply_exclusions=True, damaged=None):
+        """Readings of one entity. A damaged block raises DamagedBlock, so nothing calculates from part of the data;
+        a caller that passes a `damaged` list instead gets the readable rows and the hour starts that are missing."""
         rows = {}
-        for packed in db.execute("SELECT data FROM reading_blocks WHERE vehicle=? AND entity=? "
+        for packed in db.execute("SELECT bucket,data FROM reading_blocks WHERE vehicle=? AND entity=? "
                                  "AND bucket>=? AND bucket<=? ORDER BY bucket",
                                  (vehicle, entity, start // HOUR * HOUR, end)):
-            for row in self._unpack(packed["data"]):
+            try:
+                stored = self._block(vehicle, entity, packed["bucket"], packed["data"])
+            except DamagedBlock:
+                if damaged is None:
+                    raise
+                damaged.append(packed["bucket"])
+                continue
+            for row in stored:
                 if start < row["t"] <= end:
                     rows[row["t"]] = row
         # A later correction at the same timestamp takes precedence over its cold copy.
         for row in db.execute("SELECT t,state,unit FROM readings WHERE vehicle=? AND entity=? "
                               "AND t>? AND t<=? ORDER BY t", (vehicle, entity, start, end)):
             rows[row["t"]] = dict(row)
-        before = self._prior_reading(db, vehicle, entity, start)
+        before = self._prior_reading(db, vehicle, entity, start, damaged=None if damaged is None else [])
         if before:
             rows[before["t"]] = before
         excluded = db.execute("SELECT start,end FROM reading_exclusions WHERE vehicle=? AND entity=? AND end>=? AND start<=?",
@@ -71,7 +132,10 @@ class HistoryStorage:
                 entity, bucket = group["entity"], group["bucket"]
                 existing = db.execute("SELECT data FROM reading_blocks WHERE vehicle=? AND entity=? AND bucket=?",
                                       (vehicle, entity, bucket)).fetchone()
-                values = {r["t"]: r for r in self._unpack(existing["data"])} if existing else {}
+                try:
+                    values = {r["t"]: r for r in self._block(vehicle, entity, bucket, existing["data"])} if existing else {}
+                except DamagedBlock:
+                    continue  # the damaged block and its newer rows both stay exactly as they are
                 hot = list(db.execute("SELECT t,state,unit FROM readings WHERE vehicle=? AND entity=? AND t>=? AND t<? ORDER BY t",
                                       (vehicle, entity, bucket, bucket + HOUR)))
                 values.update({r["t"]: dict(r) for r in hot})

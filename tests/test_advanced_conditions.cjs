@@ -15,7 +15,8 @@ const assert = require("assert"), path = require("path"), {pathToFileURL} = requ
   assert.equal(def.preset_options.adv.on, false);
 
   const advanced = rule({unlocked: {adv: {on: true, mode: "any", rows: [{s: "power", v: "off", t: 15}, {s: "odo", v: "still", t: 30}]}}});
-  assert(advanced.condition.includes("is_state('sensor.s05_power_status', 'off') and (now() - states.sensor.s05_power_status.last_changed).total_seconds() >= 900"));
+  assert(advanced.condition.includes("is_state('sensor.s05_power_status', 'off') and (states.sensor.s05_power_status is not none and (now() - states.sensor.s05_power_status.last_changed).total_seconds() >= 900)"));
+  assert(def.condition.includes("states.sensor.s05_total_odometer is not none and (now() - states.sensor.s05_total_odometer.last_changed)"), "a missing odometer is not an error");
   assert(advanced.condition.includes("states.sensor.s05_total_odometer.last_changed).total_seconds() >= 1800"));
   assert(/\) or \(now\(\)/.test(advanced.condition) || advanced.condition.includes(" or "), "any = or");
   assert(!advanced.condition.includes("is_state('sensor.s05_power_status', 'on')"), "the default gate is replaced");

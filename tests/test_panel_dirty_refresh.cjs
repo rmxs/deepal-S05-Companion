@@ -1,4 +1,5 @@
 const assert=require('assert');
+const cc=require('./cc_nav.cjs');
 module.exports=async page=>{
   const panel=page.locator('deepal-companion-panel');
   await panel.locator('.cc-profile').first().waitFor({state:'attached'});
@@ -13,6 +14,8 @@ module.exports=async page=>{
   assert.equal(await panel.evaluate(p=>p.costs===window.__keepCosts),true,'Repeated refreshes keep deferring without looping');
   await page.evaluate(()=>{document.querySelector('deepal-companion-panel').costs.dirty=false;});
   await ping();
+  /* Once the editor is clean the panel rebuilds: the Control Center remounts and Charging profiles is opened again. */
+  await cc.open(page,'tariffs');
   await panel.locator('.cc-profile').first().waitFor({state:'attached'});
   assert.equal(await panel.evaluate(p=>p.costs!==window.__keepCosts),true,'The deferred change rebuilds once the editor is clean');
   await page.evaluate(()=>{window.viewNames=window.__oldNames;});await ping();

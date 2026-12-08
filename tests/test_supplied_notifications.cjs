@@ -1,49 +1,54 @@
-const assert=require('assert'),path=require('path');
+const assert=require('assert');
+/* Notification management in the Alert Center (the supplied board it replaced is retired): the phones come from Mobile App, every
+   alert type is listed, the master switch, the delay/repeat/maximum and message of a rule are validated and saved once, the
+   action buttons and the away condition are stored, a test goes to the chosen phones, Cancel discards, no runtime CDN and no
+   legacy automations are created. Mocked backend only; nothing is sent to a real phone.
+   Not carried over (open findings in the audit register): preset buttons (Basic ...), placeholder insertion buttons, the icon
+   picker and the per-live-notification option pages (update interval, test/end test). */
 module.exports=async page=>{
- const panel=page.locator('deepal-companion-panel');await panel.locator('[data-mode=notifications]').click();const board=panel.locator('.supplied-notification-design');await board.waitFor();
- const before=await page.evaluate(()=>window.apiCalls.length),overview=board.locator('#view-overview'),detail=board.locator('#view-detail');
- assert(await overview.isVisible());assert.equal(await detail.isVisible(),false);assert.equal(await board.locator('#master-panel-toggle').isChecked(),false);
- assert.equal(await board.locator('.device-pill[data-recipient]').count(),2,'Device list comes from Mobile App, not the supplied sample names');
- assert((await board.locator('.alert-row').count())>=12,'All existing alert types remain available');
- assert.equal(await overview.locator('.design-controlbar [data-command=save]').count(),1,'Save is beside the master switch');assert.equal(await overview.locator('.design-controlbar [data-command=cancel]').count(),1);
- assert.equal(await board.locator('#tab-detail').isVisible(),false,'Choose an alert instead of a tab that opens the last alert');assert.equal(await overview.locator('.design-status').isVisible(),false,'Saved badges do not occupy the toolbar');assert.equal(await board.locator('#master-status-badge').isVisible(),false);
- const scales=await board.evaluate(node=>{const root=node.shadowRoot;return [...root.querySelectorAll('label>input.peer+div')].filter(el=>el.getClientRects().length).map(el=>{const r=el.getBoundingClientRect();return [r.width,r.height];});});assert(scales.every(([w,h])=>w===44&&h===24),'All visible switches share the same 44 × 24 track');assert.equal(await board.locator('#live-timer').isVisible(),false,'Timer display uses a labelled choice rather than a second unexplained switch');assert.deepEqual([...new Set(await board.locator('[data-live-open]').evaluateAll(n=>n.map(x=>x.dataset.liveOpen)))].sort(),['charging','climate','open'],'Live charging, Live climate and Left open each have their own box');
- const balanced=await board.evaluate(node=>{const grid=node.shadowRoot.querySelector('.notification-alert-grid'),clones=[];while(grid.children.length<5){const clone=grid.firstElementChild.cloneNode(true);clones.push(clone);grid.append(clone);}const rects=[...grid.children].map(el=>el.getBoundingClientRect()),ok=Math.abs(rects[3].top-rects[4].top)<1&&Math.abs(rects[3].width-rects[4].width)<1;for(const el of clones)el.remove();return ok;});assert(balanced,'Five alerts use a balanced final row on wide screens');
- assert.equal(await board.locator('.activity-alert').count(),5);const historyRequests=await page.evaluate(()=>window.activityRequests||0);await board.locator('[data-activity-more]').click();await page.waitForFunction(before=>(window.activityRequests||0)>before,historyRequests);await page.waitForFunction(()=>document.querySelector('deepal-companion-panel').localBoard&&!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('.local-notifications').shadowRoot.querySelector('.activity-footer [aria-label="Loading activity"]'));assert.equal(await board.locator('.activity-alert').count(),10);
- const savedBeforeDelete=await page.evaluate(()=>JSON.stringify(window.localNotifications));await board.locator('.activity-delete').first().click();await page.waitForFunction(()=>window.activityRows.length===11);await board.locator('.activity-delete-all').click();await board.locator('.activity-confirm-cancel').click();assert.equal(await page.evaluate(()=>window.activityRows.length),11);await board.locator('.activity-delete-all').click();await board.locator('.activity-confirm-delete').click();await page.waitForFunction(()=>window.activityRows.length===0);assert.equal(await page.evaluate(()=>JSON.stringify(window.localNotifications)),savedBeforeDelete,'Log deletion never changes notification settings');
- await board.locator('#master-panel-toggle').locator('..').click();await board.locator('.device-pill[data-recipient="notify.replacement_phone"]').click();assert.equal(await board.locator('#master-panel-toggle').isChecked(),true);
- await board.locator('.preset-btn').filter({hasText:'Basic'}).click();assert.equal(await board.locator('[data-alert-toggle=plugged_idle]').isChecked(),false);
- await board.locator('[data-alert-id=plugged_idle] [data-alert-open]').first().click();assert(await detail.isVisible());assert.equal(await board.locator('#design-alert-title').textContent(),'Plugged in, but not charging');
- await board.locator('#master-toggle').locator('..').click();await board.locator('[data-parameter=delay] button').last().click();assert.equal(await board.locator('#input-delay').inputValue(),'35');
- await board.locator('#input-delay').fill('2');await board.locator('#input-repeat').fill('15');await board.locator('#input-max').fill('3');assert.equal(await board.locator('#sum-delay').textContent(),'2m');assert.equal(await board.locator('#sum-repeat').textContent(),'15m');assert((await board.locator('#schedule-desc').textContent()).includes('3 notifications'));
- await board.locator('#input-msg').fill('Ready');await board.locator('#input-msg').evaluate(node=>{node.focus();node.setSelectionRange(0,0);});await board.locator('#design-variables button').filter({hasText:'+ {name}'}).click();assert.equal(await board.locator('#input-msg').inputValue(),'{name}Ready','Insert placeholders at the cursor, including position zero');
- const iconPicker=board.locator('ha-selector[data-notification-icon]');assert(await iconPicker.isVisible());assert.equal(await board.locator('#icon-input').isVisible(),false);
- assert.equal(Math.round((await iconPicker.locator('.field').boundingBox()).height),44,'The native HA picker uses the same compact field height');
- await iconPicker.evaluate(node=>node.dispatchEvent(new CustomEvent('value-changed',{detail:{value:'mdi:ev-station'},bubbles:true,composed:true})));assert.equal(await board.locator('#header-icon ha-icon').getAttribute('icon'),'mdi:ev-station');await board.locator('#sev-critical').click();
- assert.equal(await board.locator('.btn-opt').filter({hasText:/Mute|Retry/}).count(),0,'The supplied demo actions are replaced with supported backend actions');
- await board.locator('#main-card [data-design-click="switchView(\'overview\')"]').first().click();await board.locator('[data-alert-id=unlocked] [data-alert-open]').first().click();
- await board.locator('.btn-opt').filter({hasText:'Lock vehicle',exact:true}).click();await board.locator('[data-condition=away]').locator('..').click();assert.equal(await board.locator('#input-park').count(),0);assert.equal(await board.locator('#input-wait').count(),1,'The wait with the car on has its own field');
- await detail.locator('[data-command=save]').dispatchEvent('click');await page.waitForFunction(()=>!document.querySelector('deepal-companion-panel').localBoard.busy&&!document.querySelector('deepal-companion-panel').localBoard.dirty);
- const saved=await page.evaluate(()=>window.localNotifications);assert.equal(saved.enabled,true);assert.deepEqual(saved.rules[0].devices,['notify.replacement_phone']);const idle=saved.rules.find(rule=>rule.preset==='plugged_idle'),unlocked=saved.rules.find(rule=>rule.preset==='unlocked');assert.equal(idle.delay,120);assert.equal(idle.repeat,900);assert.equal(idle.max_sends,3);assert.equal(idle.severity,'critical');assert.equal(idle.message,'{name}Ready');assert.equal(idle.data.notification_icon,'mdi:ev-station');assert.deepEqual(unlocked.buttons,['lock']);assert(unlocked.condition.includes('last_changed).total_seconds() >= '+Math.max(120,(30-unlocked.preset_options.delay)*60)),'Parked means the odometer has not changed for the wait time minus the first-alert delay');assert(unlocked.condition.includes('power_status')&&unlocked.condition.includes('total_odometer'),'Parked is the car off, or on and not moving');assert.equal(unlocked.preset_options.wait,30);assert(unlocked.recipient_conditions['notify.replacement_phone'].includes('device_tracker.current_phone'));
- const tests=await page.evaluate(()=>window.localTestSends||0);await detail.locator('[data-command=test]').click();await page.waitForFunction(count=>(window.localTestSends||0)>count,tests);await page.waitForFunction(()=>!document.querySelector('deepal-companion-panel').localBoard.busy);assert((await board.locator('#design-test-feedback').textContent()).includes('notify.replacement_phone'));assert.equal(await page.evaluate(()=>window.serviceCalls.length),0,'Tests never command the vehicle');
- {const before=await page.evaluate(()=>JSON.stringify(window.localNotifications));await board.locator('#input-repeat').fill('20');await page.waitForFunction(b=>JSON.stringify(window.localNotifications)!==b,before);await page.waitForFunction(()=>!document.querySelector('deepal-companion-panel').localBoard.dirty);const undo=board.locator('.design-undo');assert.equal(await undo.evaluate(n=>n.hidden),false,'Undo is offered after a save');await undo.dispatchEvent('click');await page.waitForFunction(b=>JSON.stringify(window.localNotifications)===b,before);await page.waitForTimeout(1600);assert.equal(await undo.evaluate(n=>n.hidden),true,'Undo works once and then goes away');assert.equal(await page.evaluate(()=>JSON.stringify(window.localNotifications)),before);await board.locator('button:has(.fa-arrow-left)').locator('visible=true').first().click();await board.locator('[data-alert-id=unlocked] [data-alert-open]').first().click();}
- await board.locator('#input-delay').fill('-1');assert.equal(await detail.locator('[data-command=cancel]').isDisabled(),false);await detail.locator('[data-command=cancel]').dispatchEvent('click');assert(await overview.isVisible());assert.equal(await panel.evaluate(node=>node.localBoard.dirty),false);
- if(process.env.NOTIFY_CAPTURE)await page.screenshot({path:process.env.NOTIFY_CAPTURE+'-overview.png',fullPage:true});
- /* Live charging has its own page: open it, switch it on, set the update interval, save, then test and end the test. */
- await board.locator('[data-live-open=charging]').locator('visible=true').first().click();const livePage=board.locator('[data-live-page=charging]');await livePage.locator('[data-live-toggle]').locator('..').click();await livePage.locator('[data-live-number=min_interval]').fill('3');await page.waitForFunction(()=>window.localNotifications.live_charging?.enabled===true&&window.localNotifications.live_charging.min_interval===180);await page.waitForFunction(()=>!document.querySelector('deepal-companion-panel').localBoard.busy);
- const liveConfig=await page.evaluate(()=>window.localNotifications.live_charging);assert.equal(liveConfig.enabled,true);assert.equal(liveConfig.min_interval,180);assert.deepEqual(liveConfig.devices,['notify.replacement_phone']);
- await livePage.locator('[data-live-test=start]').click();await page.waitForFunction(()=>window.liveRequests?.length===1);await page.waitForFunction(()=>!document.querySelector('deepal-companion-panel').localBoard.busy);await livePage.locator('[data-live-test=stop]').click();await page.waitForFunction(()=>window.liveRequests?.length===2);await page.waitForFunction(()=>!document.querySelector('deepal-companion-panel').localBoard.busy);assert.equal(await page.evaluate(()=>window.liveRequests[1].op),'notifications_live_stop_test');assert.equal(await page.evaluate(()=>window.serviceCalls.length),0);
- await board.locator('[data-live-back]').locator('visible=true').first().click();
- await board.locator('[data-alert-id=charge_done] [data-alert-open]').first().click();
- const appearance=await board.evaluate(node=>{const root=node.shadowRoot,track=root.querySelector('#master-toggle+div'),css=getComputedStyle(track),thumb=getComputedStyle(track,'::after');return {font:getComputedStyle(root.querySelector('#input-title')).fontFamily,parentFont:getComputedStyle(node.parentElement).fontFamily,track:css.position,top:thumb.top,colors:[...root.querySelectorAll('.design-category-heading')].map(el=>getComputedStyle(el).color)};});
- assert.equal(appearance.font,appearance.parentFont,'Notification fields use the exact same font as the other dashboard tabs');
- assert(!/Deepal Design|JetBrains|Inter/.test(appearance.font),'Use the same inherited font as the other tabs');assert.equal(appearance.track,'relative');assert.equal(appearance.top,'2px');assert(new Set(appearance.colors).size>=3,'Categories use distinct card palette colours');
- const header=board.locator('#main-card>div:first-child'),beforeToggle=await header.boundingBox();await board.locator('#master-toggle').locator('..').click();const afterToggle=await header.boundingBox();assert(Math.abs(beforeToggle.height-afterToggle.height)<1,'Disabling keeps header height stable');await board.locator('#master-toggle').locator('..').click();
- assert.equal(await board.locator('#card-body>.notification-editor-grid>div').count(),2,'Priority and message share a compact panel');assert.equal(await board.locator('[data-parameter=repeat]').isVisible(),false,'Unsupported repeat controls remain hidden');
- for(const width of [1440,768,430,360]){await page.setViewportSize({width,height:1050});assert(await board.evaluate(node=>node.scrollWidth<=node.clientWidth+1),'Supplied alert editor overflows at '+width);await board.locator('#main-card').evaluate(node=>node.scrollIntoView({block:'start'}));const save=detail.locator('[data-command=save]');assert.equal(await save.evaluate(node=>!!node.closest('#main-card>div:first-child')),true,'Mobile Save stays in the header');}
- await page.setViewportSize({width:1440,height:1050});if(process.env.NOTIFY_CAPTURE)await page.screenshot({path:process.env.NOTIFY_CAPTURE+'-detail.png',fullPage:true});
- const resources=await page.evaluate(()=>performance.getEntriesByType('resource').map(item=>item.name));assert(!resources.some(url=>/cdn\.tailwindcss|cdnjs\.cloudflare|fonts\.googleapis/.test(url)),'The supplied design has no runtime CDN dependencies');
- assert.equal(await page.evaluate(()=>window.apiCalls.length),before,'The supplied design does not create legacy automations');
- await panel.locator('[data-mode=settings]').click();await page.waitForFunction(()=>!!document.querySelector('deepal-companion-panel').settings);
- console.log('PASS: supplied HTML overview/editor, real Mobile App devices, master/presets/steppers, cursor insertion, MDI icons, message and condition persistence, real tests, top Save/Cancel, local assets and responsive layout.');
+ const nav=require('./cc_nav.cjs');await nav.deep(page);
+ await page.setViewportSize({width:1440,height:1050});
+ const view=v=>page.waitForFunction(v=>!!window.__dq('.ac [data-ac-view="'+v+'"]')&&!window.__dq('.ac [aria-busy="true"]'),v,{timeout:15000});
+ const click=sel=>page.evaluate(s=>window.__dq(s).click(),sel);
+ const field=(key,value)=>page.evaluate(([k,v])=>{const i=window.__dq('[data-ac-field="'+k+'"]');i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));},[key,value]);
+ const apiBefore=await page.evaluate(()=>window.apiCalls.length),saved0=await page.evaluate(()=>structuredClone(window.localNotifications||null));
+ try{
+  await page.evaluate(()=>{window.localNotifications={enabled:false,rules:[],ui:{}};});
+  await nav.open(page,'alerts');await view('overview');
+  assert.equal(await page.evaluate(()=>window.__dq('[data-ac-toggle="master"]').checked),false,'the master switch starts off');
+  await click('[data-ac-tab="delivery"]');await view('delivery');
+  assert.equal(await page.evaluate(()=>window.__dqa('[data-ac-phone]').length),2,'Device list comes from Mobile App, not sample names');
+  await click('[data-ac-phone="notify.replacement_phone"]');await click('[data-ac="draft-save"]');
+  await page.waitForFunction(()=>window.localNotifications?.rules?.length>0);await view('delivery');
+  await click('[data-ac-tab="overview"]');await view('overview');await click('[data-ac-toggle="master"]');
+  await page.waitForFunction(()=>window.__dq('[data-ac-toggle="master"]').checked===true);
+  await click('[data-ac-tab="rules"]');await view('rules');
+  assert.ok(await page.evaluate(()=>window.__dqa('[data-ac-rule]').length)>=12,'All existing alert types remain available');
+  /* edit a rule: out-of-range values cannot be saved, valid ones are saved once with the message and the action buttons */
+  await click('[data-ac-rule="unlocked"]');await view('rule');
+  await field('delay','9999');assert.equal(await page.evaluate(()=>window.__dq('[data-ac="draft-save"]').disabled),true,'an invalid delay cannot be saved');
+  await click('[data-ac="draft-cancel"]');await view('rules');
+  const untouched=await page.evaluate(()=>JSON.stringify(window.localNotifications));
+  await click('[data-ac-rule="unlocked"]');await view('rule');
+  await field('delay','2');await field('repeat','15');await field('max','3');await field('title','Car left unlocked');await field('text','Ready {name}');
+  await click('[data-ac-action="lock"]');
+  await page.evaluate(()=>{const b=window.__dq('[data-ac-toggle="draft:away"]');if(b&&!b.checked)b.click();});
+  const tests=await page.evaluate(()=>window.localTestSends||0);
+  await click('[data-ac="test"]');await page.waitForFunction(c=>(window.localTestSends||0)>c,tests);
+  assert.equal(await page.evaluate(()=>JSON.stringify(window.localNotifications)),untouched,'A test does not save the alert');
+  await click('[data-ac="draft-save"]');await view('rules');
+  const saved=await page.evaluate(()=>window.localNotifications),rule=saved.rules.find(r=>r.preset==='unlocked');
+  assert.equal(saved.enabled,true);assert.deepEqual(saved.rules[0].devices,['notify.replacement_phone'],'the chosen phone is stored');
+  assert.equal(rule.title,'Car left unlocked');assert.match(rule.text||rule.message||'',/Ready \{name\}/,'the message keeps its placeholder');
+  assert.equal(saved.ui.events.unlocked.delay,2);assert.equal(saved.ui.events.unlocked.repeat,15);assert.equal(saved.ui.events.unlocked.max,3);
+  assert.ok(JSON.stringify(rule).includes('lock'),'the Lock vehicle button is stored');
+  /* Cancel discards a draft */
+  await click('[data-ac-rule="unlocked"]');await view('rule');await field('delay','30');await click('[data-ac="draft-cancel"]');await view('rules');
+  assert.equal(await page.evaluate(()=>window.localNotifications.ui.events.unlocked.delay),2,'Cancel keeps the saved value');
+  /* the page is self-contained and never creates automations */
+  const resources=await page.evaluate(()=>performance.getEntriesByType('resource').map(item=>item.name));
+  assert(!resources.some(url=>/cdn\.tailwindcss|cdnjs\.cloudflare|fonts\.googleapis/.test(url)),'The notification pages have no runtime CDN dependencies');
+  assert.equal(await page.evaluate(()=>window.apiCalls.length),apiBefore,'The notification pages do not create legacy automations');
+ }finally{await page.evaluate(v=>{window.localNotifications=v;},saved0);await nav.close(page).catch(()=>{});}
+ console.log('PASS: Alert Center phones, alert list, validated rule edit, message and action buttons, test without saving, Cancel, no CDN and no legacy automations.');
 };

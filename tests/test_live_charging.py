@@ -53,6 +53,8 @@ class LiveCharging(unittest.IsolatedAsyncioTestCase):
         config = {"enabled": True, "rules": [], "live_charging": {**live.DEFAULT, "min_interval": 120, "enabled": True, "devices": ["notify.current_phone"]}}
         self.owner = SimpleNamespace(config=config, lock=asyncio.Lock(), db=db, send_to_recipient=send, record=record, persist=persist,
                                      runtime=SimpleNamespace(vehicle="a" * 80, entities={"batt": "battery", "ac": "ac", "dc": "dc", "charging": "charging", "plug": "plug"}, config={"prefix": "s05", "name": "My car", "lvl_green": "#11aa22"}), hass=SimpleNamespace(states=self.states))
+        self.owner.runtime.known_entity = lambda entity: entity in self.states
+        self.owner.runtime.resolve_entity = lambda logical: logical.replace(".", ".s05_", 1)  # English id, as the real resolver falls back to
         self.activity = live.LiveCharging(self.owner)
         self.support = patch.object(live, "supported", return_value=True)
         self.supported = self.support.start()
@@ -228,6 +230,31 @@ class LiveCharging(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "2026.7"):
             await self.activity.test(self.activity.options())
 
+    async def test_ending_sends_only_the_documented_clear_and_repeats_it(self):
+        await self.activity.tick()
+        old_tag = self.calls[0][1]["data"]["tag"]
+        self.now += 300
+        self.readings(charging=False)
+        await self.activity.tick()
+        self.now += 30
+        await self.activity.tick()
+        self.assertEqual([call[1]["message"] for call in self.calls[1:]], ["clear_notification"],
+                         "a message other than clear_notification is not a command: iOS would show it as a notification")
+        self.assertEqual(self.calls[1][1], {"message": "clear_notification", "data": {"tag": old_tag}})
+        self.assertNotIn("live_activity", self.calls[1][1]["data"])
+        self.now += 31
+        await self.activity.tick()
+        self.assertEqual(len(self.calls), 3, "the clear is repeated once after 30 s")
+        self.now += 31
+        await self.activity.tick()
+        self.assertEqual(len(self.calls), 4, "and once more after 60 s")
+
+    async def test_ending_a_test_sends_only_the_clear(self):
+        await self.activity.test(self.activity.options())
+        sent = len(self.calls)
+        await self.activity.test(self.activity.options(), stop=True)
+        self.assertEqual([call[1]["message"] for call in self.calls[sent:]], ["clear_notification"])
+
     def test_default_interval_is_five_minutes(self):
         self.assertEqual(live.validate_live({})["min_interval"], 300)
 
@@ -235,6 +262,16 @@ class LiveCharging(unittest.IsolatedAsyncioTestCase):
         for change in ({"min_interval": 0}, {"min_interval": True}, {"battery_step": 50}, {"enabled": "yes"}, {"devices": ["notify.bad-name"]}, {"extra": 1}, {"devices": []}, {"icon": "hass:flash"}, {"icon": 5}):
             with self.assertRaises(ValueError):
                 live.validate_live({**self.activity.options(), **change})
+
+    def test_saved_mapping_is_used_only_while_known(self):
+        self.owner.runtime.resolve_entity = lambda logical: "sensor.car_remaining" if logical == "sensor.remaining" else logical
+        self.owner.runtime.config["entities"] = {"sensor.remaining": "sensor.old_remaining"}
+        self.state("sensor.car_remaining", 42)
+        # 1. saved id that Home Assistant no longer knows: the resolver result is used
+        self.assertIs(self.activity.get("remaining", "sensor.remaining"), self.states["sensor.car_remaining"])
+        # 2. saved id that still exists: used unchanged
+        self.state("sensor.old_remaining", 7)
+        self.assertIs(self.activity.get("remaining", "sensor.remaining"), self.states["sensor.old_remaining"])
 
     async def test_restored_battery_is_not_fresh_evidence(self):
         self.state("battery", 70, restored=True)

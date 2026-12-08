@@ -158,6 +158,7 @@ class CompanionConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             name = str(user_input.get("name", "")).strip()
             choices = {
                 "powertrain": ("auto", "phev", "ev"),
+                "drive": ("2wd", "awd"),
                 "car_color": ("black", "blue", "grey", "silver", "white"),
                 "iso_wheels": ("cover", "open", "pro"),
             }
@@ -178,6 +179,8 @@ class CompanionConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Required("name", default=(user_input or {}).get("name", defaults["name"])): str,
             vol.Required("powertrain", default=(user_input or {}).get("powertrain", defaults["powertrain"])):
                 setup_select(["auto", "phev", "ev"], "powertrain"),
+            vol.Required("drive", default=(user_input or {}).get("drive", "2wd")):
+                setup_select(["2wd", "awd"], "drive"),
             vol.Required("car_color", default=(user_input or {}).get("car_color", "black")):
                 setup_select(["black", "blue", "grey", "silver", "white"], "car_color"),
             vol.Required("iso_wheels", default=(user_input or {}).get("iso_wheels", defaults.get("iso_wheels", "cover"))):

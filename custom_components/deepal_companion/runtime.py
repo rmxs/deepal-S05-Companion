@@ -9,6 +9,7 @@ import logging
 import re
 import sqlite3
 import time
+from uuid import uuid4
 
 from homeassistant.core import callback
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
@@ -18,8 +19,9 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.util import dt as dt_util
 
 from .charging import ChargingEngine, OFFLINE_LIMIT, number
-from .const import DEFAULT_PROFILES, DEFAULT_SPIKE_JUMP, DOMAIN, ENERGY_KEYS, RANGES, SIGNAL, update_floor
+from .const import CAR_LOG_SIGNAL, DEEPAL_PLATFORM, DEFAULT_PROFILES, DEFAULT_SPIKE_JUMP, DOMAIN, ENERGY_KEYS, RANGES, SIGNAL, expected_entity, translation_key_of, update_floor, vehicle_entity
 from .pricing import calculate
+from . import refuel as refuel_mod
 from .health import BACKLOG_LIMIT
 
 _LOGGER = logging.getLogger(__name__)
@@ -79,6 +81,7 @@ class VehicleRuntime:
         self.price_cache = {}
         self._pricing_lock = asyncio.Lock()
         self._summary_revision = 0
+        self.signal_revision = 0  # bumped by every change a card has to fetch (settings, costs, a finished charge); plain recordings do not bump it
         self._refresh_lock = asyncio.Lock()
         self._summary_cache = None
         self._summary_flight = None  # the one summary calculation that may be running
@@ -92,11 +95,16 @@ class VehicleRuntime:
         self._backlog_high = False
         self._refresh_task = None
         self._device_id = None
+        self._tk_index = {}  # (domain, translation_key) -> entity id on the vehicle's device, rebuilt on every refresh
+        self.device_entities = []  # Deepal Alternative entities of the vehicle's device, for the Health sensor list
+        self._resolved = {}  # logical id -> registry match ("" for none), cleared on every refresh
         self.refresh_delay = 2  # seconds of registry quiet time before mappings are rebuilt
         self.degraded_reason = None
+        self.interrupted_shutdown = None  # the marker of a previous run that did not drain: kept, never cleared automatically
         self._inflight = None  # the archive write currently running in the executor, if any
         self.incomplete_wait = 8  # extra seconds, after an incomplete drain, for that write to finish (proposed; owner to confirm)
         self.marker_timeout = 4  # seconds allowed for the interrupted-shutdown marker; it bypasses hub.db's lock on purpose
+        self._refuel_recovery = None  # the one-time refuel history recovery, started once per run when detection is on
 
     async def start(self) -> None:
         opts = {**self.entry.data, **self.entry.options}
@@ -106,16 +114,27 @@ class VehicleRuntime:
         battery = anchor.entity_id if anchor else opts["battery_entity"]
         config = {"prefix": opts["prefix"], "battery_entity": battery,
                   "entities": {"sensor.battery_level": battery}}
-        for key in ("powertrain", "car_color", "iso_wheels"):
+        for key in ("powertrain", "drive", "car_color", "iso_wheels"):
             if key in opts:
                 config[key] = opts[key]
         await self.hub.db("ensure_vehicle", self.vehicle, opts["name"], config)
         self.engine = ChargingEngine(await self.hub.db("get", self.vehicle, "engine"))
-        marker = await self.hub.db("get", self.vehicle, "archive_incomplete_shutdown")
-        if marker:
-            # Kept until a reconciliation step has checked the archive; it is never cleared automatically.
-            _LOGGER.warning("Companion for %s found an interrupted shutdown marker from %s; it is kept for reconciliation",
-                            self.vehicle, marker.get("at"))
+        for event in list(self._unsaved_shutdowns()):  # a record that could not be written before a reload
+            try:
+                await self.hub.db("add_interrupted_shutdown", self.vehicle, event)
+                self._forget_shutdown(event)
+            except Exception:  # noqa: BLE001 - kept for the next start; it never stops this one
+                _LOGGER.warning("Companion for %s still cannot record an interrupted shutdown", self.vehicle, exc_info=True)
+        try:
+            marker = await self.hub.db("get", self.vehicle, "archive_incomplete_shutdown")
+        except ValueError:
+            marker = "unreadable"
+        self.interrupted_shutdown = marker
+        if self.interrupted_shutdown is not None:
+            # Kept and surfaced in Health; it is never cleared automatically, because a later clean start or a
+            # structural check cannot prove that the readings written before the interruption were all saved.
+            _LOGGER.warning("Companion for %s found a record of an interrupted shutdown; Health reports the archive as unverified",
+                            self.vehicle)
         await self.refresh()
         self.worker = self.hass.async_create_background_task(self._work(), "Deepal Companion archive " + self.vehicle)
         self.unsubs.append(async_track_time_interval(self.hass, self._tick, timedelta(minutes=1)))
@@ -135,12 +154,25 @@ class VehicleRuntime:
         from .notifications import NotificationEngine
         self.notifications = NotificationEngine(self)
         await self.notifications.start()
+        from .maintenance import Maintenance
+        self.maintenance = Maintenance(self)
+        try:
+            await self.maintenance.start()
+        except Exception:  # maintenance must never block the vehicle
+            _LOGGER.exception("Maintenance for %s could not start", self.vehicle)
+            self.maintenance = None
         from .preconditioning import Preconditioning
         self.preconditioning = Preconditioning(self)
         try:
             await self.preconditioning.start()
         except Exception:  # never block the vehicle when preconditioning data cannot load
             _LOGGER.exception("Preconditioning for %s could not start", self.vehicle)
+        from .charger_limit import ChargerLimit
+        self.charger_limit = ChargerLimit(self)
+        try:
+            await self.charger_limit.start()
+        except Exception:  # never block the vehicle when the charger limit cannot start
+            _LOGGER.exception("Charger limit for %s could not start", self.vehicle)
 
     async def _shutdown(self, _event):
         # A fired listen_once listener is already removed by Home Assistant; unsubscribing it again logs an error.
@@ -157,29 +189,39 @@ class VehicleRuntime:
     async def _refresh_unlocked(self) -> None:
         self._summary_revision += 1
         cfg = (await self.hub.db("config", self.vehicle))["config"]
+        if self._stopped:
+            return
         self.config = cfg
         registry = er.async_get(self.hass)
         anchor = registry.async_get(self.entities.get("batt", self.entry.options.get("battery_entity", self.entry.data["battery_entity"]))) or next(
             (e for e in registry.entities.values() if e.id == self.entry.unique_id), None)
-        candidates = [e for e in registry.entities.values() if anchor and e.device_id == anchor.device_id and e.device_id]
-        self._device_id = anchor.device_id if anchor else None
-        self.entities = {}
-        for role, key in ENERGY_KEYS.items():
-            if key in cfg.get("entities", {}):
-                self.entities[role] = cfg["entities"][key]
+        # After a rename the saved anchor id is gone: keep the vehicle device found on the last refresh.
+        device_id = anchor.device_id if anchor and anchor.device_id else self._device_id
+        candidates = er.async_entries_for_device(registry, device_id, include_disabled_entities=True) if device_id else []
+        self._device_id = device_id
+        index, device_entities = {}, []
+        for e in candidates:
+            if getattr(e, "platform", DEEPAL_PLATFORM) != DEEPAL_PLATFORM:
                 continue
-            domain, suffix = key.split(".", 1)
-            direct = domain + "." + cfg["prefix"] + "_" + suffix
-            translation = "connected" if suffix == "cloud_connection" else suffix
-            match = next((e.entity_id for e in candidates if e.domain == domain and e.translation_key == translation), None)
-            self.entities[role] = direct if self.hass.states.get(direct) else match or direct
+            disabled = getattr(e, "disabled_by", None)
+            device_entities.append({"entity_id": e.entity_id, "translation_key": getattr(e, "translation_key", None),
+                                    "disabled_by": getattr(disabled, "value", disabled) if disabled else None,
+                                    "name": getattr(e, "name", None) or getattr(e, "original_name", None)})
+            if e.translation_key:
+                index.setdefault((e.entity_id.split(".", 1)[0], e.translation_key), e.entity_id)
+        self.device_entities = device_entities
+        self._tk_index, self._resolved = index, {}
+        self.entities = {role: self.resolve_entity(key) for role, key in ENERGY_KEYS.items()}
         # Optional live timer follows the same vehicle and user entity mappings.
         remaining_suffixes = ("remaining_charge_time_h_mm", "remaining_charge_time_hhmm", "remaining_charge_time_formatted", "remaining_charge_time")
-        mapped = next((cfg.get("entities", {}).get("sensor." + suffix) for suffix in remaining_suffixes if cfg.get("entities", {}).get("sensor." + suffix)), None)
-        direct = next(("sensor." + cfg["prefix"] + "_" + suffix for suffix in remaining_suffixes if self.hass.states.get("sensor." + cfg["prefix"] + "_" + suffix)), None)
-        match = next((e.entity_id for e in candidates if e.domain == "sensor" and e.translation_key in remaining_suffixes), None)
+        mapped = next((cfg.get("entities", {}).get("sensor." + suffix) for suffix in remaining_suffixes
+                       if self.known_entity(cfg.get("entities", {}).get("sensor." + suffix))), None)
+        direct = next((entity for entity in (expected_entity(cfg, "sensor." + suffix) for suffix in remaining_suffixes) if self.hass.states.get(entity)), None)
+        match = next((index[("sensor", suffix)] for suffix in remaining_suffixes if ("sensor", suffix) in index), None)
         self.live_entities = {"remaining": mapped or direct or match}
         costs = await self.hub.db("get", self.vehicle, "costs", {})
+        if self._stopped:
+            return
         profiles = list(costs.get("profiles", [])) + [r.get("profile", {}) for r in costs.get("sessions", {}).values()]
         self.charger_entities = {p["entity"] for p in profiles if p.get("entity") and p.get("source") != "battery"}
         if hasattr(self, "state_unsub"):
@@ -192,11 +234,174 @@ class VehicleRuntime:
             self.car_log.refresh()
         try:
             good = await self.hub.db("last_good_readings", self.vehicle, [e for e in self.entities.values() if e])
+            if self._stopped:
+                return
             for role, entity in self.entities.items():
                 if usable(good.get(entity)):
                     self._seen.setdefault(role, good[entity])
         except Exception:  # seeding is a convenience; the live readings still work without it
             _LOGGER.debug("Could not restore last good readings for %s", self.vehicle, exc_info=True)
+        self._start_refuel_recovery()
+
+    REFUEL_KEYS = {"level": "refuel_pct", "volume": "refuel"}  # engine state key of each source's detector
+
+    def _refuel_source(self):
+        """(source, state key, entity, reader, record source) of the one refuel detector of this car: the fuel level (%)
+        times the tank capacity, or the fuel volume sensor in litres (the default) (setting refuel_source)."""
+        source = refuel_mod.fuel_source(self.config)
+        if source == "volume":
+            return source, "refuel", self.entities.get("volume"), refuel_mod.reading, "sensor"
+        capacity = refuel_mod.tank_litres(self.config)
+        return (source, "refuel_pct", self.entities.get("fuel"),
+                lambda value, unit: refuel_mod.percent_reading(value, unit, capacity), refuel_mod.PERCENT)
+
+    def refuel_enabled(self):
+        """Refuelling detection runs for a plug-in hybrid with an entity for the chosen fuel source, unless the user
+        turned it off."""
+        return bool(self._refuel_source()[2]) and self.config.get("refuel_detection") is not False and self.has_fuel()
+
+    def _start_refuel_recovery(self):
+        """Once per vehicle: look for refuels in the archived readings of the chosen fuel source (last twelve months)."""
+        if self._refuel_recovery is not None or self._stopped or not self.refuel_enabled():
+            return
+        self._refuel_recovery = self.hass.async_create_background_task(self._recover_refuels(), "Deepal Companion refuel history " + self.vehicle)
+
+    async def _recover_refuels(self):
+        """One pass per car (flag HISTORY_FLAG), with the source chosen at that time. A later source switch never
+        reads the history again. The archive and Home Assistant's recorder are merged. Archive reads run in a snapshot
+        (no archive lock), detection in the executor, then a short write."""
+        try:
+            if await self.hub.db("get", self.vehicle, refuel_mod.HISTORY_FLAG) is not None:
+                return
+            source, _, entity, _, record_source = self._refuel_source()
+            capacity = None if source == "volume" else refuel_mod.tank_litres(self.config)
+            if source == "volume":
+                archived = await self.hub.read_db(lambda snap: snap.fuel_volume_series(self.vehicle, entity))
+                mapped = bool(self.config.get("entities", {}).get("sensor.fuel_volume")) or self.hass.states.get(entity) is not None
+            else:
+                archived = await self.hub.read_db(lambda snap: snap.fuel_percent_series(self.vehicle, entity, capacity))
+                mapped = self.hass.states.get(entity) is not None
+            recorded = await self._recorder_series(entity, capacity)
+            series = refuel_mod.merge_series(recorded, archived)
+            records = await self.hass.async_add_executor_job(refuel_mod.history_records, series, source == "level")
+            added = await self.hub.db("store_recovered_refuels", self.vehicle, records, bool(series) or mapped, None, record_source)
+            if added:
+                self.signal_revision += 1
+                async_dispatcher_send(self.hass, SIGNAL, self.vehicle)
+        except Exception:  # recovery is a convenience; live detection never waits for it
+            _LOGGER.warning("Refuel history for %s could not be read", self.vehicle, exc_info=True)
+
+    async def _recorder_series(self, entity, capacity):
+        """Home Assistant's own history of the fuel entity over RECOVERY_DAYS as (seconds, litres). A read only, in the
+        recorder's executor. A missing or failing recorder gives an empty series: the archive alone is still recovered."""
+        try:
+            from homeassistant.components.recorder import get_instance, history
+            now = time.time()
+            start = dt_util.utc_from_timestamp(now - refuel_mod.RECOVERY_DAYS * 86400)
+            end = dt_util.utc_from_timestamp(now)
+            state = self.hass.states.get(entity)
+            unit = state.attributes.get("unit_of_measurement") if state else None
+            if unit is None:
+                unit = "%" if capacity else ""
+
+            def read():
+                return history.get_significant_states(self.hass, start, end, [entity], include_start_time_state=True,
+                                                      significant_changes_only=False, no_attributes=True)
+            found = await get_instance(self.hass).async_add_executor_job(read)
+            pairs = [(item.last_changed.timestamp(), item.state) for item in (found or {}).get(entity, [])
+                     if getattr(item, "last_changed", None)]
+            return refuel_mod.states_series(pairs, unit, capacity)
+        except Exception:  # noqa: BLE001 - no recorder or a failed read: the archive is still used
+            _LOGGER.debug("The recorder history of %s could not be read for refuels", entity, exc_info=True)
+            return []
+
+    def _sync_refuel_source(self):
+        """Keep only the detector of the chosen source. After a switch the old detector state is dropped and the new one
+        starts from its own last archived readings (seeding); saved records are never touched. A state saved before the
+        source was stored (an upgrade) keeps the detector of the chosen source."""
+        source, state = refuel_mod.fuel_source(self.config), self.engine.state
+        if state.get("refuel_src") == source:
+            return
+        upgrade = "refuel_src" not in state
+        for key in self.REFUEL_KEYS.values():
+            if not (upgrade and key == self.REFUEL_KEYS[source]):
+                state.pop(key, None)
+        state["refuel_src"] = source
+        self.__dict__.pop("_refuel_seeds_tried", None)  # the new source is seeded once from the archive
+
+    async def _seed_refuel_detector(self, samples):
+        """A detector without saved state starts from its last two archived readings (a snapshot read, no write lock),
+        so a refuel that is the first change after the start (or a source switch) is still found. Tried once per start."""
+        if not self.refuel_enabled():
+            return
+        self._sync_refuel_source()
+        _, key, entity, _, record_source = self._refuel_source()
+        tried = self.__dict__.setdefault("_refuel_seeds_tried", set())
+        if not entity or key in self.engine.state or key in tried or not any(sample[0] == entity for sample in samples):
+            return
+        tried.add(key)
+        first = min(sample[1] for sample in samples if sample[0] == entity)
+        capacity = refuel_mod.tank_litres(self.config) if record_source == refuel_mod.PERCENT else None
+        try:
+            readings = await self.hub.read_db(lambda snap: snap.last_fuel_volumes(self.vehicle, entity, first, capacity))
+        except Exception:  # seeding is a convenience; detection still starts from live readings
+            _LOGGER.debug("Could not seed the refuel detector for %s", self.vehicle, exc_info=True)
+            return
+        state = {"capacity": capacity} if capacity else {}
+        if refuel_mod.seed(state, readings):
+            self.engine.state[key] = state
+
+    def _detect_refuels(self, samples):
+        """Feed saved readings of the chosen fuel source into its refuel detector, in time order; the other source is
+        ignored. The detector state is saved with the charging engine."""
+        _, key, entity, read, record_source = self._refuel_source()
+        if not self.refuel_enabled():
+            for k in (*self.REFUEL_KEYS.values(), "refuel_src"):
+                self.engine.state.pop(k, None)  # detection is off: nothing is kept, so turning it on starts fresh
+            self.__dict__.pop("_refuel_seeds_tried", None)  # turned on again later: seed once more from the archive
+            return []
+        if not entity or not any(sample[0] == entity for sample in samples):
+            return []
+        self._sync_refuel_source()
+        state = self.engine.state.setdefault(key, {})
+        if record_source == refuel_mod.PERCENT:
+            refuel_mod.rescale(state, refuel_mod.tank_litres(self.config))
+        found = {}
+        for sample_entity, t, value, unit in sorted(samples, key=lambda sample: sample[1]):
+            if sample_entity != entity:
+                continue
+            for record in refuel_mod.feed(state, t, read(value, unit)):
+                if record_source == refuel_mod.PERCENT:
+                    record = {**refuel_mod.as_percent(record), "source": refuel_mod.PERCENT, "quality": "percent"}
+                found[record["id"]] = record
+        return list(found.values())
+
+    def registry_entry(self, entity):
+        """The entity registry entry of an entity id, or None. Used by the Health sensor list for a used sensor outside the car's device."""
+        return er.async_get(self.hass).async_get(entity) if entity else None
+
+    def known_entity(self, entity):
+        """True while Home Assistant knows this entity id (a state or a registry entry). A saved id that was renamed
+        or removed is not known any more, so it must not hide the car's entity found by translation_key."""
+        return bool(entity) and (self.hass.states.get(entity) is not None or er.async_get(self.hass).async_get(entity) is not None)
+
+    def resolve_entity(self, logical):
+        """The car's entity for a logical id such as "climate.cabin_climate", for every backend module.
+        Order: the user's mapping while it is still known; the English id when it exists; the entity of the vehicle's
+        device with the same translation_key (Home Assistant in another language, or a renamed sensor); else the saved
+        mapping, else the English id."""
+        config = getattr(self, "config", None) or {}
+        mapped = config.get("entities", {}).get(logical)
+        if mapped and self.known_entity(mapped):
+            return mapped
+        expected = expected_entity(config, logical)
+        if self.hass.states.get(expected):
+            return expected
+        found = self._resolved.get(logical)
+        if found is None:
+            found = self._tk_index.get((logical.split(".", 1)[0], translation_key_of(logical)), "")
+            self._resolved[logical] = found
+        return found or mapped or expected
 
     @callback
     def _event(self, event):
@@ -224,6 +429,11 @@ class VehicleRuntime:
         data = event.data
         known = {e for e in (*self.entities.values(), *self.charger_entities, self.config.get("battery_entity")) if e}
         touched = {e for e in (data.get("entity_id"), data.get("old_entity_id")) if e}
+        old, new = data.get("old_entity_id"), data.get("entity_id")
+        if old and new and old != new:  # renamed in Home Assistant: saved references follow the new id
+            for engine in (getattr(self, "notifications", None), getattr(self, "charger_limit", None)):
+                if engine is not None:
+                    self.hass.async_create_task(engine.rename_entity(old, new))
         if touched & known or self._same_device(data.get("entity_id")):
             self._schedule_refresh()
 
@@ -291,8 +501,15 @@ class VehicleRuntime:
             return mode != "ev"
         # At startup a fuel sensor can be registered but not loaded yet: it still means plug-in hybrid.
         registry = er.async_get(self.hass)
-        return any(self.hass.states.get(entity) or registry.async_get(entity)
-                   for entity in (self.entities["fuel"], "sensor." + self.config["prefix"] + "_fuel_range"))
+        # The fuel-volume sensor counts too: a hybrid that reports only litres still has a fuel system.
+        entities = (self.entities.get("fuel"), self.entities.get("volume"), vehicle_entity(self, "sensor.fuel_range"))
+        return any(entity and (self.hass.states.get(entity) or registry.async_get(entity)) for entity in entities)
+
+    def _refuel_heartbeat_entities(self):
+        """The fuel sensors that get a heartbeat while the refuel detector is on (none otherwise)."""
+        if not self.refuel_enabled():
+            return set()
+        return {self.entities.get("fuel"), self.entities.get("volume")} - {None}
 
     def _sample(self, entity, now, state, unit, samples, pending):
         previous = self.last_states.get(entity)
@@ -304,18 +521,22 @@ class VehicleRuntime:
         floor = update_floor(self)
         if changed and floor and previous is not None and now - previous[2] < floor:
             changed = False
-        heartbeat = entity in self.charger_entities and (previous is None or now - previous[2] >= max(300, floor))
+        # The refuel detector needs two readings within a tolerance to set its baseline. A parked car changes its fuel
+        # reading rarely, so while detection is on its fuel sensors get the same five-minute heartbeat as the chargers.
+        beats = self.charger_entities | self._refuel_heartbeat_entities()
+        heartbeat = entity in beats and (previous is None or now - previous[2] >= max(300, floor))
         if changed or heartbeat:
             samples.append((entity, now, state, unit))
             pending[entity] = (str(state), unit, now)
 
-    async def _write(self, samples, sessions):
+    async def _write(self, samples, sessions, refuels=()):
         """Save one batch. A temporary database error is retried with a growing delay; the write is idempotent."""
         delay = WRITE_RETRY_DELAY
+        extra = (list(refuels),) if refuels else ()  # detected refuels are saved in the same transaction
         for attempt in range(1, WRITE_ATTEMPTS + 1):
             # Run the write as its own task: cancelling the worker must not lose track of a write that is still in the executor.
             write = self.hass.async_create_task(
-                self.hub.db("record_update", self.vehicle, samples, sessions, self.engine.state))
+                self.hub.db("record_update", self.vehicle, samples, sessions, self.engine.state, *extra))
             self._inflight = write
             write.add_done_callback(self._write_finished)
             try:
@@ -389,17 +610,24 @@ class VehicleRuntime:
                     # The outage has already lasted OFFLINE_LIMIT: let the engine close the open charge now,
                     # instead of starting its own unreachable timer again.
                     self.engine.state.setdefault("unknown_since", self._expired_since)
-                sessions = self.engine.feed(now, values.get("batt"), charging, self.capacity(), dc is not None and dc > .5, self.spike_jump())
+                plugged = {"on": True, "off": False}.get(values.get("plug"))
+                sessions = self.engine.feed(now, values.get("batt"), charging, self.capacity(), dc is not None and dc > .5,
+                                            jump=self.spike_jump(), plugged=plugged)
                 curve_entities = {key: self.entities.get(role) for key, role in (("ac", "ac"), ("dc", "dc"), ("battery", "batt"))}
                 for session in sessions:
                     session.setdefault("curve_entities", curve_entities)
                 if self.engine.state.get("session"):
                     self.engine.state["session"].setdefault("curve_entities", curve_entities)
-                await self._write(samples, sessions)
+                await self._seed_refuel_detector(samples)
+                refuels = self._detect_refuels(samples)
+                await self._write(samples, sessions, refuels)
                 self.last_states.update(pending)
-                closed = any(not session["live"] for session in sessions)
+                closed = any(not session["live"] for session in sessions) or bool(refuels)
+                if refuels:
+                    async_dispatcher_send(self.hass, CAR_LOG_SIGNAL, self.vehicle)
                 if closed:
                     self._summary_revision += 1
+                    self.signal_revision += 1
                 clock = time.monotonic()
                 if closed or clock - self._last_signal >= 1:
                     self._last_signal = clock
@@ -441,14 +669,31 @@ class VehicleRuntime:
         _LOGGER.warning("Companion shutdown for %s did not drain the queue; the write was %s, engine checkpoint not updated",
                         self.vehicle, outcome)
         # Written straight to the archive executor: hub.db's lock is held by the in-flight write, so waiting for it could hang stop().
-        # SQLite serialises the two writes; a marker that times out may still commit later, which the log records.
+        # SQLite serialises the two writes; a record that times out may still commit later. The event has its own id, so
+        # writing it again (below, or at the next start of this Home Assistant run) cannot count it twice.
+        event = {"id": uuid4().hex, "at": time.time(), "write": outcome}
+        self._unsaved_shutdowns().append(event)
+        job = asyncio.ensure_future(self.hass.async_add_executor_job(self.hub.archive.add_interrupted_shutdown, self.vehicle, event))
+
+        def done(finished):
+            if not finished.cancelled() and finished.exception() is None:
+                self._forget_shutdown(event)
+
+        job.add_done_callback(done)
         try:
-            await asyncio.wait_for(self.hass.async_add_executor_job(
-                self.hub.archive.put, self.vehicle, "archive_incomplete_shutdown", {"at": time.time(), "write": outcome}),
-                self.marker_timeout)
+            await asyncio.wait_for(asyncio.shield(job), self.marker_timeout)
         except asyncio.TimeoutError:
-            _LOGGER.error("Companion could not confirm the interrupted-shutdown marker for %s within %s s",
+            _LOGGER.error("Companion could not confirm the interrupted-shutdown record for %s within %s s",
                           self.vehicle, self.marker_timeout)
+        except Exception:  # noqa: BLE001 - stopping must complete
+            _LOGGER.error("Companion could not record the interrupted shutdown of %s", self.vehicle, exc_info=True)
+
+    def _unsaved_shutdowns(self):
+        return self.hub.__dict__.setdefault("pending_shutdowns", {}).setdefault(self.vehicle, [])
+
+    def _forget_shutdown(self, event):
+        if event in self._unsaved_shutdowns():
+            self._unsaved_shutdowns().remove(event)
 
     async def _maintain_storage(self):
         """Keep maintenance bounded and separate from committed charging state."""
@@ -471,15 +716,24 @@ class VehicleRuntime:
         if self._refresh_task and not self._refresh_task.done():
             self._refresh_task.cancel()
         self._refresh_task = None
-        if getattr(self, "plan_log", None) is not None:
-            await self.plan_log.stop()
-        if getattr(self, "car_log", None) is not None:
-            await self.car_log.stop()
+        if self._refuel_recovery is not None and not self._refuel_recovery.done():
+            self._refuel_recovery.cancel()
+        for name in ("plan_log", "car_log"):
+            if getattr(self, name, None) is not None:
+                try:
+                    await asyncio.wait_for(getattr(self, name).stop(), self.stop_timeout)
+                except Exception:  # noqa: BLE001
+                    _LOGGER.warning("The %s state for %s could not be stopped cleanly", name, self.vehicle)
         if hasattr(self, "preconditioning"):
             try:
                 await asyncio.wait_for(self.preconditioning.stop(), self.stop_timeout)
             except Exception:  # noqa: BLE001
                 _LOGGER.warning("Preconditioning state for %s could not be saved", self.vehicle)
+        if hasattr(self, "charger_limit"):
+            try:
+                await asyncio.wait_for(self.charger_limit.stop(), self.stop_timeout)
+            except Exception:  # noqa: BLE001
+                _LOGGER.warning("Charger limit state for %s could not be saved", self.vehicle)
         if hasattr(self, "notifications"):
             # The notification store takes the hub lock, which a stuck archive write may hold; bound it so shutdown cannot hang here.
             try:
@@ -587,40 +841,62 @@ class VehicleRuntime:
         priced = [row for row in completed if row["pricing"].get("cost") is not None]
         from datetime import datetime, timezone
         buckets = {}
-        period = {"sessions": 0, "energy": 0, "cost": 0, "unpriced": 0, "paid_sessions": 0, "paid_energy": 0, "free_sessions": 0, "free_energy": 0, "battery_estimated": 0}
+        period = {"sessions": 0, "energy": 0, "cost": 0, "unpriced": 0, "paid_sessions": 0, "paid_energy": 0, "free_sessions": 0, "free_energy": 0, "battery_estimated": 0,
+                  "charger_energy": 0, "battery_energy": 0, "energy_mixed": False, "cost_estimated": False}
         for row in rows:
             day = dt_util.as_local(datetime.fromtimestamp(row["s"] / 1000, timezone.utc)).replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000
-            bucket = buckets.setdefault(day, {"s": day, "live": False, "pricing": {"energy": 0, "cost": 0}, "unpriced_count": 0, "split": {"free": 0, "paid": 0, "unpriced": 0}})
+            bucket = buckets.setdefault(day, {"s": day, "live": False, "pricing": {"energy": 0, "cost": 0, "cost_estimated": False, "charger_energy": 0, "battery_energy": 0, "energy_mixed": False}, "split": {"free": 0, "paid": 0, "unpriced": 0}, "sessions": 0, "unpriced_sessions": 0})
+            bucket["sessions"] += 1
+            bucket["unpriced_sessions"] += 1 if row["pricing"].get("cost") is None else 0
             energy = row["pricing"].get("energy")
-            bucket["pricing"]["energy"] += energy if energy is not None else row.get("kwh") or 0
-            split_cost = row["pricing"].get("cost")
-            split_state = "unpriced" if split_cost is None else ("free" if split_cost == 0 else "paid")
-            bucket["split"][split_state] += energy if energy is not None else row.get("kwh") or 0
             amount = energy if energy is not None else row.get("kwh") or 0
+            # Charger-side and battery-side energy stay apart (no loss is invented, neither is converted to the other).
+            side = "charger_energy" if energy is not None else "battery_energy"
+            bucket["pricing"]["energy"] += amount
+            bucket["pricing"][side] += amount
+            bucket["pricing"]["energy_mixed"] = bool(bucket["pricing"]["charger_energy"] and bucket["pricing"]["battery_energy"])
+            split_cost = row["pricing"].get("cost")
+            is_free = bool(row["pricing"].get("free"))
+            split_state = "unpriced" if split_cost is None else ("free" if is_free else "paid")
+            bucket["split"][split_state] += amount
             cost = row["pricing"].get("cost")
             period["sessions"] += 1
             if row["pricing"].get("source") in ("battery", "fallback") and energy is not None:
                 period["battery_estimated"] += 1
             period["energy"] += amount
+            period[side] += amount
+            period["energy_mixed"] = bool(period["charger_energy"] and period["battery_energy"])
             if cost is None:
                 period["unpriced"] += 1
-            elif cost == 0:
+            elif is_free:
                 period["free_sessions"] += 1
                 period["free_energy"] += amount
             else:
                 period["paid_sessions"] += 1
                 period["paid_energy"] += amount
                 period["cost"] += cost
-            if row["pricing"].get("cost") is None:
-                bucket["unpriced_count"] += 1
-            else:
+                period["cost_estimated"] = period["cost_estimated"] or bool(row["pricing"].get("cost_estimated"))
+            if row["pricing"].get("cost") is not None:
                 bucket["pricing"]["cost"] += row["pricing"]["cost"]
+                bucket["pricing"]["cost_estimated"] = bucket["pricing"]["cost_estimated"] or bool(row["pricing"].get("cost_estimated"))
+        charger_rows = [row for row in completed if row["pricing"].get("energy") is not None]
+        battery_rows = [row for row in completed if row["pricing"].get("energy") is None]
+        charger_energy = sum(row["pricing"]["energy"] for row in charger_rows)
+        battery_energy = sum(row.get("kwh") or 0 for row in battery_rows)
         result = {"total": len(completed), "priced": len(priced), "unpriced": len(completed)-len(priced),
+                  "charger_energy": charger_energy, "battery_energy": battery_energy,
+                  "energy_mixed": bool(charger_rows and battery_rows),
                   "cost": sum(row["pricing"]["cost"] for row in priced),
                   "energy": sum(row["pricing"].get("energy") if row["pricing"].get("energy") is not None else row.get("kwh") or 0 for row in completed),
                   "battery_estimated": sum(1 for row in completed if row["pricing"].get("source") in ("battery", "fallback") and row["pricing"].get("energy") is not None),
                   "period": period,
                   "chart_rows": list(buckets.values())}
+        # BF-22L: "charger_energy" is charger-side energy, measured or estimated from the battery with the profile's
+        # efficiency; it never meant "measured by the charger". energy_sources splits basis and certainty per session.
+        from .pricing import energy_sources
+        result["cost_estimated"] = any(row["pricing"].get("cost_estimated") for row in priced)  # totals are marked like their rows
+        result["energy_sources"] = energy_sources((row["pricing"], row.get("kwh")) for row in completed)
+        period["energy_sources"] = energy_sources((row["pricing"], row.get("kwh")) for row in rows)
         self._dashboard_cache = (key, deepcopy(result))
         return result
 
@@ -653,9 +929,10 @@ class VehicleRuntime:
             profile_id = (record.get("profile") or {}).get("id") if record else None
             row["profile_removed"] = bool(profile_id and profile_id != "manual" and
                                           not any(p.get("id") == profile_id for p in settings.get("profiles", [])))
-            if row.get("recovered_pricing") and row.get("recovered_assignment") == record:
-                row["pricing"], row["assignment"] = row["recovered_pricing"], record
-                continue
+            # Older versions stored a price the browser worked out for recovered charges; it is ignored and the backend
+            # prices the charge itself, so the saved session stays untouched (no migration) and the cost is always its own.
+            row.pop("recovered_pricing", None)
+            row.pop("recovered_assignment", None)
             fingerprint = json.dumps([row, record], sort_keys=True)
             cached = cache.get(row["id"])
             if not row["live"] and cached and cached[0] == fingerprint:
@@ -708,7 +985,7 @@ class VehicleRuntime:
         revision = self._summary_revision
         rows = [row for row in await self._shared_priced(("summary",), None, None) if not row["live"]]
         values = {"sessions": len(rows), "battery_kwh": round(sum(row.get("kwh") or 0 for row in rows), 4),
-                  "cost": round(sum(row["pricing"]["cost"] or 0 for row in rows), 4),
+                  "cost": round(sum(row["pricing"]["cost"] for row in rows if row["pricing"]["cost"] is not None), 4),
                   "unpriced": sum(row["pricing"]["cost"] is None for row in rows)}
         if revision == self._summary_revision:  # only a successful, current calculation is cached
             self._summary_cache = (revision, values)

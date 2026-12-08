@@ -35,13 +35,13 @@
 5. Choose paint colour and wheels, then complete setup.
 6. Open **Deepal Companion** in the sidebar.
 
-Paint, wheels and vehicle type can be changed later in **Card Settings → Advanced**. With **Automatic**, a car with fuel sensors is a hybrid and any other car is electric; Electric hides all fuel items (see [Vehicle type](SETTINGS.md#vehicle-type)). Hybrid full-tank range defaults to **940 km**. Fuel percentage and litres come from the vehicle’s fuel-level and fuel-volume sensors; no tank capacity is required.
+Car colour and wheels can be changed later in **Settings → Card & appearance → Vehicle**, and the vehicle type there too. With **Automatic**, a car with fuel sensors is a hybrid and any other car is electric; Electric hides all fuel items (see [Vehicle type](SETTINGS.md#vehicle-type)). Hybrid full-tank range defaults to **940 km**. Fuel percentage and litres come from the vehicle’s fuel-level and fuel-volume sensors; no tank capacity is required.
 
 ## Add the card to a dashboard
 
-1. Open **Deepal Companion → Card Settings**.
+1. Open **Deepal Companion → Settings → Card & appearance**.
 2. Select the card profile you want to use.
-3. Choose **Add to dashboard** near the top of the page.
+3. Choose **Add to dashboard** (also at the bottom of **Settings**).
 4. Select the destination dashboard and view, then confirm.
 5. Open that dashboard and check the card.
 
@@ -60,6 +60,8 @@ The card is bundled and registered by Companion. A separate frontend download or
 
 ## Update Companion
 
+**Upgrading to 2.1.0 from 2.0.0 or a 2.0.1 beta:** make a backup first (see **Back up your data** below and take a Home Assistant backup). 2.1.0 uses database version 3, which 2.0.0 and the betas before 2.0.1-b6 cannot open, so going back to them needs that backup. Your settings, card profiles, charges, refuellings, maintenance records and notification rules are kept. The separate Companion pages are replaced by the Control Center; old links and dashboard cards keep working.
+
 1. Install the update from **Settings → Marketplace → Deepal Companion**. On earlier versions, use **HACS → Deepal Companion**.
 2. Restart Home Assistant.
 3. Fully reload the browser or reopen the Home Assistant app.
@@ -69,9 +71,9 @@ For manual updates, replace the `deepal_companion` component folder with the new
 
 ## Back up your data
 
-1. Open **Deepal Companion → Sessions**.
-2. Open **Data options** at the bottom.
-3. Choose **Database backup** and save the file.
+1. Open **Deepal Companion → Settings → Data management**.
+2. Choose **Database backup** (administrators). It writes a copy of the database next to it on the Home Assistant server.
+3. Copy that file somewhere safe.
 4. Use **Export JSON** if you also want a readable copy of the archive.
 
 Keep Home Assistant backups as well. Companion’s archive is stored in `/config/.storage/deepal_companion.sqlite`.

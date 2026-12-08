@@ -15,12 +15,24 @@ from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
-from .const import CAR_LOG_SIGNAL, CARD_PANEL_URL, DEFAULT_PROFILES, DOMAIN, PLAN_SIGNAL, RANGES, SIGNAL
+from .const import CAR_LOG_SIGNAL, CARD_PANEL_URL, DEFAULT_PROFILES, DOMAIN, PLAN_SIGNAL, RANGES, SHARED_KEYS, SIGNAL
 from .database import UNDO_DAYS
+from .pricing import charge_day_totals, expense_summary, refuel_day_totals
 
 _LOGGER = logging.getLogger(__name__)
 ENTITY = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 SOURCES = {"battery", "total", "session", "power"}
+
+
+def ha_zone(hass):
+    """The Home Assistant time zone (Settings → System → General), for calendar-day totals; UTC when it is not valid."""
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    name = getattr(getattr(hass, "config", None), "time_zone", None)
+    try:
+        return ZoneInfo(name) if isinstance(name, str) and name else timezone.utc
+    except (ValueError, KeyError, OSError):
+        return timezone.utc
 
 
 def timestamp(value, fallback):
@@ -61,6 +73,8 @@ def validate_costs(data):
             raise ValueError("Choose an energy or power sensor")
         if not isinstance(p.get("free"), bool):
             raise ValueError("Free must be true or false")
+        if "default" in p and not isinstance(p["default"], bool):
+            raise ValueError("Default must be true or false")
         n = p.get("efficiency")
         if isinstance(n, bool) or not isinstance(n, (int, float)) or not 1 <= n <= 100:
             raise ValueError("Efficiency must be between 1 and 100")
@@ -73,6 +87,8 @@ def validate_costs(data):
         if p["id"] in ids:
             raise ValueError("Duplicate location identity")
         ids.add(p["id"])
+    if sum(1 for p in data["profiles"] if p.get("default")) > 1:
+        raise ValueError("Only one charging profile can be suggested for new charges")
     for key, record in data["sessions"].items():
         if not key.isdigit() or not 0 <= int(key) <= time.time() + 86400:
             raise ValueError("Invalid charging session timestamp")
@@ -88,6 +104,56 @@ def validate_costs(data):
             raise ValueError("A free charge cannot have a nonzero total paid")
     check_json(data)
     return data
+
+
+def validate_import_rows(rows):
+    """Check every recovered session row before anything is written. Pure: no Home Assistant or database access."""
+    for row in rows:
+        if not isinstance(row, dict) or row.get("live") or row.get("gap"):
+            raise ValueError("Only completed, continuous sessions can be archived")
+        for key, maximum in (("s", (time.time()+60)*1000), ("e", (time.time()+60)*1000), ("from", 100), ("to", 100), ("kwh", 500), ("capacity", 500)):
+            n = row.get(key)
+            if type(n) not in (int, float) or not math.isfinite(n) or not 0 <= n <= maximum:
+                raise ValueError("Invalid recovered session " + key)
+        if row["e"] <= row["s"] or row["to"] <= row["from"]:
+            raise ValueError("Invalid charging interval")
+        hours = (row["e"] - row["s"]) / 3600000
+        if hours > 7 * 24:
+            raise ValueError("A charging session cannot last more than 7 days")
+        if row["kwh"] > 400 * hours + 1:
+            raise ValueError("Charged energy is not plausible for the session length")
+        curve = row.get("curve", {})
+        if not isinstance(curve, dict) or set(curve) - {"ac", "dc", "battery"}:
+            raise ValueError("Invalid charging curve")
+        for samples in curve.values():
+            if not isinstance(samples, list) or len(samples) > 10000:
+                raise ValueError("Charging curve is too large")
+            last_time = None
+            for point in samples:
+                if not isinstance(point, list) or len(point) != 2 or type(point[0]) not in (int,float) or not math.isfinite(point[0]) or not row["s"]-86400000 <= point[0] <= row["e"]:
+                    raise ValueError("Invalid charging curve timestamp")
+                if last_time is not None and point[0] < last_time:
+                    raise ValueError("Charging curve readings must be in time order")
+                last_time = point[0]
+                if point[1] is not None and (type(point[1]) not in (int,float) or not math.isfinite(point[1]) or not 0 <= point[1] <= 100000):
+                    raise ValueError("Invalid charging curve reading")
+        pricing = row.get("pricing", {})
+        if not isinstance(pricing, dict):
+            raise ValueError("Invalid recovered pricing")
+        for key in ("energy", "cost"):
+            n = pricing.get(key)
+            if n is not None and (type(n) not in (int,float) or not math.isfinite(n) or not 0 <= n <= 1000000000):
+                raise ValueError("Invalid recovered " + key)
+
+
+
+async def _reload_vehicle_config(runtime):
+    """Shared settings changed but the entity mapping did not: read the vehicle settings again without a full refresh."""
+    try:
+        runtime.config = (await runtime.hub.db("config", runtime.vehicle))["config"]
+        runtime._summary_revision += 1
+    except Exception:
+        _LOGGER.warning("Saved, but Companion could not reload the vehicle settings yet; they apply on the next update", exc_info=True)
 
 
 async def _refresh_after_write(runtime):
@@ -110,6 +176,107 @@ def authorize(connection, runtime):
     optional = {e for e in optional if e and e != anchor and (states is None or states.get(e) is not None)}
     if not all(connection.user.permissions.check_entity(entity, POLICY_READ) for entity in {anchor, *optional}):
         raise PermissionError("You do not have access to this vehicle")
+
+
+def _has_fuel(runtime):
+    try:
+        return bool(runtime.has_fuel())
+    except Exception:  # noqa: BLE001 - a runtime still starting has no fuel answer yet
+        return False
+
+
+def maintenance_card(runtime):
+    """The Next Service result for the card, calculated here; None while maintenance is not loaded."""
+    manager = getattr(runtime, "maintenance", None)
+    try:
+        return manager.card() if manager is not None else None
+    except Exception:  # noqa: BLE001 - a maintenance problem must never stop the card from loading
+        _LOGGER.exception("Maintenance summary failed")
+        return None
+
+
+async def refuel_prompt(runtime):
+    """Detected refuellings still waiting for a cost, for the card strip; None for an electric car or with detection off."""
+    enabled = getattr(runtime, "refuel_enabled", None)
+    if not callable(enabled) or not enabled():
+        return None
+    pending = await runtime.hub.db("pending_refuels", runtime.vehicle)
+    return pending if pending["count"] else None
+
+
+async def refuel_request(hass, runtime, vehicle, op, data):
+    """Petrol refuellings of a plug-in hybrid. Reads are open to every user of the vehicle; changes need an administrator
+    (checked by the caller, like charging costs). An electric car has no refuellings and accepts no changes."""
+    hub = hass.data[DOMAIN]
+    if not _has_fuel(runtime):
+        if op == "refuel_list":
+            return {"rows": [], "summary": None, "total": None, "available": False}
+        raise ValueError("Refuelling is only available for a plug-in hybrid")
+    currency = getattr(getattr(hass, "config", None), "currency", None) or "EUR"  # the Home Assistant currency at saving time
+    ident = data.get("id")
+    if op in {"refuel_save", "refuel_remove"} and (not isinstance(ident, str) or not 1 <= len(ident) <= 80):
+        raise ValueError("Choose a refuelling")
+    if op == "refuel_list":
+        end = timestamp(data.get("end_time"), time.time() + 86400)
+        start = timestamp(data.get("start_time"), end - 400 * 86400)
+        if end < start or end - start > 3700 * 86400:
+            raise ValueError("Invalid refuelling period")
+        odometer = getattr(runtime, "entities", {}).get("odo")
+        def load(snap):
+            rows = snap.refuels(vehicle, start, end)
+            return {"rows": rows, "summary": _summary(rows), "total": snap.refuel_summary(vehicle, 0, time.time() + 86400),
+                    "pending": snap.pending_refuels(vehicle)["count"], "average": snap.fuel_average(vehicle, odometer)}
+        result = await hub.read_db(load)
+        enabled = getattr(runtime, "refuel_enabled", None)
+        result.update(available=True, detection=bool(callable(enabled) and enabled()), currency=currency)
+        # the Per day amounts of the Energy sheet: added up here, never in the browser
+        result["day_totals"] = refuel_day_totals(result.get("rows"), ha_zone(hass), currency)
+        return result
+    if op == "refuel_pending":
+        return await hub.db("pending_refuels", vehicle)
+    if op == "refuel_save":
+        changes = data.get("changes")
+        if not isinstance(changes, dict) or not changes or set(changes) - {"litres", "total", "t"}:
+            raise ValueError("Expected litres, total paid or a time")
+        return {"row": await hub.db("save_refuel", vehicle, ident, changes, data.get("revision"), currency)}
+    if op == "refuel_create":
+        return await hub.db("create_refuel", vehicle, data.get("t"), data.get("litres"), data.get("total"), currency, data.get("force") is True)
+    if op == "refuel_remove":
+        if data.get("action") not in {"dismiss", "delete", "restore"}:
+            raise ValueError("Unknown refuelling action")
+        return {"row": await hub.db("remove_refuel", vehicle, ident, data["action"], data.get("revision"))}
+    raise ValueError("Unknown Companion operation")
+
+
+async def expenses_request(hass, runtime, vehicle, data):
+    """The recorded expenses of a period (electricity, fuel and the total, the daily amounts and the average prices), the one
+    place these figures are computed; the cards only format and draw them. Reads are open to every user of the vehicle.
+    The optional previous_start_time/previous_end_time give the same figures for the period to compare with (no daily list)."""
+    hub = hass.data[DOMAIN]
+    zone, currency = ha_zone(hass), getattr(getattr(hass, "config", None), "currency", None) or "EUR"
+    has_fuel = _has_fuel(runtime)
+
+    async def period(start, end, daily):
+        if end < start or end - start > 32 * 86400:
+            raise ValueError("Choose a period of up to 32 days")
+        dashboard = await runtime.charging_dashboard(start, end)
+        rows = await hub.read_db(lambda snap: snap.refuels(vehicle, start, end)) if has_fuel else []
+        out = expense_summary(dashboard["period"], dashboard["chart_rows"], rows, start * 1000, end * 1000, zone, currency, has_fuel)
+        if not daily:
+            out.pop("days")
+        return out
+    end = timestamp(data.get("end_time"), time.time())
+    start = timestamp(data.get("start_time"), end - 30 * 86400)
+    result = await period(start, end, True)
+    if "previous_start_time" in data or "previous_end_time" in data:
+        prev_end = timestamp(data.get("previous_end_time"), start)
+        result["previous"] = await period(timestamp(data.get("previous_start_time"), prev_end - (end - start)), prev_end, False)
+    return result
+
+
+def _summary(rows):
+    from .refuel import summarise
+    return summarise(rows)
 
 
 @websocket_api.websocket_command({
@@ -137,6 +304,44 @@ async def request(hass, connection, msg):
                         pass
             connection.send_result(msg["id"], result)
             return
+        if op in {"user_hint_get", "user_hint_dismiss"}:
+            if data.get("hint", "start") != "start":
+                raise ValueError("Unknown hint")
+            user = str(connection.user.id)
+            if op == "user_hint_dismiss":
+                await hub.db("set_user_flag", user, "hint_start")
+            connection.send_result(msg["id"], {"dismissed": bool(await hub.db("user_flag", user, "hint_start"))})
+            return
+        if op == "settings_get":
+            # One read for a whole page: the profile and vehicle (when a vehicle is chosen) plus the integration settings.
+            from .phone_text import language_choice
+            profile = vehicle_settings = None
+            if vehicle:
+                runtime = hub.vehicles.get(vehicle)
+                if runtime is None:
+                    raise ValueError("Vehicle is not loaded")
+                authorize(connection, runtime)
+                def load(snap):
+                    listed = next((item for item in snap.list_vehicles() if item["id"] == vehicle), None)
+                    if listed is None:
+                        raise ValueError("Vehicle is not loaded")
+                    return snap.config(vehicle, msg.get("view_id")), listed
+                profile, listed = await hub.read_db(load)  # one snapshot: the profile and the vehicle list agree
+                profile["charge_prompt"] = await hub.db("charge_prompt", vehicle, str(connection.user.id))
+                profile["refuel_prompt"] = await refuel_prompt(runtime)
+                vehicle_settings = {"id": listed["id"], "name": listed["name"], "views": listed["views"],
+                                    "config": {k: v for k, v in listed["config"].items() if not k.startswith("_") and k != "battery_entity"}}
+            connection.send_result(msg["id"], {
+                "profile": profile, "vehicle": vehicle_settings,
+                "integration": {
+                    "update_rate": hub.update_rate, "language": language_choice(hass),
+                    # Everyone may read the card page settings; only an administrator may change them (card_panel op).
+                    "card_panel": {"sidebar": hub.card_panel_in_sidebar, "url": "/" + CARD_PANEL_URL, **hub.card_panel_pin,
+                                   "can_edit": bool(connection.user.is_admin)},
+                    "can_edit": bool(connection.user.is_admin),
+                },
+            })
+            return
         if op in {"notification_language_get", "notification_language_set"}:
             from .phone_text import language_choice
             if op == "notification_language_set":
@@ -156,9 +361,18 @@ async def request(hass, connection, msg):
         if runtime is None:
             raise ValueError("Vehicle is not loaded")
         authorize(connection, runtime)
-        if op in {"config_patch", "view", "costs_set", "backup", "charge_profile_assign", "sessions_import",
-                  "session_delete", "session_restore", "sessions_deleted", "session_mode", "curve_exclude"} and not connection.user.is_admin:
+        if op in {"config_patch", "view", "costs_set", "costs_reprice", "backup", "charge_profile_assign", "sessions_import",
+                  "session_delete", "session_restore", "sessions_deleted", "session_mode", "curve_exclude",
+                  "refuel_save", "refuel_create", "refuel_remove"} and not connection.user.is_admin:
             raise PermissionError("Administrator access is required to change shared Companion data")
+        if op == "notifications_unread":
+            # Every user of the vehicle reads only their own unread count. Templates, devices and activity
+            # history stay administrator-only in the block below.
+            engine = getattr(runtime, "notifications", None)
+            if engine is None:
+                raise ValueError("Companion is still starting. Try again in a moment.")
+            connection.send_result(msg["id"], await engine.unread(str(connection.user.id), data.get("mark") is True))
+            return
         if op.startswith("notifications_"):
             if not connection.user.is_admin:
                 raise PermissionError("Administrator access is required for notification templates and devices")
@@ -213,14 +427,17 @@ async def request(hass, connection, msg):
                 raise ValueError("Companion is still starting. Try again in a moment.")
             if op == "precondition_get":
                 result = ctl.snapshot()
-            elif op in ("precondition_start", "precondition_stop", "precondition_refresh") and not connection.user.permissions.check_entity(ctl.entity("climate.cabin_climate"), POLICY_CONTROL):
+            elif op in ("precondition_start", "precondition_stop", "precondition_refresh", "precondition_comfort") and not connection.user.permissions.check_entity(ctl.entity("climate.cabin_climate"), POLICY_CONTROL):
                 raise PermissionError("You do not have permission to control this vehicle's climate")
             elif op == "precondition_refresh":
-                result = await ctl.refresh_now()
+                result = await ctl.refresh_now(user=connection.user)
             elif op == "precondition_start":
-                result = await ctl.request_start(data.get("temperature"), data.get("duration"), source="manual")
+                result = await ctl.request_start(data.get("temperature"), data.get("duration"), source="manual", comfort=data.get("comfort"),
+                                                 user=connection.user, context=connection.context(msg))
+            elif op == "precondition_comfort":
+                result = await ctl.set_comfort(data.get("area"), data.get("kind"), data.get("value"), user=connection.user, context=connection.context(msg))
             elif op == "precondition_stop":
-                result = await ctl.request_stop(source="manual")
+                result = await ctl.request_stop(source="manual", user=connection.user, context=connection.context(msg))
             elif op == "precondition_test":
                 if not connection.user.is_admin:
                     raise PermissionError("Administrator access is required to send a test notification")
@@ -238,18 +455,73 @@ async def request(hass, connection, msg):
             if connection.user.is_admin and getattr(runtime, "notifications", None) is not None:
                 # every answer carries the phone list, so the page never loses it after a save or command
                 result["recipients"] = [{"svc": r["svc"], "name": r["name"]} for r in runtime.notifications.recipients()]
+        elif op.startswith("charger_limit_"):
+            ctl = getattr(runtime, "charger_limit", None)
+            if ctl is None:
+                raise ValueError("Companion is still starting. Try again in a moment.")
+            if op == "charger_limit_get":
+                result = ctl.snapshot()
+                if connection.user.is_admin:
+                    result["devices"] = ctl.devices()
+                    result.update(ctl.choices())
+                    if ctl.config["device_id"]:
+                        result["entities"] = ctl.entities_of(ctl.config["device_id"])
+            elif not connection.user.is_admin:
+                raise PermissionError("Administrator access is required to change the charger limit")
+            elif op == "charger_limit_set":
+                result = await ctl.save(data.get("value", {}))
+                result["devices"] = ctl.devices()
+                result.update(ctl.choices())
+                if ctl.config["device_id"]:
+                    result["entities"] = ctl.entities_of(ctl.config["device_id"])
+            elif op == "charger_limit_resume":
+                result = await ctl.resume()
+            elif op == "charger_limit_test":
+                result = ctl.start_test()
+            else:
+                raise ValueError("Unknown charger limit operation")
         elif op == "health_get":
             from .health import build_health
             result = await build_health(runtime)
+            result["can_dismiss"] = bool(connection.user.is_admin)
+        elif op == "health_dismiss":
+            # Hides one past event (a dismiss_key row) until a new one happens. Nothing else changes; no vehicle command.
+            from .health import build_health
+            if not connection.user.is_admin:
+                raise PermissionError("Administrator access is required to dismiss a health alert")
+            ident, key = data.get("id"), data.get("key")
+            if not isinstance(ident, str) or not isinstance(key, str) or not key or len(ident) > 80 or len(key) > 500:
+                raise ValueError("Choose a health alert")
+            current = await build_health(runtime)
+            if not any(c["id"] == ident and c.get("dismiss_key") == key and (c["status"] != "ok" or (c.get("attention") and not c.get("dismissed"))) for c in current["checks"]):
+                raise ValueError("This alert has changed. Check the list again.")
+            await hub.db("dismiss_health", vehicle, ident, key)
+            result = await build_health(runtime)
+            result["can_dismiss"] = True
         elif op == "car_log_get":
             from .car_log import view as car_log_view
             result = await car_log_view(runtime, data)
         elif op == "plan_debug_get":
-            from .plan_health import debug_view
+            from .plan_health import debug_view, plan_access
             result = debug_view(runtime)
+            result["access"] = plan_access(runtime, connection.user)
+        elif op == "plan_access":
+            from .plan_health import plan_access
+            result = plan_access(runtime, connection.user)
+        elif op == "plan_set":
+            # The same authorization for the vehicle card and the Control Center: entity control permission, checked here.
+            from .plan_health import set_plan
+            result = await set_plan(hass, runtime, connection.user, data, connection.context(msg))
         elif op == "config_get":
             result = await hub.read_db(lambda snap: snap.config(vehicle, msg.get("view_id")))
             result["charge_prompt"] = await hub.db("charge_prompt", vehicle, str(connection.user.id))
+            result["refuel_prompt"] = await refuel_prompt(runtime)
+            result["maintenance"] = maintenance_card(runtime)
+        elif op.startswith("maintenance_"):
+            from .maintenance import request as maintenance_request
+            result = await maintenance_request(runtime, hass, op, data, bool(connection.user.is_admin))
+        elif op.startswith("refuel_"):
+            result = await refuel_request(hass, runtime, vehicle, op, data)
         elif op == "charge_prompt_dismiss":
             session = data.get("session_id")
             if not isinstance(session, str):
@@ -273,6 +545,10 @@ async def request(hass, connection, msg):
             for key, (low, high) in RANGES.items():
                 if key in patch and (isinstance(patch[key], bool) or not isinstance(patch[key], (int, float)) or not low <= patch[key] <= high):
                     raise ValueError("%s must be between %s and %s" % (key.replace("_", " "), low, high))
+            if "refuel_detection" in patch and not isinstance(patch["refuel_detection"], bool):
+                raise ValueError("Refuelling detection must be on or off")
+            if "refuel_source" in patch and patch["refuel_source"] not in ("level", "volume"):
+                raise ValueError("Choose the fuel level or the fuel volume")
             for key in patch:
                 if key.startswith("notify_") and key.endswith("_level") and patch[key] not in ("red", "orange", "yellow", "green"):
                     raise ValueError("Choose red, orange, yellow or green")
@@ -289,8 +565,18 @@ async def request(hass, connection, msg):
                 raise ValueError("Invalid entity prefix")
             if "entities" in patch and (not isinstance(patch["entities"], dict) or any(not ENTITY.fullmatch(v) for v in patch["entities"].values())):
                 raise ValueError("Invalid entity mapping")
-            result = await hub.db("patch_config", vehicle, msg.get("view_id"), patch, bool(data.get("reset")), expected_revision)
-            await _refresh_after_write(runtime)
+            result = await hub.db("patch_config", vehicle, msg.get("view_id"), patch, expected_revision)
+            shared = set(patch) & SHARED_KEYS
+            if shared & {"prefix", "entities"}:
+                await _refresh_after_write(runtime)  # the entity mapping may have changed: rebuild it
+            elif shared:
+                await _reload_vehicle_config(runtime)  # shared settings only: read them again, no registry scan
+                limiter = getattr(runtime, "charger_limit", None)
+                if "charge_target" in shared and limiter is not None:
+                    limiter._spawn(limiter.evaluate())  # the new target counts now, not at the next 15 s check
+                if shared & {"refuel_detection", "refuel_source"} and hasattr(runtime, "_start_refuel_recovery"):
+                    runtime._start_refuel_recovery()  # turned on later: look back once, like at startup
+            # a profile's own look settings never reach the runtime, so nothing to reload
         elif op == "view":
             name = str(data.get("name", ""))[:100].strip()
             result = await hub.db("view", vehicle, data.get("action"), msg.get("view_id"), name, data.get("source"))
@@ -309,6 +595,17 @@ async def request(hass, connection, msg):
                 await hub.db("save_costs", vehicle, value, data.get("expected"))
             await _refresh_after_write(runtime)
             result = {}
+        elif op == "costs_reprice":
+            profile_id, since = data.get("profile_id"), data.get("since")
+            if not isinstance(profile_id, str) or not 1 <= len(profile_id) <= 100:
+                raise ValueError("Choose a charging profile")
+            if type(since) not in (int, float) or not math.isfinite(since) or not 0 <= since <= (time.time() + 86400) * 1000:
+                raise ValueError("Choose a start date")
+            if not isinstance(data.get("expected_profile"), dict):
+                raise ValueError("Reload charging settings before saving")
+            result = {"updated": await hub.db("reprice_sessions", vehicle, profile_id, since, data["expected_profile"])}
+            if result["updated"]:
+                await _refresh_after_write(runtime)
         elif op == "history":
             ids = data.get("entity_ids", [])
             if not isinstance(ids, list) or len(ids) > 100 or any(not isinstance(e, str) or not ENTITY.fullmatch(e) for e in ids):
@@ -320,47 +617,13 @@ async def request(hass, connection, msg):
                 raise ValueError("Invalid history period")
             if end - start > 366*86400:
                 raise ValueError("Request at most 366 days of readings per query")
-            result = await hub.db("history", vehicle, ids, start, end)
+            # One read snapshot on its own connection: a long history read never holds the archive write lock.
+            result = await hub.read_history(lambda snap: snap.history(vehicle, ids, start, end))
         elif op == "sessions_import":
             rows = data.get("rows")
             if not isinstance(rows, list) or len(rows) > 500:
                 raise ValueError("Import up to 500 completed sessions at a time")
-            for row in rows:
-                if not isinstance(row, dict) or row.get("live") or row.get("gap"):
-                    raise ValueError("Only completed, continuous sessions can be archived")
-                for key, maximum in (("s", (time.time()+60)*1000), ("e", (time.time()+60)*1000), ("from", 100), ("to", 100), ("kwh", 500), ("capacity", 500)):
-                    n = row.get(key)
-                    if type(n) not in (int, float) or not math.isfinite(n) or not 0 <= n <= maximum:
-                        raise ValueError("Invalid recovered session " + key)
-                if row["e"] <= row["s"] or row["to"] <= row["from"]:
-                    raise ValueError("Invalid charging interval")
-                hours = (row["e"] - row["s"]) / 3600000
-                if hours > 7 * 24:
-                    raise ValueError("A charging session cannot last more than 7 days")
-                if row["kwh"] > 400 * hours + 1:
-                    raise ValueError("Charged energy is not plausible for the session length")
-                curve = row.get("curve", {})
-                if not isinstance(curve, dict) or set(curve) - {"ac", "dc", "battery"}:
-                    raise ValueError("Invalid charging curve")
-                for samples in curve.values():
-                    if not isinstance(samples, list) or len(samples) > 10000:
-                        raise ValueError("Charging curve is too large")
-                    last_time = None
-                    for point in samples:
-                        if not isinstance(point, list) or len(point) != 2 or type(point[0]) not in (int,float) or not math.isfinite(point[0]) or not row["s"]-86400000 <= point[0] <= row["e"]:
-                            raise ValueError("Invalid charging curve timestamp")
-                        if last_time is not None and point[0] < last_time:
-                            raise ValueError("Charging curve readings must be in time order")
-                        last_time = point[0]
-                        if point[1] is not None and (type(point[1]) not in (int,float) or not math.isfinite(point[1]) or not 0 <= point[1] <= 100000):
-                            raise ValueError("Invalid charging curve reading")
-                pricing = row.get("pricing", {})
-                if not isinstance(pricing, dict):
-                    raise ValueError("Invalid recovered pricing")
-                for key in ("energy", "cost"):
-                    n = pricing.get(key)
-                    if n is not None and (type(n) not in (int,float) or not math.isfinite(n) or not 0 <= n <= 1000000000):
-                        raise ValueError("Invalid recovered " + key)
+            await hass.async_add_executor_job(validate_import_rows, rows)  # a 500-row check must not block the event loop
             mapping = getattr(runtime, "entities", {})
             result = {"imported": await hub.db("import_sessions", vehicle, rows,
                                                {key: mapping.get(role) for key, role in (("ac","ac"),("dc","dc"),("battery","batt"))})}
@@ -430,9 +693,13 @@ async def request(hass, connection, msg):
                 result = await runtime.charging_dashboard(start, end)
             else:
                 result = await runtime.charging_dashboard()
+        elif op == "expenses_get":
+            result = await expenses_request(hass, runtime, vehicle, data)
         elif op == "sessions":
             start, end = timestamp(data.get("start_time"), 0), timestamp(data.get("end_time"), time.time())
             result = await runtime.priced_sessions(start, end)
+            if data.get("day_totals") is True:  # the Energy sheet's Per day charging cost, added up here, never in the browser
+                result = {"rows": result, "day_totals": charge_day_totals(result, ha_zone(hass))}
         elif op == "export":
             result = await hub.db("export", vehicle)
             if not connection.user.is_admin:
@@ -450,8 +717,9 @@ async def request(hass, connection, msg):
         else:
             raise ValueError("Unknown Companion operation")
         connection.send_result(msg["id"], result)
-        if op in {"config_patch", "view", "costs_set", "charge_prompt_dismiss", "charge_profile_assign",
-                  "session_delete", "session_restore", "session_mode", "curve_exclude"}:
+        if op in {"config_patch", "view", "costs_set", "costs_reprice", "charge_prompt_dismiss", "charge_profile_assign",
+                  "session_delete", "session_restore", "session_mode", "curve_exclude",
+                  "refuel_save", "refuel_create", "refuel_remove"}:
             hub.changed(vehicle)
     except PermissionError as err:
         connection.send_error(msg["id"], "unauthorized", str(err))
@@ -473,7 +741,7 @@ def subscribe(hass, connection, msg):
         if runtime:
             try:
                 authorize(connection, runtime)
-                connection.send_event(msg["id"], {"vehicle_id": vehicle})
+                connection.send_event(msg["id"], {"vehicle_id": vehicle, "revision": getattr(runtime, "signal_revision", 0)})
             except PermissionError:
                 pass
     connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL, changed)

@@ -1,7 +1,8 @@
 const assert=require('assert');
 module.exports=async page=>{
   const panel=page.locator('deepal-companion-panel');
-  const open=async()=>{await panel.evaluate(root=>root.shadowRoot.querySelector('[data-action=add-dashboard]').click());await panel.locator('.dashboard-add-dialog [data-dashboard-save]:not([disabled])').waitFor();};
+  /* "Add to dashboard" lives on the Control Center's Settings page */
+  const open=async()=>{await require('./cc_nav.cjs').go(page,'settings');await panel.locator('[data-act="add-dashboard"]').first().click();await panel.locator('.dashboard-add-dialog [data-dashboard-save]:not([disabled])').waitFor();};
   const pick=async(name,value)=>panel.locator('.dashboard-add-dialog [name='+name+']').evaluate((select,value)=>select._compPicker.dispatchEvent(new CustomEvent('value-changed',{detail:{value},bubbles:true})),value);
   const before=await page.evaluate(()=>window.calls.filter(c=>c.type==='lovelace/config/save').length);
   await open();await panel.locator('[data-dashboard-cancel]').click();

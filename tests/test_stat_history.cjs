@@ -21,5 +21,18 @@ module.exports=async page=>{
  assert(r.hours>=2,'Hourly buckets for the 7-day view');
  assert.equal(r.real[0].mean,5,'Real statistics are used unchanged when they exist');
  assert(!r.real[0].h,'Real statistics are not marked as fallback');
+ /* A sensor unit and a stored tyre unit are text, never markup. */
+ const safe=await page.evaluate(async()=>{
+  const card=document.getElementById('mobile'),bad='<img src=x onerror="window.__xss=1">',start=Date.now()-864e5;
+  const h={callWS:async()=>({'sensor.s05_x':[{start,mean:5,min:1,max:9,sum:5,change:5,state:5}]})};
+  const o={state:'5',attributes:{unit_of_measurement:bad,device_class:'distance'}},host=Object.assign(Object.create(card),{_rawHass:h,_hass:h,_stCache:null,_statsPart:null,_eobj:()=>o});
+  const part=host._stats(),box=document.createElement('div');part.el=box;part.range='7';
+  await part.load(box,'sensor.s05_x');
+  const Settings=customElements.get('deepal-companion-settings'),tyres=document.createElement('div');
+  tyres.innerHTML=Settings.prototype._tabTires.call(Object.create(Settings.prototype),{tire_unit:bad,tire_check:'limits',tire_min:2,tire_max:3});
+  return {tiles:box.querySelectorAll('.stk').length,injected:box.querySelectorAll('img').length+tyres.querySelectorAll('img').length};
+ });
+ assert(safe.tiles>0,'The statistics tiles were drawn');
+ assert.equal(safe.injected,0,'No markup from a unit reaches the page');
  console.log('PASS: statistics window falls back to recorder history for sensors without a state class, and keeps real statistics when present.');
 };

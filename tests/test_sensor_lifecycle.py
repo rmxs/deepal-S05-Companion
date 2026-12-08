@@ -46,6 +46,33 @@ class SensorLifecycleTests(unittest.IsolatedAsyncioTestCase):
         entity.hass = types.SimpleNamespace(async_create_task=asyncio.create_task)
         return entity
 
+    async def test_cost_is_unknown_when_no_session_is_priced_and_energy_basis_is_battery_only(self):
+        async def summary():
+            return {"sessions": 3, "battery_kwh": 5, "cost": 0, "unpriced": 3}
+        runtime = types.SimpleNamespace(vehicle="car", entry=types.SimpleNamespace(title="Car"), summary_values=summary,
+                                        hass=types.SimpleNamespace(config=types.SimpleNamespace(currency="EUR")))
+        states = {}
+        for key in ("cost", "sessions", "battery_kwh", "unpriced"):
+            entity = Sensor(runtime, key)
+            await entity.async_update()
+            states[key] = entity
+        self.assertIsNone(states["cost"]._attr_native_value)
+        self.assertEqual(states["sessions"]._attr_native_value, 3)
+        self.assertTrue(states["cost"]._attr_extra_state_attributes["cost_is_partial"])
+        self.assertEqual(states["cost"]._attr_extra_state_attributes["unpriced_sessions"], 3)
+        for key in ("cost", "sessions", "unpriced"):
+            self.assertNotIn("energy_basis", states[key]._attr_extra_state_attributes)
+        self.assertIn("energy_basis", states["battery_kwh"]._attr_extra_state_attributes)
+
+    async def test_partial_cost_keeps_the_priced_sum(self):
+        async def summary():
+            return {"sessions": 3, "battery_kwh": 5, "cost": 4.5, "unpriced": 1}
+        runtime = types.SimpleNamespace(vehicle="car", entry=types.SimpleNamespace(title="Car"), summary_values=summary,
+                                        hass=types.SimpleNamespace(config=types.SimpleNamespace(currency="EUR")))
+        entity = Sensor(runtime, "cost")
+        await entity.async_update()
+        self.assertEqual(entity._attr_native_value, 4.5)
+
     async def test_device_link_opens_companion_panel(self):
         async def fetch():
             return []
@@ -203,11 +230,13 @@ class SensorLifecycleTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 active -= 1
         entity = self.sensor_with(summary)
-        entity.SUMMARY_TIMEOUT = 0.05
+        # The timeout must be much longer than the burst below, or a slow machine lets the first timeout
+        # fire while changes are still arriving, which adds a third read and makes this test flaky.
+        entity.SUMMARY_TIMEOUT = 0.5
         for _ in range(20):
             entity._changed("car")
             await asyncio.sleep(0)
-        await wait_until(lambda: entity._update_task.done(), timeout=2)
+        await wait_until(lambda: entity._update_task.done(), timeout=5)
         self.assertEqual(max_active, 1)
         self.assertEqual(calls, 2)  # the first read, plus exactly one retry for the pending change
 

@@ -1,0 +1,832 @@
+/* Native Alert Center of the Control Center: Overview, Rules (by category), Delivery and Quiet hours, with a focused
+   editor per rule. It reads and writes through the one notification model (notification-model.js) and the existing
+   notifications_set operation, always with the expected (last read) value, so a change made elsewhere is merged or
+   reported by the backend exactly as on the Alert Center page.
+   - The master switch (value.enabled) never changes a rule's own preference.
+   - The chosen phones and every other rule are kept by every save.
+   - A draft (rule editor, delivery, quiet hours) is written only by its Save button; Cancel, Back, Escape, X and the
+     backdrop discard it. A switch in a list (master, one rule) is one immediate save.
+   - Custom alerts (saved rules without a preset) are created, edited, duplicated and deleted here. One made with the
+     editor keeps its condition rows in the preferences (ui.custom) and its condition is built from the same advanced
+     condition rows as the parked alerts; a rule written by hand keeps its own condition unless the user replaces it.
+   - "Send test" uses the existing notifications_test operation, only on request; "Why isn't it sending?" uses
+     notifications_explain and only reads. Nothing here sends a vehicle command.
+   - Live notifications (charging, climate, left open) each have their own page with every option, the icon and the test; a
+     preset button (Basic, Recommended, All) changes only which rules are on; the message editors insert the placeholders the
+     engine supports at the cursor; the icon picker offers searchable Material Design icons (mdi:) from the one icon list.
+   - options.only='quiet' is the Quiet hours sheet: the same model, draft, validation and save as the Quiet hours tab. */
+import {createNotificationRules} from './notification-rules.js?v=2.1.0&rev=20261208-04';
+import {readNotifications,compileNotifications} from './notification-model.js?v=2.1.0&rev=20261208-04';
+import {LIVE_KINDS,LIVE_ICONS,LIVE_GROUPS,LIVE_OPEN_ITEMS} from './companion-live.js?v=2.1.0&rev=20261208-04';
+
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const GROUPS={charge:['Charging events','mdi:lightning-bolt'],security:['Security & openings','mdi:shield-lock-outline'],tires:['Tyres','mdi:tire'],vehicle:['Vehicle warnings','mdi:car-info'],energy:['Battery & Range','mdi:battery-medium'],other:['Other alerts','mdi:bell-outline']};
+const ACTIONS={dismiss:'Dismiss',lock:'Lock vehicle',open:'Open dashboard'};
+const SEVERITY=[['info','Information'],['important','Important'],['critical','Critical']];
+const URL_RE=/^\/[\w\-./%]{0,160}$/;
+const clone=value=>structuredClone(value);
+const newId=()=>'custom_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const SAMPLE={open:'Front left door, Trunk',lights:'Low beam, Position lights',tires:'Front left 2.1 bar',warn:'ABS, 12V battery',warn_crit:'Brake system, Airbag',comfort:'Climate, Seat heating',unlocked:'Front left door'};
+/* The placeholders the notification engine fills in ({name} style, notifications.py) and what each one means. */
+const VARS={name:'Car name',battery:'Battery level',range:'Range',fuel_range:'Fuel range',minutes:'Minutes',items:'List of items',left:'Time left'};
+const CUSTOM_VARS=['name','battery','range','fuel_range'];
+const MORE_ICONS=['mdi:bell-outline','mdi:bell-alert','mdi:alert-outline','mdi:alert-octagon','mdi:car-info','mdi:car-tire-alert','mdi:tire','mdi:oil','mdi:wrench','mdi:key','mdi:key-alert','mdi:home','mdi:map-marker','mdi:parking','mdi:cellphone','mdi:wifi-off','mdi:cloud-off-outline','mdi:thermometer-alert','mdi:lightbulb-on','mdi:car-light-high','mdi:fuel','mdi:gas-station','mdi:water-percent','mdi:weather-snowy','mdi:weather-night','mdi:check','mdi:close-octagon','mdi:star','mdi:heart','mdi:flag'];
+const ALL_ICONS=[...new Set([...LIVE_ICONS,...MORE_ICONS])];
+const ICON_RE=/^mdi:[a-z0-9-]{1,80}$/;
+/* Presets: only which alerts are on (NF.presets). */
+const PRESET_LABELS=[['basic','Basic'],['recommended','Recommended'],['all','All']];
+/* Live notification numbers: draft value in the unit shown (minutes or percent), stored in seconds or percent (scale). */
+const liveNums=kind=>LIVE_KINDS[kind].rows.filter(row=>row.kind==='number');
+const WHY={pass:['Met','ok'],wait:['Waiting','warn'],block:['Not met','bad']};
+const toMin=hhmm=>{const [h,m]=String(hhmm||'').split(':').map(Number);return Number.isFinite(h)&&Number.isFinite(m)?h*60+m:null;};
+
+const CSS=`
+.ac{display:grid;gap:14px;min-width:0}
+.ac-tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;position:sticky;top:-1px;z-index:2;padding:3px;background:var(--card-background-color)}
+.ac-tabs::-webkit-scrollbar{display:none}
+.ac-tabs button{flex:1 0 auto;min-height:40px;font-size:13px}
+.ac-sec{display:grid;gap:12px;min-width:0}
+.ac-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:start}
+.ac-h{display:flex;align-items:center;gap:8px;margin:6px 2px 0;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--secondary-text-color)}
+.ac-h ha-icon{--mdc-icon-size:17px;color:var(--cc-ac)}
+.ac-rule{display:flex;align-items:center;gap:6px;border:1px solid var(--cc-line);border-radius:16px;background:var(--card-background-color);min-width:0}
+.ac-rule[data-on=false] .ac-open strong{color:var(--secondary-text-color)}.ac-rule[data-on=false] .ac-open>ha-icon{opacity:.6}
+.ac-open{flex:1;display:flex;align-items:center;gap:12px;min-width:0;min-height:60px;padding:10px 6px 10px 14px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:16px}
+.ac-open>ha-icon{--mdc-icon-size:22px;flex:none;color:var(--cc-ac)}
+.ac-open>span{display:grid;gap:2px;min-width:0}
+.ac-open strong{font-size:14px;font-weight:650;overflow-wrap:anywhere}
+.ac-open small{font-size:12px;color:var(--secondary-text-color);overflow-wrap:anywhere}
+.ac-rule .ccsw{margin-right:10px}
+.ac-stat{cursor:pointer}
+.ac-list{display:grid;gap:8px}
+.ac-log{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;border:1px solid var(--cc-line);font-size:13px;min-width:0}
+.ac-log>ha-icon{--mdc-icon-size:20px;flex:none;color:var(--secondary-text-color)}
+.ac-log>span:not(.chip){flex:1;display:grid;gap:2px;min-width:0}
+.ac-log small{font-size:11.5px;color:var(--secondary-text-color)}
+.ac-log b{font-weight:650;overflow-wrap:anywhere}
+.ac-two{display:grid;gap:12px;align-items:start;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+.ac-two>.fld{grid-row:span 3;grid-template-rows:subgrid;align-content:start}.ac-two>.fld>span:first-child{align-self:end}.ac-help{display:grid;align-content:start;gap:4px}
+.rp{display:grid;gap:10px;min-width:0}.rp-count{font-size:12.5px;color:var(--secondary-text-color)}
+.rp-pills{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
+.rp-pill{display:inline-flex;align-items:center;gap:2px;min-width:0;max-width:100%;min-height:40px;padding:0 2px 0 14px;border-radius:999px;border:1px solid rgba(var(--cc-ac-rgb),.45);background:rgba(var(--cc-ac-rgb),.14);font-size:13px;font-weight:600}
+.rp-pill>span{min-width:0;overflow-wrap:anywhere}
+.rp-pill[data-unavailable]{border-color:rgba(var(--ds-bad,248,113,113),.55);background:rgba(var(--ds-bad,248,113,113),.12)}
+.rp-pill button{display:grid;place-items:center;flex:none;width:36px;height:36px;border:0;border-radius:50%;background:transparent;color:inherit;cursor:pointer}.rp-pill ha-icon{--mdc-icon-size:16px}
+.rp-add{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;border-radius:999px;border:1px dashed var(--cc-line);background:transparent;color:var(--cc-ac);font:inherit;font-size:13px;font-weight:650;cursor:pointer}.rp-add ha-icon{--mdc-icon-size:18px}
+.rp-drop{display:grid;gap:8px}.rp-drop[hidden],.rp-drop .ac-phone[hidden]{display:none}.rp-drop .ac-list{max-height:260px;overflow:auto;overscroll-behavior:contain}
+.ac-nav{display:grid;gap:8px;justify-items:start;min-width:0}.ac-nav>[data-ac-navslot]{width:100%;min-width:0}.ac-nav .ac-chips button{min-height:36px}
+.ac-chips{display:flex;flex-wrap:wrap;gap:8px}
+.ac-chips button{min-height:40px;padding:8px 14px;border-radius:999px;border:1px solid var(--cc-line);background:var(--cc-soft);color:inherit;font:inherit;font-size:13px;font-weight:600}
+.ac-chips button[aria-pressed=true]{border-color:var(--cc-ac);background:rgba(var(--cc-ac-rgb),.16);color:var(--cc-ac)}
+.ac textarea{box-sizing:border-box;width:100%;min-height:88px;padding:10px 14px;border-radius:13px;border:1px solid var(--cc-line);background:var(--cc-soft);color:var(--primary-text-color);font:inherit;font-size:15px;resize:vertical}
+.ac .fld input[aria-invalid=true],.ac textarea[aria-invalid=true]{border-color:rgb(var(--ds-bad,248,113,113))}
+.ac .fld small{font-size:11.5px;line-height:1.4}
+.ac-range{display:flex;align-items:center;gap:12px}.ac-range input[type=range]{flex:1;min-width:0}.ac-range output{min-width:64px;text-align:right;font-weight:700;color:var(--primary-text-color)}
+.ac-phone{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 12px;border-radius:14px;border:1px solid var(--cc-line);cursor:pointer}
+.ac-phone input{width:20px;height:20px;accent-color:var(--cc-ac);flex:none}
+.ac-phone span{display:grid;gap:2px;min-width:0}.ac-phone small{font-size:11.5px;color:var(--secondary-text-color);overflow-wrap:anywhere}
+.ac .seg{display:flex;flex-wrap:wrap}.ac .seg button{flex:1 1 auto;min-width:min-content;min-height:40px;padding-inline:6px;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.2}.ac .seg.ac-tabs button{flex:1 1 0;padding-inline:3px;font-size:12px}
+.ac-err{color:rgb(var(--ds-bad,248,113,113))}
+.ac .qbar{position:relative;height:10px;border-radius:99px;background:rgba(var(--rgb-primary-text-color,255,255,255),.08);overflow:hidden}
+.ac .qbar i{position:absolute;top:0;bottom:0;background:var(--cc-ac);border-radius:99px}
+.qh{gap:14px}
+.qh-head{display:flex;align-items:center;gap:12px;min-width:0}.qh-ico{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:14px;background:rgba(var(--ds-info,121,173,255),.16);color:rgb(var(--ds-info,121,173,255))}.qh-ico ha-icon{--mdc-icon-size:22px}
+.qh-title{flex:1;display:grid;gap:2px;min-width:0}.qh-title strong{font-size:16px;font-weight:700}.qh-title small{font-size:12px;line-height:1.4;color:var(--secondary-text-color);overflow-wrap:anywhere}
+.qh-times{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center}
+.qh-arrow{--mdc-icon-size:22px;color:var(--secondary-text-color)}
+.qh-t{display:grid;justify-items:center;align-content:center;gap:2px;min-width:0;padding:12px 6px;border-radius:18px;border:1px solid var(--cc-line);background:var(--cc-soft);text-align:center;cursor:pointer;box-sizing:border-box}
+.qh-t ha-icon{--mdc-icon-size:26px}.qh-from ha-icon{color:rgb(var(--ds-info,121,173,255))}.qh-to ha-icon{color:rgb(var(--ds-warn,250,204,21))}
+.qh-t>span{font-size:13px;color:var(--secondary-text-color)}
+.qh-t input{-webkit-appearance:none;appearance:none;display:block;box-sizing:border-box;width:100%;min-width:0;min-height:44px;margin:0;padding:0;border:0;border-radius:10px;background:transparent;color:var(--primary-text-color);font:inherit;font-size:clamp(20px,6.6vw,30px);font-weight:760;line-height:1.2;letter-spacing:-.02em;text-align:center;font-variant-numeric:tabular-nums;color-scheme:inherit}
+.qh-t input::-webkit-date-and-time-value{text-align:center;margin:0;min-height:1.2em}
+.qh-t input::-webkit-calendar-picker-indicator{display:none}
+.qh-t:focus-within{border-color:var(--cc-ac);background:rgba(var(--cc-ac-rgb),.12)}.qh-t input:focus-visible{outline:0}
+.qh-t[data-off],.qh-sum[data-off]{opacity:.55}
+.qh-sum{display:grid;gap:10px;padding:12px 14px;border-radius:18px;border:1px solid var(--cc-line);background:var(--cc-soft);min-width:0}
+.qh-line{display:grid;gap:4px}.qh-line .qbar{height:8px}
+.qh-text{display:grid;gap:2px;padding-top:10px;border-top:1px solid var(--cc-line)}.qh-text strong{font-size:14px;font-weight:700}.qh-text small{font-size:13px;color:var(--secondary-text-color);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ac .qh-seg{flex-wrap:nowrap}.ac .qh-seg button{flex:1 1 0;min-width:0;white-space:normal;line-height:1.2}
+.ac-foot-note{font-size:12px;color:var(--secondary-text-color);margin:0 2px;line-height:1.5}
+.ac-adv{display:grid;gap:10px}
+.ac-adv-row{display:grid;gap:8px;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(84px,.6fr) 44px;align-items:end;padding:10px;border-radius:14px;border:1px solid var(--cc-line);background:var(--cc-soft)}
+.ac-adv-row .fld{margin:0}.ac-adv-row .fld span{font-size:11.5px}
+.ac select{box-sizing:border-box;width:100%;min-height:44px;padding:8px 12px;border-radius:12px;border:1px solid var(--cc-line);background:var(--card-background-color);color:var(--primary-text-color);font:inherit;font-size:15px}
+.ac-icon-btn{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:12px;border:1px solid var(--cc-line);background:transparent;color:var(--secondary-text-color);cursor:pointer}
+.ac-icon-btn ha-icon{--mdc-icon-size:20px}
+.ac-acts{display:flex;flex-wrap:wrap;gap:8px}.ac-acts .btn2{flex:1 1 160px;min-height:44px}
+.ac-result{display:grid;gap:6px;padding:12px 14px;border-radius:14px;border:1px solid var(--cc-line);font-size:13px;line-height:1.45}
+.ac-result[data-tone=ok]{border-color:rgba(var(--ds-ok,52,211,153),.4)}.ac-result[data-tone=bad]{border-color:rgba(var(--ds-bad,248,113,113),.45)}
+.ac-result small{color:var(--secondary-text-color)}
+.ac-why{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.ac-why li{display:flex;align-items:flex-start;gap:10px;font-size:13px;line-height:1.4}.ac-why li .chip{flex:none}
+.ac-vars{display:flex;flex-wrap:wrap;gap:6px}.ac-vars button{min-height:36px;padding:6px 12px;border-radius:999px;border:1px solid var(--cc-line);background:var(--cc-soft);color:inherit;font:inherit;font-size:12.5px;font-weight:600}
+.ac-vars code{font-family:var(--code-font-family,monospace);font-size:11.5px;color:var(--secondary-text-color);margin-left:6px}
+.ac-iconrow{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 12px;border-radius:14px;border:1px solid var(--cc-line);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.ac-iconrow>ha-icon:first-child{--mdc-icon-size:26px;color:var(--cc-ac)}.ac-iconrow>span{flex:1;display:grid;gap:2px;min-width:0}.ac-iconrow small{font-size:11.5px;color:var(--secondary-text-color);overflow-wrap:anywhere}
+.ac-icons{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}
+.ac-icons button{display:grid;justify-items:center;gap:4px;min-height:72px;padding:8px 4px;border-radius:12px;border:1px solid var(--cc-line);background:transparent;color:inherit;font:inherit;font-size:10.5px;cursor:pointer;overflow-wrap:anywhere;text-align:center}
+.ac-icons button ha-icon{--mdc-icon-size:26px}.ac-icons button[aria-pressed=true]{border-color:var(--cc-ac);background:rgba(var(--cc-ac-rgb),.16);color:var(--cc-ac)}
+.ac-start ol{margin:6px 0 10px;padding-left:20px;display:grid;gap:4px;font-size:13px;line-height:1.45}
+.ac-disc{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:48px;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.ac-disc strong{font-size:15px;font-weight:700}.ac-disc small{display:block;font-size:12px;color:var(--secondary-text-color);font-weight:500}
+.ac-disc ha-icon{--mdc-icon-size:22px;color:var(--secondary-text-color)}
+@media (max-width:560px){.ac-adv-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.ac-adv-row .ac-icon-btn{justify-self:end}}
+`;
+
+export async function mountAlertCenter(cc,body,sheet,options={}){
+  const panel=cc.page,UI=window.__DEEPAL_COMPANION_UI,t=(...a)=>cc.t(...a);
+  const only=options.only==='quiet'?'quiet':'';
+  const LANGS=[['auto','Automatic (Home Assistant language)'],['en','English'],['el','Ελληνικά'],['de','Deutsch'],['es','Español'],['it','Italiano']];
+  let lang=null,dead=false,busy=false,notice='',tab=only||(options.focus==='live'?'rules':options.tab||'overview'),editing=null,draft=null,footer=null,advOpen=false,result=null,why=null,checking=false,picker=null,liveKind='',lastField='text',hintDismissed=true;
+  const handle={get dirty(){return !!draft&&JSON.stringify(draft.value)!==JSON.stringify(draft.start);},busy:false,destroy};
+  if(!cc.admin()){body.innerHTML='<p class="note">'+esc(t('Only administrators can change notifications.'))+'</p>';return handle;}
+  body.innerHTML='<div class="sk" style="height:120px"></div><div class="sk" style="height:220px"></div>';
+  let response;
+  try{response=await cc.req('notifications_get',{});}
+  catch(error){if(!dead)body.innerHTML='<p role="alert" class="ed-err">'+esc(/Unknown Companion operation/i.test(error?.message||'')?t('Restart Home Assistant to load the notification engine, then try again.'):(UI?.tError?.(error?.message)||error?.message||String(error)))+'</p>';return handle;}
+  if(dead)return handle;
+  const NF=createNotificationRules(UI.notificationContext),recipients=response.recipients||[];
+  let source=response.value||{enabled:false,rules:[]},state=readNotifications(NF,clone(source),recipients);
+  const hassFor=()=>({...panel._hass,__companionNotifyDevices:recipients});
+  const presetRules=st=>NF.localRules(hassFor(),{...panel.config,notify:st.n});
+  const advDefs=()=>{try{return NF.advSensors(panel._hass,panel.config);}catch(_){return [];}};
+  const available=()=>presetRules(state).map(rule=>rule.preset);
+  const spec=id=>NF.EV[id];
+  /* First run: the single phone, or the signed-in user's phone (a person entity with the same user id and tracker), is chosen by
+     itself. Nothing is saved until the user presses Use recommended or turns the master switch on. */
+  const RECOMMENDED=['charge_done','unlocked','warn_crit'];
+  const phoneFor=()=>{if(recipients.length===1)return recipients[0].svc;const user=panel._hass.user?.id;if(!user)return '';const trackers=new Set(Object.entries(panel._hass.states||{}).filter(([id,row])=>id.startsWith('person.')&&row?.attributes?.user_id===user).flatMap(([,row])=>row.attributes.device_trackers||[]));const match=recipients.filter(row=>row.tracker&&trackers.has(row.tracker));return match.length===1?match[0].svc:'';};
+  const preselect=()=>{if(state.freshInstall&&!state.n.devices.length){const svc=phoneFor();if(svc)state.n.devices=[svc];}};
+  preselect();
+  let recommendHint=false;
+  const applyRecommended=next=>{next.n.on=true;for(const id of Object.keys(NF.EV))next.n.events[id]={...(next.n.events[id]||NF.norm({}).events[id]),on:RECOMMENDED.includes(id)};};
+  /* The saved options of one live notification (charging is live_charging; climate and left-open are live_climate / live_open). */
+  const liveCfg=(kind,st=state)=>kind==='charging'?st.live:st.liveMore['live_'+kind];
+  const liveActive={charging:!!response.live_test_active,...response.live_status_test_active};
+  /* "Charge limit reached" follows the Charger limit's charging target while one is set (1-99 %). */
+  const followGoal=sp=>{const goal=Math.round(Number(cc.chargeTarget?.()));return sp?.thr?.follows&&goal>=1&&goal<=99?goal:0;};
+  const needsStart=()=>state.freshInstall||!state.n.devices.length;
+  const phoneName=svc=>recipients.find(row=>row.svc===svc)?.name||svc;
+  const style=document.createElement('style');style.textContent=cc.ink?cc.ink(CSS):CSS;
+  const root=document.createElement('div');root.className='ac';
+  body.replaceChildren(style,root);
+  cc.data.notifications={...(cc.data.notifications||{}),...response,value:source};
+
+  /* ---------- writing ---------- */
+  async function save(mutate){
+    if(busy||dead)return false;
+    const next={n:clone(state.n),extras:clone(state.extras),live:clone(state.live),liveMore:clone(state.liveMore),custom:clone(state.custom||{})};
+    mutate(next);
+    if(next.error){notice=next.error;paint();return false;}
+    if(next.n.on&&!next.n.devices.length){notice=t('Pick at least one device first.');paint();return false;}
+    let value;
+    try{value=compileNotifications(NF,{...next,recipients,presetRules:presetRules(next)});}
+    catch(error){notice=t(error?.message||String(error));paint();return false;}
+    busy=handle.busy=true;notice='';paint();
+    try{
+      const result=await cc.req('notifications_set',{value,expected:source});
+      if(dead)return true;
+      source=result.value;state=readNotifications(NF,clone(source),recipients);
+      cc.data.notifications={...(cc.data.notifications||{}),value:source};
+      panel.status?.(t(result.merged?'Saved and combined with changes made elsewhere.':'Saved'),'success');
+      return true;
+    }catch(error){
+      notice=UI?.tError?.(error?.message)||error?.message||String(error);panel.status?.(notice,'error');return false;
+    }finally{busy=handle.busy=false;if(!dead)paint();}
+  }
+
+  /* ---------- drafts ---------- */
+  function setFooter(primary){
+    footer?.remove();footer=null;
+    if(!primary)return;
+    footer=document.createElement('footer');footer.className='sh-foot ac-foot';
+    footer.innerHTML='<button type="button" class="btn2" data-ac="draft-cancel">'+esc(t('Cancel'))+'</button><button type="button" class="btn1" data-ac="draft-save"><ha-icon icon="mdi:check" aria-hidden="true"></ha-icon>'+esc(primary)+'</button>';
+    footer.addEventListener('click',onClick);
+    sheet.append(footer);
+  }
+  function startDraft(kind,value,primary){draft={kind,value:clone(value),start:clone(value),errors:{}};rp={open:false,q:''};setFooter(primary);}
+  function endDraft(){draft=null;setFooter(null);}
+  function openRule(id){
+    const ev=state.n.events[id];if(!ev||!spec(id))return;
+    editing=id;startDraft('rule',ev,t('Save rule'));
+    const group=GROUPS[spec(id).g]||GROUPS.other;
+    cc.sheetHead({title:t(spec(id).label),subtitle:t(group[0]),icon:spec(id).icon,back:closeRule});
+    paint();body.scrollTop=0;
+  }
+  /* Preconditioning messages: the canonical Preconditioning module's own notification section (its switch, events and
+     test), in its own shadow root with the panel stylesheet, as on the Classic Notifications page. */
+  let pc=null;
+  function openPrecondition(){
+    editing='precondition';result=why=null;endDraft();
+    cc.sheetHead({title:t('Preconditioning messages'),subtitle:t('Alert Center'),icon:'mdi:fan',back:closeRule});
+    paint();body.scrollTop=0;
+  }
+  async function placePrecondition(){
+    const slot=root.querySelector('[data-ac-pc]');if(!slot)return;
+    if(pc){slot.replaceWith(pc.host);return;}
+    const host=document.createElement('div');host.dataset.acPc='';const shadow=host.attachShadow({mode:'open'});
+    const href=panel?.shadowRoot?.querySelector('link[rel=stylesheet]')?.href||'/deepal_companion/frontend/companion-panel.css';
+    shadow.innerHTML='<link rel="stylesheet" href="'+esc(href)+'"><style>:host{display:block;min-width:0}[hidden]{display:none!important}</style>';
+    const inner=document.createElement('div');shadow.append(inner);
+    const record=pc={host,handle:null};slot.replaceWith(host);
+    try{
+      const module=await import('./companion-precondition.js?v=2.1.0&rev=20261208-04');
+      if(dead||pc!==record)return;
+      record.handle=module.mountPrecondition(inner,{request:(op,data)=>cc.req(op,data),t:UI.t,loaderHtml:UI.loaderHtml,loaderCss:UI.loaderCss,mode:'notifications',admin:cc.admin(),notify:(message,error)=>panel.status?.(message,error?'error':'success'),getHass:()=>panel._hass,onMore:null});
+    }catch(_){inner.textContent=t('Could not load preconditioning.');}
+  }
+  function dropPrecondition(){const record=pc;pc=null;try{record?.handle?.destroy?.();}catch(_){}record?.host?.remove();}
+  function closeRule(){
+    if(picker){picker=null;paint();return;}
+    if(editing==='precondition')dropPrecondition();editing=null;liveKind='';result=why=null;advOpen=false;endDraft();startTabDraft();if(!only)cc.sheetHead(null);paint();
+  }
+  /* One live notification: its own page with every option, the icon and the test. The draft is written only by Save. */
+  const liveDraft=kind=>{
+    const cfg=liveCfg(kind),v={enabled:!!cfg.enabled,icon:cfg.icon||''};
+    for(const row of LIVE_KINDS[kind].rows){
+      if(row.kind==='switch')v[row.key]=!!cfg[row.key];
+      else if(row.kind==='number')v[row.key]=Math.round(cfg[row.key]/row.scale);
+      else if(row.kind==='group')v['g:'+row.key]=LIVE_GROUPS[row.key].every(item=>(cfg.items||[]).includes(item));
+    }
+    return v;
+  };
+  const liveApply=(kind,v,cfg)=>{
+    const out={...cfg,enabled:v.enabled,icon:v.icon||''};const items=new Set(cfg.items||[]);
+    for(const row of LIVE_KINDS[kind].rows){
+      if(row.kind==='switch')out[row.key]=!!v[row.key];
+      else if(row.kind==='number')out[row.key]=v[row.key]*row.scale;
+      else if(row.kind==='group')for(const item of LIVE_GROUPS[row.key])v['g:'+row.key]?items.add(item):items.delete(item);
+    }
+    if(Array.isArray(cfg.items))out.items=LIVE_OPEN_ITEMS.filter(item=>items.has(item));
+    return out;
+  };
+  function openLive(kind){
+    if(!LIVE_KINDS[kind])return;
+    if(tab==='delivery'&&handle.dirty){notice=t('Save or cancel your delivery changes first.');paint();return;}
+    editing='live';liveKind=kind;picker=null;result=why=null;startDraft('live',liveDraft(kind),t('Save live notification'));
+    cc.sheetHead({title:t(LIVE_KINDS[kind].name),subtitle:t('Live notifications'),icon:LIVE_KINDS[kind].icon,back:closeRule});
+    paint();body.scrollTop=0;
+  }
+  /* Custom alerts: the draft carries the rule's own fields; rows/mode only for one made with the editor. */
+  const extraOf=id=>state.extras.find(rule=>rule.id===id);
+  function customDraft(rule,copy){
+    const rows=state.custom?.[rule.id];
+    return {id:copy?newId():rule.id,from:copy?rule.id:'',isNew:!!copy,name:copy?t('{0} (copy)',rule.name||rule.id).slice(0,120):rule.name||'',enabled:copy?false:!!rule.enabled,
+      built:!!rows,mode:rows?.mode==='all'?'all':'any',rows:clone(rows?.rows||[]),
+      delay:Math.round((rule.delay||0)/60),repeat:Math.round((rule.repeat||0)/60),max:rule.max_sends||1,sev:rule.severity||'info',
+      title:rule.title||'',text:rule.message||'',actions:(rule.buttons||['dismiss']).slice(),devices:(rule.devices||[]).slice(),icon:rule.data?.notification_icon||'mdi:bell-outline'};
+  }
+  function openCustom(value){
+    editing='custom';result=why=null;startDraft('custom',value,t('Save alert'));
+    cc.sheetHead({title:value.isNew?t('New custom alert'):value.name||t('Custom alert'),subtitle:t('Custom alerts'),icon:value.icon||'mdi:bell-plus-outline',back:closeRule});
+    paint();body.scrollTop=0;
+  }
+  function newCustom(){
+    if(available().length+state.extras.length>=32){notice=t('Use up to 32 notification rules');paint();return;}
+    const defs=advDefs();
+    openCustom({id:newId(),isNew:true,name:'',enabled:true,built:true,mode:'any',rows:defs.length?[{s:defs[0].k,v:defs[0].states[0][0],t:0}]:[],delay:0,repeat:0,max:1,sev:'info',title:'',text:'',actions:['dismiss'],devices:state.n.devices.slice(),icon:'mdi:bell-outline'});
+  }
+  /* Deep link into a category of the Rules tab: scroll it into view once the tab is painted. */
+  function showAnchor(name){const node=root.querySelector('[data-ac-cat="'+name+'"]');if(node)try{node.scrollIntoView({block:'start'});}catch(_){body.scrollTop=node.offsetTop;}}
+  function setTab(next){
+    if(tab===next||(only&&next!==only))return;
+    tab=next;endDraft();notice='';startTabDraft();
+    paint();body.scrollTop=0;
+  }
+  function startTabDraft(){
+    if(tab==='delivery')startDraft('delivery',{devices:state.n.devices.slice(),url:state.n.url||''},t('Save delivery'));
+    if(tab==='quiet')startDraft('quiet',{...state.n.quiet},t('Save quiet hours'));
+  }
+  function validate(){
+    if(!draft)return true;
+    const e=draft.errors={},v=draft.value;
+    if(draft.kind==='rule'){
+      const s=spec(editing);
+      if(!Number.isInteger(v.delay)||v.delay<0||v.delay>720)e.delay=t('Use 0–720 minutes.');
+      if(s.ctl.includes('repeat')){if(!Number.isInteger(v.repeat)||v.repeat<0||v.repeat>1440)e.repeat=t('Use 0–1440 minutes.');if(v.repeat&&(!Number.isInteger(v.max)||v.max<1||v.max>20))e.max=t('Use 1–20.');}
+      if(s.thr&&(!Number.isFinite(v.thr)||v.thr<s.thr.min||v.thr>s.thr.max))e.thr=t('Use {0}–{1}.',s.thr.min,s.thr.max);
+      if(String(v.title||'').length>80)e.title=t('Use at most {0} characters.',80);
+      if(String(v.text||'').length>300)e.text=t('Use at most {0} characters.',300);
+      if(s.ctl.includes('parked')&&v.parked&&!v.adv?.on&&(!Number.isInteger(v.wait)||v.wait<1||v.wait>720))e.wait=t('Use 1–720 minutes.');
+      if(v.adv?.on){if(!v.adv.rows.length)e.adv=t('Add at least one condition.');else if(v.adv.rows.some(r=>!Number.isInteger(r.t)||r.t<0||r.t>720))e.adv=t('Use 0–720 minutes.');}
+    }
+    if(draft.kind==='custom'){
+      if(!String(v.name||'').trim())e.name=t('Enter a name.');else if(v.name.length>120)e.name=t('Use at most {0} characters.',120);
+      if(!String(v.text||'').trim())e.text=t('Enter a message.');else if(v.text.length>300)e.text=t('Use at most {0} characters.',300);
+      if(String(v.title||'').length>80)e.title=t('Use at most {0} characters.',80);
+      if(!Number.isInteger(v.delay)||v.delay<0||v.delay>720)e.delay=t('Use 0–720 minutes.');
+      if(!Number.isInteger(v.repeat)||v.repeat<0||v.repeat>1440)e.repeat=t('Use 0–1440 minutes.');
+      if(v.repeat&&(!Number.isInteger(v.max)||v.max<1||v.max>20))e.max=t('Use 1–20.');
+      if(v.built){if(!v.rows.length)e.adv=t('Add at least one condition.');else if(v.rows.some(r=>!Number.isInteger(r.t)||r.t<0||r.t>720))e.adv=t('Use 0–720 minutes.');}
+      if(v.enabled&&!v.devices.length)e.devices=t('Choose a phone to receive alerts');
+      else if(v.devices.some(svc=>!recipients.some(row=>row.svc===svc)))e.devices=t('Select your current Mobile App phone again. A saved recipient is unavailable.');
+    }
+    if(draft.kind==='live')for(const row of liveNums(liveKind))if(!Number.isInteger(v[row.key])||v[row.key]<row.low||v[row.key]>row.high)e[row.key]=t('Use {0}–{1}.',row.low,row.high);
+    if(draft.kind==='delivery'&&v.url&&!URL_RE.test(v.url))e.url=t('Use a Home Assistant path that starts with /.');
+    if(draft.kind==='quiet'&&(toMin(v.from)===null||toMin(v.to)===null))e.time=t('Enter a time.');
+    return !Object.keys(e).length;
+  }
+  function changed(){return !!draft&&(draft.value.isNew||JSON.stringify(draft.value)!==JSON.stringify(draft.start));}
+  /* The custom alert as it would be saved (null with an error when its rows cannot be checked on this car). */
+  function buildCustom(v,next){
+    const old=next.extras.find(rule=>rule.id===v.id);
+    if(!v.built){
+      /* a copy of a hand-written alert starts from the original's saved rule (its condition and every other field), with its own identity */
+      const base=old||(v.from?next.extras.find(rule=>rule.id===v.from):null);
+      if(!base)return null;
+      const rule=clone(base);
+      if(!old){rule.id=v.id;delete rule.preset;}
+      Object.assign(rule,{name:v.name.trim(),enabled:v.enabled,delay:v.delay*60,repeat:v.repeat*60,max_sends:v.repeat?v.max:1,severity:v.sev,title:v.title,message:v.text,buttons:v.actions.slice(),devices:v.devices.slice(),data:{...(rule.data||{}),notification_icon:v.icon}});
+      return rule;
+    }
+    const rule=NF.customRule(hassFor(),{...panel.config,notify:next.n},{...v,name:v.name.trim()});
+    if(!rule)return null;
+    return old?{...old,...rule}:rule;
+  }
+  function syncFooter(){const button=footer?.querySelector('[data-ac="draft-save"]');if(button)button.disabled=busy||!changed()||!!Object.keys(draft?.errors||{}).length;}
+  async function saveDraft(){
+    if(!draft||busy||!changed()||!validate()){paint();return;}
+    const v=clone(draft.value),kind=draft.kind,id=editing;
+    const ok=await save(next=>{
+      if(kind==='custom'){
+        const rule=buildCustom(v,next);
+        if(!rule){next.error=t('None of these conditions can be checked on this car.');return;}
+        next.extras=next.extras.some(row=>row.id===v.id)?next.extras.map(row=>row.id===v.id?rule:row):[...next.extras,rule];
+        if(v.built)next.custom[v.id]={mode:v.mode,rows:clone(v.rows)};
+        return;
+      }
+      if(kind==='rule')next.n.events[id]={...next.n.events[id],...v};
+      if(kind==='live'){if(liveKind==='charging')next.live=liveApply('charging',v,next.live);else next.liveMore={...next.liveMore,['live_'+liveKind]:liveApply(liveKind,v,next.liveMore['live_'+liveKind])};}
+      if(kind==='delivery'){next.n.devices=v.devices.slice();next.n.url=v.url;}
+      if(kind==='quiet')next.n.quiet={...next.n.quiet,...v};
+      if(kind==='delivery'&&recommendHint&&v.devices.length)applyRecommended(next); /* the phone that was missing for Use recommended */
+    });
+    if(ok)recommendHint=false;
+    if(!ok||dead)return;
+    if(kind==='rule'||kind==='custom'||kind==='live'){picker=null;closeRule();}
+    else{draft.start=clone(draft.value);paint();options.onSaved?.();}
+  }
+  function cancelDraft(){
+    if(!draft)return;
+    if(draft.kind==='rule'||draft.kind==='custom'||draft.kind==='live'){picker=null;closeRule();return;}
+    draft.value=clone(draft.start);draft.errors={};paint();
+  }
+
+  async function deleteCustom(){
+    const v=draft?.value;if(!v||v.isNew||busy)return;
+    const ok=await panel.confirmDialog?.(t('Delete this alert?'),t('“{0}” stops being sent and is removed from the saved alerts.',v.name||v.id),t('Delete'));
+    if(!ok||dead)return;
+    const done=await save(next=>{next.extras=next.extras.filter(rule=>rule.id!==v.id);delete next.custom[v.id];});
+    if(done&&!dead)closeRule();
+  }
+  function duplicateCustom(){
+    const v=draft?.value;if(!v||v.isNew)return;
+    if(available().length+state.extras.length>=32){notice=t('Use up to 32 notification rules');paint();return;}
+    const rule=extraOf(v.id);if(!rule)return;
+    openCustom(customDraft(rule,true));
+  }
+  /* The rule as the current draft would compile, for a test (not saved). */
+  function draftRule(){
+    const next={n:clone(state.n),extras:clone(state.extras),live:state.live,liveMore:state.liveMore,custom:clone(state.custom||{})};
+    if(draft.kind==='custom')return buildCustom(clone(draft.value),next);
+    next.n.events[editing]={...next.n.events[editing],...clone(draft.value)};
+    return presetRules(next).find(rule=>rule.preset===editing)||null;
+  }
+  async function sendTest(){
+    if(checking||busy||dead||!draft)return;
+    validate();if(Object.keys(draft.errors).length){paint();return;}
+    const rule=draftRule();
+    if(!rule){result={tone:'bad',text:t('None of these conditions can be checked on this car.')};paint();return;}
+    const devices=draft.kind==='custom'?draft.value.devices:state.n.devices;
+    if(!devices.length){result={tone:'bad',text:t('Pick at least one device first.')};paint();return;}
+    checking=true;result={tone:'',text:t('Sending test…')};paint();
+    try{
+      const id=rule.preset||rule.id,res=await cc.req('notifications_test',{rule:{...rule,devices:devices.slice(),enabled:false},samples:{items:UI.t?.(SAMPLE[id]||'Example item')||SAMPLE[id]||'Example item',left:'1 h 20 min'}});
+      if(dead)return;
+      const list=res?.deliveries||[],errors=list.filter(d=>d.status==='error'),accepted=list.filter(d=>d.status!=='error');
+      const name=d=>phoneName(String(d.device||'').startsWith('notify.')?d.device:'notify.'+d.device);
+      result=errors.length?{tone:'bad',text:t('Home Assistant could not send the test to {0}.',errors.map(name).join(', ')),detail:errors.map(d=>d.error).filter(Boolean).join('; ')}
+        :{tone:'ok',text:t('Home Assistant accepted the test for {0}.',accepted.map(name).join(', ')||'—'),detail:t('This confirms the request was accepted, not that the phone showed it.')+(res?.priority_lifted?' '+t('Silent alerts use sound for tests.'):'')};
+      cc.req('notifications_get',{}).then(fresh=>{if(!dead&&fresh){response.activity=fresh.activity;response.history=fresh.history;}}).catch(()=>{});
+    }catch(error){if(!dead)result={tone:'bad',text:UI?.tError?.(error?.message)||error?.message||String(error)};}
+    finally{checking=false;if(!dead)paint();}
+  }
+  /* Live test: the existing live test operations, only on request, with the unsaved options. It never changes the saved notification. */
+  async function liveTest(stop){
+    if(checking||busy||dead||!draft||draft.kind!=='live')return;
+    validate();if(Object.keys(draft.errors).length){paint();return;}
+    if(!state.n.devices.length){result={tone:'bad',text:t('Pick at least one device first.')};paint();return;}
+    const kind=liveKind,cfg=liveApply(kind,clone(draft.value),clone(liveCfg(kind)));
+    checking=true;result=stop?null:{tone:'',text:t('Sending test…')};paint();
+    try{
+      const res=await cc.req(kind==='charging'?(stop?'notifications_live_stop_test':'notifications_live_test'):(stop?'notifications_live_status_stop_test':'notifications_live_status_test'),{...(kind==='charging'?{}:{kind}),value:{...cfg,enabled:false,devices:state.n.devices.slice(),url:state.n.url||''}});
+      if(dead)return;
+      const sent=res?.deliveries||[],failures=sent.filter(row=>row.status==='error');
+      if(stop&&!failures.length)liveActive[kind]=false;else if(!stop&&sent.some(row=>row.status==='accepted'))liveActive[kind]=true;
+      result=failures.length?{tone:'bad',text:t('Test could not be delivered.'),detail:failures.map(row=>row.error).filter(Boolean).join('; ')}
+        :stop?{tone:'ok',text:sent.length?t('Test ended. Your real notification is unchanged.'):t('No test is running.')}
+        :{tone:'ok',text:t('Test sent to {0} device(s). Phone delivery is not confirmed.',sent.length)};
+    }catch(error){if(!dead)result={tone:'bad',text:UI?.tError?.(error?.message)||error?.message||String(error)};}
+    finally{checking=false;if(!dead)paint();}
+  }
+  /* A preset changes only which alerts are on (NF.presets); wording, timing, phones, master switch and custom alerts stay. Nothing is sent. */
+  const presetFits=key=>available().every(id=>!!state.n.events[id].on===(NF.presets[key]||[]).includes(id));
+  async function applyPreset(key){
+    if(busy||dead||!NF.presets[key])return;
+    const ids=NF.presets[key],list=available(),on=list.filter(id=>ids.includes(id)&&!state.n.events[id].on).length,off=list.filter(id=>!ids.includes(id)&&state.n.events[id].on).length;
+    if(!on&&!off){panel.status?.(t('These alerts are already set this way.'),'success');return;}
+    const ok=await panel.confirmDialog?.(t('Apply this preset?'),t('{0} alerts turn on and {1} turn off. Wording, timing, phones and custom alerts stay as they are. Nothing is sent.',on,off),t('Apply'));
+    if(!ok||dead)return;
+    await save(next=>{for(const id of list)next.n.events[id]={...next.n.events[id],on:ids.includes(id)};});
+  }
+  /* "Start here": shown to a user who has no phone chosen yet, until they dismiss it (saved per user by the backend). */
+  async function dismissHint(){
+    hintDismissed=true;paint();
+    try{await cc.req('user_hint_dismiss',{hint:'start'});}catch(_){}
+  }
+  /* Placeholder buttons: put {name} style values into the title or text at the cursor. Only values the engine fills in are offered. */
+  const varsFor=()=>{
+    if(draft?.kind==='rule')return spec(editing)?.vars||[];
+    if(draft?.kind==='custom'){if(draft.value.built)return CUSTOM_VARS;return Object.keys(extraOf(draft.value.id)?.variables||{}).filter(key=>VARS[key]);}
+    return [];
+  };
+  function insertVar(key){
+    if(!draft||!['rule','custom'].includes(draft.kind)||!varsFor().includes(key))return;
+    const field=lastField==='title'?'title':'text',node=root.querySelector('[data-ac-field="'+field+'"]');
+    let cur=String(draft.value[field]||'');
+    if(!cur&&draft.kind==='rule')cur=spec(editing)[field]||'';
+    const same=node&&cur===String(node.value),a=same?(node.selectionStart??cur.length):cur.length,b=same?(node.selectionEnd??a):a;
+    const token='{'+key+'}';
+    draft.value[field]=cur.slice(0,a)+token+cur.slice(b);validate();paint();
+    const again=root.querySelector('[data-ac-field="'+field+'"]');try{again?.focus({preventScroll:true});again?.setSelectionRange(a+token.length,a+token.length);}catch(_){}
+  }
+  /* Icon picker: searchable list of Material Design icons (mdi:), one icon list for the whole Alert Center. */
+  const iconOf=()=>draft?.kind==='live'?(draft.value.icon||LIVE_KINDS[liveKind].icon):draft?.kind==='rule'?(draft.value.icon||spec(editing).icon):(draft?.value.icon||'mdi:bell-outline');
+  function iconMatches(query){
+    const q=String(query||'').toLowerCase().trim().replace(/^mdi:/,''),words=q.split(/[\s-]+/).filter(Boolean);
+    const list=ALL_ICONS.filter(name=>{const bare=name.slice(4);return words.every(word=>bare.includes(word));});
+    const typed=q&&ICON_RE.test('mdi:'+q.replace(/\s+/g,'-'))?'mdi:'+q.replace(/\s+/g,'-'):'';
+    return {list,typed:typed&&!ALL_ICONS.includes(typed)?typed:''};
+  }
+  function setIcon(name){
+    if(!draft||!ICON_RE.test(name||''))return;
+    draft.value.icon=draft.kind==='live'&&name===LIVE_KINDS[liveKind].icon?'':name;
+    picker=null;validate();paint();
+  }
+  async function explain(){
+    if(checking||dead||!draft)return;
+    const id=draft.kind==='custom'?draft.value.id:(presetRules(state).find(rule=>rule.preset===editing)?.id||editing);
+    checking=true;why={loading:true};paint();
+    try{
+      const res=await cc.req('notifications_explain',{rule_id:id});
+      if(dead)return;
+      why={summary:res?.summary||'',steps:res?.steps||[]};
+    }catch(error){if(!dead)why={error:/Alert not found/i.test(error?.message||'')?t('Save this alert first, then ask again.'):(UI?.tError?.(error?.message)||error?.message||String(error))};}
+    finally{checking=false;if(!dead)paint();}
+  }
+
+  /* ---------- painting ---------- */
+  const sw=(key,label,checked,disabled)=>'<label class="ccsw"><input type="checkbox" role="switch" data-ac-toggle="'+esc(key)+'" data-focus-key="ac-'+esc(key)+'"'+(checked?' checked':'')+(disabled?' disabled':'')+' aria-label="'+esc(label)+'"><span class="sw" aria-hidden="true"></span></label>';
+  const ruleSummary=(id,ev)=>{const s=spec(id),parts=[t(SEVERITY.find(([k])=>k===ev.sev)?.[1]||'Information')];if(s.thr){const goal=followGoal(s);parts.push(goal?t('Follows Charge limit ({0} %)',goal):t(s.thr.label)+' '+ev.thr+' '+s.thr.unit);}if(ev.delay)parts.push(t('after {0} min',ev.delay));if(s.ctl.includes('repeat')&&ev.repeat)parts.push(t('repeats every {0} min',ev.repeat));if(ev.away)parts.push(t('only when away'));return parts.join(' · ');};
+  function counts(){const ids=available();return {on:ids.filter(id=>state.n.events[id]?.on).length+state.extras.filter(rule=>rule.enabled).length,total:ids.length+state.extras.length};}
+  function overviewMarkup(){
+    const n=state.n,c=counts(),phones=n.devices.length,q=n.quiet,liveOn=[state.live.enabled,state.liveMore.live_climate?.enabled,state.liveMore.live_open?.enabled].filter(Boolean).length;
+    const rows=(response.activity?.rows||response.history||[]).slice(0,5);
+    const status=row=>{const d=row.deliveries||[];if(row.status==='test')return ['Test',''];if(d.some(x=>x.status==='error')||row.status==='error')return ['Failed','bad'];if(row.status==='skipped'||row.status==='quiet')return ['Held','warn'];return ['Sent','ok'];};
+    return '<div class="ed-card ed-hero"><div class="ed-row"><span><strong>'+esc(t('Notifications'))+'</strong><small>'+esc(n.on?t('{0} of {1} alerts on',c.on,c.total):t('Notifications are off. Your rule choices are kept.'))+'</small></span>'+sw('master',t('Notifications'),n.on,busy||(!n.on&&!phones))+'</div>'
+      +(!phones?'<div class="banner" data-tone="info"><ha-icon icon="mdi:cellphone-off" aria-hidden="true"></ha-icon><span>'+esc(t('Choose a phone to receive alerts'))+'</span></div>':'')+'</div>'
+      +(!hintDismissed&&needsStart()?'<div class="ed-card ac-start" id="ac-start" role="note" aria-label="'+esc(t('Start here'))+'"><strong>'+esc(t('Start here'))+'</strong><ol><li>'+esc(t('Choose the phone that receives alerts.'))+'</li><li>'+esc(t('Turn notifications on, or use the recommended setup.'))+'</li><li>'+esc(t('Open an alert and press Send test to try it.'))+'</li></ol><div class="ac-acts"><button type="button" class="btn2" data-ac-tab="delivery">'+esc(t('Choose phone'))+'</button><button type="button" class="btn2" data-ac="hint-dismiss">'+esc(t('Got it'))+'</button></div></div>':'')
+      +(state.freshInstall?'<div class="ed-card" id="ac-recommend"><div class="ed-row"><span><strong>'+esc(t('Recommended setup'))+'</strong><small>'+esc(t('Alerts for charging complete, an unlocked car and critical warnings, sent to your phone.'))+'</small></span><button type="button" class="btn2" data-ac="use-recommended"'+(busy?' disabled':'')+'>'+esc(t('Use recommended'))+'</button></div></div>':'')
+      +'<div class="ac-grid">'
+      +'<button type="button" class="ed-link ac-stat" data-ac-tab="rules"><ha-icon class="lead" icon="mdi:format-list-checks" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Rules'))+'</strong><small>'+esc(t('{0} of {1} on',c.on,c.total))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>'
+      +'<button type="button" class="ed-link ac-stat" data-ac-tab="delivery"><ha-icon class="lead" icon="mdi:cellphone-message" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Delivery'))+'</strong><small>'+esc(phones?n.devices.map(phoneName).join(', '):t('No phone selected'))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>'
+      +'<button type="button" class="ed-link ac-stat" data-ac-tab="rules" data-ac-anchor="live"><ha-icon class="lead" icon="mdi:broadcast" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Live notifications'))+'</strong><small>'+esc(t('{0} of {1} on',liveOn,3))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>'
+      +'<button type="button" class="ed-link ac-stat" data-ac-tab="quiet"><ha-icon class="lead" icon="mdi:weather-night" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Quiet hours'))+'</strong><small>'+esc(q.on?q.from+' – '+q.to+' · '+t(q.mode==='skip'?'No notification':'Silent'):t('Off'))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>'
+      +'</div>'
+      +'<h4 class="ac-h"><ha-icon icon="mdi:history" aria-hidden="true"></ha-icon>'+esc(t('Recent alerts'))+'</h4>'
+      +(rows.length?'<div class="ac-list">'+rows.map(row=>{const [label,tone]=status(row);return '<div class="ac-log"><ha-icon icon="'+esc(/^mdi:[a-z0-9-]+$/.test(row.icon||'')?row.icon:'mdi:bell-outline')+'" aria-hidden="true"></ha-icon><span><b>'+esc(row.name||row.title||'')+'</b><small>'+esc(cc.when(Number(row.time)*1000))+'</small></span><span class="chip" data-tone="'+tone+'">'+esc(t(label))+'</span></div>';}).join('')+'</div>':'<p class="note">'+esc(t('No alerts yet.'))+'</p>')
+      +'<p class="ac-foot-note">'+esc(t('“Sent” means Home Assistant accepted the alert; it does not confirm that the phone received it. Delivery problems show in Health.'))+'</p>'
+      +cc.diagRow('notify','Delivery problems and recipients');
+  }
+  function rulesMarkup(){
+    const ids=available(),groups=[...new Set(ids.map(id=>spec(id).g))];
+    const lock=busy;
+    let html=!state.n.on?'<p class="note">'+esc(t('Notifications are off. Your rule choices are kept.'))+'</p>':'';
+    html+='<div class="ed-card" id="ac-presets"><h4>'+esc(t('Quick setup'))+'</h4><div class="seg" role="group" aria-label="'+esc(t('Quick setup'))+'">'+PRESET_LABELS.map(([k,l])=>'<button type="button" data-ac-preset="'+k+'" aria-pressed="'+presetFits(k)+'"'+(lock?' disabled':'')+'>'+esc(t(l))+'</button>').join('')+'</div><p class="ac-foot-note">'+esc(t('Changes only which alerts are on. Wording, timing, phones and custom alerts are kept. Nothing is sent.'))+'</p></div>';
+    for(const g of groups){
+      const [label,icon]=GROUPS[g]||GROUPS.other;
+      html+='<h4 class="ac-h"><ha-icon icon="'+icon+'" aria-hidden="true"></ha-icon>'+esc(t(label))+'</h4><div class="ac-grid">'+ids.filter(id=>spec(id).g===g).map(id=>{const ev=state.n.events[id],s=spec(id);
+        return '<div class="ac-rule" data-rule="'+esc(id)+'" data-on="'+!!ev.on+'"><button type="button" class="ac-open" data-ac-rule="'+esc(id)+'"><ha-icon icon="'+esc(ev.icon||s.icon)+'" aria-hidden="true"></ha-icon><span><strong>'+esc(t(s.label))+'</strong><small>'+esc(ruleSummary(id,ev))+'</small></span></button>'+sw('rule:'+id,t(s.label),ev.on,lock)+'</div>';}).join('')+'</div>';
+    }
+    html+='<h4 class="ac-h" id="ac-live" data-ac-cat="live"><ha-icon icon="mdi:broadcast" aria-hidden="true"></ha-icon>'+esc(t('Live notifications'))+'</h4><p class="ac-foot-note">'+esc(t('One notification that updates while it lasts, on the same phones.'))+'</p><div class="ac-grid" data-ac-cat-list="live">'+Object.keys(LIVE_KINDS).map(kind=>{const k=LIVE_KINDS[kind],cfg=liveCfg(kind);
+      return '<div class="ac-rule" data-rule="live:'+kind+'" data-on="'+!!cfg.enabled+'"><button type="button" class="ac-open" data-ac-live="'+kind+'"><ha-icon icon="'+esc(ICON_RE.test(cfg.icon||'')?cfg.icon:k.icon)+'" aria-hidden="true"></ha-icon><span><strong>'+esc(t(k.name))+'</strong><small>'+esc(t(cfg.enabled?'On':'Off')+' · '+t(k.sub))+'</small></span></button>'+sw('live:'+kind,t(k.name),!!cfg.enabled,lock)+'</div>';}).join('')+'</div>';
+    html+='<h4 class="ac-h"><ha-icon icon="mdi:bell-cog-outline" aria-hidden="true"></ha-icon>'+esc(t('Custom alerts'))+'</h4>';
+    if(state.extras.length)html+='<div class="ac-grid">'+state.extras.map(rule=>{const sum=[t(SEVERITY.find(([k])=>k===rule.severity)?.[1]||'Information'),state.custom?.[rule.id]?t(state.custom[rule.id].rows.length===1?'{0} condition':'{0} conditions',state.custom[rule.id].rows.length):t('Condition written by hand')];if(rule.delay)sum.push(t('after {0} min',Math.round(rule.delay/60)));
+      return '<div class="ac-rule" data-rule="'+esc(rule.id)+'" data-on="'+!!rule.enabled+'"><button type="button" class="ac-open" data-ac-custom="'+esc(rule.id)+'"><ha-icon icon="'+esc(/^mdi:[a-z0-9-]+$/.test(rule.data?.notification_icon||'')?rule.data.notification_icon:'mdi:bell-outline')+'" aria-hidden="true"></ha-icon><span><strong>'+esc(rule.name||rule.id)+'</strong><small>'+esc(sum.join(' · '))+'</small></span></button>'+sw('extra:'+rule.id,rule.name||rule.id,rule.enabled,lock)+'</div>';}).join('')+'</div>';
+    else html+='<p class="note">'+esc(t('Your own alerts, built from the same conditions as the parked alerts.'))+'</p>';
+    html+='<button type="button" class="ed-link" data-ac="precondition"><ha-icon class="lead" icon="mdi:fan" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Preconditioning messages'))+'</strong><small>'+esc(t('Start, stop, retries and failures of remote climate'))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>';
+    return html+'<button type="button" class="ed-link" data-ac="custom-new"'+(lock?' disabled':'')+'><ha-icon class="lead" icon="mdi:bell-plus-outline" aria-hidden="true"></ha-icon><span><strong>'+esc(t('New custom alert'))+'</strong><small>'+esc(t('Choose conditions, a message and phones'))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>';
+  }
+  /* Placeholder buttons and the icon row shared by the rule and custom alert editors. */
+  const varsMarkup=()=>{const list=varsFor();return list.length?'<div class="fld"><span>'+esc(t('Insert car value'))+'</span><div class="ac-vars">'+list.map(key=>'<button type="button" data-ac-var="'+esc(key)+'" title="{'+esc(key)+'}">'+esc(t(VARS[key]||key))+'<code>{'+esc(key)+'}</code></button>').join('')+'</div><small>'+esc(t('Tap a value to put it into the title or text where the cursor is.'))+'</small></div>':'';};
+  const iconRow=()=>'<div class="fld"><span>'+esc(t('Notification icon'))+'</span><button type="button" class="ac-iconrow" data-ac="icon-pick"><ha-icon icon="'+esc(iconOf())+'" aria-hidden="true"></ha-icon><span><b>'+esc(iconOf().slice(4))+'</b><small>'+esc(iconOf())+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button></div>';
+  function pickerMarkup(){
+    const q=picker.q||'',cur=iconOf(),m=iconMatches(q);
+    const tile=name=>'<button type="button" data-ac-icon="'+esc(name)+'" aria-pressed="'+(name===cur)+'" aria-label="'+esc(name.slice(4))+'"><ha-icon icon="'+esc(name)+'" aria-hidden="true"></ha-icon><span>'+esc(name.slice(4))+'</span></button>';
+    return '<div class="ed-card"><div class="ed-row"><span><strong>'+esc(t('Notification icon'))+'</strong><small>'+esc(t('Phones only show Material Design icons (mdi:).'))+'</small></span><button type="button" class="btn2" data-ac="picker-close">'+esc(t('Back'))+'</button></div>'
+      +'<div class="ac-iconrow" aria-live="polite"><ha-icon icon="'+esc(cur)+'" aria-hidden="true"></ha-icon><span><b>'+esc(t('Selected'))+'</b><small>'+esc(cur)+'</small></span></div>'
+      +'<label class="fld"><span>'+esc(t('Search icons'))+'</span><input type="search" data-ac-search data-focus-key="ac-search" value="'+esc(q)+'" placeholder="'+esc(t('For example car, battery or lock'))+'" autocomplete="off"></label>'
+      +'<div class="ac-icons" data-ac-icongrid>'+(m.typed?tile(m.typed):'')+m.list.map(tile).join('')+'</div>'+(m.list.length||m.typed?'':'<p class="note" data-ac-icongrid>'+esc(t('No icon found. Type a Material Design icon name to use it.'))+'</p>')+'</div>';
+  }
+  function liveMarkup(){
+    const kind=liveKind,spec2=LIVE_KINDS[kind],v=draft.value,e=draft.errors||{},supported=response.live_supported===true;
+    const err=key=>e[key]?'<small class="ac-err">'+esc(e[key])+'</small>':'';
+    const SEC={watch:['What to watch','Choose what triggers the notification'],show:['Notification components','Choose what appears on the Lock Screen card'],timing:['Timing & limits','Save battery and skip brief triggers']};
+    const row=r=>{
+      if(r.kind==='number')return '<label class="fld"><span>'+esc(t(r.label))+' ('+esc(t(r.unit))+')</span><input type="number" inputmode="numeric" data-ac-field="'+esc(r.key)+'" min="'+r.low+'" max="'+r.high+'" step="1" value="'+esc(v[r.key])+'"'+(e[r.key]?' aria-invalid="true"':'')+'><span class="ac-help"><small>'+esc(t(r.desc))+'</small>'+err(r.key)+'</span></label>';
+      const key=r.kind==='group'?'g:'+r.key:r.key;
+      return '<div class="ed-row"><span><strong>'+esc(t(r.label))+'</strong><small>'+esc(t(r.desc)+(r.badge?' · '+t(r.badge):''))+'</small></span>'+sw('draft:'+key,t(r.label),!!v[key],false)+'</div>';
+    };
+    return '<div class="ed-card"><div class="ed-row"><span><strong>'+esc(t('Send this alert'))+'</strong><small>'+esc(state.n.devices.length?t('To {0}',state.n.devices.map(phoneName).join(', ')):t('Choose a phone to receive alerts'))+'</small></span>'+sw('draft:enabled',t(spec2.name),!!v.enabled,false)+'</div>'
+      +'<p class="ac-foot-note">'+esc(t(spec2.info))+'</p><p class="ac-foot-note">'+esc(supported?t('Needs iOS 17.2+ or Android 16+ with Live Activities / Live Updates enabled in the Companion app.'):t('Needs Home Assistant 2026.7 or newer and a restart of Home Assistant.'))+'</p></div>'
+      +['watch','show','timing'].filter(name=>spec2.rows.some(r=>r.s===name)).map(name=>'<div class="ed-card" data-ac-live-sec="'+name+'"><h4>'+esc(t(SEC[name][0]))+'</h4><p class="ac-foot-note">'+esc(t(SEC[name][1]))+'</p>'+(name==='timing'?'<div class="ac-two">':'')+spec2.rows.filter(r=>r.s===name).map(row).join('')+(name==='timing'?'</div>':'')+'</div>').join('')
+      +'<div class="ed-card"><h4>'+esc(t('Notification icon'))+'</h4>'+iconRow()+'<p class="ac-foot-note">'+esc(t('Any Material Design icon (mdi:) works on your phone'))+'</p></div>'
+      +'<div class="ed-card"><h4>'+esc(t('Try it on your phone'))+'</h4><div class="ac-acts"><button type="button" class="btn2" data-ac="live-test"'+(checking||busy||!supported?' disabled':'')+'><ha-icon icon="mdi:send-check" aria-hidden="true"></ha-icon>'+esc(t('Send test'))+'</button><button type="button" class="btn2" data-ac="live-stop"'+(checking||busy||!supported||!liveActive[kind]?' disabled':'')+'><ha-icon icon="mdi:stop-circle-outline" aria-hidden="true"></ha-icon>'+esc(t('End test'))+'</button></div>'
+      +'<p class="ac-foot-note">'+esc(t('Sends a sample now. Your real notification stays unchanged.'))+'</p>'+(result?'<div class="ac-result" role="status" data-tone="'+esc(result.tone)+'"><b>'+esc(result.text)+'</b>'+(result.detail?'<small>'+esc(result.detail)+'</small>':'')+'</div>':'')+'</div>';
+  }
+  /* Advanced condition rows: sensor, state and how long it must hold; any/all. Shared by the parked alerts and custom alerts. */
+  function advRowsMarkup(mode,rows,error,prefix){
+    const defs=advDefs();
+    if(!defs.length)return '<p class="note">'+esc(t('This car has none of the sensors these conditions use.'))+'</p>';
+    return '<div class="fld"><span>'+esc(t('Send when'))+'</span><div class="seg" role="group" aria-label="'+esc(t('Send when'))+'">'+[['any','any of these is true'],['all','all of these are true']].map(([k,l])=>'<button type="button" data-ac-adv="mode" data-v="'+k+'" aria-pressed="'+(mode===k)+'">'+esc(t(l))+'</button>').join('')+'</div></div>'
+      +'<div class="ac-adv">'+rows.map((row,i)=>{const def=defs.find(d=>d.k===row.s)||defs[0];
+        return '<div class="ac-adv-row" data-adv-row="'+i+'"><label class="fld"><span>'+esc(t('Sensor'))+'</span><select data-ac-advf="s" data-i="'+i+'" data-focus-key="'+prefix+'s'+i+'">'+defs.map(d=>'<option value="'+esc(d.k)+'"'+(d.k===def.k?' selected':'')+'>'+esc(t(d.label))+'</option>').join('')+'</select></label>'
+        +'<label class="fld"><span>'+esc(t('State'))+'</span><select data-ac-advf="v" data-i="'+i+'" data-focus-key="'+prefix+'v'+i+'">'+def.states.map(([k,l])=>'<option value="'+esc(k)+'"'+(k===row.v?' selected':'')+'>'+esc(t(l))+'</option>').join('')+'</select></label>'
+        +'<label class="fld"><span>'+esc(t('For at least (min)'))+'</span><input type="number" inputmode="numeric" min="0" max="720" step="1" data-ac-advf="t" data-i="'+i+'" data-focus-key="'+prefix+'t'+i+'" value="'+esc(row.t)+'"></label>'
+        +'<button type="button" class="ac-icon-btn" data-ac-adv="remove" data-i="'+i+'" aria-label="'+esc(t('Remove condition'))+'"><ha-icon icon="mdi:close" aria-hidden="true"></ha-icon></button></div>';}).join('')+'</div>'
+      +(rows.length<(NF.ADV_MAX||8)?'<button type="button" class="btn2" data-ac-adv="add"><ha-icon icon="mdi:plus" aria-hidden="true"></ha-icon>'+esc(t('Add condition'))+'</button>':'')
+      +(error?'<p class="ed-err" role="alert">'+esc(error)+'</p>':'');
+  }
+  /* Test send and "Why isn't it sending?": both only on request; the result states what Home Assistant accepted. */
+  function checkMarkup(saved){
+    const r=result,w=why;
+    return '<div class="ed-card"><h4>'+esc(t('Check this alert'))+'</h4><div class="ac-acts"><button type="button" class="btn2" data-ac="test"'+(checking||busy?' disabled':'')+'><ha-icon icon="mdi:send-check-outline" aria-hidden="true"></ha-icon>'+esc(t('Send test'))+'</button>'
+      +(saved?'<button type="button" class="btn2" data-ac="why"'+(checking?' disabled':'')+'><ha-icon icon="mdi:help-circle-outline" aria-hidden="true"></ha-icon>'+esc(t('Why isn’t it sending?'))+'</button>':'')+'</div>'
+      +'<p class="ac-foot-note">'+esc(t('A test goes to the chosen phones now, with your unsaved wording. It does not change the alert.'))+'</p>'
+      +(r?'<div class="ac-result" role="status" data-tone="'+esc(r.tone)+'"><b>'+esc(r.text)+'</b>'+(r.detail?'<small>'+esc(r.detail)+'</small>':'')+'</div>':'')
+      +(w?'<div class="ac-result" role="status" data-why>'+(w.loading?'<small>'+esc(t('Checking…'))+'</small>':w.error?'<b>'+esc(w.error)+'</b>':'<b>'+esc(w.summary)+'</b><ul class="ac-why">'+w.steps.map(step=>{const [l,tone]=WHY[step.status]||['Info',''];return '<li data-status="'+esc(step.status)+'"><span class="chip" data-tone="'+tone+'">'+esc(t(l))+'</span><span>'+esc(step.detail?step.title+': '+step.detail:step.title)+(step.help?'<small style="display:block;color:var(--secondary-text-color)">'+esc(step.help)+'</small>':'')+'</span></li>';}).join('')+'</ul><small>'+esc(t('Based on the saved alert, checked just now. Nothing was sent.'))+(changed()?' '+esc(t('Save first to check your changes.')):'')+'</small>')+'</div>':'')
+      +'</div>';
+  }
+  function customMarkup(){
+    const v=draft.value,e=draft.errors||{};
+    const err=key=>e[key]?'<small class="ac-err">'+esc(e[key])+'</small>':'';
+    const num=(key,label,help,min,max)=>'<label class="fld"><span>'+esc(label)+'</span><input type="number" inputmode="numeric" data-ac-field="'+key+'" min="'+min+'" max="'+max+'" step="1" value="'+esc(v[key])+'"'+(e[key]?' aria-invalid="true"':'')+'><span class="ac-help">'+(help?'<small>'+esc(help)+'</small>':'')+err(key)+'</span></label>';
+    return '<div class="ed-card"><label class="fld"><span>'+esc(t('Name'))+'</span><input data-ac-field="name" maxlength="120" value="'+esc(v.name)+'"'+(e.name?' aria-invalid="true"':'')+'>'+err('name')+'</label>'
+      +'<div class="ed-row"><span><strong>'+esc(t('Send this alert'))+'</strong><small>'+esc(state.n.on?t('Uses the phones chosen below.'):t('Notifications are off. Your rule choices are kept.'))+'</small></span>'+sw('draft:enabled',t('Send this alert'),v.enabled,false)+'</div>'
+      +'<div class="fld"><span>'+esc(t('Importance'))+'</span><div class="seg" role="group" aria-label="'+esc(t('Importance'))+'">'+SEVERITY.map(([k,l])=>'<button type="button" data-ac-set="sev" data-v="'+k+'" aria-pressed="'+(v.sev===k)+'">'+esc(t(l))+'</button>').join('')+'</div></div></div>'
+      +'<div class="ed-card"><h4>'+esc(t('Conditions'))+'</h4>'
+      +(v.built?advRowsMarkup(v.mode,v.rows,e.adv,'cu-'):'<p class="note">'+esc(t('This alert’s condition was written by hand. It is kept unchanged.'))+'</p><button type="button" class="btn2" data-ac="custom-replace"><ha-icon icon="mdi:swap-horizontal" aria-hidden="true"></ha-icon>'+esc(t('Replace with conditions'))+'</button>')
+      +'</div>'
+      +'<div class="ed-card"><h4>'+esc(t('Timing'))+'</h4><div class="ac-two">'+num('delay',t('Wait before sending (min)'),t('The conditions must hold this long.'),0,720)+num('repeat',t('Repeat every (min)'),t('0 = send once'),0,1440)+(v.repeat?num('max',t('At most'),t('Notifications per event'),1,20):'')+'</div></div>'
+      +'<div class="ed-card"><h4>'+esc(t('Message'))+'</h4><label class="fld"><span>'+esc(t('Title'))+'</span><input data-ac-field="title" maxlength="80" value="'+esc(v.title)+'"'+(e.title?' aria-invalid="true"':'')+'>'+err('title')+'</label>'
+      +'<label class="fld"><span>'+esc(t('Text'))+'</span><textarea data-ac-field="text" maxlength="300"'+(e.text?' aria-invalid="true"':'')+'>'+esc(v.text)+'</textarea>'+err('text')+'</label>'
+      +varsMarkup()+iconRow()
+      +'<div class="fld"><span>'+esc(t('Buttons on the notification'))+'</span><div class="ac-chips">'+['dismiss','open','lock'].map(a=>'<button type="button" data-ac-action="'+a+'" aria-pressed="'+v.actions.includes(a)+'">'+esc(t(ACTIONS[a]))+'</button>').join('')+'</div></div></div>'
+      +'<div class="ed-card"><h4>'+esc(t('Phones'))+'</h4>'+phonesMarkup(v.devices)+(e.devices?'<p class="ed-err" role="alert">'+esc(e.devices)+'</p>':'')+'</div>'
+      +checkMarkup(!v.isNew)
+      +(v.isNew?'':'<div class="ac-acts"><button type="button" class="btn2" data-ac="custom-dup"'+(busy?' disabled':'')+'><ha-icon icon="mdi:content-copy" aria-hidden="true"></ha-icon>'+esc(t('Duplicate'))+'</button><button type="button" class="btn2 danger" data-ac="custom-delete"'+(busy?' disabled':'')+'><ha-icon icon="mdi:delete-outline" aria-hidden="true"></ha-icon>'+esc(t('Delete'))+'</button></div>');
+  }
+  function ruleMarkup(){
+    const id=editing,s=spec(id),v=draft.value,e=draft.errors||{};
+    const err=key=>e[key]?'<small class="ed-err-inline ac-err">'+esc(e[key])+'</small>':'';
+    const num=(key,label,help,min,max)=>'<label class="fld"><span>'+esc(label)+'</span><input type="number" inputmode="numeric" data-ac-field="'+key+'" min="'+min+'" max="'+max+'" step="1" value="'+esc(v[key])+'"'+(e[key]?' aria-invalid="true"':'')+'><span class="ac-help">'+(help?'<small>'+esc(help)+'</small>':'')+err(key)+'</span></label>';
+    return '<p class="note">'+esc(t(s.sub))+'</p>'
+      +'<div class="ed-card"><div class="ed-row"><span><strong>'+esc(t('Send this alert'))+'</strong><small>'+esc(state.n.on?(state.n.devices.length?t('To {0}',state.n.devices.map(phoneName).join(', ')):t('Choose a phone to receive alerts')):t('Notifications are off. Your rule choices are kept.'))+'</small></span>'+sw('draft:on',t('Send this alert'),v.on,false)+'</div>'
+      +'<div class="fld"><span>'+esc(t('Importance'))+'</span><div class="seg" role="group" aria-label="'+esc(t('Importance'))+'">'+SEVERITY.map(([k,l])=>'<button type="button" data-ac-set="sev" data-v="'+k+'" aria-pressed="'+(v.sev===k)+'">'+esc(t(l))+'</button>').join('')+'</div></div>'
+      +(s.thr&&followGoal(s)?'<div class="fld"><span>'+esc(t(s.thr.label))+'</span><p class="ac-foot-note" data-ac-follow>'+esc(t('Follows Charge limit ({0} %)',followGoal(s)))+'</p><small>'+esc(t('The charging target of the Charger limit decides. Without a limit, this alert’s own number is used.'))+'</small></div>':'')
+      +(s.thr&&!followGoal(s)?'<label class="fld"><span>'+esc(t(s.thr.label))+'</span><div class="ac-range"><input class="rng" type="range" data-ac-field="thr" min="'+s.thr.min+'" max="'+s.thr.max+'" step="'+(s.thr.step||1)+'" value="'+esc(v.thr)+'" style="--p:'+rangePct(v.thr,s.thr)+'" aria-label="'+esc(t(s.thr.label))+'"><output>'+esc(v.thr+' '+s.thr.unit)+'</output></div><small>'+esc(t(s.thr.sub||''))+(s.thr.follows?' '+esc(t('It follows the Charger limit when one is set.')):'')+'</small>'+err('thr')+'</label>':'')
+      +'</div>'
+      +'<div class="ed-card"><h4>'+esc(t('Timing'))+'</h4><div class="ac-two">'+num('delay',t('Wait before sending (min)'),s.delayHelp?t(s.delayHelp):'',0,720)
+      +(s.ctl.includes('repeat')?num('repeat',t('Repeat every (min)'),t('0 = send once'),0,1440)+(v.repeat?num('max',t('At most'),t('Notifications per event'),1,20):''):'')+'</div>'
+      +(s.ctl.includes('away')?'<div class="ed-row"><span><strong>'+esc(t('Only when I am away'))+'</strong><small>'+esc(t('Uses the phone’s location in Home Assistant.'))+'</small></span>'+sw('draft:away',t('Only when I am away'),v.away,false)+'</div>':'')
+      +(s.ctl.includes('parked')?'<div class="ed-row"><span><strong>'+esc(t('Only while parked'))+'</strong><small>'+esc(v.adv?.on?t('Replaced by your advanced conditions.'):t('Car off, or on and not moving.'))+'</small></span>'+sw('draft:parked',t('Only while parked'),v.parked,!!v.adv?.on)+'</div>'
+        +(v.parked&&!v.adv?.on?num('wait',t('Car on, not moving for (min)'),'',1,720):''):'')
+      +'</div>'
+      +(s.ctl.includes('parked')?'<div class="ed-card" data-ac-advsec><button type="button" class="ac-disc" data-ac="adv-open" aria-expanded="'+(advOpen||!!v.adv?.on)+'"><span><strong>'+esc(t('Advanced conditions'))+'</strong><small>'+esc(v.adv?.on?t(v.adv.rows.length===1?'{0} condition':'{0} conditions',v.adv.rows.length)+' · '+t(v.adv.mode==='all'?'all of these are true':'any of these is true'):t('Off'))+'</small></span><ha-icon icon="'+(advOpen||v.adv?.on?'mdi:chevron-up':'mdi:chevron-down')+'" aria-hidden="true"></ha-icon></button>'
+        +(advOpen||v.adv?.on?'<div class="ed-row"><span><strong>'+esc(t('Use my own conditions'))+'</strong><small>'+esc(t('They replace “Only while parked”. The wait before the first alert is added on top.'))+'</small></span>'+sw('draft:adv',t('Use my own conditions'),!!v.adv?.on,false)+'</div>'+(v.adv?.on?advRowsMarkup(v.adv.mode,v.adv.rows,e.adv,'pr-'):''):'')+'</div>':'')
+      +(s.diag?(()=>{let list=[];try{list=NF.diagnosticChoices(panel._hass,panel.config,id);}catch(_){}return list.length?'<div class="ed-card"><h4>'+esc(t('Warnings that send this alert'))+'</h4><div class="ac-chips">'+list.map(([key,label])=>'<button type="button" data-ac-item="'+esc(key)+'" aria-pressed="'+(!v.items||v.items.includes(key))+'">'+esc(t(label))+'</button>').join('')+'</div><p class="ac-foot-note">'+esc(t('All are on by default. Turn off the warnings you do not want to be told about.'))+'</p></div>':'';})():'')
+      +(s.ctl.includes('actions')&&s.acts.length?'<div class="ed-card"><h4>'+esc(t('Buttons on the notification'))+'</h4><div class="ac-chips">'+s.acts.map(a=>'<button type="button" data-ac-action="'+a+'" aria-pressed="'+v.actions.includes(a)+'">'+esc(t(ACTIONS[a]||a))+'</button>').join('')+'</div></div>':'')
+      +'<div class="ed-card"><h4>'+esc(t('Message'))+'</h4><label class="fld"><span>'+esc(t('Title'))+'</span><input data-ac-field="title" maxlength="80" value="'+esc(v.title)+'" placeholder="'+esc(t(s.title))+'"'+(e.title?' aria-invalid="true"':'')+'>'+err('title')+'</label>'
+      +'<label class="fld"><span>'+esc(t('Text'))+'</span><textarea data-ac-field="text" maxlength="300" placeholder="'+esc(t(s.text))+'"'+(e.text?' aria-invalid="true"':'')+'>'+esc(v.text)+'</textarea>'+err('text')+'</label>'
+      +varsMarkup()+iconRow()+'</div>'
+      +checkMarkup(true);
+  }
+  function deliveryMarkup(){
+    const v=draft.value,e=draft.errors||{};
+    return (recommendHint&&!v.devices.length?'<div class="banner" data-tone="info" id="ac-recommend-hint"><ha-icon icon="mdi:cellphone-message" aria-hidden="true"></ha-icon><span>'+esc(t('Choose your phone below'))+'</span></div>':'')+'<div class="ed-card"><h4>'+esc(t('Phones'))+'</h4>'
+      +phonesMarkup(v.devices)
+      +v.devices.filter(svc=>!recipients.some(row=>row.svc===svc)).map(svc=>'<div class="banner" data-tone="bad"><ha-icon icon="mdi:cellphone-off" aria-hidden="true"></ha-icon><span>'+esc(t('Select your current Mobile App phone again. A saved recipient is unavailable.'))+' ('+esc(svc)+')</span></div>').join('')
+      +navigationMarkup(v,e)+'</div>'
+      +(lang===null?'':'<div class="ed-card"><label class="fld"><span>'+esc(t('Notification language'))+'</span><select data-ac-lang aria-label="'+esc(t('Notification language'))+'">'+LANGS.map(([k,l])=>'<option value="'+k+'"'+(k===lang?' selected':'')+'>'+esc(k==='auto'?t(l):l)+'</option>').join('')+'</select><small>'+esc(t('One language for every notification Companion writes.'))+'</small></label></div>');
+  }
+  /* The duration of the quiet interval in minutes: null when a time is missing, 0 when both times are equal (the backend never
+     treats equal times as quiet), otherwise the same-day span or the overnight span across midnight. */
+  function quietSpan(from,to){
+    const a=toMin(from),b=toMin(to);
+    if(a===null||b===null)return null;
+    return a===b?0:a<b?b-a:1440-a+b;
+  }
+  function quietLength(span){
+    const h=Math.floor(span/60),m=span%60;
+    return !m?t(h===1?'{0} hour':'{0} hours',h):!h?t('{0} min',m):t('{0} h {1} min',h,m);
+  }
+  function quietMarkup(){
+    const v=draft.value,a=toMin(v.from),b=toMin(v.to),span=quietSpan(v.from,v.to),seg=(x,y)=>'<i style="left:'+(x/14.4).toFixed(2)+'%;width:'+((y-x)/14.4).toFixed(2)+'%"></i>';
+    const bar=a!==null&&b!==null&&a!==b?(a<b?seg(a,b):seg(0,b)+seg(a,1440)):'';
+    const off=v.on?'':' data-off="true"',dis=v.on?'':' disabled';
+    const time=(key,label,icon,tone)=>'<label class="qh-t qh-'+tone+'"'+off+'><ha-icon icon="'+icon+'" aria-hidden="true"></ha-icon><span>'+esc(t(label))+'</span><input type="time" data-ac-field="'+key+'" value="'+esc(v[key])+'"'+dis+(draft.errors?.time?' aria-invalid="true"':'')+'></label>';
+    const range=a===null||b===null?'—':esc(v.from)+' – '+esc(v.to)+(span?' ('+esc(quietLength(span))+')':'');
+    return '<div class="ed-card qh"><div class="qh-head"><span class="qh-ico" aria-hidden="true"><ha-icon icon="mdi:weather-night"></ha-icon></span><span class="qh-title"><strong>'+esc(t('Quiet hours'))+'</strong><small>'+esc(t('Critical alerts keep their existing exceptions.'))+'</small></span>'+sw('draft:on',t('Quiet hours'),v.on,false)+'</div>'
+      +'<div class="qh-times">'+time('from','From','mdi:weather-night','from')+'<ha-icon class="qh-arrow" icon="mdi:arrow-right" aria-hidden="true"></ha-icon>'+time('to','To','mdi:weather-sunny','to')+'</div>'
+      +'<div class="qh-sum"'+off+'><div class="qh-line" aria-hidden="true"><div class="qbar">'+bar+'</div><div class="qbar-k"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div></div>'
+      +'<div class="qh-text"><strong>'+esc(t('Quiet period'))+'</strong><small data-qh-range>'+range+'</small>'+(span===0?'<small>'+esc(t('From and To are the same, so quiet hours never apply.'))+'</small>':'')+'</div></div>'
+      +'<div class="fld"><span>'+esc(t('During quiet hours'))+'</span><div class="seg qh-seg" role="group" aria-label="'+esc(t('During quiet hours'))+'">'+[['silent','Silent'],['skip','No notification']].map(([k,l])=>'<button type="button" data-ac-set="mode" data-v="'+k+'" aria-pressed="'+(v.mode===k)+'"'+dis+'>'+esc(t(l))+'</button>').join('')+'</div></div>'
+      +(draft.errors?.time?'<p class="ed-err" role="alert">'+esc(draft.errors.time)+'</p>':'')+'</div>'
+      +(only?'<button type="button" class="ed-link" data-act="open:alerts"><ha-icon class="lead" icon="mdi:bell-outline" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Alert Center'))+'</strong><small>'+esc(t('Every rule, phones and delivery options'))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>':'');
+  }
+  const rangePct=(value,thr)=>Math.max(0,Math.min(100,(Number(value)-thr.min)/(thr.max-thr.min)*100))+'%';
+  function syncQuiet(){
+    const card=root.querySelector('.qh');if(!card){paint();return;}
+    const next=document.createElement('template');next.innerHTML=quietMarkup();
+    card.querySelector('.qh-sum').innerHTML=next.content.querySelector('.qh-sum').innerHTML;
+    card.querySelector(':scope>.ed-err')?.remove();const error=next.content.querySelector('.qh>.ed-err');if(error)card.append(error);
+    for(const input of card.querySelectorAll('input[type=time]'))if(draft.errors?.time)input.setAttribute('aria-invalid','true');else input.removeAttribute('aria-invalid');
+  }
+  /* UX-001: the recipients of one rule or of Delivery: the chosen ones as removable pills, the rest behind a search.
+     The saved identifiers are the checkboxes' own; a saved phone Home Assistant no longer offers stays, marked. */
+  let rp={open:false,q:''};
+  const knownPhone=svc=>recipients.some(row=>row.svc===svc);
+  const phoneMatches=(row,q)=>!q||((row.name||'')+' '+row.svc).toLocaleLowerCase().includes(q.trim().toLocaleLowerCase());
+  function phonesMarkup(selected){
+    const open=recipients.length>0&&(rp.open||(recommendHint&&!selected.length));
+    const pills=selected.map(svc=>'<span class="rp-pill"'+(knownPhone(svc)?'':' data-unavailable')+'><span>'+esc(phoneName(svc))+(knownPhone(svc)?'':' · '+esc(t('Unavailable')))+'</span><button type="button" data-rp-remove="'+esc(svc)+'" aria-label="'+esc(t('Remove {0}',phoneName(svc)))+'"><ha-icon icon="mdi:close" aria-hidden="true"></ha-icon></button></span>').join('');
+    const add=recipients.length?'<button type="button" class="rp-add" data-rp-toggle data-focus-key="rp-add" aria-expanded="'+open+'"><ha-icon icon="mdi:plus" aria-hidden="true"></ha-icon><span>'+esc(t('Add a device'))+'</span></button>':'';
+    const rows=recipients.map(row=>'<label class="ac-phone"'+(phoneMatches(row,rp.q)?'':' hidden')+'><input type="checkbox" data-ac-phone="'+esc(row.svc)+'" data-focus-key="rp-'+esc(row.svc)+'"'+(selected.includes(row.svc)?' checked':'')+'><span><b>'+esc(row.name||row.svc)+'</b><small>'+esc(row.svc)+(row.tracker?'':' · '+esc(t('No location')))+'</small></span></label>').join('');
+    return '<div class="rp"><span class="rp-count" role="status">'+esc(t(selected.length===1?'{0} device selected':'{0} devices selected',selected.length))+'</span><div class="rp-pills">'+pills+add+'</div>'
+      +(recipients.length?'<div class="rp-drop"'+(open?'':' hidden')+'><label class="fld"><span>'+esc(t('Search devices'))+'</span><input type="search" data-rp-search data-focus-key="rp-search" value="'+esc(rp.q)+'" autocomplete="off"></label><div class="ac-list">'+rows+'</div><p class="note" data-rp-none'+(recipients.some(row=>phoneMatches(row,rp.q))?' hidden':'')+'>'+esc(t('No device matches.'))+'</p></div>'
+        :'<p class="note">'+esc(t('No Mobile App phone was found in Home Assistant.'))+'</p>')+'</div>';
+  }
+  function filterPhones(){
+    const labels=[...root.querySelectorAll('.rp-drop .ac-phone')];let shown=0;
+    for(const label of labels){const row=recipients.find(r=>r.svc===label.querySelector('input').dataset.acPhone),hit=!!row&&phoneMatches(row,rp.q);label.hidden=!hit;if(hit)shown++;}
+    const none=root.querySelector('[data-rp-none]');if(none)none.hidden=shown>0;
+  }
+  const onKeyDown=event=>{
+    if(!event.target.closest?.('.rp'))return;
+    if(event.key==='Escape'&&rp.open){event.preventDefault();event.stopPropagation();rp={open:false,q:''};paint();root.querySelector('[data-rp-toggle]')?.focus();return;}
+    if(event.key==='Enter'&&event.target.dataset.rpSearch!==undefined){event.preventDefault();root.querySelector('.rp-drop .ac-phone:not([hidden]) input')?.click();}
+  };
+  /* BF-013: where a tap on a notification leads, chosen with Home Assistant's own navigation picker (every dashboard and
+     page, or a typed path) and the card-only page. One element is kept across repaints. */
+  const CARD_PAGE='/deepal-companion-card';
+  let nav=null;
+  function placeNavigation(){
+    const slot=root.querySelector('[data-ac-navslot]');if(!slot||draft?.kind!=='delivery')return;
+    if(!nav){
+      nav=document.createElement('ha-selector');nav.hass=panel._hass;nav.selector={navigation:{}};nav.required=false;nav.label='';nav.dataset.acField='url';nav.setAttribute('aria-label',t('Open when tapped'));
+      nav.addEventListener('value-changed',event=>{event.stopPropagation();if(dead||draft?.kind!=='delivery')return;draft.value.url=event.detail?.value||'';validate();syncNavigation();syncFooter();});
+    }
+    if((nav.value||'')!==draft.value.url)nav.value=draft.value.url;
+    slot.append(nav);
+  }
+  function syncNavigation(){
+    root.querySelector('[data-ac-cardpage]')?.setAttribute('aria-pressed',String(draft.value.url===CARD_PAGE));
+    const error=root.querySelector('[data-ac-naverr]');if(error){error.textContent=draft.errors?.url||'';error.hidden=!draft.errors?.url;}
+  }
+  function navigationMarkup(v,e){
+    const error='<small data-ac-naverr class="ac-err"'+(e.url?'':' hidden')+'>'+esc(e.url||'')+'</small>';
+    if(!customElements.get('ha-selector'))return '<label class="fld"><span>'+esc(t('Open when tapped'))+'</span><input data-ac-field="url" maxlength="161" value="'+esc(v.url)+'" placeholder="/deepal-companion"'+(e.url?' aria-invalid="true"':'')+'>'+error+'</label>';
+    return '<div class="fld ac-nav"><span>'+esc(t('Open when tapped'))+'</span><div data-ac-navslot></div><div class="ac-chips"><button type="button" data-ac-cardpage aria-pressed="'+(v.url===CARD_PAGE)+'">'+esc(t('Card only page'))+'</button></div><small>'+esc(t('The dashboard page opened when you tap a notification. Empty opens the app’s default page.'))+'</small>'+error+'</div>';
+  }
+  function paint(){
+    if(dead)return;
+    const focus=root.getRootNode().activeElement?.dataset?.focusKey||root.getRootNode().activeElement?.dataset?.acField;
+    const keep=body.scrollTop;
+    const tabs=[['overview','Overview'],['rules','Rules'],['delivery','Delivery'],['quiet','Quiet hours']];
+    root.innerHTML=(editing||only?'':'<div class="seg ac-tabs" role="tablist" aria-label="'+esc(t('Alert Center'))+'">'+tabs.map(([k,l])=>'<button type="button" role="tab" data-ac-tab="'+k+'" aria-selected="'+(tab===k)+'" aria-pressed="'+(tab===k)+'">'+esc(t(l))+'</button>').join('')+'</div>')
+      +(notice?'<p class="ed-err" role="alert">'+esc(notice)+'</p>':'')
+      +'<section class="ac-sec" data-ac-view="'+(picker&&draft?'picker':editing?(['custom','precondition','live'].includes(editing)?editing:'rule'):tab)+'"'+(busy?' aria-busy="true"':'')+'>'+(picker&&draft?pickerMarkup():editing==='precondition'?'<div data-ac-pc></div>':editing==='custom'?customMarkup():editing==='live'?liveMarkup():editing?ruleMarkup():tab==='rules'?rulesMarkup():tab==='delivery'?deliveryMarkup():tab==='quiet'?quietMarkup():overviewMarkup())+'</section>';
+    body.scrollTop=keep;
+    if(editing==='precondition')placePrecondition();
+    placeNavigation();
+    if(focus){const node=root.querySelector('[data-focus-key="'+focus+'"],[data-ac-field="'+focus+'"]');try{node?.focus({preventScroll:true});}catch(_){}}
+    syncFooter();
+  }
+
+  /* ---------- events ---------- */
+  async function onClick(event){
+    const node=event.target.closest('[data-ac],[data-ac-tab],[data-ac-rule],[data-ac-custom],[data-ac-set],[data-ac-action],[data-ac-adv],[data-ac-item],[data-ac-live],[data-ac-preset],[data-ac-var],[data-ac-icon],[data-rp-toggle],[data-rp-remove],[data-ac-cardpage]');if(!node||dead)return;
+    const act=node.dataset.ac;
+    if(act==='draft-save'){await saveDraft();return;}
+    if(act==='draft-cancel'){cancelDraft();return;}
+    if(act==='custom-new'){newCustom();return;}
+    if(act==='precondition'){openPrecondition();return;}
+    if(act==='hint-dismiss'){await dismissHint();return;}
+    if(node.dataset.acPreset){await applyPreset(node.dataset.acPreset);return;}
+    if(node.dataset.acLive){openLive(node.dataset.acLive);return;}
+    if(act==='use-recommended'){
+      /* Master on, exactly the three recommended alerts on, every other alert off; other settings untouched. Without a phone nothing is saved: the hint asks for one. */
+      const phone=state.n.devices.length?state.n.devices[0]:phoneFor();
+      if(!phone){recommendHint=true;setTab('delivery');return;}
+      await save(next=>{if(!next.n.devices.length)next.n.devices=[phone];applyRecommended(next);});
+      return;
+    }
+    if(node.dataset.acTab){setTab(node.dataset.acTab);if(node.dataset.acAnchor)showAnchor(node.dataset.acAnchor);return;}
+    if(node.dataset.acRule){openRule(node.dataset.acRule);return;}
+    if(node.dataset.acCustom){const rule=extraOf(node.dataset.acCustom);if(rule)openCustom(customDraft(rule,false));return;}
+    if(!draft)return;
+    if(node.dataset.rpToggle!==undefined){rp={open:node.getAttribute('aria-expanded')!=='true',q:''};if(!rp.open)recommendHint=false;paint();if(rp.open)root.querySelector('[data-rp-search]')?.focus({preventScroll:true});return;}
+    if(node.dataset.rpRemove!==undefined){draft.value.devices=draft.value.devices.filter(x=>x!==node.dataset.rpRemove);validate();paint();root.querySelector('[data-rp-toggle]')?.focus({preventScroll:true});return;}
+    if(node.dataset.acCardpage!==undefined){draft.value.url=draft.value.url===CARD_PAGE?'':CARD_PAGE;validate();if(nav)nav.value=draft.value.url;syncNavigation();syncFooter();return;}
+    if(act==='icon-pick'){picker={q:''};paint();return;}
+    if(act==='picker-close'){picker=null;paint();return;}
+    if(node.dataset.acIcon){setIcon(node.dataset.acIcon);return;}
+    if(node.dataset.acVar){insertVar(node.dataset.acVar);return;}
+    if(act==='live-test'){await liveTest(false);return;}
+    if(act==='live-stop'){await liveTest(true);return;}
+    if(act==='adv-open'){advOpen=!(advOpen||draft.value.adv?.on);paint();return;}
+    if(act==='test'){await sendTest();return;}
+    if(act==='why'){await explain();return;}
+    if(act==='custom-dup'){duplicateCustom();return;}
+    if(act==='custom-delete'){await deleteCustom();return;}
+    if(act==='custom-replace'){const defs=advDefs();draft.value.built=true;draft.value.rows=defs.length?[{s:defs[0].k,v:defs[0].states[0][0],t:0}]:[];validate();paint();return;}
+    if(node.dataset.acAdv){
+      const adv=draft.kind==='custom'?draft.value:draft.value.adv,defs=advDefs(),i=Number(node.dataset.i);if(!adv)return;
+      if(node.dataset.acAdv==='mode')adv.mode=node.dataset.v==='all'?'all':'any';
+      else if(node.dataset.acAdv==='add'&&adv.rows.length<(NF.ADV_MAX||8)&&defs.length){const used=new Set(adv.rows.map(r=>r.s)),d=defs.find(x=>!used.has(x.k))||defs[0];adv.rows.push({s:d.k,v:d.states[0][0],t:0});}
+      else if(node.dataset.acAdv==='remove')adv.rows.splice(i,1);
+      validate();paint();return;
+    }
+    if(node.dataset.acItem){let list=[];try{list=NF.diagnosticChoices(panel._hass,panel.config,editing).map(([key])=>key);}catch(_){}const key=node.dataset.acItem,on=draft.value.items||list;const next=on.includes(key)?on.filter(x=>x!==key):[...on,key];draft.value.items=next.length===list.length?null:list.filter(x=>next.includes(x));paint();return;}
+    if(node.dataset.acSet){draft.value[node.dataset.acSet]=node.dataset.v;validate();paint();return;}
+    if(node.dataset.acAction){const a=node.dataset.acAction,list=draft.value.actions||[],order=draft.kind==='custom'?['dismiss','open','lock']:spec(editing).acts;draft.value.actions=order.filter(x=>x===a?!list.includes(a):list.includes(x));paint();}
+  }
+  function onInput(event,final){
+    const target=event.target;if(dead||target.tagName==='HA-SELECTOR')return;
+    if(target.dataset.rpSearch!==undefined){rp.q=target.value;filterPhones();return;}
+    if(target.dataset.acPhone!==undefined)rp.open=true;
+    if(target.dataset.acAdvf&&draft){
+      const adv=draft.kind==='custom'?draft.value:draft.value.adv,row=adv?.rows?.[Number(target.dataset.i)];if(!row)return;
+      const f=target.dataset.acAdvf;
+      if(f==='s'){row.s=target.value;const d=advDefs().find(x=>x.k===row.s);row.v=d?d.states[0][0]:row.v;}
+      else if(f==='v')row.v=target.value;
+      else row.t=target.value===''?NaN:Number(target.value);
+      validate();if(final||f!=='t')paint();else syncFooter();return;
+    }
+    if(target.dataset.acPhone!==undefined&&draft?.kind==='custom'){const svc=target.dataset.acPhone,list=draft.value.devices;draft.value.devices=target.checked?[...new Set([...list,svc])]:list.filter(x=>x!==svc);validate();paint();return;}
+    if(target.dataset.acPhone!==undefined&&draft?.kind==='delivery'){const svc=target.dataset.acPhone,list=draft.value.devices;draft.value.devices=target.checked?[...new Set([...list,svc])]:list.filter(x=>x!==svc);validate();if(final)paint();else syncFooter();return;}
+    if(target.dataset.acSearch!==undefined&&picker){picker.q=target.value;const grid=root.querySelector('[data-ac-icongrid]'),m=iconMatches(picker.q);if(grid){const cur=iconOf();grid.innerHTML=(m.typed?[m.typed]:[]).concat(m.list).map(name=>'<button type="button" data-ac-icon="'+esc(name)+'" aria-pressed="'+(name===cur)+'" aria-label="'+esc(name.slice(4))+'"><ha-icon icon="'+esc(name)+'" aria-hidden="true"></ha-icon><span>'+esc(name.slice(4))+'</span></button>').join('')||'<p class="note">'+esc(t('No icon found. Type a Material Design icon name to use it.'))+'</p>';}return;}
+    const key=target.dataset.acField;if(!key||!draft)return;
+    const numeric=['delay','repeat','max','thr','wait'].includes(key)||(draft.kind==='live'&&liveNums(liveKind).some(row=>row.key===key));
+    draft.value[key]=numeric?(target.value===''?NaN:Number(target.value)):target.value;
+    validate();
+    if(key==='thr'){const out=target.parentElement?.querySelector('output');if(out)out.textContent=target.value+' '+spec(editing).thr.unit;target.style.setProperty('--p',rangePct(target.value,spec(editing).thr));}
+    /* BF-012: a repaint would replace the time field while its picker is open, so only what depends on it changes */
+    if(draft.kind==='quiet'&&(key==='from'||key==='to')){syncQuiet();syncFooter();return;}
+    if(final||key==='repeat'||draft.kind==='quiet')paint();else syncFooter();
+  }
+  async function onToggle(event){
+    const target=event.target,key=target.dataset.acToggle;if(!key||dead)return;
+    const on=!!target.checked;
+    if(key==='draft:adv'){if(draft){const e=draft.value;e.adv={...(e.adv||{mode:'any',rows:[]}),on};if(on&&!e.adv.rows.length){try{e.adv.rows=NF.advDefault(panel._hass,panel.config,e.delay,e.wait);}catch(_){e.adv.rows=[];}}advOpen=true;validate();paint();}return;}
+    if(key.startsWith('draft:')){if(draft){draft.value[key.slice(6)]=on;validate();paint();}return;}
+    if(busy){target.checked=!on;return;}
+    target.disabled=true;
+    if(key==='master')await save(next=>{next.n.on=on;});
+    else if(key.startsWith('live:')){const kind=key.slice(5);await save(next=>{if(kind==='charging')next.live={...next.live,enabled:on};else next.liveMore={...next.liveMore,['live_'+kind]:{...next.liveMore['live_'+kind],enabled:on}};});}
+    else if(key.startsWith('rule:')){const id=key.slice(5);await save(next=>{next.n.events[id]={...next.n.events[id],on};});}
+    else if(key.startsWith('extra:')){const id=key.slice(6);await save(next=>{next.extras=next.extras.map(rule=>rule.id===id?{...rule,enabled:on}:rule);});}
+  }
+  /* the notification language is one saved value for the whole integration (not part of a rule draft): it is read once and written by its own select */
+  async function saveLanguage(select){
+    const before=lang;select.disabled=true;
+    try{lang=(await panel.request('notification_language_set',{language:select.value},{vehicle_id:'',view_id:''})).language;panel.status?.(t('Saved.'),'success');}
+    catch(error){lang=before;select.value=before;panel.status?.(error.message||String(error),'error');}
+    finally{if(select.isConnected)select.disabled=false;}
+  }
+  const onChange=event=>{if(event.target.dataset?.acLang!==undefined)saveLanguage(event.target);else if(event.target.dataset?.acToggle)onToggle(event);else onInput(event,true);};
+  const onInputLive=event=>onInput(event,false);
+  /* Which message field was last used, so a placeholder button writes where the cursor was; the button never takes the focus. */
+  const onFocusIn=event=>{const key=event.target?.dataset?.acField;if(key==='title'||key==='text')lastField=key;};
+  const onPointerDown=event=>{if(event.target.closest?.('[data-ac-var]'))event.preventDefault();};
+  root.addEventListener('click',onClick);root.addEventListener('change',onChange);root.addEventListener('input',onInputLive);root.addEventListener('focusin',onFocusIn);root.addEventListener('mousedown',onPointerDown);root.addEventListener('keydown',onKeyDown);
+  function destroy(){
+    if(dead)return;dead=true;
+    root.removeEventListener('click',onClick);root.removeEventListener('change',onChange);root.removeEventListener('input',onInputLive);root.removeEventListener('focusin',onFocusIn);root.removeEventListener('mousedown',onPointerDown);root.removeEventListener('keydown',onKeyDown);nav=null;
+    footer?.removeEventListener('click',onClick);footer?.remove();footer=null;draft=null;dropPrecondition();
+  }
+  if(tab!=='overview'){const first=tab;tab='overview';setTab(first);if(options.focus==='live')showAnchor('live');}else paint();
+  cc.req('user_hint_get',{}).then(r=>{hintDismissed=r?.dismissed!==false;if(!dead&&!editing&&tab==='overview'&&!hintDismissed&&needsStart())paint();}).catch(()=>{hintDismissed=true;});
+  panel.request('notification_language_get',{},{vehicle_id:'',view_id:''}).then(r=>{lang=r.language||'auto';if(!dead&&!editing&&tab==='delivery'&&!handle.dirty)paint();}).catch(()=>{lang=null;});
+  return handle;
+}

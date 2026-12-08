@@ -8,7 +8,7 @@ const EV = {
   charge_done: {
     g: "charge", icon: "mdi:battery-check-outline", label: "Charging complete", sub: "When charging stops and the battery has reached the limit.",
     d: { on: true, delay: 2, repeat: 0, max: 1, sev: "info", thr: 80, away: false, parked: false, actions: [] }, ctl: ["delay", "sev", "thr"], acts: ["dismiss"],
-    thr: { label: "Counts as complete from", unit: "%", min: 50, max: 100, step: 1, sub: "Sent when charging stops at or above this level. If it stops earlier, see “Plugged in, but not charging”." },
+    thr: { label: "Counts as complete from", unit: "%", min: 50, max: 100, step: 1, sub: "Sent when the cable is removed at or above this level, or when the battery is full. If it stops earlier, see “Plugged in, but not charging”." },
     delayHelp: "Minutes charging must have stopped before you are notified.",
     vars: ["name", "battery", "range"], title: "{name} · Charging complete", text: "Battery {battery}%, range {range} km.",
   },
@@ -38,9 +38,9 @@ const EV = {
     vars: ["name", "battery", "range", "left"], title: "{name} · Charging almost finished", text: "About {left} minutes left. Battery {battery}%.",
   },
   charge_target: {
-    g: "charge", icon: "mdi:battery-charging-80", label: "Charging reached target", sub: "The battery reached your target percentage while still charging.",
+    g: "charge", icon: "mdi:battery-charging-80", label: "Charge limit reached", sub: "The battery reached your target percentage while still charging.",
     d: { on: false, delay: 0, repeat: 0, max: 1, sev: "info", away: false, parked: false, actions: ["dismiss"], thr: 80 }, ctl: ["delay", "sev", "thr", "actions"], acts: ["dismiss"],
-    thr: { label: "Target", unit: "%", min: 50, max: 100, step: 1, sub: "A notification is sent while charging when the battery reaches this percentage." },
+    thr: { label: "Target", unit: "%", min: 50, max: 100, step: 1, follows: true, sub: "A notification is sent while charging when the battery reaches this percentage." },
     delayHelp: "Minutes the battery must stay at the target before you are notified.",
     vars: ["name", "battery", "range"], title: "{name} · Target reached", text: "Battery {battery}% (range {range} km). Target reached.",
   },
@@ -48,19 +48,19 @@ const EV = {
     g: "security", icon: "mdi:lock-open-variant-outline", label: "Unlocked vehicle", sub: "The vehicle stays unlocked.",
     d: { on: true, delay: 15, repeat: 15, max: 3, sev: "important", away: false, parked: true, actions: ["lock", "dismiss"] }, ctl: ["delay", "repeat", "sev", "away", "parked", "actions"], acts: ["lock", "dismiss"],
     delayHelp: "Minutes the vehicle must stay unlocked before the first notification is sent.",
-    vars: ["name", "battery", "range", "minutes"], title: "{name} · Unlocked", text: "The vehicle has been unlocked for {minutes} minutes. Battery {battery}%.",
+    vars: ["name", "battery", "range", "minutes"], title: "{name} · Unlocked for {minutes} min", text: "Still unlocked. Battery {battery}%.",
   },
   open: {
     g: "security", icon: "mdi:car-door", label: "Open window, door or trunk", sub: "Something is left open while the car is parked.",
     d: { on: true, delay: 10, repeat: 15, max: 3, sev: "important", away: false, parked: true, actions: ["dismiss"] }, ctl: ["delay", "repeat", "sev", "away", "parked", "actions"], acts: ["lock", "dismiss"],
     delayHelp: "Minutes something must stay open before the first notification is sent.",
-    vars: ["name", "battery", "minutes", "items"], title: "{name} · Open openings", text: "Open for {minutes} minutes: {items}.",
+    vars: ["name", "battery", "minutes", "items"], title: "{name} · Open for {minutes} min", text: "Still open: {items}.",
   },
   lights: {
     g: "security", icon: "mdi:car-light-high", label: "Lights on", sub: "The lights stay on while the car is parked.",
     d: { on: false, delay: 5, repeat: 0, max: 1, sev: "info", away: false, parked: true, actions: ["dismiss"] }, ctl: ["delay", "repeat", "sev", "away", "parked", "actions"], acts: ["dismiss"],
     delayHelp: "Minutes the lights must stay on before the notification is sent.",
-    vars: ["name", "battery", "minutes"], title: "{name} · Lights on", text: "The lights have been on for {minutes} minutes.",
+    vars: ["name", "battery", "minutes"], title: "{name} · Lights on for {minutes} min", text: "The lights are still on.",
   },
   tires: {
     g: "tires", icon: "mdi:car-tire-alert", label: "Tyre pressure", sub: "Pressure out of range or a tyre alarm. Follows the limits in Settings → Tyres.",
@@ -106,13 +106,13 @@ const EV = {
     g: "other", icon: "mdi:fan", label: "Climate left on", sub: "The climate control stays on for a long time.",
     d: { on: false, delay: 30, repeat: 0, max: 1, sev: "info", away: false, parked: true, actions: ["dismiss"] }, ctl: ["delay", "repeat", "sev", "away", "parked", "actions"], acts: ["dismiss"],
     delayHelp: "Minutes the climate control must stay on before the notification is sent.",
-    vars: ["name", "battery", "minutes"], title: "{name} · Climate is running", text: "The climate control has been on for {minutes} minutes.",
+    vars: ["name", "battery", "minutes"], title: "{name} · Climate on for {minutes} min", text: "The climate control is still on.",
   },
   comfort: {
     g: "other", icon: "mdi:car-seat-heater", label: "Comfort functions left on", sub: "Seat heating or ventilation or steering-wheel heating is on while the vehicle is locked and parked.", needsComfort: true,
     d: { on: true, delay: 10, repeat: 0, max: 1, sev: "info", away: false, parked: true, actions: ["dismiss"] }, ctl: ["delay", "repeat", "sev", "away", "parked", "actions"], acts: ["dismiss"],
     delayHelp: "Minutes the functions must stay on before the notification is sent.",
-    vars: ["name", "battery", "minutes", "items"], title: "{name} · Comfort functions left on", text: "On for {minutes} minutes: {items}.",
+    vars: ["name", "battery", "minutes", "items"], title: "{name} · Comfort functions on for {minutes} min", text: "Still on: {items}.",
   },
   offline: {
     g: "other", icon: "mdi:cloud-off-outline", label: "Lost connection to the vehicle", sub: "Deepal Cloud is not responding.",
@@ -222,13 +222,16 @@ function normAdv(a) {
   }).filter(Boolean);
   return { on: a.on === true, mode: a.mode === "all" ? "all" : "any", rows };
 }
+/* "The sensor last changed more (or less) than n seconds ago". A sensor that is not loaded (None, for example just after a
+   Home Assistant restart) makes it false instead of a template error. */
+const sinceChange = (e, op, n) => `(states.${e} is not none and (now() - states.${e}.last_changed).total_seconds() ${op} ${n})`;
 /* One row as a template expression (null when the vehicle has no such sensor) */
 function advRow(x, r) {
   const d = ADV.find((v) => v.k === r.s), list = d ? d.e(x.E).filter((e) => e && x.has(e)) : [];
   if (!d || !list.length) return null;
-  const age = (e) => `(now() - states.${e}.last_changed).total_seconds()`, sec = r.t * 60;
-  if (d.k === "odo") return r.v === "moving" ? `${age(list[0])} < 360` : `${age(list[0])} >= ${Math.max(120, sec)}`; /* the car reports about every 5 minutes: "still" needs at least 2 minutes */
-  const one = (e) => `(is_state('${e}', '${r.v}')${sec ? ` and ${age(e)} >= ${sec}` : ""})`;
+  const sec = r.t * 60;
+  if (d.k === "odo") return r.v === "moving" ? sinceChange(list[0], "<", 360) : sinceChange(list[0], ">=", Math.max(120, sec)); /* the car reports about every 5 minutes: "still" needs at least 2 minutes */
+  const one = (e) => `(is_state('${e}', '${r.v}')${sec ? ` and ${sinceChange(e, ">=", sec)}` : ""})`;
   return `(${list.map(one).join(r.v === "on" ? " or " : " and ")})`; /* lights: any of them on, or all of them off */
 }
 /* The "is the car parked" part of an alert: the user's own advanced rows, or the default (car off, or on and not moving). Returns null when it does not apply. */
@@ -240,9 +243,9 @@ function gate(x, e, s) {
   if (!e.parked) return null;
   /* parked: off, or on and not moving. The car never switches itself off, so a car left on is only "parked" when the odometer stops changing.
      on and not moving: the alert comes after e.wait minutes (never less than 10: while driving the odometer updates every few minutes). The "before first alert" time is part of that wait, so the gate opens (wait - delay) minutes after the car stopped and after it was switched on. */
-  const sec = Math.max(120, (Math.max(e.wait, 10) - e.delay) * 60), still = x.has(E.odo) ? `(now() - states.${E.odo}.last_changed).total_seconds() >= ${sec}` : "";
-  if (x.has(E.power) && x.has(E.odo)) return { kind: "default", sec, expr: `(is_state('${E.power}', 'off') or (is_state('${E.power}', 'on') and (now() - states.${E.power}.last_changed).total_seconds() >= ${sec} and ${still}))` };
-  if (x.has(E.odo)) return { kind: "odo", sec: 120, expr: `((now() - states.${E.odo}.last_changed).total_seconds() >= 120)` };
+  const sec = Math.max(120, (Math.max(e.wait, 10) - e.delay) * 60), still = x.has(E.odo) ? sinceChange(E.odo, ">=", sec) : "";
+  if (x.has(E.power) && x.has(E.odo)) return { kind: "default", sec, expr: `(is_state('${E.power}', 'off') or (is_state('${E.power}', 'on') and ${sinceChange(E.power, ">=", sec)} and ${still}))` };
+  if (x.has(E.odo)) return { kind: "odo", sec: 120, expr: sinceChange(E.odo, ">=", 120) };
   if (x.has(E.power)) return { kind: "power", sec: 0, expr: `is_state('${E.power}', 'off')` };
   return null;
 }
@@ -283,7 +286,7 @@ function ruleChecks(x, evId) {
     help: T("Parked means the power is off, or it is on but the odometer has not changed for the wait time. Nothing is sent while you drive.") });
   if (g.kind === "default") {
     out.push({ label: T("Power status is off"), test: wrap(`is_state('${E.power}', 'off')`), help: T(power.help) + " " + T(LATER), show: now(E.power) });
-    out.push({ label: `${T("Car on and not moving for at least")} ${Math.round(g.sec / 60)} min`, test: wrap(`is_state('${E.power}', 'on') and (now() - states.${E.power}.last_changed).total_seconds() >= ${g.sec} and (now() - states.${E.odo}.last_changed).total_seconds() >= ${g.sec}`),
+    out.push({ label: `${T("Car on and not moving for at least")} ${Math.round(g.sec / 60)} min`, test: wrap(`is_state('${E.power}', 'on') and ${sinceChange(E.power, ">=", g.sec)} and ${sinceChange(E.odo, ">=", g.sec)}`),
       help: T("The car is on, but the power status and odometer have not changed for this long. Never less than 2 minutes.") + " " + T(LATER),
       show: `${T("power status")} ${now(E.power)}; ${odo(E.odo)}` });
   } else if (g.kind === "odo") out.push({ label: `${T("Odometer not changing for at least")} 2 min`, test: wrap(g.expr), help: T(odoDef.help), show: odo(E.odo) });
@@ -331,15 +334,29 @@ function logic(x, evId, e) {
   const plugged = `is_state('${E.plug}', 'on') and not ${charging}`;
   const ref = curs.length ? curs[0] : E.chg;
   switch (evId) {
-    case "charge_done": return { expr: `(${ended}) and (${bat} >= 100 or (${bat} >= ${e.thr} and not is_state('${E.plug}', 'off'))) and (now() - states.${ref}.last_changed).total_seconds() < 1800` };
-    case "plugged_idle": return { expr: `${plugged} and ${bat} < ${n.events.charge_done.thr}` };
+    case "charge_done": {
+      /* Complete = the battery is full, or charging stopped at the limit and the cable is out. A car with no plug sensor
+         at all keeps the old "stopped at the limit" test (there is nothing to wait for); a sensor that reads unknown or
+         unavailable never proves the cable is out, so a solar dip with the cable in still cannot send it. */
+      /* the cable is out; a plug sensor that went blind just now also counts (cars do that right after unplugging) */
+      const plugOff = x.has(E.plug) ? `(is_state('${E.plug}', 'off') or (states('${E.plug}') in ['unknown', 'unavailable'] and ${sinceChange(E.plug, "<", 1800)}))` : "true";
+      /* The freshness window follows whichever signal proves it: a car unplugged 40 minutes after it finished charging counts,
+         where watching only the (long quiet) current sensor used to drop it. */
+      const recent = x.has(E.plug) ? `(${sinceChange(ref, "<", 1800)} or (${plugOff} and ${sinceChange(E.plug, "<", 1800)}))` : sinceChange(ref, "<", 1800);
+      return { expr: `(${ended}) and (${bat} >= 100 or (${bat} >= ${e.thr} and ${plugOff})) and ${recent} and not limit_stopped` };
+    }
+    case "plugged_idle": return { expr: `${plugged} and ${bat} < ${n.events.charge_done.thr} and not limit_stopped` };
     case "charge_interrupted": {
       /* connected, not charging, below the limit AND charging stopped recently (otherwise it is just "connected but not charging") */
-      return { expr: `${plugged} and ${bat} < ${n.events.charge_done.thr} and ${bat} > 0 and (now() - states.${ref}.last_changed).total_seconds() < 7200` };
+      return { expr: `${plugged} and ${bat} < ${n.events.charge_done.thr} and ${bat} > 0 and ${sinceChange(ref, "<", 7200)} and not limit_stopped` };
     }
-    case "charge_started": return { expr: `${charging} and (now() - states.${x.has(E.chg) ? E.chg : ref}.last_changed).total_seconds() < 900` };
-    case "charge_target": return { expr: `${charging} and ${bat} >= ${e.thr}` };
-    case "charge_eta": return { pre: tags("set p = states('" + E.left + "').split(':')", "set mins = ((p[0] | int(0)) * 60 + (p[1] | int(0))) if p | count == 2 else 0"),
+    case "charge_started": return { expr: `${charging} and ${sinceChange(x.has(E.chg) ? E.chg : ref, "<", 900)}` };
+    case "charge_target": {
+      /* follows the charging target of the Charger limit (charge_target_pct, supplied by the backend each check); with no usable target (Off, or 100 %) the alert's own number counts */
+      const goal = "(charge_target_pct | default(0) | int(0))";
+      return { expr: `${charging} and ${bat} >= (${goal} if 1 <= ${goal} <= 99 else ${e.thr}) and not limit_stopping` };
+    }
+    case "charge_eta": return { pre: tags("set p = states('" + E.left + "').split(':')", "set mins = ((p[0] | int(0)) * 60 + (p[1] | int(0))) if p | count >= 2 else 0"),
       expr: `${charging} and mins > 0 and mins <= ${e.thr}`, left: "{{ mins }}" };
     case "comfort": {
       const list = COMFORT.filter(([k]) => x.has(eid(x.id(k)))).map(([k, nm, t]) => `[${jq(eid(x.id(k)))}, ${jq(T(nm))}, ${jq(t)}]`).join(", ");
@@ -379,11 +396,9 @@ function logic(x, evId, e) {
       return { pre: tags(...rows), expr: "ns.l | count > 0", items: "{{ ns.l | join(', ') }}" };
     }
     case "warn_crit": case "warn": {
-      const crit = evId === "warn_crit";
       const base = diagOpts(x, evId).filter(([k]) => !e.items || e.items.includes(k)).map(([k, nm]) => [eid(x.id(k)), T(nm)]);
-      const custom = crit ? [] : (Array.isArray(c.diag_custom) ? c.diag_custom : []).filter((d) => d && typeof d.entity === "string" && EID_RE.test(d.entity)).map((d) => [d.entity, T(String(d.label || d.entity).slice(0, 60))]);
-      const list = [...base, ...custom].map(([en, nm]) => `[${jq(en)}, ${jq(nm)}]`).join(", ");
-      return { pre: tags("set ns = namespace(l=[])", `for e, nm in [${list}]`, "if states(e) in ['on', 'problem', 'alarm']", "set ns.l = ns.l + [nm]", "endif", "endfor"), expr: "ns.l | count > 0", items: "{{ ns.l | join(', ') }}", empty: !base.length && !custom.length };
+      const list = base.map(([en, nm]) => `[${jq(en)}, ${jq(nm)}]`).join(", ");
+      return { pre: tags("set ns = namespace(l=[])", `for e, nm in [${list}]`, "if states(e) in ['on', 'problem', 'alarm']", "set ns.l = ns.l + [nm]", "endif", "endfor"), expr: "ns.l | count > 0", items: "{{ ns.l | join(', ') }}", empty: !base.length };
     }
   }
   return { expr: "false" };
@@ -438,6 +453,26 @@ NF.localCondition = (hass,cfg,rule) => {
   return ruleCondition(context(hass,{...cfg,notify}),rule.preset);
 };
 
+/* A custom alert (a saved rule without a preset) built from the same advanced condition rows as the parked alerts: the
+   rows become the rule's condition, the wording and timing are the user's own. Returns null when none of the rows can be
+   checked on this car. The rows themselves are kept in the preferences (ui.custom), so the alert can be edited again. */
+NF.customRule = (hass,cfg,c) => {
+  const x=context(hass,cfg),adv=normAdv({on:true,mode:c.mode,rows:c.rows});
+  const parts=adv.rows.map(r=>advRow(x,r)).filter(Boolean);
+  if(!parts.length)return null;
+  const number=en=>`{{ states('${en}') | float(none) }}`;
+  const delay=int(c.delay,0,0,720),repeat=int(c.repeat,0,0,1440),max=repeat?int(c.max,1,1,20):1;
+  return {id:c.id,name:String(c.name||'').slice(0,120),enabled:c.enabled===true,devices:[...(c.devices||[])],
+    condition:`{{ ${parts.join(adv.mode==='all'?' and ':' or ')} }}`,
+    title:String(c.title||'').slice(0,80),message:String(c.text||'').slice(0,300),
+    variables:{name:x.name,battery:number(x.E.batt),range:number(x.E.range),fuel_range:number(x.E.fuelr)},
+    delay:delay*60,repeat:repeat*60,max_sends:max,cooldown:1800,severity:SEV.some(p=>p[0]===c.sev)?c.sev:'info',
+    quiet:{enabled:x.n.quiet.on,from:x.n.quiet.from,to:x.n.quiet.to,mode:x.n.quiet.mode==='skip'?'skip':'silent'},
+    url:x.n.url||'/deepal-companion',buttons:['dismiss','open','lock'].filter(b=>(c.actions||[]).includes(b)),
+    data:{notification_icon:/^mdi:[a-z0-9-]{1,80}$/.test(c.icon||'')?c.icon:'mdi:bell-outline'},clear_on_resolve:true};
+};
+NF.normAdv = normAdv;
+NF.ADV_MAX = ADV_MAX;
 Object.assign(NF,{EV,EV_IDS,norm,compact,presets:PRESETS,diagnosticChoices:(hass,cfg,id)=>diagOpts(context(hass,cfg),id).filter(([key])=>hass?.states?.[K.resolveId(hass,cfg,key)])});
 return NF;
 }
