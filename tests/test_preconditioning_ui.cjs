@@ -263,9 +263,10 @@ window.ready=true;
     await page.evaluate(()=>views.settings.refresh());
     assert.equal(await settings.locator('input[data-k="event:battery"]').count(),0,'no battery notification switch on Preconditioning');
     // battery protection blocks START with a visible reason
-    // the settings view was just rebuilt by refresh(); on a slow runner the first click can hit the old switch, so retry
+    // the settings view was just rebuilt by refresh(); on a slow runner the first click can hit the old switch, or fail
+    // with "outside of the viewport" while the page is still laying out, so retry
     for(let i=0;i<5&&!(await page.evaluate(()=>backend.config.battery.enabled===true));i++){
-      if(!(await page.evaluate(()=>backend.config.battery.enabled===true)))await settings.locator('input[data-k="bat.enabled"]').click({force:true});
+      if(!(await page.evaluate(()=>backend.config.battery.enabled===true)))await settings.locator('input[data-k="bat.enabled"]').click({force:true,timeout:3000}).catch(()=>{});
       await page.waitForFunction(()=>backend.config.battery.enabled===true,null,{timeout:3000}).catch(()=>{});
     }
     await page.waitForFunction(()=>backend.config.battery.enabled===true);
