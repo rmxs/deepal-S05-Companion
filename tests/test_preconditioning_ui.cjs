@@ -70,6 +70,7 @@ window.ready=true;
     const file=path.join(ROOT,url);if(!file.startsWith(ROOT)||!fs.existsSync(file)){res.statusCode=404;return res.end();}res.setHeader('content-type','text/javascript');res.end(fs.readFileSync(file));});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME||undefined,executablePath:process.env.CHROME||undefined});
+  // Switches are toggled with dispatchEvent: a pointer click fails with "outside of the viewport" on slow runners while a drawer or view is still laying out.
   const page=await browser.newPage({viewport:{width:1280,height:900}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   try{
@@ -219,7 +220,7 @@ window.ready=true;
         assert.equal(await quick.locator('.q-drawer .q-shead input[data-k=scheduling_enabled]').isChecked(),false,'the main switch sits in the drawer header');
         assert.equal(await quick.locator('.q-drawer .row.paused .q-ptag').count(),1,'each plan is marked Paused');
         assert.match(await quick.locator('.q-pnote').textContent(),/Schedules are off · Turn on/);
-        await quick.locator('.q-drawer input[data-k="sched:pz"]').click({force:true});
+        await quick.locator('.q-drawer input[data-k="sched:pz"]').dispatchEvent('click');
         await page.waitForFunction(()=>backend.config.schedules[0].enabled===true);
         assert.equal(await page.evaluate(()=>backend.config.scheduling_enabled),false,'a plan switch works while paused and leaves the main switch alone');
         await page.waitForFunction(()=>document.querySelector('#quick [data-act=sched-on]'));
@@ -258,15 +259,14 @@ window.ready=true;
     assert.deepEqual(bare,[],'switches without explanation');
     // battery notification toggle is shared by Settings → Battery protection and Notifications
     // the battery notification switch is only on Notifications; the Preconditioning page has none
-    await notes.locator('input[data-k="event:battery"]').click({force:true});
+    await notes.locator('input[data-k="event:battery"]').dispatchEvent('click');
     await page.waitForFunction(()=>backend.config.notify.events.battery===false);
     await page.evaluate(()=>views.settings.refresh());
     assert.equal(await settings.locator('input[data-k="event:battery"]').count(),0,'no battery notification switch on Preconditioning');
     // battery protection blocks START with a visible reason
-    // the settings view was just rebuilt by refresh(); on a slow runner the first click can hit the old switch, or fail
-    // with "outside of the viewport" while the page is still laying out, so retry
+    // the settings view was just rebuilt by refresh(); on a slow runner the first click can hit the old switch, so retry
     for(let i=0;i<5&&!(await page.evaluate(()=>backend.config.battery.enabled===true));i++){
-      if(!(await page.evaluate(()=>backend.config.battery.enabled===true)))await settings.locator('input[data-k="bat.enabled"]').click({force:true,timeout:3000}).catch(()=>{});
+      if(!(await page.evaluate(()=>backend.config.battery.enabled===true)))await settings.locator('input[data-k="bat.enabled"]').dispatchEvent('click',undefined,{timeout:3000}).catch(()=>{});
       await page.waitForFunction(()=>backend.config.battery.enabled===true,null,{timeout:3000}).catch(()=>{});
     }
     await page.waitForFunction(()=>backend.config.battery.enabled===true);
@@ -282,10 +282,10 @@ window.ready=true;
     await page.waitForFunction(()=>backend.config.schedules.length===1&&backend.config.schedules[0].mode==='ready_by'&&backend.config.schedules[0].time==='07:45');
     await settings.locator('[data-edit]').click();
     await settings.locator('[data-seg=repeat][data-v=custom]').click();
-    await settings.locator('[data-day="6"]').click({force:true});
+    await settings.locator('[data-day="6"]').dispatchEvent('click');
     await settings.locator('[data-act=save-sched]').click();
     await page.waitForFunction(()=>JSON.stringify(backend.config.schedules[0].days)==='[0,1,2,3,4,6]');
-    await settings.locator('input[data-k^="sched:"]').click({force:true});
+    await settings.locator('input[data-k^="sched:"]').dispatchEvent('click');
     await page.waitForFunction(()=>backend.config.schedules[0].enabled===false);
     await settings.locator('[data-edit]').click();await settings.locator('[data-act=del]').click();
     assert.equal(await page.evaluate(()=>backend.config.schedules.length),1,'delete asks first');
