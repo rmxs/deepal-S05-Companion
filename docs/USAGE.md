@@ -262,7 +262,7 @@ The car allows remote climate for 15 minutes and only while it is parked and swi
 
 1. Tap the clock button on the **Energy** tile, or the **Charge plan** tile if you added it to the Information row.
 2. Turn on **Scheduled charging**, then choose the **Start** and **End** times. The end must be at least 30 minutes after the start.
-3. To charge without a cut-off, press **Until full** next to End. The field then reads **Until full / No cutoff**.
+3. To charge without a cut-off, press **Until full** next to End (S05 PHEV). The field then reads **Until full / No cutoff**. On the S05 EV there is no **Until full** button: leave **End** empty instead, as in the car and the Deepal app, and the car charges from the start time until it is done.
 4. Press **Save plan**. The tile shows the plan and **Health** checks that the car agrees.
 
 The window opens only when the car has the schedule entities from Deepal Alternative. A plan set in the Deepal app or on the car (S05 PHEV) cannot be changed here: turn it off there first.

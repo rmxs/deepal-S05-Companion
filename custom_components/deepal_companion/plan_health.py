@@ -266,7 +266,7 @@ def plan_info(runtime):
     state = hass.states.get(entities["switch"])
     times = {key: entity_time(hass.states.get(entities[key])) if key in entities else None for key in ("start", "end")}
     full_state = hass.states.get(entities["full"]) if "full" in entities else None
-    info = {"entities": entities, "coordinator": coordinator, "plans": plans, "times": times,
+    info = {"entities": entities, "coordinator": coordinator, "car_id": car_id, "plans": plans, "times": times,
             "switch": state.state if state else None, "full": full_state.state if full_state else None}
     info["facts"] = analyse(plans, info["switch"]) if plans is not None else None
     info["plan"] = describe_plan(info["switch"], times.get("start"), times.get("end"), info["full"], plans, "full" in entities)
@@ -491,11 +491,33 @@ def plan_access(runtime, user):
     return {"can_control": allowed, "admin": bool(getattr(user, "is_admin", False)), "reason": "" if allowed else "permission" if len(ids) == 3 else "entities"}
 
 
+async def _send_without_end(hass, runtime, info, start):
+    """Save an active plan with a start time and no end on a car without the Until full switch (S05 EV).
+
+    The car and the Deepal app allow it, but the deepal.set_charge_schedule service always needs an end time, so this
+    uses the same function of Deepal Alternative that its own Until full switch uses (S05 PHEV), with no end. The request
+    is written to the plan log like a service call, so Health shows it.
+    """
+    coordinator, car_id = info.get("coordinator"), info.get("car_id")
+    vehicle = next((v for v in getattr(coordinator, "vehicles", None) or [] if getattr(v, "car_id", None) == car_id), None)
+    if coordinator is None or vehicle is None:
+        raise ValueError("The charge plan is not available right now")
+    try:
+        from custom_components.deepal.charge_schedule import async_set_charge_schedule, ha_gmt_offset
+    except ImportError as err:
+        raise ValueError("This version of Deepal Alternative cannot save a plan without an end time. Update it, or choose an end time.") from err
+    log = getattr(runtime, "plan_log", None)
+    if log is not None:
+        log.add("service", service="deepal.set_charge_schedule", entities=[], data={"enabled": True, "start_time": start, "end_time": ""})
+    await async_set_charge_schedule(coordinator, vehicle, start.replace(":", ""), None, True, ha_gmt_offset(hass))
+
+
 async def set_plan(hass, runtime, user, data, context=None):
     """The one authoritative way for the card and the Control Center to change the plan.
 
     Sends exactly what the card always sent: deepal.set_charge_schedule (start, end, enabled), then the Until full switch when
-    "until_full" is given. Nothing is sent unless the user may control every entity involved, the entities exist and are
+    "until_full" is given. With "no_end" (a car without the Until full switch, the S05 EV) an enabled plan gets only a start
+    time, as the car and the Deepal app save it: see _send_without_end. Nothing is sent unless the user may control every entity involved, the entities exist and are
     available, the plan is not locked (set in the app or car) and the times are valid.
     """
     from homeassistant.auth.permissions.const import POLICY_CONTROL
@@ -513,9 +535,17 @@ async def set_plan(hass, runtime, user, data, context=None):
         if "full" not in entities:
             raise ValueError("This car does not support Until full")
         wanted["full"] = entities["full"]
-    start, end, enabled = data.get("start_time"), data.get("end_time"), data.get("enabled")
-    if not isinstance(start, str) or not TIME.match(start) or not isinstance(end, str) or not TIME.match(end):
+    no_end = data.get("no_end", False)
+    if not isinstance(no_end, bool):
         raise ValueError("Choose a start and end time")
+    if no_end and (full is not None or "full" in entities):
+        raise ValueError("Use Until full to charge without an end time.")
+    start, end, enabled = data.get("start_time"), data.get("end_time"), data.get("enabled")
+    if no_end and not (isinstance(end, str) and TIME.match(end)) and isinstance(start, str) and TIME.match(start):
+        # Switching an endless plan off still goes through the schedule service, which needs some end time.
+        end = "%02d:%02d" % divmod((_minutes(start) + 480) % 1440, 60)
+    if not isinstance(start, str) or not TIME.match(start) or not isinstance(end, str) or not TIME.match(end):
+        raise ValueError("Choose a start time." if no_end else "Choose a start and end time")
     if not isinstance(enabled, bool):
         raise ValueError("Scheduled charging must be on or off")
     if not all(user.permissions.check_entity(eid, POLICY_CONTROL) for eid in wanted.values()):
@@ -527,6 +557,9 @@ async def set_plan(hass, runtime, user, data, context=None):
     switch = hass.states.get(entities["switch"])
     if (getattr(switch, "attributes", None) or {}).get("controllable") is False:
         raise ValueError("This plan was set in the Deepal app or in the car. Turn it off there first, then set it here.")
+    if no_end and enabled:
+        await _send_without_end(hass, runtime, info, start)
+        return {"ok": True}
     gap = (_minutes(end) - _minutes(start)) % 1440
     if gap < 30:
         raise ValueError("The end time must be at least 30 minutes after the start time.")

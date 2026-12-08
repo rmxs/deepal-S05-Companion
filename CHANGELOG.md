@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+**Charge plan**
+- On the S05 EV a charge plan can now be saved with only a start time. Leave **End** empty and the car charges from the start time until it is done, as in the car and the Deepal app. The S05 PHEV keeps its **Until full** button.
+
 ## 2.1.0 — Stable
 
 The biggest update since 2.0.0. The separate Companion pages are now one application, the **Control Center**, and it comes with a full **Maintenance** schedule, a **Charger limit** that can stop your own charger, and refuelling and cost tracking for plug-in hybrids.
