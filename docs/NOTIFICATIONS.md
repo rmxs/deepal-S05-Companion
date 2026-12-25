@@ -36,8 +36,7 @@ The device list comes from the Home Assistant Mobile App integration. Recheck yo
 | Key battery | The key battery warning is active | Delay, repeats and severity |
 | Low battery | Battery level is below your threshold | Percentage threshold, delay and repeats |
 | Low fuel | Hybrid fuel range is below your threshold (not available on electric cars) | Remaining range in km, delay and repeats |
-| Climate left on | Climate has remained on | Delay, repeats, available conditions and Advanced conditions |
-| Comfort functions left on | Seat heating, ventilation or steering-wheel heating remains on while locked and parked | Delay, repeats, available conditions and Advanced conditions |
+| Comfort functions left on | Climate, seat heating, ventilation or steering-wheel heating remains on while locked and parked. Climate counts after 20 minutes without a break, so a remote start (15 minutes at most) does not send it | Delay, repeats, available conditions and Advanced conditions |
 | Lost connection to the vehicle | The cloud connection remains unavailable | Delay, repeats and severity |
 
 Only settings relevant to the selected alert are shown. Some alerts need vehicle sensors that may not be available on every model. **Plugged in, but not charging** can also apply during scheduled charging; choose a suitable delay or leave it off.
@@ -105,7 +104,7 @@ The preview shows the actions selected for that alert. Lock sends a real vehicle
 
 ## Alerts and the Charger limit
 
-- **Charge target reached** follows the **Charge target**. The alert shows "Follows Charge target (N %)" and uses the current target without being saved again. Its own number is used only while the target is Off or 100 %.
+- **Charge target reached** follows the **Charge target**. The alert shows "Follows Charge target (N %)" and uses the current target without being saved again. Its own number is used only while the target is None or 100 %.
 - While the Charger limit has the charger stopped on purpose, **Charging complete**, **Charging interrupted** and **Plugged in, but not charging** do not fire, and **Charge target reached** is not sent while the limit is about to stop or has stopped. The Charger limit sends one message instead ("Charge target reached · N%"). This applies only when the limit is Live and can reach a phone (the master switch is on and an enabled alert has a device). In Dry run or Off, or without a phone, the alerts work as usual.
 - The limit's stopped, would-stop, released and paused messages are silent during the quiet hours of the first enabled alert that has quiet hours. A failure to stop or release is always loud.
 
@@ -211,5 +210,7 @@ Under **Alert Center → Delivery**, **Notification language** sets the language
 4. Use an entry’s delete button to remove it, or **Delete all** to clear the activity list.
 
 Deleting activity entries does not delete charging sessions or notification settings.
+
+The notifications button on the card opens the same list, grouped by day. Several identical notifications in a row are folded behind one line; tap a line to see its details and to delete it. A detected refuelling without a price stays in this list until you give it one: **Set price** opens the Costs tab. It is not a notification, so **Delete all** does not remove it.
 
 The notifications button on the card shows a red number for entries you have not opened yet. It is saved per Home Assistant user, so it follows you to other devices, and it clears when you open the list. A user who has never opened it starts at zero. The settings preview does not show the number.

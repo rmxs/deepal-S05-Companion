@@ -1,6 +1,7 @@
 """Charge plan health: plan list parsing, health rows, the plan log and the debug view. Everything is mocked."""
 import asyncio
 import importlib
+import json
 import time
 from pathlib import Path
 import sys
@@ -19,6 +20,7 @@ STUBS["homeassistant.helpers.event"].async_track_state_change_event = lambda has
 SENT = []
 STUBS["homeassistant.helpers.dispatcher"].async_dispatcher_send = lambda hass, signal, *args: SENT.append((signal, args))
 STUBS["homeassistant.helpers.event"].async_track_time_interval = lambda hass, cb, interval: (lambda: None)
+STUBS["homeassistant.helpers.event"].async_call_later = lambda hass, seconds, action: (lambda: None)
 
 
 class FakeStore:
@@ -271,6 +273,92 @@ class Log(unittest.TestCase):
         log._service(self.service("time", "set_value", {"entity_id": "switch.s05_charge_schedule", "value": SimpleNamespace()}))
         self.assertIsInstance(log.rows[0]["data"]["value"], str)
 
+    def test_the_cars_list_is_read_again_soon_after_a_command(self):
+        """Deepal Alternative hides the list after a command and would show it with its next update, up to 5 minutes later."""
+        planned, asked, feed = [], [], [None]
+
+        async def call(domain, service, data, blocking=False):
+            asked.append((domain, service, data))
+
+        def later(hass, seconds, action):
+            entry = [seconds, action]
+            planned.append(entry)
+            return lambda: planned.remove(entry)
+        log = self.log()
+        log.runtime = SimpleNamespace(hass=SimpleNamespace(services=SimpleNamespace(async_call=call)))
+        log._entities = {"switch": "switch.s05_charge_schedule"}
+
+        def look(_runtime):
+            plans = feed[0]
+            return {"facts": plan_health.analyse(plans, "on") if plans else None}
+        one = {"id": "8", "active": True, "start": "01:00", "end": "05:00"}
+        with patch.object(plan_health, "async_call_later", later), patch.object(plan_health, "plan_info", look), patch.object(log, "watch", lambda: None):
+            log.add("state", entity="switch.x", old="off", new="on")
+            self.assertEqual(planned, [])
+            for feed[0], waits in ((None, [40, 90]), ([one, {**one, "id": "7"}], [40, 90]), ([one], [40])):
+                with self.subTest(list=feed[0]):
+                    asked.clear()
+                    log.add("service", service="deepal.set_charge_schedule")
+                    log.add("service", service="deepal.set_charge_schedule")
+                    seen = []
+                    while planned:
+                        self.assertEqual(len(planned), 1)  # the newest command replaces the earlier reading
+                        seconds, action = planned.pop()
+                        log._reading = None
+                        seen.append(seconds)
+                        asyncio.run(action(None))
+                    self.assertEqual(seen, waits)
+                    self.assertEqual(asked, [("homeassistant", "update_entity", {"entity_id": ["switch.s05_charge_schedule"]})] * len(waits))
+            log.add("service", service="deepal.set_charge_schedule")
+            asyncio.run(log.stop())
+            self.assertEqual(planned, [])
+
+    def test_opening_the_plan_window_reads_the_cars_list_now(self):
+        """A change made in the Deepal app shows within seconds: read when the window opens, but never in a burst and never over a command."""
+        asked, planned, clock = [], [], [1000.0]
+
+        async def call(domain, service, data, blocking=False):
+            asked.append((domain, service, data["entity_id"], blocking))
+
+        def later(hass, seconds, action):
+            planned.append(seconds)
+            return planned.clear
+        log = self.log()
+        log.runtime = SimpleNamespace(hass=SimpleNamespace(services=SimpleNamespace(async_call=call)), plan_log=log)
+        looked = []
+        one = ("homeassistant", "update_entity", ["switch.s05_charge_schedule"], True)
+        fake_time = SimpleNamespace(monotonic=lambda: clock[0], time=time.time)
+        with patch.object(plan_health, "time", fake_time), patch.object(plan_health, "async_call_later", later), \
+                patch.object(log, "watch", lambda: looked.append(1)), patch.object(plan_health, "debug_view", lambda runtime: {"available": True}):
+            log._entities = {}
+            self.assertFalse(asyncio.run(log.read_now()), "a car without a plan switch has nothing to read")
+            log._entities = {"switch": "switch.s05_charge_schedule"}
+
+            async def twice():
+                return await asyncio.gather(log.read_now(), log.read_now())
+            self.assertEqual(sorted(asyncio.run(twice())), [False, True], "two windows that open together read once")
+            self.assertEqual((asked, looked), ([one], [1]))
+            clock[0] += plan_health.READ_GAP - 1
+            self.assertFalse(asyncio.run(log.read_now()))
+            clock[0] += 1
+            self.assertEqual(asyncio.run(plan_health.read_view(log.runtime)), {"available": True})
+            self.assertEqual(asked, [one, one])
+            clock[0] += 60
+            log.add("service", service="deepal.set_charge_schedule")
+            self.assertEqual(planned, [40])
+            self.assertFalse(asyncio.run(log.read_now()), "the reading after the command brings the answer")
+            self.assertEqual((len(asked), planned), (2, [40]))
+        self.assertEqual({entry[:2] for entry in asked}, {("homeassistant", "update_entity")}, "nothing is ever sent to the car")
+
+    def test_a_failed_reading_leaves_the_view_as_it_is(self):
+        async def call(*_args, **_kwargs):
+            raise RuntimeError("offline")
+        log = self.log()
+        log.runtime = SimpleNamespace(hass=SimpleNamespace(services=SimpleNamespace(async_call=call)), plan_log=log)
+        log._entities = {"switch": "switch.s05_charge_schedule"}
+        with patch.object(log, "watch", lambda: None), patch.object(plan_health, "debug_view", lambda runtime: {"available": True}):
+            self.assertEqual(asyncio.run(plan_health.read_view(log.runtime)), {"available": True})
+
     def test_the_log_survives_a_restart_and_leaves_out_old_rows(self):
         FakeStore.saved = {}
         runtime = SimpleNamespace(hass=SimpleNamespace(bus=SimpleNamespace(async_listen=lambda *a: (lambda: None))), vehicle="Veh-1", _device_id=None)
@@ -353,6 +441,193 @@ class DebugView(unittest.TestCase):
         runtime, _ = self.runtime([], [], [])
         with patch.object(plan_health, "plan_entities", return_value={}):
             self.assertEqual(plan_health.debug_view(runtime), {"available": False, "plans": [], "log": []})
+
+
+class OnePlan(unittest.IsolatedAsyncioTestCase):
+    """After a save in Home Assistant the car keeps one active plan: the ones that stay on behind it are deleted, once each.
+    The clock, the car and its cloud are simulated: nothing here reaches a real car."""
+    ENTITIES = {"switch": "switch.s05_charge_schedule", "start": "time.s05_start", "end": "time.s05_end"}
+
+    def setUp(self):
+        self.now, self.timers = 1000000.0, []
+        self.plans, self.deleted, self.told, self.asked = [], [], [], 0
+        self.stuck, self.refuse, self.s05, self.switch, self.on_delete = set(), set(), True, "on", None
+        self.coordinator = coordinator(self.plans)
+        self.coordinator.client = SimpleNamespace(control_charge_plan_delete=self.delete)
+        self.coordinator.async_execute_command = self.execute
+        self.options = []
+        hass = SimpleNamespace(states=SimpleNamespace(get=self.state), services=SimpleNamespace(async_call=self.call), config=SimpleNamespace(language="en"))
+        self.runtime = SimpleNamespace(hass=hass, vehicle="car", _device_id="dev", notifications=None)
+        self.log = self.runtime.plan_log = plan_health.PlanLog(self.runtime)
+        self.log._entities = dict(self.ENTITIES)
+
+        async def tell(engine, rule, title, message, **more):
+            self.told.append((rule["id"], title, message))
+        clock = SimpleNamespace(time=lambda: self.now, monotonic=lambda: self.now)
+        vehicle_model = ModuleType("custom_components.deepal.vehicle_model")
+        vehicle_model.is_s05 = lambda vehicle: self.s05
+        modules = {name: ModuleType(name) for name in ("custom_components", "custom_components.deepal")}
+        limiter, texts = ModuleType("dcplan.charger_limit"), ModuleType("dcplan.phone_text")
+        notifications = ModuleType("dcplan.notifications")
+        notifications.notification_tag = lambda vehicle, kind: vehicle + "_" + kind
+        limiter.tell, texts.tr = tell, lambda hass, text: text
+        for patcher in (patch.object(plan_health, "time", clock), patch.object(plan_health, "async_call_later", self.later),
+                        patch.object(plan_health, "plan_entities", lambda hass, device: dict(self.ENTITIES)),
+                        patch.object(plan_health, "find_source", lambda hass, entities: (self.coordinator, "car")),
+                        patch.dict(sys.modules, {**modules, "custom_components.deepal.vehicle_model": vehicle_model,
+                                                 "dcplan.charger_limit": limiter, "dcplan.notifications": notifications, "dcplan.phone_text": texts})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def state(self, entity):
+        first = self.plans[0] if self.plans else {}
+        clock = lambda text: (text[:2] + ":" + text[2:] + ":00") if text else "unknown"
+        return SimpleNamespace(state={"switch.s05_charge_schedule": self.switch, "time.s05_start": clock(first.get("startTime")),
+                                      "time.s05_end": clock(first.get("endTime"))}.get(entity), attributes={})
+
+    async def call(self, domain, service, data, blocking=False):
+        self.assertEqual((domain, service), ("homeassistant", "update_entity"))
+        self.asked += 1
+
+    def later(self, hass, seconds, action):
+        entry = [self.now + seconds, action]
+        self.timers.append(entry)
+        return lambda: self.timers.remove(entry) if entry in self.timers else None
+
+    async def execute(self, car_id, send, **options):
+        self.options.append((car_id, options))
+        return await send()
+
+    async def delete(self, car_id, plan_id, *args):
+        self.deleted.append(plan_id)
+        if self.on_delete:
+            self.on_delete(plan_id)
+        if plan_id in self.refuse:
+            raise RuntimeError("no signal")
+        if plan_id not in self.stuck:
+            self.plans[:] = [p for p in self.plans if str(p["planId"]) != plan_id]
+
+    async def go(self, seconds):
+        end = self.now + seconds
+        while due := sorted((t for t in self.timers if t[0] <= end), key=lambda t: t[0]):
+            self.timers.remove(due[0])
+            self.now = due[0][0]
+            await due[0][1](None)
+        self.now = end
+
+    @staticmethod
+    def plan(ident, start="2300", end="0700", on=1):
+        return {"planId": ident, "isValid": on, "startTime": start, "endTime": end}
+
+    def save(self, start="23:00", end="07:00", enabled=True):
+        self.log.add("service", service="deepal.set_charge_schedule", entities=[], data={"enabled": enabled, "start_time": start, "end_time": end, "result": "accepted"})
+
+    async def test_the_older_plans_are_deleted_once_and_the_new_one_stays(self):
+        self.plans[:] = [self.plan(9), self.plan(8, "0100", "0500"), self.plan(7, "0200", "0600"), self.plan(6, "0300", "0600", 0)]
+        self.save()
+        await self.go(129)
+        self.assertEqual(self.deleted, [], "the car needs time to show the new plan first")
+        await self.go(3600)
+        self.assertEqual(self.deleted, ["8", "7"])
+        self.assertEqual([p["planId"] for p in self.plans], [9, 6], "a plan that is off is left alone")
+        self.assertEqual(self.options, [("car", {"serialize": True, "wake_first": True})] * 2)
+        self.assertEqual([(r["plan_id"], r["result"]) for r in self.log.rows if r["event"] == "plan_delete"], [("8", "accepted"), ("7", "accepted")])
+        self.assertEqual((self.told, self.asked, self.timers), ([], 3, []))
+
+    async def test_nothing_is_sent_when_there_is_one_plan(self):
+        self.plans[:] = [self.plan(9), self.plan(8, "0100", "0500", 0)]
+        self.save()
+        await self.go(3600)
+        self.assertEqual((self.deleted, self.told), ([], []))
+
+    async def test_a_plan_that_stays_is_told_once_and_never_sent_again(self):
+        self.plans[:] = [self.plan(9), self.plan(8, "0100", "0500")]
+        self.stuck = {"8"}
+        self.save()
+        await self.go(86400)
+        self.assertEqual((self.deleted, len(self.told)), (["8"], 1))
+        self.assertEqual(sum(r["event"] == "plan_left" for r in self.log.rows), 1)
+
+    async def test_a_refused_delete_is_not_repeated_and_the_next_one_still_goes(self):
+        self.plans[:] = [self.plan(9), self.plan(8, "0100", "0500"), self.plan(7, "0200", "0600")]
+        self.refuse = {"8"}
+        self.save()
+        await self.go(86400)
+        self.assertEqual((self.deleted, len(self.told)), (["8", "7"], 1))
+        self.assertEqual([r["result"] for r in self.log.rows if r["event"] == "plan_delete"], ["failed", "accepted"])
+
+    async def test_the_plan_of_the_car_or_its_app_is_never_deleted(self):
+        self.plans[:] = [self.plan(9), self.plan(1, "0100", "0500"), self.plan(9, "0200", "0600")]
+        self.save()
+        await self.go(86400)
+        self.assertEqual((self.deleted, self.told), ([], []))
+
+    async def test_a_first_plan_that_is_not_the_one_asked_for_stops_everything(self):
+        older = self.plan(8, "0100", "0500")
+        for first in (self.plan(9, "2200"), self.plan(9, "2300", "0800"), self.plan(9, "2300", ""), self.plan(9, "2300", "0700", 0),
+                      self.plan(1), self.plan(9, "", "")):
+            with self.subTest(first=first):
+                self.plans[:] = [first, older]
+                self.save()
+                await self.go(3600)
+                self.assertEqual((self.deleted, self.told), ([], []))
+
+    async def test_a_plan_without_an_end(self):
+        self.plans[:] = [self.plan(9, "2300", ""), self.plan(8, "0100", "0500")]
+        self.save(end="")
+        await self.go(3600)
+        self.assertEqual(self.deleted, ["8"])
+
+    async def test_switched_off_leaves_no_older_plan_on(self):
+        self.switch = "off"
+        self.plans[:] = [self.plan(9, on=0), self.plan(8, "0100", "0500")]
+        self.save(enabled=False)
+        await self.go(3600)
+        self.assertEqual(self.deleted, ["8"])
+
+    def test_the_message_has_every_phone_language(self):
+        for language in ("el", "de", "es", "it"):
+            texts = json.loads((Path(plan_health.__file__).parent / "phone_text" / (language + ".json")).read_text(encoding="utf-8"))
+            self.assertTrue(texts.get(plan_health.LEFT_TITLE) and texts.get(plan_health.LEFT_TEXT), language)
+
+    async def test_only_on_an_s05(self):
+        self.s05 = False
+        self.plans[:] = [self.plan(9), self.plan(8, "0100", "0500")]
+        self.save()
+        await self.go(3600)
+        self.assertEqual(self.deleted, [])
+
+    async def test_an_older_deepal_alternative_without_these_functions(self):
+        self.plans[:] = [self.plan(9), self.plan(8, "0100", "0500")]
+        with patch.dict(sys.modules, {"custom_components.deepal.vehicle_model": ModuleType("custom_components.deepal.vehicle_model")}):
+            self.save()
+            await self.go(3600)
+        del self.coordinator.async_execute_command
+        self.save()
+        await self.go(3600)
+        self.assertEqual((self.deleted, self.told), ([], []))
+
+    async def test_no_save_in_home_assistant_no_command(self):
+        self.plans[:] = [self.plan(9), self.plan(8, "0100", "0500")]
+        self.log.watch()
+        self.plans.insert(0, self.plan(1, "0400", "0600"))  # changed in the Deepal app
+        self.log.watch()
+        await self.log.read_now()  # the plan window opens
+        self.log.add("state", entity="switch.s05_charge_schedule", old="unavailable", new="on")  # connected again
+        await self.go(86400)
+        self.assertEqual((self.deleted, self.told), ([], []))
+
+    async def test_a_newer_save_or_a_stop_ends_it_between_two_commands(self):
+        for stop in (lambda _id: self.save("22:00"), lambda _id: self.log._entities.clear()):
+            self.plans[:] = [self.plan(9), self.plan(8, "0100", "0500"), self.plan(7, "0200", "0600")]
+            self.log._entities = dict(self.ENTITIES)
+            self.deleted.clear()
+            self.on_delete = stop
+            self.save()
+            await self.go(135)
+            self.on_delete = None
+            await self.go(3600)
+            self.assertEqual((self.deleted, self.told), (["8"], []))
 
 
 if __name__ == "__main__":

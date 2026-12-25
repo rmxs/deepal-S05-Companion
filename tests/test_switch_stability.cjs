@@ -2,12 +2,13 @@
    scroll container. Each interaction is measured before, during the optimistic state, after the backend answer and
    after a background refresh, with the scroll container identity, the repaint path and the request count. */
 const assert = require('assert');
+const settled = require('./settled.cjs');
 
 module.exports = async page => {
   const P = "document.querySelector('deepal-companion-panel')";
   const C = P + ".shadowRoot.querySelector('deepal-companion-control-center')";
   const ev = s => page.evaluate(s);
-  const size = async (width, height = 900) => { await page.setViewportSize({ width, height }); await page.waitForTimeout(300); };
+  const size = async (width, height = 900) => { await page.setViewportSize({ width, height }); await settled(page, 300); };
   const settle = async (ms = 700) => { await page.waitForTimeout(ms); };
 
   /* The real Overview, scrolled below the top: Preconditioning and Quick alerts sit under several other widgets. */

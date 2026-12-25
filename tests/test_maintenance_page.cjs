@@ -16,7 +16,7 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
   const item=(id,name,cat,o={})=>({id,name,category:cat,kinds:["inspection"],note:"",time_only:false,enabled:true,interval_months:12,interval_km:20000,source:"total",factory_months:12,factory_km:20000,factory_source:"total",custom:false,base:{date:"2026-06-20",km:5000,origin:"item"},notify:{enabled:true,soon:true,due:true,overdue:true,complete:false,days:30,km:1000},notify_own:{},due_date:"2027-06-20",due_km:25000,remaining_days:200,remaining_km:11550,progress:.3,mileage_unavailable:false,status:"ok",...o});
   let data={enabled:true,vehicle:{name:"Deepal S05",powertrain:"phev"},today:"2027-01-01",mileage:13450,awd:false,config:{awd:false,driving:"normal",initial:{mode:"new",date:"2026-06-20",km:5000,completed:[]},notify:{enabled:true,days:[30],km:[1000],due:true,overdue:true,complete:false,devices:[]}},
    summary:{status:"ok",item:"general_service",name:"General service",due_date:"2027-06-20",due_km:25000,remaining_days:200,remaining_km:11550,counts:{}},counts:{due_soon:0,overdue:1},categories:[{id:"general",name:"General service"},{id:"climate",name:"Air conditioning"}],currency:"EUR",severe_available:true,item_names:{general_service:"General service",tyres:"Tyres",cabin_filter:"Cabin air filter"},
-   items:[item("general_service","General service","general"),item("cabin_filter","Cabin air filter","climate",{time_only:true,interval_km:null,factory_km:null,remaining_km:null,status:"overdue",remaining_days:-3})],
+   items:[item("general_service","General service","general",{kinds:["recommended_replacement"]}),item("cabin_filter","Cabin air filter","climate",{time_only:true,interval_km:null,factory_km:null,remaining_km:null,status:"overdue",remaining_days:-3})],
    groups:[{key:"|time-bad",due_date:"2026-12-29",due_km:null,time_only:true,status:"overdue",remaining_days:-3,remaining_km:null,mileage_unavailable:false,items:["cabin_filter"]},{key:"2027-06-20|25000|both",due_date:"2027-06-20",due_km:25000,time_only:false,status:"ok",remaining_days:200,remaining_km:11550,mileage_unavailable:false,items:["general_service"]}],
    next_items:[{id:"general_service",name:"General service",kinds:["service"],status:"ok",due_date:"2027-06-20",due_km:25000,lead:true,visit:"annual"},{id:"tyres",name:"Tyres",kinds:["inspection","adjustment"],status:"due_soon",due_date:"2027-06-20",due_km:25000,lead:false,visit:"annual"}],history:[{id:"h1",date:"2026-06-20",km:5000,fuel_km:null,items:[{id:"general_service",action:"serviced"}],workshop:"W",cost:120,currency:"EUR",notes:""}],history_total:1,history_offset:0,devices:[{svc:"notify.p",name:"Phone"}]};
   const calls=[];const stage=document.createElement("div");document.body.append(stage);
@@ -32,15 +32,18 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
   /* destinations are tabs in one workspace, with Record Service as the primary action */
   out.tabs=[...stage.querySelectorAll("[data-tab][role=tab]")].map(b=>b.dataset.tab);
   out.overviewSelected=q('[role=tab][data-tab=overview]').getAttribute("aria-selected")==="true";
-  out.recordButton=!!q('.actions [data-act="record"]');
+  out.recordButton=!!q('[data-act="record"]');
   out.hero=!!q("[data-hero]")&&!!q('[data-meter=time]')&&!!q('[data-meter=distance]');
   const groupState=()=>[...stage.querySelectorAll("[data-timeline] details[data-mg]")].map(g=>[g.querySelector("summary b").textContent,g.open,[...g.querySelectorAll("[data-item]")].map(i=>i.dataset.item).join()]);
   out.groups=groupState();out.noTicks=!stage.querySelector('[data-timeline] [icon*="check"]');
+  /* each ring shows its own deadline: the days and the kilometres left, with the full sentence for a screen reader */
+  const ring=m=>q('[data-meter='+m+'] .dk-ring');out.rings=[ring('time'),ring('distance')].map(r=>[r.querySelector('[data-dk-val]').textContent,r.getAttribute('aria-label')]);
   out.noFuel=!/[Ff]uel/.test(stage.textContent);
   out.noNotifyOnPage=!/otification/.test(stage.textContent)&&!stage.querySelector('[data-act="notify-edit"],[data-act="notify-save"]');
   out.noDialogs=!document.querySelector("dialog")&&!stage.querySelector("dialog");
   /* a time-only item opens its focused editor without mileage fields */
   q('[data-tab=schedule]').click();await sleep(50);
+  out.row=q('[data-items] [data-item="general_service"]').textContent;
   out.scheduleGroups=[...stage.querySelectorAll("[data-items] .grp")].map(g=>g.dataset.cat);
   q('[data-item="cabin_filter"]').click();await sleep(100);
   let ed=q('.ed[data-editor=item]');
@@ -109,7 +112,12 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
   out.reopenSaved=!!upd&&upd[1].id==="h2"&&upd[1].notes==="Edited"&&upd[1].items.length===1&&/Service record updated/.test(stage.textContent)&&q('[role=tab][data-tab=history]').getAttribute("aria-selected")==="true";
   /* Setup holds the master switch and links reminders to the alert settings */
   q('[data-tab=setup]').click();await sleep(50);
-  out.setup=!!q('[data-act=master]')&&!!q('[data-baseline]')&&!q('[data-act="record"]')&&q('[data-act=master]').classList.contains('on');
+  out.setup=!!q('[data-act=master]')&&!!q('[data-baseline]')&&!q('[data-act="record"]')&&q('[data-act=master]').checked===true;
+  /* a chosen vehicle history is a draft: a refresh keeps it, a refused save keeps it, leaving the tab drops it */
+  const pick=q('[data-s=mode]');pick.value='serviced';pick.dispatchEvent(new Event('change',{bubbles:true}));await sleep(50);
+  window.mtMileage=13480;sub({vehicle_id:"car"});await sleep(500);window.mtMileage=null;
+  out.draftKept=q('[data-s=mode]').value==='serviced'&&stage.querySelectorAll('[data-done]').length>0;
+  q('[data-tab=overview]').click();await sleep(30);q('[data-tab=setup]').click();await sleep(50);out.draftDropped=q('[data-s=mode]').value==='new';
   q('[data-act=alerts]').click();out.alertsLink=window.navigated==="notifications";
   /* switched off is not "setup required" */
   q('[data-tab=overview]').click();
@@ -119,10 +127,13 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
  if(process.env.DEBUG)console.log(JSON.stringify(res,null,1));
  let fails=0;const ok=(n,c)=>{console.log(c?"ok  ":"FAIL",n);if(!c)fails++;};
  ok("one workspace with Overview, Schedule, History and Setup tabs and a Record Service action",JSON.stringify(res.tabs)==='["overview","schedule","history","setup"]'&&res.overviewSelected&&res.recordButton&&res.hero);
- ok("the service groups come from the backend: the nearest is open, a time-only one is named after its item, no check marks; the schedule groups items by category",JSON.stringify(res.groups)==='[["Cabin air filter",true,"cabin_filter"],["25,000 km service",false,"general_service"]]'&&res.noTicks&&JSON.stringify(res.scheduleGroups)==='["general","climate"]');
+ ok("the service groups come from the backend and all start closed, a time-only one is named after its item, no check marks; the schedule groups items by category",JSON.stringify(res.groups)==='[["Cabin air filter",false,"cabin_filter"],["25,000 km service",false,"general_service"]]'&&res.noTicks&&JSON.stringify(res.scheduleGroups)==='["general","climate"]');
+ ok("a schedule row says it short and keeps each number beside its unit "+JSON.stringify(res.row),/Recommended change · 12\u00a0months · 20,000\u00a0km/.test(res.row));
+ ok("the two rings show the days and the kilometres left of their own deadline",JSON.stringify(res.rings)==='[["200","200 days remaining, June 20, 2027"],["11,550","11,550 km remaining, at 25,000 km"]]');
+ ok("a chosen vehicle history survives a refresh and is dropped when the tab is left",res.draftKept&&res.draftDropped);
  ok("no native dialogs: editors open inside the workspace",res.noDialogs&&res.recordEditor);
  ok("item row opens its editor; time-only item shows no mileage fields",res.timeOnlyNoMileage&&res.itemTitle&&res.itemClosed&&res.general&&res.escapeClosed);
- ok("what the reader opened stays open through an editor and a data update",JSON.stringify(res.groupsKept)==="[true,true]"&&JSON.stringify(res.groupsAfterRefresh)==="[true,true]");
+ ok("what the reader opened stays open through an editor and a data update",JSON.stringify(res.groupsKept)==="[false,true]"&&JSON.stringify(res.groupsAfterRefresh)==="[false,true]");
  ok("no fuel mileage anywhere",res.noFuel);
  ok("no notification controls on the page or in an item editor",res.noNotifyOnPage&&res.noNotifyInEditor);
  ok("Record Service opens prefilled with today and current mileage",res.prefillDate&&res.prefillKm);

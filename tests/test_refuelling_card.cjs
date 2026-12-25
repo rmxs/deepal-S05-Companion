@@ -63,6 +63,12 @@ module.exports=async page=>{
     assert.equal(await page.evaluate(()=>{const F=window.__DEEPAL_COMPANION_FUEL;return F.quantityNote({source:'fuel_percent',volume_before:12.75,volume_after:41.31,litres_estimated:28.56,litres_corrected:null},F.fmt(document.getElementById('mobile')._hass));}),'≈ from fuel level · 12.8 → 41.3 L');
     assert.equal(await page.evaluate(()=>{const F=window.__DEEPAL_COMPANION_FUEL;return F.quantityNote({source:'sensor',volume_before:12.4,volume_after:43.8,litres_estimated:31.4,litres_corrected:null},F.fmt(document.getElementById('mobile')._hass));}),'≈ Sensor estimate · 12.4 → 43.8 L');
     assert.equal(await strip.locator('[data-fp=total]').getAttribute('inputmode'),'decimal');
+    /* one separator before exactly three digits is a thousands sign in the total; the litres stay as they are */
+    const typed=await page.evaluate(()=>{const box=document.getElementById('mobile').shadowRoot.querySelector('.fuel-strip .fp-row').parentElement,fuel=window.__DEEPAL_COMPANION_FUEL,fm=fuel.fmt(window.testHass),out={};const total=box.querySelector('[data-fp=total]'),litres=box.querySelector('[data-fp=litres]'),keep=litres.value;
+      for(const text of ['15.000','15,000','1,234.5','15,50','0,500','15.00','1500']){total.value=text;out[text]=fuel.read(box,fm).total;}
+      total.value='10';for(const text of ['31.437','31,437']){litres.value=text;out['litres '+text]=fuel.read(box,fm).litres;}
+      total.value='';litres.value=keep;fuel.read(box,fm);return out;});
+    assert.deepEqual(typed,{'15.000':15000,'15,000':15000,'1,234.5':1234.5,'15,50':15.5,'0,500':.5,'15.00':15,'1500':1500,'litres 31.437':31.437,'litres 31,437':31.437});
     await strip.locator('[data-fp=total]').fill('56,49');
     assert.equal(await strip.locator('.fp-price').textContent(),'€1.799/L','live price per litre with a decimal comma');
     await strip.locator('[data-fp=litres]').fill('32');
@@ -103,13 +109,15 @@ module.exports=async page=>{
     await setup(390);
     await page.evaluate(()=>{const c=document.getElementById('mobile');c._compOpenCosts=true;c._compOpenFuel=true;c._enSheet=true;c._force();});
     const sheet=page.locator('#mobile .enpanel');
+    await sheet.locator('.cct .en-nav [data-period=month]').click();
+    await page.waitForFunction(()=>{const p=document.getElementById('mobile').shadowRoot.querySelector('.enpanel');return p.querySelector('[data-period=month]')?.getAttribute('aria-pressed')==='true'&&!p.querySelector('.is-period-loading')&&!!p.querySelector('.cct-top');});
     await sheet.locator('.cct .fh-x .fh-row').first().waitFor({timeout:15000});
-    assert.equal(await sheet.locator('.cct-nav [data-cct-month]').count(),2,'one month navigator');
-    assert.equal(await sheet.locator('.cct-nav [data-cct-month]').last().isDisabled(),true,'no future month');
+    assert.equal(await sheet.locator('.en-nav [data-wk]').count(),2,'one month navigator');
+    assert.equal(await sheet.locator('.en-nav [data-wk]').last().isDisabled(),true,'no future month');
     assert.match(await sheet.locator('.cct-lg').textContent(),/Electricity.*Fuel/,'the total is split Electricity · Fuel');
-    assert.equal(await sheet.locator('[data-fh-filter], .fh-sum, .fh-nav, .cc-summary, .cc-session, .en-cost-list, .cc-charts').count(),0,'no filter, no second navigator, no per-session list or charging cost card');
+    assert.equal(await sheet.locator('[data-fh-filter], .fh-sum, .fh-nav, .cc-session, .en-cost-list, .cc-charts').count(),0,'no filter, no second navigator, no per-session list or charging cost card');
     assert.equal(await sheet.locator('.fh-acts [data-fh=add]').count(),1,'+ Refuelling');
-    assert.equal(await sheet.locator('.cct-acts [data-cc=profiles][data-cc-tab=energy]').count(),1,'the costs tab closes with the Charging profiles & tariffs action, which opens them on the Energy tab');
+    assert.equal(await sheet.locator('.cct-acts [data-cc=profiles]').count(),1,'the costs tab closes with the Charging profiles & tariffs action');
     assert.ok(await sheet.locator('.cct .fh-hd').textContent().then(t=>/Transactions/.test(t)),'one Transactions list, the same title on both cars');
     /* The costs tab paints again when its data arrives, so the node can be replaced and report 0 x 0 for a moment: read
        both boxes in one atomic step, and only while both have a real width. */
@@ -124,18 +132,24 @@ module.exports=async page=>{
     await sheet.locator('.cct-chart [data-cct-week]:has(rect.f)').first().dispatchEvent('click');
     assert.match(await sheet.locator('.cct-tip').textContent(),/Fuel/);
     /* the previous month and back: one navigator moves charging and refuelling together */
-    const shown=await sheet.locator('.cct-nav b').textContent();
-    await sheet.locator('.cct-nav [data-cct-month]').first().click();
-    await page.waitForFunction(text=>{const b=document.getElementById('mobile').shadowRoot.querySelector('.cct-nav b');return b&&b.textContent!==text;},shown);
-    await sheet.locator('.cct-nav [data-cct-month]').last().click();
-    await page.waitForFunction(text=>document.getElementById('mobile').shadowRoot.querySelector('.cct-nav b')?.textContent===text,shown);
+    const shown=await sheet.locator('.en-nav .en-wk b').textContent();
+    await sheet.locator('.en-nav [data-wk]').first().click();
+    await page.waitForFunction(text=>{const b=document.getElementById('mobile').shadowRoot.querySelector('.en-nav .en-wk b');return b&&b.textContent!==text;},shown);
+    await sheet.locator('.en-nav [data-wk]').last().click();
+    await page.waitForFunction(text=>document.getElementById('mobile').shadowRoot.querySelector('.en-nav .en-wk b')?.textContent===text,shown);
     await sheet.locator('.cct .fh-x .fh-row').first().waitFor();
     const first=sheet.locator('.fh-row[data-refuel]').first(),id=await first.getAttribute('data-refuel');
-    await first.locator('.fh-ed').click();
+    await first.locator('.fh-m').click(); /* a tap anywhere on the row opens its editor */
     const editor=sheet.locator('.fh-edit[data-id="'+id+'"]');await editor.waitFor();
     /* the focused field is brought into view (the on-screen keyboard must not cover it) */
     await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
     assert.ok(await page.evaluate(()=>{const f=document.getElementById('mobile').shadowRoot.querySelector('.fh-edit [data-fp=total]'),b=f.getBoundingClientRect();return f.getRootNode().activeElement===f&&b.top>=0&&b.bottom<=innerHeight;}),'the focused refuelling field is in view');
+    /* a typed price survives a tap on another row and on its own row; only its own pencil closes it unsaved */
+    await editor.locator('[data-fp=total]').fill('54');
+    const other=sheet.locator('.fh-row[data-refuel]:not([data-refuel="'+id+'"])').first();
+    for(const row of [other,first]){await row.locator('.fh-m').click();await editor.locator('.err',{hasText:'Save or close the open editor first.'}).waitFor();assert.equal(await editor.locator('[data-fp=total]').inputValue(),'54');assert.equal(await sheet.locator('.fh-edit[data-id]').count(),1);}
+    await first.locator('.fh-ed').click();assert.equal(await editor.count(),0,'the pencil closes its own editor');
+    await other.locator('.fh-m').click();await sheet.locator('.fh-edit[data-id]').waitFor();await first.locator('.fh-m').click();await editor.waitFor();assert.equal(await sheet.locator('.fh-edit[data-id]').count(),1,'an untouched editor still gives way');
     await editor.locator('[data-fp=total]').fill('21.60');
     assert.equal(await editor.locator('.fp-price').textContent(),'€0.864/L');
     await editor.locator('[data-fp=save]').click();
@@ -157,30 +171,55 @@ module.exports=async page=>{
     await sheet.locator('[data-fh-status]', {hasText:'close to this time'}).waitFor();
     assert.equal(await page.evaluate(()=>window.refuels.filter(r=>r.source==='manual').length),1,'no duplicate yet');
     /* typed values in the Add form keep the month: the navigator asks to save or close first */
-    const monthNow=await sheet.locator('.cct-nav b').textContent();
-    await sheet.locator('.cct-nav [data-cct-month]').first().click();
+    const monthNow=await sheet.locator('.en-nav .en-wk b').textContent();
+    await sheet.locator('.en-nav [data-wk]').first().click();
     await sheet.locator('[data-fh-status]',{hasText:'Save or close the editor before changing dates.'}).waitFor();
-    assert.equal(await sheet.locator('.cct-nav b').textContent(),monthNow,'the month stays while a refuelling is being typed');
+    assert.equal(await sheet.locator('.en-nav .en-wk b').textContent(),monthNow,'the month stays while a refuelling is being typed');
     await sheet.locator('[data-fh=add]').click(); /* closes the Add form */
-    /* two fast month taps (back, then forward again) end on the month tapped last */
-    await sheet.locator('.cct-nav [data-cct-month]').first().click();
-    await page.waitForFunction(text=>{const b=document.getElementById('mobile').shadowRoot.querySelector('.cct-nav b');return b&&b.textContent!==text;},monthNow);
-    await page.evaluate(()=>{const r=document.getElementById('mobile').shadowRoot,[prev,next]=r.querySelectorAll('.cct-nav [data-cct-month]');prev.click();next.click();});
+    /* fast month taps (back, then forward twice) end on the month tapped last */
+    await sheet.locator('.en-nav [data-wk]').first().click();
+    await page.waitForFunction(text=>{const b=document.getElementById('mobile').shadowRoot.querySelector('.en-nav .en-wk b');return b&&b.textContent!==text;},monthNow);
+    await page.evaluate(()=>{const r=document.getElementById('mobile').shadowRoot,tap=i=>r.querySelectorAll('.en-nav [data-wk]')[i].click();tap(0);tap(1);tap(1);});
     await sheet.locator('.cct .fh-x .fh-row').first().waitFor();
     await page.waitForFunction(()=>!document.getElementById('mobile').shadowRoot.querySelector('.enpanel .is-period-loading'));
-    assert.equal(await sheet.locator('.cct-nav b').textContent(),monthNow,'the last tap wins');
+    assert.equal(await sheet.locator('.en-nav .en-wk b').textContent(),monthNow,'the last tap wins');
     /* a detached sheet sends no refuel_list */
-    const detached=await page.evaluate(async()=>{const r=document.getElementById('mobile').shadowRoot,panel=r.querySelector('.enpanel'),prev=r.querySelector('.cct-nav [data-cct-month]'),reads=()=>window.refuelCalls.filter(c=>c[0]==='refuel_list').length+window.calls.filter(m=>m.op==='sessions'||m.type==='history/history_during_period').length,before=reads(),parent=panel.parentNode,next=panel.nextSibling;panel.remove();prev.click();const body=panel.querySelector('.en-body');await new Promise(res=>{const done=()=>!body.classList.contains('is-period-loading');if(done())return res();const o=new MutationObserver(()=>{if(done()){o.disconnect();res();}});o.observe(body,{attributes:true,attributeFilter:['class']});});const after=reads();parent.insertBefore(panel,next);return after-before;});
+    const detached=await page.evaluate(async()=>{const r=document.getElementById('mobile').shadowRoot,panel=r.querySelector('.enpanel'),prev=r.querySelector('.en-nav [data-wk]'),reads=()=>window.refuelCalls.filter(c=>c[0]==='refuel_list').length+window.calls.filter(m=>m.op==='sessions'||m.type==='history/history_during_period').length,before=reads(),parent=panel.parentNode,next=panel.nextSibling;panel.remove();prev.click();const body=panel.querySelector('.en-body');await new Promise(res=>{const done=()=>!body.classList.contains('is-period-loading');if(done())return res();const o=new MutationObserver(()=>{if(done()){o.disconnect();res();}});o.observe(body,{attributes:true,attributeFilter:['class']});});const after=reads();parent.insertBefore(panel,next);return after-before;});
     assert.equal(detached,0,'no refuel_list, sessions or history request from a detached sheet');
-    /* the Costs action switches to the Energy tab and opens the profiles editor there */
-    await sheet.locator('.cct-acts [data-cc=profiles][data-cc-tab=energy]').click();
+    /* the Costs action opens the profiles editor in place */
+    await sheet.locator('.cct-acts [data-cc=profiles]').click();
     await sheet.locator('.cc-editor form').waitFor({timeout:15000});
-    assert.equal(await sheet.locator('[data-en-mode=energy]').getAttribute('aria-pressed'),'true','the Costs action lands on the Energy tab');
+    assert.equal(await sheet.locator('[data-en-mode=costs]').getAttribute('aria-pressed'),'true','the profiles open without leaving Costs');
     await sheet.locator('.cc-editor [data-cc=close]').click();
     await page.waitForFunction(()=>!document.getElementById('mobile').shadowRoot.querySelector('.enpanel .cc-editor form'));
+    /* Today: Enter cost opens the refuelling's own editor in Costs, Add refuelling its form; nothing is written by opening */
+    await sheet.locator('[data-en-mode="today"]').click();await sheet.locator('.td-item.fuel [data-td-price]').first().waitFor();
+    const writes=()=>page.evaluate(()=>window.refuelCalls.filter(c=>/save|create|remove/.test(c[0])).length),wrote=await writes(),ask=await sheet.locator('.td-item.fuel [data-td-price]').first().getAttribute('data-id');
+    await sheet.locator('.td-item.fuel [data-td-price]').first().click();await sheet.locator('.fh-edit[data-id="'+ask+'"]').waitFor();
+    assert.equal(await sheet.locator('[data-en-mode=costs]').getAttribute('aria-pressed'),'true','the price is entered in Costs');
+    await sheet.locator('[data-en-mode="today"]').click();await sheet.locator('[data-td-add]').click();await sheet.locator('.fh-new .fh-edit').waitFor();
+    assert.equal(await writes(),wrote,'opening an editor writes nothing');
+    /* Today keeps its four weeks of history while the car has not moved, and reads them again after a drive */
+    const reads=()=>page.evaluate(()=>window.calls.filter(m=>m.type==='history/history_during_period'&&Date.now()-Date.parse(m.start_time)>27*864e5).length);
+    const again=async()=>{await sheet.locator('[data-en-mode="costs"]').click();await sheet.locator('.cct .fh-x').waitFor();const before=await reads();await sheet.locator('[data-en-mode="today"]').click();await sheet.locator('.td-week').waitFor();await page.waitForTimeout(600);return (await reads())-before;};
+    await again();
+    assert.equal(await again(),0,'a parked car: the history is not read again');
+    const moved=await page.evaluate(()=>{const s=window.testHass.states,k=Object.keys(s).find(i=>/odometer/.test(i));window.refuelOdo=[k,s[k]];s[k]={...s[k],state:String(Number(s[k].state)+5)};return k;});
+    assert.ok(moved);assert.ok(await again()>0,'after a drive the history is read again');
+    await page.evaluate(()=>{const [k,v]=window.refuelOdo;window.testHass.states[k]=v;});
+    /* Show more in Costs lists every item Today counted, also those of the previous month */
+    await page.evaluate(()=>{const now=Date.now();for(const d of [1,2,3,29])window.refuels.push({id:'more-'+d,t:now-d*864e5+6e4,litres_estimated:9,source:'sensor',total:null});});
+    await sheet.locator('[data-en-mode="today"]').click();await sheet.locator('.td-more').click();
+    await sheet.locator('.cct .fh-row[data-refuel="more-29"]').waitFor();
+    assert.match(await sheet.locator('.en-nav').textContent(),/Last 30 days/);
+    /* Fuel history on the card strip opens the period that holds the refuelling it names */
+    await page.evaluate(()=>{window.refuels=window.refuels.filter(r=>!r.id.startsWith('more-'));window.refuels.push({id:'far',t:Date.now()-70*864e5,litres_estimated:22,source:'sensor',total:null});const c=document.getElementById('mobile');c._closeSheet();c._loadRemote();});
+    await strip.locator('.fs-t small',{hasText:'22.0 L'}).waitFor();if(!await strip.locator('.fs-body').isVisible())await strip.locator('.fs-head').click();
+    await strip.locator('[data-fs=history]').click();await sheet.locator('.cct .fh-row[data-refuel="far"]').waitFor();
+    await page.evaluate(()=>{window.refuels=window.refuels.filter(r=>r.id!=='far');const c=document.getElementById('mobile');c._closeSheet();c._loadRemote();c._enSheet=true;c._force();});
+    await sheet.locator('[data-en-mode="energy"]').waitFor();
     /* the Energy tab Per day table: no permanent petrol column (fuel is one line in the day card) */
     await sheet.locator('[data-en-mode="energy"]').click();
-    await sheet.locator('details[data-en-sec="daily"]>summary').click(); /* Daily activity is folded at first */
     await sheet.locator('.en-pd .en-tb.h').waitFor({timeout:15000});
     assert.equal(await sheet.locator('.en-pd .en-tb.h [data-ensort="fuel"]').count(),0,'plug-in hybrid: no petrol column');
     /* the Per day cards do not expand: no details button, no request */
@@ -192,6 +231,22 @@ module.exports=async page=>{
       const out=[...host.querySelectorAll('.fh-list .fh-row')].map(n=>n.dataset.refuel||n.dataset.charge).concat(host.querySelector('.fh-hd').textContent);host.remove();return out;}),['y','a','x','b','This month4 entries'],'charges and refuellings mixed, newest first');
     /* an electric car: nothing fuel-related in the costs tab */
     assert.equal(await page.evaluate(async()=>{window.refuelEv=true;const host=document.createElement('div');host.innerHTML='<div class="cc-summary"><b>€1.00</b></div>';document.body.append(host);const card=document.getElementById('mobile');await window.__DEEPAL_COMPANION_FUEL.mountHistory(host,card);const ev=host.querySelectorAll('.fh-x').length;window.refuelEv=false;await window.__DEEPAL_COMPANION_FUEL.mountHistory(host,card);const phev=host.querySelectorAll('.fh-x').length;host.remove();return ev*10+phev;}),1,'an electric car gets no fuel part; a hybrid does');
+    /* DV-01, DV-03, DV-04: in every language the period buttons stay inside their frame, a Costs row without a price keeps its
+       date on one line and its texts whole, and four figures on Today are never split three and one */
+    const before={size:page.viewportSize(),...await page.evaluate(()=>{const h=window.testHass;window.refuels.push({id:'dv',t:Date.now()-36e5,litres_estimated:11,volume_before:20.1,volume_after:31.1,source:'sensor',total:null});return {language:h.language,locale:h.locale};})};
+    const inLanguage=(language,locale)=>page.evaluate(([language,locale])=>{const h=window.testHass,c=document.getElementById('mobile');h.language=language;h.locale=locale;c._closeSheet();c.hass={...h};c._loadRemote();c._enSheet=true;c._force();},[language,locale]);
+    for(const lang of ['en','el','de','es','it'])for(const width of [320,768,1280]){
+      const at=lang+' '+width+'px';await page.setViewportSize({width,height:900});await inLanguage(lang,{...before.locale,language:lang});
+      await sheet.locator('[data-en-mode="today"]').click();await sheet.locator('.en-metrics').waitFor();
+      const lines=await sheet.locator('.en-metrics').evaluate(m=>{const tops={};for(const n of m.children){const t=Math.round(n.getBoundingClientRect().top);tops[t]=(tops[t]||0)+1;}return Object.values(tops);});
+      assert.ok(new Set(lines).size===1,at+': the figures of Today share their rows evenly: '+lines.join('+'));
+      await sheet.locator('[data-en-mode="costs"]').click();await sheet.locator('.fh-row[data-refuel="dv"]').waitFor();
+      const seen=await sheet.evaluate(p=>{const seg=p.querySelector('.en-nav .seg'),box=seg.getBoundingClientRect(),last=[...seg.querySelectorAll('button')].pop().getBoundingClientRect(),row=p.querySelector('.fh-row[data-refuel="dv"]'),date=row.querySelector('.fh-m b'),range=document.createRange();range.selectNodeContents(date);
+        return {over:Math.round(last.right-box.right),lines:new Set([...range.getClientRects()].map(r=>Math.round(r.top))).size,cut:[...p.querySelectorAll('.fh-row .fh-m small')].filter(n=>n.scrollWidth>n.clientWidth).length};});
+      assert.ok(seen.over<=0,at+': the period buttons stay inside their frame ('+seen.over+'px)');
+      assert.equal(seen.lines,1,at+': the date of a refuelling without a price stays on one line');assert.equal(seen.cut,0,at+': no Costs text is cut');
+    }
+    await page.setViewportSize(before.size);await page.evaluate(()=>{window.refuels=window.refuels.filter(r=>r.id!=='dv');});await inLanguage(before.language,before.locale);
     /* Sessions page: refuellings sit between the charges, marked with the pump, and the charging total is untouched */
     const panel=page.locator('deepal-companion-panel');
     await page.evaluate(()=>{window.refuelEv=false;document.getElementById('mobile')._closeSheet();});

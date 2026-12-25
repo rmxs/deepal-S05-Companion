@@ -85,6 +85,12 @@ module.exports = async page => {
   assert.equal(await panel.evaluate(root => root.preview._hass.states['lock.s05_doors'].state), 'unlocked');
   assert.equal(await page.evaluate(() => window.testHass.states['lock.s05_doors'].state), 'locked');
   assert.equal(await page.evaluate(() => window.serviceCalls.length), 0, 'Interactive demo must not call vehicle services');
+  /* the same through the card's own buttons, whatever each one does */
+  const pressed = await panel.evaluate(async root => { const card = root.preview, out = { keys: [], confirmed: 0 };
+    for (const id of ['lock', 'windows', 'trunk', 'flash', 'honk', 'find', 'climate']) { const b = card.shadowRoot.querySelector(`.actions [data-id="${id}"]`); if (!b) continue; out.keys.push(id); b.click(); await new Promise(r => setTimeout(r, 60)); const yes = card.shadowRoot.querySelector('[data-sheet="yes"]'); if (yes) { out.confirmed++; yes.click(); await new Promise(r => setTimeout(r, 60)); } card._closeSheet?.(); }
+    return out; });
+  assert(pressed.keys.length >= 6 && pressed.confirmed >= 6, 'The command buttons were really pressed and confirmed ' + JSON.stringify(pressed));
+  assert.equal(await page.evaluate(() => window.serviceCalls.length), 0, 'No button of the preview sends a command to the car');
   /* The studio preview is read-only; the sheet saves through the panel's own patch path, the same one every editor uses. */
   await panel.evaluate(root => root.patch({ card_padding: 'half' }));
   await page.waitForFunction(() => window.views.mobile.card_padding === 'half' && !document.querySelector('deepal-companion-panel').pending);

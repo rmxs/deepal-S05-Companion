@@ -11,6 +11,9 @@ const FUEL=window.__DEEPAL_COMPANION_FUEL={
     else if(comma>=0)s=s.replace(',','.');
     return /^\d+(\.\d+)?$/.test(s)||/^\.\d+$/.test(s)?Number(s):NaN;
   },
+  /* An amount of money: one separator before exactly three digits is a thousands sign ("15.000" and "15,000" are fifteen thousand).
+     Litres never go through here: "31.437" litres is a real quantity. */
+  parseTotal(text){const s=String(text??'').trim();return /^[1-9]\d{0,2}[.,]\d{3}$/.test(s)?Number(s.replace(/[.,]/,'')):FUEL.parse(s);},
   fmt(hass,currency){
     const lang=hass?.locale?.language||'en',cur=currency||hass?.config?.currency||'EUR',f=haFmt(hass),nums=haNumberLocale(hass);
     const money=(value,digits,code)=>{const unit=code||cur;try{return new Intl.NumberFormat(nums,{style:'currency',currency:unit,...(digits?{minimumFractionDigits:digits,maximumFractionDigits:digits}:{})}).format(value);}catch(_){return new Intl.NumberFormat(nums,{maximumFractionDigits:digits||2}).format(value)+' '+unit;}};
@@ -18,12 +21,13 @@ const FUEL=window.__DEEPAL_COMPANION_FUEL={
     return {lang,money,symbol,
       price:(value,code)=>Number.isFinite(value)?money(value,3,code)+'/L':'–/L',
       litres:value=>new Intl.NumberFormat(nums,{maximumFractionDigits:1,minimumFractionDigits:1}).format(value)+' L',
+      level:value=>new Intl.NumberFormat(nums,{maximumFractionDigits:1}).format(value), /* a tank reading as text; input() below is only for the fields */
       input:(value,digits=2)=>Number.isFinite(value)?new Intl.NumberFormat(lang,{maximumFractionDigits:digits,useGrouping:false}).format(value):'',
       when:t=>f.dm(t)+' · '+f.hm(t),day:t=>f.dm(t),f};
   },
   quantityNote(row,fm){
     if(row.source==='manual')return T('Entered by hand');
-    const range=Number.isFinite(row.volume_before)&&Number.isFinite(row.volume_after)?' · '+fm.input(row.volume_before,1)+' → '+fm.input(row.volume_after,1)+' L':'';
+    const range=Number.isFinite(row.volume_before)&&Number.isFinite(row.volume_after)?' · '+fm.level(row.volume_before)+' → '+fm.level(row.volume_after)+' L':'';
     return (row.litres_corrected!=null?T('Corrected'):'≈ '+(row.source==='fuel_percent'?T('from fuel level'):T('Sensor estimate')))+range; /* fuel_percent: litres from the fuel level (%) and the tank capacity */
   },
   /* The inline fields: [Litres added][Total paid][✓] and the line below them. */
@@ -34,7 +38,7 @@ const FUEL=window.__DEEPAL_COMPANION_FUEL={
   },
   /* Read and check the fields; update the price preview and the ✓ button. */
   read(box,fm){
-    const get=name=>box.querySelector('[data-fp='+name+']'),litres=FUEL.parse(get('litres')?.value),total=FUEL.parse(get('total')?.value);
+    const get=name=>box.querySelector('[data-fp='+name+']'),litres=FUEL.parse(get('litres')?.value),total=FUEL.parseTotal(get('total')?.value);
     const okLitres=Number.isFinite(litres)&&litres>0&&litres<=250,okTotal=Number.isFinite(total)&&total>=0&&total<=100000;
     get('litres')?.parentElement.classList.toggle('bad',litres!==null&&!okLitres);get('total')?.parentElement.classList.toggle('bad',total!==null&&!okTotal);
     const price=box.querySelector('.fp-price');if(price)price.textContent=okLitres&&okTotal?fm.price(total/litres):'–/L';
@@ -107,7 +111,7 @@ CompanionRefuel.prototype.click=async function(node,event){
   const action=button.dataset.fs||'save',row=(this.d.prompt()?.rows||[]).find(r=>r.id===node.dataset.id),generation=this.d.generation();
   if(action==='toggle'){const open=!node.classList.contains('open');this.open(node,open);if(open){const total=node.querySelector('[data-fp=total]');total?.focus({preventScroll:true});}return;}
   if(action==='history'){
-    this.d.openFuelHistory();return;
+    this.d.openFuelHistory(row?.t);return;
   }
   if(!row)return;
   const fm=FUEL.fmt(this.d.hass());
@@ -151,26 +155,32 @@ FUEL.mountHistory=async function(body,card,ctx={}){
   const fuelLine=sum.count?[sum.count+' × '+fm.litres(sum.litres||0),sum.average_price!=null?fm.price(sum.average_price,sum.currency):'',sum.mixed?T('Different currencies are not added'):''].filter(Boolean).join(' · '):'';
   const acts=(admin?'<button type="button" class="cc-button fh-plus" data-fh="add">'+ico('plus')+esc(T('Add refuelling'))+'</button>':'')+(ctx.actions||'');
   /* ctx.merge (costs tab): one "This month" list, the caller's rows ({t, html}, display only) mixed with the refuellings by date, newest first */
-  const merge=ctx.merge,items=merge?[...data.rows.map(row=>({t:row.t,html:FUEL.rowHtml(row,fm,admin).replace('<div class="fh-row"','<div class="fh-row" role="listitem"')})),...(merge.rows||[])].sort((a,b)=>b.t-a.t):null;
-  const head=merge?(items.length?'<div class="fh-hd"><b>'+esc(merge.title)+'</b>'+(merge.note?'<small>'+esc(merge.note(items.length))+'</small>':'')+'</div>':'')
+  /* ctx.plain (Fuel & Refuelling window): the shared rows of every window, no heading (the window has its own) */
+  const plain=!!ctx.plain,merge=ctx.merge,items=merge?[...data.rows.map(row=>({t:row.t,html:FUEL.rowHtml(row,fm,admin).replace('<div class="fh-row"','<div class="fh-row" role="listitem"')})),...(merge.rows||[])].sort((a,b)=>b.t-a.t):null;
+  const head=plain?'':merge?(items.length?'<div class="fh-hd"><b>'+esc(merge.title)+'</b>'+(merge.note?'<small>'+esc(merge.note(items.length))+'</small>':'')+'</div>':'')
     :'<div class="fh-hd"><b>'+esc(T('Refuellings'))+'</b>'+(fuelLine?'<small>'+esc(fuelLine)+'</small>':'')+(sum.unpriced_count?'<span class="fh-pend">'+esc(T('{0} unpriced',sum.unpriced_count))+'</span>':'')+'</div>';
   box.innerHTML='<section class="fh-fuel" aria-label="'+esc(merge?merge.title:T('Fuel history'))+'">'+head
-    +'<p class="fh-note" data-fh-status hidden></p><div class="fh-list"'+(merge?' role="list"':'')+'>'+(merge?items.map(r=>r.html).join(''):data.rows.length?data.rows.map(row=>FUEL.rowHtml(row,fm,admin)).join(''):'<p class="fh-note">'+esc(T('No refuelling in this period'))+'</p>')+'</div>'
-    +(acts?'<div class="fh-acts">'+acts+'</div>':'')+(admin?'<div class="fh-new"></div>':'')+'</section>';
+    +'<p class="fh-note" data-fh-status hidden></p>'+(plain?(data.rows.length?'<div class="fh-list dk-list">'+data.rows.map(row=>FUEL.rowPlain(row,fm,admin)).join('')+'</div>':''):'<div class="fh-list"'+(merge?' role="list"':'')+'>'+(merge?items.map(r=>r.html).join(''):data.rows.length?data.rows.map(row=>FUEL.rowHtml(row,fm,admin)).join(''):'<p class="fh-note">'+esc(T('No refuelling in this period'))+'</p>')+'</div>')
+    +(plain?(admin?KIT.add(T('Add refuelling'),{'data-fh':'add','aria-expanded':'false'}):''):acts?'<div class="fh-acts">'+acts+'</div>':'')+(admin?'<div class="fh-new"></div>':'')+'</section>';
   const style=document.createElement('style');style.textContent=companionFuelCss;box.prepend(style);
   if(ctx.host)ctx.host.replaceChildren(box);else body.prepend(box);
   if(openFuel)box.scrollIntoView?.({block:'nearest'});
   const rows=new Map(data.rows.map(r=>[r.id,r])),status=box.querySelector('[data-fh-status]');
   const say=(text,alert,undo)=>{status.hidden=!text;status.textContent=text||'';status.setAttribute('role',alert?'alert':'status');if(undo){const b=document.createElement('button');b.type='button';b.dataset.fhUndo=undo;b.textContent=T('Undo');status.append(b);}};
+  const follow=t=>{state.month=monthStart(t);ctx.follow?.(t);}; /* the shown period moves to a refuelling saved outside it */
   const reload=ctx.reload||(()=>FUEL.mountHistory(body,card,{...ctx,data:null}));
   box.addEventListener('input',e=>{const ed=e.target.closest('.fh-edit');if(ed)FUEL.read(ed,fm);});
   box.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('.fh-edit input')){e.preventDefault();e.target.closest('.fh-edit').querySelector('[data-fp=save]')?.click();}});
   box.addEventListener('click',async e=>{
-    const b=e.target.closest('button');if(!b||b.disabled)return;
+    const b=e.target.closest('button')||(admin?e.target.closest('[data-refuel]')?.querySelector('[data-fh-edit]'):null);if(!b||b.disabled)return; /* anywhere on a refuelling opens what its pencil opens */
     if(b.dataset.fhUndo){try{await FUEL.request(card,'refuel_remove',{id:b.dataset.fhUndo,action:'restore',revision:Number(b.dataset.revision)});reload();}catch(error){say(tError(error.message||String(error)),true);}return;}
-    if(b.dataset.fh==='add'){const host=box.querySelector('.fh-new');if(host.firstChild){host.replaceChildren();return;}host.innerHTML='<div class="fh-edit" data-new="1">'+FUEL.editorHtml(null,fm,{when:FUEL.localInput(Date.now(),fm.f.timeZone)})+'</div>';FUEL.read(host.firstChild,fm);host.querySelector('[data-fp=litres]').focus();return;}
-    const edit=b.closest('.fh-edit'),line=b.closest('.fh-row');
-    if(b.dataset.fhEdit){const id=b.dataset.fhEdit,open=[...box.querySelectorAll('.fh-edit[data-id]')].find(n=>n.dataset.id===id);box.querySelectorAll('.fh-edit[data-id]').forEach(n=>n.remove());box.querySelectorAll('[data-fh-edit]').forEach(n=>n.setAttribute('aria-expanded','false'));if(open)return;const row=rows.get(id),node=document.createElement('div');node.className='fh-edit';node.dataset.id=id;node.innerHTML=FUEL.editorHtml(row,fm,{when:FUEL.localInput(row.t,fm.f.timeZone)})+'<div class="fp-links">'+(row.litres_corrected!=null?'<button type="button" data-fh-act="estimate">'+esc(T('Restore estimate'))+' ('+esc(fm.litres(row.litres_estimated))+')</button>':'')+(row.source!=='manual'?'<button type="button" data-fh-act="dismiss">'+esc(T('Not a refuelling'))+'</button>':'')+'<button type="button" data-fh-act="delete">'+esc(T('Delete'))+'</button></div>';node._fpRow=row;line.after(node);b.setAttribute('aria-expanded','true');FUEL.read(node,fm);node.querySelector('[data-fp=total]').focus({preventScroll:true});return;}
+    if(b.dataset.fh==='add'){const host=box.querySelector('.fh-new');b.setAttribute('aria-expanded',String(!host.firstChild));if(host.firstChild){host.replaceChildren();return;}host.innerHTML='<div class="fh-edit" data-new="1">'+FUEL.editorHtml(null,fm,{when:FUEL.localInput(Date.now(),fm.f.timeZone)})+'</div>';FUEL.read(host.firstChild,fm);host.querySelector('[data-fp=litres]').focus();return;}
+    const edit=b.closest('.fh-edit'),line=b.closest('[data-refuel]');
+    if(b.dataset.fhEdit){const id=b.dataset.fhEdit,open=[...box.querySelectorAll('.fh-edit[data-id]')].find(n=>n.dataset.id===id);
+      /* a typed value is never dropped by a tap on a row: only the editor's own pencil closes it unsaved */
+      const typed=[...box.querySelectorAll('.fh-edit[data-id]')].find(n=>[...n.querySelectorAll('input')].some(i=>i.value!==i.defaultValue));
+      if(typed&&!(typed===open&&e.target.closest('[data-fh-edit]'))){FUEL.error(typed,T('Save or close the open editor first.'));typed.scrollIntoView?.({block:'nearest'});return;}
+      box.querySelectorAll('.fh-edit[data-id]').forEach(n=>n.remove());box.querySelectorAll('[data-fh-edit]').forEach(n=>n.setAttribute('aria-expanded','false'));if(open)return;const row=rows.get(id),node=document.createElement('div');node.className='fh-edit';node.dataset.id=id;node.innerHTML=FUEL.editorHtml(row,fm,{when:FUEL.localInput(row.t,fm.f.timeZone)})+'<div class="fp-links">'+(row.litres_corrected!=null?'<button type="button" data-fh-act="estimate">'+esc(T('Restore estimate'))+' ('+esc(fm.litres(row.litres_estimated))+')</button>':'')+(row.source!=='manual'?'<button type="button" data-fh-act="dismiss">'+esc(T('Not a refuelling'))+'</button>':'')+'<button type="button" data-fh-act="delete">'+esc(T('Delete'))+'</button></div>';node._fpRow=row;line.after(node);b.setAttribute('aria-expanded','true');FUEL.read(node,fm);node.querySelector('[data-fp=total]').focus({preventScroll:true});return;}
     if(!edit||edit._fpBusy)return;
     const row=rows.get(edit.dataset.id);
     if(b.dataset.fhAct){
@@ -188,8 +198,8 @@ FUEL.mountHistory=async function(body,card,ctx={}){
     try{
       if(edit.dataset.new){
         const made=await FUEL.request(card,'refuel_create',{t:values.t,litres:values.litres,total:values.total,force:edit.dataset.force==='1'});
-        if(made.overlap){FUEL.busy(edit,false);FUEL.read(edit,fm);edit.dataset.force='1';const o=made.overlap;say(T('A detected refuelling on {0} is close to this time. Complete it instead, or tap ✓ again to add a separate one.',fm.when(o.t)));const go=document.createElement('button');go.type='button';go.textContent=T('Complete it');go.addEventListener('click',async()=>{state.month=monthStart(o.t);await reload();[...body.querySelectorAll('[data-fh-edit]')].find(n=>n.dataset.fhEdit===o.id)?.click();const ed=[...body.querySelectorAll('.fh-edit[data-id]')].find(n=>n.dataset.id===o.id);if(ed){ed.querySelector('[data-fp=litres]').value=fm.input(values.litres,2);ed.querySelector('[data-fp=total]').value=fm.input(values.total,2);FUEL.read(ed,fm);}});status.append(go);return;}
-        state.month=monthStart(values.t);
+        if(made.overlap){FUEL.busy(edit,false);FUEL.read(edit,fm);edit.dataset.force='1';const o=made.overlap;say(T('A detected refuelling on {0} is close to this time. Complete it instead, or tap ✓ again to add a separate one.',fm.when(o.t)));const go=document.createElement('button');go.type='button';go.textContent=T('Complete it');go.addEventListener('click',async()=>{follow(o.t);await reload();[...body.querySelectorAll('[data-fh-edit]')].find(n=>n.dataset.fhEdit===o.id)?.click();const ed=[...body.querySelectorAll('.fh-edit[data-id]')].find(n=>n.dataset.id===o.id);if(ed){ed.querySelector('[data-fp=litres]').value=fm.input(values.litres,2);ed.querySelector('[data-fp=total]').value=fm.input(values.total,2);FUEL.read(ed,fm);}});status.append(go);return;}
+        follow(values.t);
       }else{
         await FUEL.save(card,row,values);
       }
@@ -197,6 +207,13 @@ FUEL.mountHistory=async function(body,card,ctx={}){
       card._loadRemote?.(); /* the card strip follows at once */
     }catch(error){FUEL.busy(edit,false);FUEL.read(edit,fm);FUEL.error(edit,T('Could not save. Try again.')+' '+tError(error.message||String(error)));}
   });
+};
+/* The same refuelling as one line of the design kit: the whole line opens the editor, and a missing price asks for it. */
+FUEL.rowPlain=function(row,fm,admin){
+  const known=row.total!=null,note=row.source==='manual'?T('Entered by hand'):row.litres_corrected!=null?T('Corrected'):'';
+  const sub=[fm.f.dm(row.t)+', '+fm.f.hm(row.t),row.price_per_litre!=null?fm.price(row.price_per_litre,row.currency):'',note].filter(Boolean).join(' · ');
+  const end=known?KIT.value(fm.money(row.total,2,row.currency),{chev:admin}):KIT.pill(admin?T('Set price'):T('Not priced'),{tone:'warn',tag:'span'});
+  return KIT.row({icon:ico('fuel'),tone:'fuel',title:(['sensor','fuel_percent'].includes(row.quantity_source)?'≈ ':'')+fm.litres(row.litres),sub,end,tag:admin?'button':'div',attrs:{'data-refuel':row.id,'data-fh-edit':admin?row.id:null,'data-unpriced':!known,'aria-expanded':admin?'false':null}});
 };
 FUEL.rowHtml=function(row,fm,admin){
   const mark=row.source==='manual'?'<span class="fh-mk">'+esc(T('manual'))+'</span>':row.litres_corrected!=null?'<span class="fh-mk c">'+esc(T('corrected'))+'</span>':'<span class="fh-mk">≈ '+esc(row.source==='fuel_percent'?T('from fuel level'):T('estimate'))+'</span>';

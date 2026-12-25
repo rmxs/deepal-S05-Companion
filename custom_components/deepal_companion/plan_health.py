@@ -1,23 +1,27 @@
 """Charge plan health and diagnostics for one vehicle.
 
-Read-only: nothing here sends a command to the car. The plan list comes from the
-Deepal Alternative coordinator (the same data its entities use). The log is built
+The plan list comes from the Deepal Alternative coordinator (the same data its entities use). The log is built
 here, with nothing recorded inside Deepal Alternative: it follows the service calls, the plan
 entities and the car's plan list, so a switch that disagrees with the car can be traced.
+
+Two things here send a command to the car: set_plan, when a person or a departure saves a plan, and PlanLog._keep_one,
+which deletes the older plans that the car still lists as on after such a save (S05 only). Reading never sends anything.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
 from collections import deque
 from datetime import timedelta
+from functools import partial
 
 from homeassistant.const import EVENT_CALL_SERVICE
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from .const import PLAN_SIGNAL
@@ -30,6 +34,11 @@ RETENTION = 7 * 86400  # the plan log keeps seven days
 MAX_ROWS = 2000        # safety cap on memory, far above a week of normal use
 VIEW_LIMIT = 500       # newest entries sent to the page
 SAVE_DELAY = 30        # seconds to wait before writing the log, so a burst is saved once
+# After a plan command Deepal Alternative hides the car's list for 30 s (older versions 120 s) and then waits for its next
+# regular update, up to 5 minutes. So the list is read again at these seconds after the command; the last one only when needed.
+READ_AGAIN = (40, 130)
+KEEP_LOOK = 40         # seconds after the older plans were deleted: look once more
+READ_GAP = 30          # opening the plan window reads the list now, at most once in this many seconds
 _LOGGER = logging.getLogger(__name__)
 SUFFIXES = {"switch": "_charge_schedule", "enabled": "_charge_schedule_enabled",
             "start": "_charge_schedule_start", "end": "_charge_schedule_end",
@@ -43,8 +52,8 @@ DOMAINS = {"switch": ("switch",), "enabled": ("binary_sensor",), "start": ("time
 SAVE_SERVICES = ("deepal.set_charge_schedule", "deepal_companion.plan_set")  # log rows that carry a whole plan
 NO_VALUE = ("unknown", "unavailable", "none", "None", "null", "")
 REQUEST_GRACE = 180    # seconds a requested plan may take to show in the car's report before it counts as a difference
-# The one Companion charge-plan policy. The Deepal service needs an end time; it does not need a long window.
-PLAN_MIN_MINUTES = 5      # shortest enabled fixed window
+# The one Companion charge-plan policy. The Deepal app and Deepal Alternative refuse a window shorter than 30 minutes.
+PLAN_MIN_MINUTES = 30     # shortest enabled fixed window
 PLAN_MAX_MINUTES = 1435   # longest fixed window (23 h 55 min); 24 h is not expressible, use Until full
 PLAN_FALLBACK_MINUTES = 480  # the service signature needs an end for an until-full or disabled plan
 WATCHED_SERVICES = {("deepal", "set_charge_schedule"), ("switch", "turn_on"), ("switch", "turn_off"),
@@ -135,7 +144,8 @@ def analyse(plans, switch_state):
     """Facts about the plan list: the plan the car and the app follow, how many are active, and whether HA agrees.
 
     The car and the app follow only the first entry. Later entries are older records the cloud kept; one that is
-    still active is reported, because nothing can switch it off from Home Assistant.
+    still active is reported. PlanLog deletes the ones made in Home Assistant after a save there (S05); one with the
+    app's id stays.
     """
     shown = plans[0] if plans else None
     active = [p for p in plans if p["active"]]
@@ -173,7 +183,7 @@ def plan_window_error(start, end):
     if gap == 0:
         return "The end time must be different from the start time."
     if gap < PLAN_MIN_MINUTES:
-        return "The end time must be at least 5 minutes after the start time."
+        return "The end time must be at least 30 minutes after the start time."
     if gap > PLAN_MAX_MINUTES:
         return "The end time must be at most 1435 minutes (23 hours 55 minutes) after the start time."
     return ""
@@ -303,6 +313,38 @@ def compare_requested(requested, reported, now):
 
 
 
+def older_to_delete(info, requested):
+    """The ids to delete so that the car keeps one active plan, or [] when anything is not certain.
+
+    Only when the plan the car follows is exactly the newest one asked for in Home Assistant. The id of the car and its
+    app (PLACEHOLDER_ID) and the id of the followed plan are never in the list; each id is there once.
+    """
+    facts = (info or {}).get("facts") or {}
+    shown, older = facts.get("shown"), facts.get("older_active")
+    if not requested or not shown or not older or not isinstance(requested.get("enabled"), bool):
+        return []
+    if requested["enabled"] != shown["active"] or compare_requested(requested, info["plan"], requested["time"] + REQUEST_GRACE):
+        return []
+    if requested["enabled"]:
+        full, end = requested.get("until_full"), requested.get("end")
+        endless = full is True or (full is None and not end)
+        if shown["id"] == PLACEHOLDER_ID or not requested.get("start") or requested["start"] != shown["start"]:
+            return []
+        if bool(shown["end"]) == endless or (not endless and end != shown["end"]):
+            return []
+    return list(dict.fromkeys(p["id"] for p in older if p["id"] not in (PLACEHOLDER_ID, shown["id"])))
+
+
+def is_s05(coordinator, car_id):
+    """True when Deepal Alternative says this car is an S05: only there a changed plan is a new one next to the old."""
+    try:
+        from custom_components.deepal.vehicle_model import is_s05 as check
+        vehicle = next(v for v in coordinator.vehicles if v.car_id == car_id)
+        return bool(check(vehicle))
+    except Exception:  # noqa: BLE001 - another version of Deepal Alternative: nothing is sent
+        return False
+
+
 def plan_checks(info):
     """Health rows for the plan. No row when the vehicle has no charge plan entities."""
     if info is None:
@@ -382,6 +424,11 @@ def plan_changes(before, now):
     return events
 
 
+LEFT_TITLE = "An older charge plan is still on"
+LEFT_TEXT = "The car keeps an older plan that could not be removed. Save the charge plan once more to try again."
+LEFT_RULE = {"id": "plan_left", "name": "Charge plan", "severity": "important", "data": {"notification_icon": "mdi:calendar-alert"}}
+
+
 class PlanLog:
     """Seven days of plan activity: service calls, plan entity changes and plans the car added, changed or removed. Saved in the Home Assistant storage folder so a restart keeps it."""
 
@@ -395,6 +442,9 @@ class PlanLog:
         self._watch_unsub = None
         self._store = None
         self._entities = {}
+        self._reading = None    # cancels the next reading of the car's list after a command
+        self._read_at = None    # when the list was last asked for (monotonic clock)
+        self._read_lock = asyncio.Lock()
 
     async def start(self):
         hass = self.runtime.hass
@@ -414,13 +464,14 @@ class PlanLog:
         self.refresh()
 
     async def stop(self):
+        self._read_later(None)
         for unsubscribe in self.unsubs:
             unsubscribe()
         self.unsubs.clear()
         if self._watch_unsub is not None:
             self._watch_unsub()
         self._watch_unsub = self._watched = self._plans = None
-        self.tracked = ()
+        self.tracked, self._entities = (), {}  # a reading that is still running finds nothing to follow any more
         self.__dict__.pop("_state_unsub", None)
         if self._store is not None:
             try:
@@ -453,8 +504,110 @@ class PlanLog:
 
     def add(self, event, **fields):
         self.rows.append({"time": time.time(), "source": "ha", "event": event, **fields})
+        if event == "service":
+            self._read_later(0)
         self._save_soon()
         self._notify()
+
+    def _read_later(self, step):
+        """Plan the reading after a command; the newest command counts. None only cancels."""
+        if self._reading is not None:
+            self._reading()
+            self._reading = None
+        if step is not None and "switch" in self._entities:
+            wait = READ_AGAIN[step] - (READ_AGAIN[step - 1] if step else 0)
+            self._reading = async_call_later(self.runtime.hass, wait, partial(self._read_again, step))
+
+    async def _read_again(self, step, _now=None):
+        """The reading after a command, and once more when the car does not show the new plan yet."""
+        self._reading = None
+        async with self._read_lock:
+            if not await self._ask():
+                return
+        facts = (plan_info(self.runtime) or {}).get("facts")
+        if self._reading is not None:
+            return  # a newer command: its own readings follow
+        if step + 1 < len(READ_AGAIN):
+            if not facts or facts["mismatch"] or facts["older_active"]:
+                self._read_later(step + 1)
+        elif facts and facts["older_active"]:
+            await self._keep_one()
+
+    def _asked(self):
+        return requested_plan(sorted(self.rows, key=lambda r: r["time"], reverse=True), self._entities)
+
+    async def _keep_one(self):
+        """One active plan stays. The S05 refuses to change a plan, so a save adds a new one and an older one can stay on.
+
+        Only here, at the last reading after a save made in Home Assistant: each older plan is deleted once, then the list
+        is read once more. Nothing is sent after a change in the car or its app, after a start or when a window opens.
+        """
+        info = plan_info(self.runtime)
+        asked = self._asked()
+        ids = older_to_delete(info, asked)
+        if not ids:
+            return
+        coordinator, car_id = info["coordinator"], info["car_id"]
+        execute = getattr(coordinator, "async_execute_command", None)
+        delete = getattr(getattr(coordinator, "client", None), "control_charge_plan_delete", None)
+        if not callable(execute) or not callable(delete) or not is_s05(coordinator, car_id):
+            return
+        for plan_id in ids:
+            if self._reading is not None or not self._entities:
+                return  # a newer command, or Companion stopped
+            result = {"result": "accepted"}
+            try:
+                await execute(car_id, partial(delete, car_id, str(plan_id)), serialize=True, wake_first=True)
+            except Exception as err:  # noqa: BLE001 - not repeated: the look below decides
+                _LOGGER.warning("An older charge plan could not be deleted: %s", str(err)[:300] or type(err).__name__)
+                result = {"result": "failed", "error": str(err)[:300]}
+            if not self._entities:
+                return
+            self.add("plan_delete", plan_id=plan_id, **result)
+        if self._reading is None:
+            self._reading = async_call_later(self.runtime.hass, KEEP_LOOK, partial(self._look_once, ids))
+
+    async def _look_once(self, ids, _now=None):
+        """After the deletes: say once which older plan stayed. Nothing more is sent."""
+        self._reading = None
+        async with self._read_lock:
+            if not await self._ask():
+                return
+        info = plan_info(self.runtime)
+        left = [i for i in older_to_delete(info, self._asked()) if i in ids]
+        if self._reading is not None or not left:
+            return
+        self.add("plan_left", plan_id=", ".join(left))
+        from .charger_limit import tell
+        from .notifications import notification_tag
+        from .phone_text import tr
+        await tell(getattr(self.runtime, "notifications", None), LEFT_RULE, tr(self.runtime.hass, LEFT_TITLE), tr(self.runtime.hass, LEFT_TEXT),
+                   group="deepal_companion_plan", tag=notification_tag(getattr(self.runtime, "vehicle", ""), "plan_left"))
+
+    async def _ask(self):
+        """Ask Deepal Alternative to read the car's list now. This is the usual update of its entities: it does not wake the
+        car and sends no command. False when there is nothing to follow any more."""
+        if "switch" not in self._entities:
+            return False
+        self._read_at = time.monotonic()
+        try:
+            await self.runtime.hass.services.async_call("homeassistant", "update_entity", {"entity_id": [self._entities["switch"]]}, blocking=True)
+        except Exception:  # noqa: BLE001 - the next regular update brings the list anyway
+            _LOGGER.debug("The charge plan list could not be read again", exc_info=True)
+        if not self._entities:
+            return False  # Companion stopped meanwhile
+        self.watch()
+        return True
+
+    async def read_now(self):
+        """A person opened the plan window: read the car's list now, so a change made in the Deepal app or in the car shows.
+
+        Not again within READ_GAP seconds, and not while a reading after a command is planned: until then Deepal Alternative
+        shows what was asked, and the planned reading brings the car's answer. True when the list was read."""
+        async with self._read_lock:
+            if self._reading is not None or (self._read_at is not None and time.monotonic() - self._read_at < READ_GAP):
+                return False
+            return await self._ask()
 
     def _notify(self):
         """Tell open Health pages that the plan activity changed, so they update without a refresh button."""
@@ -557,6 +710,14 @@ def debug_view(runtime):
             "plans": info["plans"] or [], "shown": shown["id"] if shown else None,
             "active": [p["id"] for p in facts.get("active", [])], "switch": info["switch"],
             "mismatch": bool(facts.get("mismatch")), "log": rows[:VIEW_LIMIT], "retention_days": RETENTION // 86400, "now": int(time.time())}
+
+
+async def read_view(runtime):
+    """The plan box after the car's list was read now (see PlanLog.read_now); it sends no command."""
+    log = getattr(runtime, "plan_log", None)
+    if log is not None:
+        await log.read_now()
+    return debug_view(runtime)
 
 
 def plan_access(runtime, user):

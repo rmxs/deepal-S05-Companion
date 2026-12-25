@@ -108,5 +108,30 @@
         "awd": "Tracción total (AWD)"
       }
     }
+  },
+  "issues": {
+    "archive_damaged": {
+      "title": "No se puede leer la base de datos de Companion",
+      "description": "No se puede leer el archivo de la base de datos de Companion, por eso Companion no se ha iniciado. El archivo no se ha modificado. Restaura una copia de seguridad de Home Assistant que lo contenga y reinicia Home Assistant."
+    },
+    "archive_newer": {
+      "title": "La base de datos de Companion es de una versión más reciente",
+      "description": "La base de datos de Companion se escribió con una versión más reciente, por eso Companion no se ha iniciado. El archivo no se ha modificado. Vuelve a instalar la versión más reciente o restaura una copia de seguridad anterior."
+    },
+    "archive_busy": {
+      "title": "La base de datos de Companion no se puede abrir ahora",
+      "description": "La base de datos de Companion está en uso o no es accesible. Home Assistant lo vuelve a intentar por sí solo. Si continúa, comprueba el espacio libre en el disco y reinicia Home Assistant."
+    }
+  },
+  "exceptions": {
+    "archive_damaged": {
+      "message": "No se puede leer el archivo de la base de datos de Companion, por eso Companion no se ha iniciado. El archivo no se ha modificado. Restaura una copia de seguridad de Home Assistant que lo contenga y reinicia Home Assistant."
+    },
+    "archive_newer": {
+      "message": "La base de datos de Companion se escribió con una versión más reciente, por eso Companion no se ha iniciado. El archivo no se ha modificado. Vuelve a instalar la versión más reciente o restaura una copia de seguridad anterior."
+    },
+    "archive_busy": {
+      "message": "La base de datos de Companion está en uso o no es accesible. Home Assistant lo vuelve a intentar por sí solo. Si continúa, comprueba el espacio libre en el disco y reinicia Home Assistant."
+    }
   }
 }

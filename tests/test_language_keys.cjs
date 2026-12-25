@@ -4,6 +4,8 @@
 // 2) Every literal key used with T('...'), this.t('...') or panel.t('...') in source/*.js and frontend/*.js exists in at
 //    least one dictionary. Known misses (English-only text such as units or brand names) are a ratchet stored in
 //    tests/language_known_missing.json: only NEW misses fail the test.
+// 2b) The Sessions page, the Deleted charges dialog and the charge dialogs are stricter: every string they pass to the
+//    translator exists in ALL four languages (no known-miss list), and their plain English is not written into the markup.
 // 3) translations/en.json and strings.json describe the same keys and values. Reported, never failing.
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const ROOT = path.join(__dirname, "..");
@@ -46,6 +48,18 @@ for (const code of CODES) {
 }
 if (!parityFailed) console.log("PASS parity: the four dictionaries have identical key sets");
 
+// 1b) One word per unit. The card also derives a lower-case copy of every key ("Km" -> "km", "Bar" -> "bar"), so a unit
+//     needs a value that is still the unit; Greek uses only "km", "\u03bb\u03b5\u03c0." and "\u03ce." (never \u03c7\u03bb\u03bc, \u03bb or \u03c9).
+for (const code of CODES) for (const unit of ["km", "bar"]) {
+  const lower = (s) => s[0].toLowerCase() + s.slice(1), up = unit[0].toUpperCase() + unit.slice(1);
+  const shown = has(dicts[code], unit) ? dicts[code][unit] : has(dicts[code], up) ? lower(dicts[code][up]) : unit;
+  if (shown !== unit) { failed = true; console.log(`FAIL unit: ${code} shows "${unit}" as ${JSON.stringify(shown)}`); }
+}
+for (const [key, value] of Object.entries(dicts.el)) {
+  if (!/(?<![\p{L}\p{N}_:])(?:[\u03a7\u03c7]\u03bb\u03bc|[\u03bb\u03c9]|\u03ce(?!\.)|\u03bb\u03b5\u03c0(?!\.))(?![\p{L}\p{N}_:])|\}(?:[\u03bb\u03c9]|\u03ce(?!\.))(?!\p{L})/u.test(value)) continue;
+  failed = true; console.log(`FAIL unit: el ${JSON.stringify(key)} mixes unit words: ${JSON.stringify(value)}`);
+}
+
 // 2) Literal keys used in code and missing from every dictionary
 const files = [
   ...fs.readdirSync(SOURCE).filter((f) => f.endsWith(".js")).map((f) => path.join(SOURCE, f)),
@@ -83,6 +97,21 @@ if (!updateKnown && newMisses.length) {
   console.log(`FAIL misses: ${newMisses.length} new key(s) without a translation in de/el/es/it (add them to the lang files)`);
   for (const key of newMisses.slice(0, PARITY_LIMIT)) console.log(`   NEW ${JSON.stringify(key)}  ${firstSeen.get(key)}`);
 } else if (!updateKnown) console.log("PASS misses: no new literal key lacks a translation");
+
+// 2b) Sessions page, Deleted charges and charge dialogs: translated in all four languages, never in the known-miss list
+const strict = new Set(["{0} day left", "{0} days left"]);
+for (const [file, pattern] of [["companion-cost-design.js", /panel\.t\('((?:[^'\\]|\\.)*)'/g], ["companion-panel.js", /this\.t\('((?:[^'\\]|\\.)*)'/g], ["charging-curve.js", /\btr\('((?:[^'\\]|\\.)*)'/g]])
+  for (const match of fs.readFileSync(path.join(FRONT, file), "utf8").matchAll(pattern)) strict.add(match[1].replace(/\\'/g, "'"));
+const strictFailures = [];
+for (const code of CODES) for (const key of strict) if (!(has(dicts[code], key) && dicts[code][key])) strictFailures.push(`missing ${code} translation: ${JSON.stringify(key)}`);
+const panelText = fs.readFileSync(path.join(FRONT, "companion-panel.js"), "utf8"), costText = fs.readFileSync(path.join(FRONT, "companion-cost-design.js"), "utf8");
+for (const raw of [">Export JSON<", ">Database backup<", ">Import older Recorder charges<", ">All charging profiles<", ">Not set<", ">Load more<"])
+  if (panelText.includes(raw) || costText.includes(raw)) strictFailures.push(`untranslated markup: ${raw}`);
+for (const raw of ["confirmDialog('Delete this charge?'", "status('Charge deleted.", "'Charging charts could not be loaded.'"])
+  if (panelText.includes(raw) && !panelText.includes("this.t(" + raw.slice(raw.indexOf("'")))) strictFailures.push(`untranslated text: ${raw}`);
+if (strict.size < 50) strictFailures.push(`only ${strict.size} strings were found: the patterns no longer match the code`);
+if (strictFailures.length) { failed = true; for (const text of strictFailures) console.log("FAIL charges: " + text); }
+else console.log(`PASS charges: session list, deleted charges and charge dialogs use translated text (${strict.size} strings in 4 languages)`);
 
 // 3) translations/en.json and strings.json parity (report only)
 const stringsFile = path.join(COMP, "strings.json"), enFile = path.join(COMP, "translations", "en.json");

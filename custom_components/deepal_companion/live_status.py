@@ -10,7 +10,7 @@ import time
 import uuid
 
 from .const import update_floor, vehicle_entity
-from .live_charging import end_live, local_time, number, palette_color, stamp, supported
+from .live_charging import end_late, end_live, local_time, number, palette_color, stamp, supported
 from .notifications import action_user, permitted, vehicle_key
 from .phone_text import tr
 
@@ -104,6 +104,8 @@ class LiveStatus:
         self.state = {}
         self.last_attempt = {}
         self.last_errors = {}
+        self.repeats = []
+        self.late = {}
 
     async def start(self):
         self.state = await self.owner.db("get", self.runtime.vehicle, "live_status_state", {})
@@ -354,6 +356,14 @@ class LiveStatus:
         key = hashlib.sha256((self.runtime.vehicle + kind).encode()).hexdigest()[:20]
         return f"dc_{'test' if test else 'live'}_{kind}_{key}"
 
+    def over(self, tag, names):
+        """True for one of this car's live notifications that has ended, or that this phone no longer gets."""
+        kind = next((kind for kind in KINDS if tag == self.tag(kind)), None)
+        if kind is None:
+            return False
+        state, devices = self.state.get(kind, {}), self.options(kind)["devices"]
+        return not any(name in state.get("active", {}) or (state.get("tag") and name in devices) for name in names)
+
     async def send(self, device, payload):
         try:
             async with asyncio.timeout(10):
@@ -375,12 +385,12 @@ class LiveStatus:
         """End the live notification without showing anything (see end_live). The push behind a clear can be dropped, so the
         clear is repeated twice more (30 s and 60 s later) unless a new notification took over the tag in the meantime."""
         result = await end_live(self.send, device, tag)
-        self.repeats = [*getattr(self, "repeats", []), *((device, tag, kind, now + delay) for delay in (30, 60))]
+        self.repeats = [*self.repeats, *((device, tag, kind, now + delay) for delay in (30, 60))]
         return result
 
     async def repeat_ends(self, now):
-        due = [item for item in getattr(self, "repeats", []) if item[3] <= now]
-        self.repeats = [item for item in getattr(self, "repeats", []) if item[3] > now]
+        due = [item for item in self.repeats if item[3] <= now]
+        self.repeats = [item for item in self.repeats if item[3] > now]
         for device, tag, kind, _ in due:
             if self.state.get(kind, {}).get("active", {}).get(device):
                 continue  # a new notification is showing: it must stay
@@ -392,6 +402,7 @@ class LiveStatus:
         for kind in KINDS:
             await self.tick_kind(kind, now)
         await self.repeat_ends(now)  # after the kinds, so a notification that just started keeps its tag
+        await end_late(self, now, self.over)
         for kind in list(self.state):
             if not self.state[kind].get("active"):
                 self.state[kind].pop("active", None)

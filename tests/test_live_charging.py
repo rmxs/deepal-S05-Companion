@@ -249,6 +249,99 @@ class LiveCharging(unittest.IsolatedAsyncioTestCase):
         await self.activity.tick()
         self.assertEqual(len(self.calls), 4, "and once more after 60 s")
 
+    def late_phone(self, *tags, names=("notify.current_phone", "mobile_app_phone"), until=None):
+        """The internal list of Home Assistant: the phone reported these live notifications."""
+        self.tokens = {"hook": {tag: {"token": "secret", "expires_at": until or self.now + 3600} for tag in tags}}
+        self.owner.hass.data = {"mobile_app": {"live_activity_tokens": self.tokens}}
+        self.owner.phone_names = lambda webhook: list(names) if webhook == "hook" else []
+
+    async def ended(self):
+        """One charge that ended, with its three clears; returns its tag."""
+        await self.activity.tick()
+        tag = self.calls[0][1]["data"]["tag"]
+        self.now += 300
+        self.readings(charging=False)
+        for wait in (0, 30, 31, 31):
+            self.now += wait
+            await self.activity.tick()
+        self.assertEqual(len(self.calls), 4)
+        self.calls.clear()
+        return tag
+
+    async def test_a_notification_the_iphone_reports_late_is_cleared(self):
+        tag = await self.ended()
+        self.now += 300
+        await self.activity.tick()
+        self.assertEqual(self.calls, [], "nothing reported: no more clears")
+        self.late_phone(tag)
+        await self.activity.tick()
+        self.assertEqual(self.calls, [("notify.current_phone", {"message": "clear_notification", "data": {"tag": tag}})])
+        self.now += 15
+        await self.activity.tick()
+        self.assertEqual(len(self.calls), 1, "not again within 30 seconds")
+        self.tokens["hook"].clear()  # Home Assistant drops it when the phone took the clear
+        self.now += 60
+        await self.activity.tick()
+        self.assertEqual(len(self.calls), 1)
+
+    async def test_late_clears_stop_after_a_limit(self):
+        self.late_phone(await self.ended(), until=self.now + 90000)
+        for _ in range(live.LATE_TRIES + 5):
+            self.now += 31
+            await self.activity.tick()
+        self.assertEqual(len(self.calls), live.LATE_TRIES)
+
+    async def test_a_late_clear_works_after_a_restart(self):
+        tag = await self.ended()
+        self.late_phone(tag)
+        self.activity = live.LiveCharging(self.owner)
+        await self.activity.start()
+        await self.activity.tick()
+        self.assertEqual([call[1]["data"]["tag"] for call in self.calls], [tag])
+
+    async def test_a_showing_charge_another_car_and_a_test_are_never_cleared_late(self):
+        await self.activity.tick()
+        tag = self.calls[0][1]["data"]["tag"]
+        self.late_phone(tag, "dc_charge_" + "0" * 20 + "_" + "1" * 16, self.activity.tag(test=True), "another_app")
+        self.now += 60
+        await self.activity.tick()
+        self.assertEqual(len(self.calls), 1)
+        self.activity = live.LiveCharging(self.owner)  # a restart during the charge
+        await self.activity.start()
+        await self.activity.tick()
+        self.assertNotIn("clear_notification", [call[1]["message"] for call in self.calls])
+
+    async def test_a_phone_removed_from_the_list_is_cleared_late_during_the_charge(self):
+        await self.activity.tick()
+        tag = self.calls[0][1]["data"]["tag"]
+        self.owner.config["live_charging"]["devices"] = ["notify.other"]
+        self.activity.state["active"] = {"notify.other": {"sent": self.now, "signature": [], "end": None, "updated": self.now}}
+        self.late_phone(tag)
+        self.calls.clear()
+        await self.activity.tick()
+        self.assertIn(("notify.current_phone", {"message": "clear_notification", "data": {"tag": tag}}), self.calls)
+
+    async def test_an_older_saved_phone_name_counts_as_the_same_phone(self):
+        self.owner.config["live_charging"]["devices"] = ["mobile_app_phone"]
+        await self.activity.tick()
+        self.late_phone(self.calls[0][1]["data"]["tag"])
+        self.now += 60
+        await self.activity.tick()
+        self.assertEqual(len(self.calls), 1, "it is showing under the older name")
+
+    async def test_an_unknown_or_expired_list_does_nothing(self):
+        tag = await self.ended()
+        self.late_phone(tag, until=self.now - 1)
+        await self.activity.tick()
+        for data in (None, {}, {"mobile_app": None}, {"mobile_app": {"live_activity_tokens": [1]}},
+                     {"mobile_app": {"live_activity_tokens": {"hook": None}}}, {"mobile_app": {"live_activity_tokens": {"hook": {tag: "x", 5: {}}}}}):
+            self.owner.hass.data = data
+            await self.activity.tick()
+        self.assertEqual(self.calls, [])
+        self.late_phone(tag, names=())
+        await self.activity.tick()
+        self.assertEqual(self.calls, [], "a phone that is unknown or switched off")
+
     async def test_ending_a_test_sends_only_the_clear(self):
         await self.activity.test(self.activity.options())
         sent = len(self.calls)

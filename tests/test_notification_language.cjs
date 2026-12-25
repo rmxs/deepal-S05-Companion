@@ -14,8 +14,9 @@ module.exports=async page=>{
   for(const width of [390,1440]){
    await page.setViewportSize({width,height:800});
    await nav.close(page);await openDelivery();
-   const m=await page.evaluate(()=>{const s=window.__dq('select[data-ac-lang]'),card=s.closest('.ed-card'),cards=[...window.__dqa('.ed-card')].map(c=>c.getBoundingClientRect()),b=card.getBoundingClientRect();return {options:s.options.length,left:b.left,width:b.width,others:cards.filter(c=>c.height>0).map(c=>[c.left,c.width]),pad:getComputedStyle(card).padding};});
+   const m=await page.evaluate(()=>{const s=window.__dq('select[data-ac-lang]'),card=s.closest('.dk-list'),cards=[...window.__dqa('.dk-list, .rp-add')].map(c=>c.getBoundingClientRect()),b=card.getBoundingClientRect();return {options:s.options.length,left:b.left,width:b.width,others:cards.filter(c=>c.height>0).map(c=>[c.left,c.width])};});
    assert.equal(m.options,6,'Six choices: Automatic, English, Ελληνικά, Deutsch, Español, Italiano');
+   assert(m.others.length>=2,'the phone choice and the options are both on the page '+JSON.stringify(m));
    assert(m.others.every(([l,w])=>Math.abs(l-m.left)<0.5&&Math.abs(w-m.width)<0.5),'the language card spans the same width and left edge as the other Delivery cards at '+width+' px '+JSON.stringify(m));
   }
   /* A saved choice is sent once, stored, and shown again after leaving the workspace */

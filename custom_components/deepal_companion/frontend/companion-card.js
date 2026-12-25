@@ -9,7 +9,7 @@
  * (MIT) — see THIRD_PARTY_NOTICES.md in the card folder.
  */
 (() => {
-const CARD_VERSION = "2.1.3"; // the build overwrites this with the package version
+const CARD_VERSION = "2.1.4"; // the build overwrites this with the package version
 const CARD_CREDIT = "Made with ♥ in Greece · L.K.";
 const TAG = "deepal-companion-card";
 const SETTINGS_TAG = "deepal-companion-settings";
@@ -26,7 +26,7 @@ const CLIMATE_TURN_ON = 256; // ClimateEntityFeature.TURN_ON
 const SCRIPT_BASE = "/deepal_companion/frontend/";
 /* Bundled artwork takes the same version and revision query as the scripts: the frontend path is cached for 31 days,
    so a replaced photo must get a new URL. A user's image_path is used exactly as configured and never gets this query. */
-const assetUrl = (url) => `${url.replace(/\?.*$/, "")}?v=${CARD_VERSION}&rev=20261219-02`;
+const assetUrl = (url) => `${url.replace(/\?.*$/, "")}?v=${CARD_VERSION}&rev=20261225-13`;
 /* Car layers, neon scene, turn masks and seat layers are built from a folder base (see _layerBase), so the query cannot
    go into the base. Every finished bundled URL goes through this helper instead: same version and revision as the
    scripts. A user photo (a folder or file you set) never starts with SCRIPT_BASE, so it is used as it is. */
@@ -35,8 +35,8 @@ const layerAsset = (url) => (String(url || "").startsWith(SCRIPT_BASE) ? assetUr
 const carMarkerUrl = (color) => layerAsset(`${SCRIPT_BASE}images/marker/${CAR_COLORS.some((x) => x[0] === color) ? color : "black"}.webp`);
 
 /* ───────────────────────── Defaults ───────────────────────── */
-/* sections the Minimal / Cockpit designs do not draw: shown greyed out in the Sections list, saved order and visibility stay untouched */
-const DESIGN_UNUSED = { minimal: ["hero", "actions", "status", "stats", "costs"], ultra: ["hero", "actions", "status", "stats", "costs"], cockpit: ["stats"] };
+/* sections the Minimal / Ultra designs do not draw: shown greyed out in the Sections list, saved order and visibility stay untouched */
+const DESIGN_UNUSED = { minimal: ["hero", "actions", "status", "stats", "costs"], ultra: ["hero", "actions", "status", "stats", "costs"] };
 const SECTIONS = ["hero", "actions", "status", "charge", "curve", "stats", "location", "info", "costs", "reminder", "refuel"]; /* refuel: the refuelling strip of a plug-in hybrid (companion-refuel.js) */ /* diagnostics is no longer a section: warnings live on the top Diagnostics button */
 /* Status is drawn on the vehicle image. In the Sections list it is its own tile, always directly after the Vehicle image tile: it is never dragged alone and moves with the image. */
 const keepStatus = (list) => { const rest = list.filter((x) => x !== "status"), h = rest.indexOf("hero"); rest.splice(h < 0 ? rest.length : h + 1, 0, "status"); return rest; };
@@ -45,7 +45,7 @@ const SECTION_LABELS = {
   actions: "Control buttons",
   status: "Status (on the image)",
   stats: "Temperature & battery",
-  location: "Location section",
+  location: "Map and trips",
   info: "Info",
   charge: "Charging (when plugged in)",
   costs: "Charging costs",
@@ -57,7 +57,9 @@ const HERO_SHOW_OPTS = [["name", "Name"], ["plate", "Plate"], ["range", "Total r
 const HERO_SPACE = { compact: [0, 0], standard: [8, 2.5], airy: [16, 5] }; // [top, bottom] as % of the card width
 const TOP_BTN_IDS = ["bell", "view", "diag", "refresh"]; // the small buttons at the top right of the hero (left to right)
 const TOP_BTN_LABELS = { diag: "Diagnostics", bell: "Notifications (bell)", view: "View switch (Car View)", refresh: "Refresh" };
-const BUTTON_IDS = ["lock", "windows", "trunk", "climate", "precondition", "tires", "cabin", "flash", "honk", "find", "location"];
+const BUTTON_IDS = ["lock", "windows", "trunk", "climate", "precondition", "tires", "cabin", "flash", "honk", "find", "location", "departure", "trips"];
+/* Optional buttons are off until the user switches them on. A list saved before a button existed does not name it, so it stays off there too. */
+const OPTIONAL_BUTTONS = ["departure", "trips"];
 const BUTTON_LABELS = {
   lock: "Lock",
   windows: "Windows",
@@ -69,7 +71,9 @@ const BUTTON_LABELS = {
   flash: "Lights",
   honk: "Horn",
   find: "Lights + horn",
-  location: "Vehicle location",
+  location: "Map and trips",
+  departure: "Departure",
+  trips: "Trips",
   refresh: "Refresh",
 };
 
@@ -92,12 +96,12 @@ const DEFAULTS = { companion_design: "", companion_width: 0,
   order: SECTIONS.slice(),
   hidden: ["charge", "costs"],
   buttons: BUTTON_IDS.slice(),
-  buttons_hidden: [],
+  buttons_hidden: OPTIONAL_BUTTONS.slice(),
   top_buttons: ["bell", "view", "diag", "refresh"], // order of the small buttons at the top right
   top_buttons_hidden: [],
   button_layout: "split", // split (main buttons + "More") | image (main buttons, "More" on the image) | imageall (all buttons in "More" on the image) | swipe (pages with dots) | grid (rows)
-  climate_ui: "circle", // climate tile: steps (target with − / + and a small power button) | circle (classic: one big on/off circle)
-  energy_ui: "ring", // Energy tile: ring (classic: two arcs in the corner) | gauge (half gauge) | liquid (reservoir with moving liquid)
+  climate_ui: "circle", // climate tile: steps (target with − / + and a small power button) | circle (classic: one big on/off circle) | dial (temperature ring around the on/off button)
+  energy_ui: "ring", // Energy tile: ring (classic: two arcs in the corner) | gauge (half gauge) | liquid (reservoir with moving liquid) | rings (a whole ring each for battery and petrol)
   button_primary: 5, // split: how many buttons (from the start of the list) go in the main row
   buttons_more: "collapse", // split: collapse (hidden behind "More") | show
   button_labels: "status", // none | status | title | both
@@ -108,9 +112,9 @@ const DEFAULTS = { companion_design: "", companion_width: 0,
   info: ["odometer", "humidity", "charger_limit"],
   charge_cost_selector: true, // charging with the curve hidden: show the cost location selector until a location is saved
   info_order: ["odometer","outside_temp","inside_temp","humidity","fuel_level","fuel_volume","power_status","charge_status","charge_plan","charger_limit","next_service"],
-  location_on: false, // Vehicle location: off by default, so an existing card never changes
+  location_on: false, // Map and trips: off by default, so an existing card never changes
   location_entity: "", // device_tracker of the car; empty = automatic discovery of the vehicle's own tracker
-  location_mode: "expand", // embed (compact ambient map) | expand (compact location strip) | popup (Quick Action + window) | hero (the map replaces the vehicle in the hero)
+  location_mode: "expand", // embed (compact ambient map) | expand (compact location strip) | popup (Quick Action + window) | hero (the map replaces the vehicle in the hero) | trips (place, time and the trips of the day; opens Map and trips)
   location_hide: false, // hide the section or the Quick Action while there is no usable position
   info_custom: [], // [{entity, label, icon, unit, tap_action}]; long press always opens more-info
   entities: {},
@@ -123,7 +127,7 @@ const DEFAULTS = { companion_design: "", companion_width: 0,
   hero_style: "carview", // hero image: photo (your black photos) | carview (3/4 render in colour; translucent view with cable while charging)
   hero_view: "iso", // Car View hero view: iso (3/4) | top (from above); the button in the hero changes it per device
   car_color: "black", // car colour in the Car View images: black · blue · grey · silver · white
-  hero_sky: "off", // Car View background: off (plain black) · auto (sun/moon/clouds by time of day; sun.sun if present) · neon (automatic Neon city photo) · neon-day · neon-afternoon · neon-night · morning · afternoon · evening · night
+  hero_sky: "off", // Car View background: off (plain black) · auto (photo by time of day; sun.sun if present) · neon (automatic Neon city photo) · neon-day · neon-afternoon · neon-night · morning · afternoon · evening · night
   car_side: "auto", // Car View 3/4 side: auto (shows the passenger side while only passenger-side doors/windows are open) | driver | passenger
   iso_wheels: "cover", // wheels in Car View: cover (20" with caps) · open (20" without caps) · pro (18")
   charge_style: "split", // above · beside · split · icons
@@ -250,27 +254,158 @@ if(!customElements.get('deepal-companion-input-hint'))customElements.define('dee
   disconnectedCallback(){this._queries?.forEach(query=>query.removeEventListener('change',this._paint));}
 });
 const inputHint=(touch,mouse,both)=>'<deepal-companion-input-hint data-touch="'+esc(touch)+'" data-mouse="'+esc(mouse)+'" data-both="'+esc(both)+'"></deepal-companion-input-hint>';
-const zoomHint=()=>inputHint(T('Pinch to zoom'),T('Ctrl/⌘ + scroll to zoom'),T('Pinch or Ctrl/⌘ + scroll to zoom'));
+const zoomHint=()=>inputHint(T('Pinch to zoom · Drag to move'),T('Ctrl/⌘ + scroll to zoom · Drag to move'),T('Pinch or Ctrl/⌘ + scroll to zoom · Drag to move'));
 const chartTapHint=()=>inputHint(T('Tap the chart to see the values at that moment.'),T('Click the chart to see the values at that moment.'),T('Select a point on the chart to see its values.'));
 function mountChartZoom(host,bounds,onRange,options={}) {
-  let range=options.initial||null,seed=null,pinching=false;
-  const pointers=new Map(),bar=document.createElement('div'),style=document.createElement('style');
-  style.textContent='.dc-chart-zoom{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:4px 0;color:var(--ds-fg2,var(--secondary-text-color));font:inherit}.dc-chart-zoom span{font-size:11px;line-height:1.4}.dc-chart-zoom button{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;padding:6px;border:0;border-radius:50%;background:transparent;color:inherit;cursor:pointer}.dc-chart-zoom button:hover:not(:disabled){background:var(--ds-soft,var(--secondary-background-color))}.dc-chart-zoom button:disabled{opacity:.3;cursor:default}.dc-chart-zoom button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}.dc-chart-zoom svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}';
+  let range=null,seed=null,pinching=false,pan=null,destroyed=false,navigating=false,lockedSelection=false,suppressClick=false,clickTimer=null,selectionStyle=null;
+  const pointers=new Map(),bar=document.createElement('div'),style=document.createElement('style'),priorTouchAction=host.style.touchAction;
+  const minSpan=()=>{const value=Number(options.minSpan);return Number.isFinite(value)&&value>0?value:60000;};
+  const full=()=>{const b=bounds?.()||{},start=Number(b.start),end=Number(b.end);return Number.isFinite(start)&&Number.isFinite(end)&&end>start?{start,end}:null;};
+  const domain=()=>{const b=full();if(!b)return {start:0,end:0};if(range&&Number.isFinite(range.start)&&Number.isFinite(range.end)&&range.end>range.start){const start=Math.max(b.start,range.start),end=Math.min(b.end,range.end);if(end>start)return {start,end};}return b;};
+  if(options.initial&&Number.isFinite(options.initial.start)&&Number.isFinite(options.initial.end)&&options.initial.end>options.initial.start){
+    const b=full(),total=b?b.end-b.start:0,span=options.initial.end-options.initial.start;
+    if(b){const clamped=Math.min(total,Math.max(Math.min(total,minSpan()),span)),start=Math.max(b.start,Math.min(b.end-clamped,options.initial.start));range=clamped>=total*.999999?null:{start,end:start+clamped};}
+    else range={start:options.initial.start,end:options.initial.end};
+  }
+  style.textContent='.dc-chart-zoom{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:4px 0;color:var(--ds-fg2,var(--secondary-text-color));font:inherit}.dc-chart-zoom span{font-size:11px;line-height:1.4}.dc-chart-zoom button{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;padding:6px;border:0;border-radius:50%;background:transparent;color:inherit;cursor:pointer}.dc-chart-zoom button:hover:not(:disabled){background:var(--ds-soft,var(--secondary-background-color))}.dc-chart-zoom button:disabled{opacity:.3;cursor:default}.dc-chart-zoom button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}.dc-chart-zoom svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}'
+    +'.dc-chart-zoom-host{touch-action:pan-y}'
+    +'.dc-chart-zoom-host[data-zoomed="1"],.dc-chart-zoom-host[data-zoomed="1"] *{cursor:grab}'
+    +'.dc-chart-zoom-host[data-dragging="1"],.dc-chart-zoom-host[data-dragging="1"] *{cursor:grabbing!important;user-select:none!important;-webkit-user-select:none!important}'
+    +'.dc-chart-zoom-host[data-dragging="1"] .en-tip,.dc-chart-zoom-host[data-dragging="1"] .energy-tip,.dc-chart-zoom-host[data-dragging="1"] .curve-reading{display:none!important}';
   bar.className='dc-chart-zoom';bar.setAttribute('role','group');bar.setAttribute('aria-label',T('Chart zoom'));
   bar.innerHTML='<span>'+zoomHint()+'</span><button type="button" data-chart-zoom="reset" aria-label="'+esc(T('Reset zoom'))+'" title="'+esc(T('Reset zoom'))+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a9 9 0 1 1 2.6 8.4M3 4v6h6"/></svg></button>';
-  host.before(style);if(options.controlsHost){options.controlsHost.append(bar);bar.style.cssText='margin:0 0 0 auto;min-width:0';}else host.before(bar);host.style.touchAction='none';
-  const domain=()=>range||bounds();
-  const paint=()=>{const view=domain();host.dataset.zoomStart=String(view.start);host.dataset.zoomEnd=String(view.end);bar.querySelector('[data-chart-zoom=reset]').disabled=!range;};
-  const apply=(start,span)=>{const full=bounds(),total=full.end-full.start;span=Math.min(total,Math.max(Math.min(total,options.minSpan||60000),span));start=Math.max(full.start,Math.min(full.end-span,start));range=span>=total*.999999?null:{start,end:start+span};paint();onRange(range);};
-  const zoom=(factor,fraction=.5)=>{const view=domain(),span=(view.end-view.start)*factor;apply(view.start+(view.end-view.start)*fraction-span*fraction,span);};
-  bar.addEventListener('click',event=>{if(!event.target.closest('[data-chart-zoom=reset]'))return;event.preventDefault();event.stopPropagation();range=null;paint();onRange(null);});
+  host.before(style);if(options.controlsHost){options.controlsHost.append(bar);bar.style.cssText='margin:0 0 0 auto;min-width:0';}else host.before(bar);
+  host.classList.add('dc-chart-zoom-host');host.style.touchAction='pan-y';
+  const setAttr=(name,on)=>{if(on)host.dataset[name]='1';else delete host.dataset[name];};
+  const paint=()=>{const view=domain();host.dataset.zoomStart=String(view.start);host.dataset.zoomEnd=String(view.end);setAttr('zoomed',!!range);bar.querySelector('[data-chart-zoom=reset]').disabled=!range;};
+  const apply=(start,span)=>{if(destroyed)return range;const b=full();if(!b)return range;const total=b.end-b.start;if(!Number.isFinite(start)||!Number.isFinite(span)||!(total>0))return range;
+    span=Math.min(total,Math.max(Math.min(total,minSpan()),span));if(!(span>0))return range;start=Math.max(b.start,Math.min(b.end-span,start));
+    const next=span>=total*.999999?null:{start,end:start+span};
+    if((!range&&!next)||(range&&next&&Math.abs(range.start-next.start)<1e-6&&Math.abs(range.end-next.end)<1e-6))return range;
+    range=next;paint();onRange?.(range);return range;};
+  const zoom=(factor,fraction=.5)=>{if(!Number.isFinite(factor)||factor<=0)return;const view=domain(),span=(view.end-view.start)*factor;if(!Number.isFinite(span))return;apply(view.start+(view.end-view.start)*fraction-span*fraction,span);};
+  const reset=()=>{range=null;paint();onRange?.(null);};
+  bar.addEventListener('click',event=>{if(!event.target.closest('[data-chart-zoom=reset]'))return;event.preventDefault();event.stopPropagation();reset();});
   const geometry=()=>{const [a,b]=[...pointers.values()];return {distance:Math.max(10,Math.hypot(a.x-b.x,a.y-b.y)),middle:(a.x+b.x)/2};};
-  const fraction=middle=>{const rect=host.getBoundingClientRect();return Math.max(0,Math.min(1,(middle-rect.left)/Math.max(1,rect.width)));};
-  host.addEventListener('pointerdown',event=>{pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});if(pointers.size!==2)return;pinching=true;seed={...geometry(),view:{...domain()}};event.preventDefault();event.stopPropagation();for(const id of pointers.keys())try{host.setPointerCapture(id);}catch(_){};},true);
-  host.addEventListener('pointermove',event=>{if(pointers.has(event.pointerId))pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});if(!pinching)return;event.preventDefault();event.stopPropagation();if(pointers.size!==2||!seed)return;const current=geometry(),span=(seed.view.end-seed.view.start)*seed.distance/current.distance,anchor=seed.view.start+fraction(seed.middle)*(seed.view.end-seed.view.start);apply(anchor-fraction(current.middle)*span,span);},true);
-  const end=event=>{pointers.delete(event.pointerId);if(pinching){event.stopPropagation();if(!pointers.size){seed=null;pinching=false;}}};host.addEventListener('pointerup',end,true);host.addEventListener('pointercancel',end,true);
-  host.addEventListener('wheel',event=>{if(!event.ctrlKey&&!event.metaKey)return;event.preventDefault();zoom(event.deltaY>0?1.25:.8,fraction(event.clientX));},{passive:false});
-  paint();return {reset(){range=null;paint();onRange(null);},destroy(){bar.remove();style.remove();}};
+  const fraction=clientX=>{const rect=host.getBoundingClientRect();return Math.max(0,Math.min(1,(clientX-rect.left)/Math.max(1,rect.width)));};
+  const startNavigation=()=>{if(navigating)return;navigating=true;try{options.onNavigateStart?.();}catch(_){}};
+  const endNavigation=()=>{if(!navigating)return;navigating=false;try{options.onNavigateEnd?.();}catch(_){}};
+  const lockSelection=()=>{if(lockedSelection)return;lockedSelection=true;const root=document.documentElement;selectionStyle={userSelect:root.style.userSelect,webkitUserSelect:root.style.webkitUserSelect};root.style.userSelect='none';root.style.webkitUserSelect='none';};
+  const unlockSelection=()=>{if(!lockedSelection)return;lockedSelection=false;const root=document.documentElement;root.style.userSelect=selectionStyle?.userSelect||'';root.style.webkitUserSelect=selectionStyle?.webkitUserSelect||'';selectionStyle=null;};
+  const capture=id=>{try{host.setPointerCapture(id);}catch(_){}};
+  const release=id=>{try{if(host.hasPointerCapture?.(id))host.releasePointerCapture(id);}catch(_){}};
+  const onPointerDown=event=>{
+    if(destroyed)return;
+    if(event.pointerType==='mouse'&&event.button!==0)return;
+    pointers.set(event.pointerId,{x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,pointerType:event.pointerType||'mouse',ignored:false});
+    if(pointers.size!==2)return;
+    if(pan){release(pan.pointerId);pan=null;setAttr('dragging',false);unlockSelection();}
+    pinching=true;seed={...geometry(),view:{...domain()}};setAttr('pinching',true);startNavigation();
+    if(event.cancelable)event.preventDefault();event.stopPropagation();
+    for(const id of pointers.keys())capture(id);
+  };
+  const onPointerMove=event=>{
+    if(destroyed)return;
+    const pointer=pointers.get(event.pointerId);
+    if(pointer){pointer.x=event.clientX;pointer.y=event.clientY;}
+    if(pinching){
+      if(pointers.size!==2||!seed)return;
+      if(event.cancelable)event.preventDefault();event.stopPropagation();
+      const current=geometry(),base=seed.view.end-seed.view.start,span=base*seed.distance/current.distance,anchor=seed.view.start+fraction(seed.middle)*base;
+      apply(anchor-fraction(current.middle)*span,span);return;
+    }
+    if(pan){
+      if(event.pointerId!==pan.pointerId)return;
+      if(event.cancelable)event.preventDefault();event.stopPropagation();
+      const width=host.getBoundingClientRect().width||1;
+      apply(pan.viewStart-(event.clientX-pan.startX)/width*pan.span,pan.span);return;
+    }
+    if(!pointer||pointers.size!==1||!range||pointer.ignored)return;
+    const dx=event.clientX-pointer.startX,dy=event.clientY-pointer.startY,threshold=event.pointerType==='mouse'?5:8;
+    if(event.pointerType==='mouse'){if(Math.abs(dx)<threshold||Math.abs(dx)<Math.abs(dy))return;}
+    else if(!(Math.abs(dx)>=threshold&&Math.abs(dx)>Math.abs(dy)*1.2)){if(Math.abs(dy)>=threshold&&Math.abs(dy)>=Math.abs(dx))pointer.ignored=true;return;}
+    const view=domain();
+    pan={pointerId:event.pointerId,startX:pointer.startX,viewStart:view.start,span:view.end-view.start};
+    setAttr('dragging',true);lockSelection();startNavigation();capture(event.pointerId);
+    if(event.cancelable)event.preventDefault();event.stopPropagation();
+    const width=host.getBoundingClientRect().width||1;
+    apply(pan.viewStart-(event.clientX-pan.startX)/width*pan.span,pan.span);
+  };
+  const finishPointer=event=>{
+    if(!pointers.has(event.pointerId))return;
+    const activePan=!!pan&&pan.pointerId===event.pointerId,activePinch=pinching;
+    pointers.delete(event.pointerId);
+    if(activePan){
+      pan=null;setAttr('dragging',false);unlockSelection();suppressClick=true;if(clickTimer)clearTimeout(clickTimer);clickTimer=setTimeout(()=>{suppressClick=false;clickTimer=null;},60);
+    }
+    if(activePinch&&pointers.size<2){pinching=false;seed=null;setAttr('pinching',false);if(pointers.size===1)for(const remaining of pointers.values()){remaining.startX=remaining.x;remaining.startY=remaining.y;remaining.ignored=false;}}
+    if(activePan||activePinch||pointers.size===0)release(event.pointerId);
+    if(!pointers.size){pan=null;pinching=false;seed=null;setAttr('dragging',false);setAttr('pinching',false);unlockSelection();endNavigation();}
+  };
+  const onLostCapture=event=>{if(event.target!==host)return;if(pan&&pan.pointerId===event.pointerId)finishPointer(event);else if(pinching&&pointers.has(event.pointerId))finishPointer(event);};
+  const onWheel=event=>{
+    if(destroyed)return;
+    if(event.ctrlKey||event.metaKey){
+      const raw=Math.abs(event.deltaY)>=Math.abs(event.deltaX)?event.deltaY:event.deltaX;
+      if(!Number.isFinite(raw)||!raw)return;
+      if(event.cancelable)event.preventDefault();
+      zoom(raw>0?1.25:.8,fraction(event.clientX));return;
+    }
+    if(!range)return;
+    const width=host.getBoundingClientRect().width||1,factor=mode=>mode===1?16:mode===2?Math.max(1,width):1,dx=event.deltaX*factor(event.deltaMode),dy=event.deltaY*factor(event.deltaMode);
+    if(Math.abs(dx)>Math.abs(dy)&&Math.abs(dx)>0){
+      if(event.cancelable)event.preventDefault();
+      const view=domain(),span=view.end-view.start;apply(view.start+dx/Math.max(1,width)*span,span);
+    }
+  };
+  const onKeyDown=event=>{
+    if(destroyed||!range||!event.shiftKey||event.altKey||event.ctrlKey||event.metaKey)return;
+    if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+    const view=domain(),span=view.end-view.start;if(!(span>0))return;
+    if(event.cancelable)event.preventDefault();event.stopPropagation();
+    apply(view.start+(event.key==='ArrowRight'?1:-1)*span*.1,span);
+  };
+  const onClick=event=>{if(!suppressClick)return;suppressClick=false;if(clickTimer){clearTimeout(clickTimer);clickTimer=null;}event.preventDefault();event.stopPropagation();};
+  const onSelectStart=event=>{if(pan||pinching)event.preventDefault();};
+  const onDragStart=event=>{if(pan||pinching)event.preventDefault();};
+  host.addEventListener('pointerdown',onPointerDown,true);
+  host.addEventListener('pointermove',onPointerMove,true);
+  host.addEventListener('pointerup',finishPointer,true);
+  host.addEventListener('pointercancel',finishPointer,true);
+  host.addEventListener('lostpointercapture',onLostCapture,true);
+  host.addEventListener('wheel',onWheel,{passive:false});
+  host.addEventListener('keydown',onKeyDown,true);
+  host.addEventListener('click',onClick,true);
+  host.addEventListener('selectstart',onSelectStart,true);
+  host.addEventListener('dragstart',onDragStart,true);
+  paint();
+  const control={
+    reset,
+    panBy(delta){if(!range||!Number.isFinite(delta))return;const view=domain();apply(view.start+delta,view.end-view.start);},
+    zoomBy(factor,fraction){zoom(factor,fraction);},
+    isZoomed:()=>!!range,
+    view:()=>domain(),
+    destroy(){
+      if(destroyed)return;destroyed=true;if(clickTimer){clearTimeout(clickTimer);clickTimer=null;}
+      for(const id of [...pointers.keys()])release(id);pointers.clear();pan=null;pinching=false;seed=null;
+      unlockSelection();endNavigation();
+      host.removeEventListener('pointerdown',onPointerDown,true);
+      host.removeEventListener('pointermove',onPointerMove,true);
+      host.removeEventListener('pointerup',finishPointer,true);
+      host.removeEventListener('pointercancel',finishPointer,true);
+      host.removeEventListener('lostpointercapture',onLostCapture,true);
+      host.removeEventListener('wheel',onWheel,false);
+      host.removeEventListener('keydown',onKeyDown,true);
+      host.removeEventListener('click',onClick,true);
+      host.removeEventListener('selectstart',onSelectStart,true);
+      host.removeEventListener('dragstart',onDragStart,true);
+      bar.remove();style.remove();host.classList.remove('dc-chart-zoom-host');
+      delete host.dataset.zoomed;delete host.dataset.dragging;delete host.dataset.pinching;delete host.dataset.zoomStart;delete host.dataset.zoomEnd;
+      host.style.touchAction=priorTouchAction||'';
+      if(host._dcChartZoom===control)delete host._dcChartZoom;
+    }
+  };
+  return control;
 }
 
 function startGridReorder(e,g,row,list,onDrop,onEnd) {
@@ -323,9 +458,16 @@ function startReorder(e,g,row,list,onDrop,onEnd=()=>{}) {
       g.addEventListener("pointermove", move); g.addEventListener("pointerup", end); g.addEventListener("pointercancel", end);
 }
 
+/* One formatter per zone: building an Intl.DateTimeFormat is slow (milliseconds on a phone) and day starts are asked for hundreds of times. */
+const calendarZoneFormats=new Map();
+function calendarZoneFields(timezone,stamp,withTime=false){
+  const key=(withTime?'t':'d')+timezone;let format=calendarZoneFormats.get(key);
+  if(!format){format=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,...(withTime?{hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'}:{}),year:'numeric',month:'2-digit',day:'2-digit'});calendarZoneFormats.set(key,format);}
+  return Object.fromEntries(format.formatToParts(new Date(stamp)).map(part=>[part.type,part.value]));
+}
 function haCalendarDay(now, timezone, offset=0) {
   if(!timezone)return NaN;
-  const fields=(stamp,withTime=false)=>Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:timezone,...(withTime?{hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'}:{}),year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(stamp)).map(part=>[part.type,part.value]));
+  const fields=(stamp,withTime=false)=>calendarZoneFields(timezone,stamp,withTime);
   const today=fields(now),date=new Date(Date.UTC(+today.year,+today.month-1,+today.day+offset)),target=Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),date.getUTCDate());
   let guess=target;for(let i=0;i<3;i++){const local=fields(guess,true);guess+=target-Date.UTC(+local.year,+local.month-1,+local.day,+local.hour,+local.minute,+local.second);}
   return guess;
@@ -481,6 +623,15 @@ function haDisplayZone(hass) {
   if (choice === "local") return undefined;
   try { new Intl.DateTimeFormat("en", { timeZone: choice }); return choice; } catch (_) { return server; }
 }
+/* The first day of the week chosen in Home Assistant, 0 = Monday ... 6 = Sunday. "language" follows the language, as Home Assistant does;
+   without the setting (an older Home Assistant) weeks start on Monday. For totals and calendars only: a schedule's days are stored values. */
+function haFirstWeekday(hass) {
+  const choice = hass?.locale?.first_weekday, at = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].indexOf(choice);
+  if (at >= 0 || choice !== "language") return Math.max(0, at);
+  const lang = hass?.locale?.language || hass?.language || "en";
+  try { const own = new Intl.Locale(lang), info = own.getWeekInfo?.() || own.weekInfo; if (info?.firstDay) return (info.firstDay + 6) % 7; } catch (_) { /* the plain answer below */ }
+  return /^en(-US)?$/i.test(lang) ? 6 : 0;
+}
 function haFmt(hass) {
   const { locale: langLocale } = haLocaleInfo(hass), df = haDateFormat(hass), tf = haTimeFormat(hass), ampm = haUseAmPm(hass);
   /* Home Assistant's configured (operational) time zone drives daily aggregation and day boundaries; the effective
@@ -494,6 +645,7 @@ function haFmt(hass) {
   /* Regional presentation that does not depend on the operational time zone: a calendar date, a number and money. */
   const regional = { symbol, numberLocale: haNumberLocale(hass), dateOnly: (iso, long) => haDateOnly(iso, hass, long),
     dateLabel: (iso, opts) => haDateLabel(iso, hass, opts), clock: (hhmm) => haClock(hhmm, hass), dayIso: (t, offset) => haDayIso(t, hass, offset),
+    weekOffset: (weekday) => (weekday - haFirstWeekday(hass) + 7) % 7, /* days since the week began; weekday: 0 = Monday */
     weekdayShort: (t) => { const d = valid(t); if (!d) return ""; try { return new Intl.DateTimeFormat(dl, { weekday: "short", ...zone }).format(d); } catch (_) { return ""; } },
     weekdayLong: (t) => { const d = valid(t); if (!d) return ""; try { return new Intl.DateTimeFormat(dl, { weekday: "long", ...zone }).format(d); } catch (_) { return ""; } },
     monthShort: (t) => { const d = valid(t); if (!d) return ""; try { return new Intl.DateTimeFormat(dl, { month: "short", ...zone }).format(d); } catch (_) { return ""; } },
@@ -580,8 +732,29 @@ const BLADE = '<path d="M12 10.4C11.5 6.4 13.3 3.9 15.8 4.4 17.3 4.8 16.9 7.7 13
 const FAN = `${BLADE}<g transform="rotate(120 12 12)">${BLADE}</g><g transform="rotate(240 12 12)">${BLADE}</g><circle cx="12" cy="12" r="1.4" class="k"/>`;
 const SEAT = '<path class="k" fill-rule="evenodd" d="M4.6 5.2C4.1 3.3 5.2 1.7 7 1.7c1.7 0 2.8 1.3 2.5 2.9l1.7 7.1c1.2.5 2 .6 3 .6h4.4c1.6 0 2.9 1.2 2.9 2.8 0 1.4-1.1 2.5-2.5 2.5H9.7c-1.2 0-2.2-.8-2.5-1.9zM5.74 5.53L8.04 13.93C8.3 14.45 9.1 14.73 10.2 14.73L18.5 14.73L18.5 15.68L10.2 15.68C9.5 15.68 9.1 14.8 8.96 13.68L6.66 5.28Z"/><path class="k" d="M7.6 19.3h12.4a.9.9 0 0 1 0 1.8H7.6a.9.9 0 0 1 0-1.8z"/>';
 const ICONS = {
-  wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
-  plan: "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>",
+  /* ── The owner's set for the control buttons and the information strip: outlines without a width of their own, so all take the one line
+     width of the card. The trunk is the rear half of the car; closed and open stand on the same place. The steering wheel is a filled shape: rim and openings of the S05 wheel. ── */
+  lock: '<path d="M7 10H17Q19.25 10 19.25 12.25V18.25Q19.25 20.5 17 20.5H7Q4.75 20.5 4.75 18.25V12.25Q4.75 10 7 10ZM12 14.25v2M7.75 10V6.75a4.25 4.25 0 0 1 8.5 0V10"/>',
+  unlock: '<path d="M7 10H17Q19.25 10 19.25 12.25V18.25Q19.25 20.5 17 20.5H7Q4.75 20.5 4.75 18.25V12.25Q4.75 10 7 10ZM12 14.25v2M7.75 10V6.5a4.25 4.25 0 0 1 8.25-1.25"/>',
+  windowclosed: '<path d="M3.25 14.63L7.63 6.38Q8.5 4.75 10.25 4.75H19Q21 4.75 21 6.75V13.75Q21 15.5 19.25 15.5H3.88Q2.63 15.5 3.25 14.63ZM3 19.25H21M10.5 12.5L13.25 9M14 12.75L15.75 10.5"/>',
+  windowopen: '<path d="M3.25 14.63L7.63 6.38Q8.5 4.75 10.25 4.75H19Q21 4.75 21 6.75V13.75Q21 15.5 19.25 15.5H3.88Q2.63 15.5 3.25 14.63ZM3 19.25H21M14 7.25V12.75M11.88 10.75L14 12.88L16.13 10.75"/>',
+  trunk: '<path stroke-linecap="butt" d="M0 4.98C5.31 4.43 9.92 4.71 18.69 5.86L17.45 7.06L22.66 10.06V14.26L23.26 15.65Q23.17 18.28 21.37 18.97L18.92 19.52"/><path stroke-linecap="butt" d="M0 7.8C4.38 7.43 9 7.52 12 7.89L14.91 9.92L12.46 10.89C9 11.35 4.38 11.54 0 11.63M4.2 7.66L3.55 11.58M0 16.57L7.62 16.25L11.31 18.51M0 19.62H11.77"/><path d="M19.52 12.42H22.62"/><circle cx="15.09" cy="17.91" r="3.6"/>',
+  trunkopen: '<g opacity=".6"><path stroke-linecap="butt" d="M0 4.98C5.31 4.43 9.92 4.71 16.85 5.68L17.45 7.06L22.66 10.06V14.26L23.26 15.65Q23.17 18.28 21.37 18.97L18.92 19.52"/><path stroke-linecap="butt" d="M0 7.8C4.38 7.43 9 7.52 12 7.89L14.91 9.92L12.46 10.89C9 11.35 4.38 11.54 0 11.63M4.2 7.66L3.55 11.58M0 16.57L7.62 16.25L11.31 18.51M0 19.62H11.77"/><path d="M19.52 12.42H22.62"/><circle cx="15.09" cy="17.91" r="3.6"/></g><path d="M16.85 5.68L20.45 2.26Q21 1.8 21.69 1.8L24.23 2.12"/>',
+  find: '<path d="M7.66 3.31C10.09 1.17 14.09 1.17 16.51 3.31M9.6 5.51C11.17 4.31 13 4.31 14.57 5.51M5.8 12.51L7.14 9.51Q7.6 8.46 8.66 8.4H15.37Q16.43 8.46 16.89 9.51L18.23 12.51M5.8 12.51H18.23Q20.46 13.23 20.46 15.51V20.6Q20.46 21.54 19.51 21.54H18.46Q17.51 21.54 17.51 20.6V20.03H6.51V20.6Q6.51 21.54 5.57 21.54H4.51Q3.57 21.54 3.57 20.6V15.51Q3.57 13.23 5.8 12.51ZM4.31 11.71H3.37M19.71 11.71H20.66M5.8 15.17L7.6 15.74M18.23 15.17L16.43 15.74M9.51 17.74H14.51"/>',
+  precond: '<path d="M3.25 17.25c-1.5-2.12 1.5-3.5 0-5.87s1.5-3.62 0-5.75M7.5 17.25c-1.5-2.12 1.5-3.5 0-5.87s1.5-3.62 0-5.75M2.5 21H21.5"/><path d="M16.5 11.38L16.5 5.13M16.5 7.75L14.88 6.35M16.5 7.75L18.13 6.35M16.5 11.38L21.91 8.25M19.64 9.56L20.04 7.46M19.64 9.56L21.66 10.27M16.5 11.38L21.91 14.5M19.64 13.19L21.66 12.48M19.64 13.19L20.04 15.29M16.5 11.38L16.5 17.63M16.5 15L18.13 16.4M16.5 15L14.88 16.4M16.5 11.38L11.09 14.5M13.36 13.19L12.96 15.29M13.36 13.19L11.34 12.48M16.5 11.38L11.09 8.25M13.36 9.56L11.34 10.27M13.36 9.56L12.96 7.46"/>',
+  horn: '<path d="M3.5 9.88H7.25L15.13 5.63Q16.25 5.13 16.25 6.38V18.13Q16.25 19.38 15.13 18.88L7.25 14.63H3.5Q2.13 14.63 2.13 13.25V11.25Q2.13 9.88 3.5 9.88ZM5.13 14.75L6.25 19.5Q6.5 20.63 7.63 20.63H8.25Q9.5 20.63 9.25 19.38L8.5 15.88M18.75 9.75a3.5 3.5 0 0 1 0 5M21 7.38a7 7 0 0 1 0 9.75"/>',
+  snow: '<path d="M12 12L12 2.5M12 6.11L9.25 3.75M12 6.11L14.75 3.75M12 12L20.23 7.25M17.1 9.06L17.77 5.49M17.1 9.06L20.52 10.25M12 12L20.23 16.75M17.1 14.94L20.52 13.75M17.1 14.94L17.77 18.51M12 12L12 21.5M12 17.89L14.75 20.26M12 17.89L9.25 20.26M12 12L3.77 16.75M6.9 14.95L6.23 18.51M6.9 14.95L3.48 13.75M12 12L3.77 7.25M6.9 9.06L3.48 10.25M6.9 9.06L6.23 5.49"/>',
+  snowoff: '<path d="M12 9.14L12 2.5M12 6.11L9.25 3.75M12 6.11L14.75 3.75M13.81 10.95L20.23 7.25M17.1 9.06L17.77 5.49M17.1 9.06L20.52 10.25M18.76 15.91L20.23 16.75M17.62 14.76L20.52 13.75M12 15.86L12 21.5M12 17.89L14.75 20.26M12 17.89L9.25 20.26M9.55 13.41L3.77 16.75M6.9 14.95L6.23 18.51M6.9 14.95L3.48 13.75M5.64 9.5L3.48 10.25"/><path d="M3.63 4.13L19.88 20.38"/>',
+  headlight: '<path d="M11.5 5.25H10A6.75 6.75 0 0 0 10 18.75H11.5Q12.88 18.75 12.88 17.38V6.63Q12.88 5.25 11.5 5.25ZM15.75 6.88H21.75M15.75 10.25H21.75M15.75 13.75H21.75M15.75 17.13H21.75"/>',
+  interior: '<path style="fill:currentColor;stroke:none" fill-rule="evenodd" d="M12 1.83C18.13 1.83 22.95 6.75 22.95 12.7C22.95 15 22.13 17.38 21.13 18.75C19.88 20.5 18.5 21.5 17 21.9C15.5 22.2 13.75 22.2 12 22.2C10.25 22.2 8.5 22.2 7 21.9C5.5 21.5 4.13 20.5 2.88 18.75C1.88 17.38 1.05 15 1.05 12.7C1.05 6.75 5.88 1.83 12 1.83ZM12 3.6C8.88 3.6 6.25 5 4.65 7.25C4.3 8.25 4 8.75 3.5 9.4C2.98 10.13 3.25 10.63 4.25 10.48C6.25 9.9 8.25 9.48 9.88 9.3L14.13 9.3C15.75 9.48 17.75 9.9 19.75 10.48C20.75 10.63 21.03 10.13 20.5 9.4C20 8.75 19.7 8.25 19.35 7.25C17.75 5 15.13 3.6 12 3.6ZM3.8 16.55C3.7 16 4.05 15.83 4.6 16L9.1 17.48L9.5 20.43C8.25 20.38 7.38 20.25 6.63 19.83C5.38 19 4.25 17.88 3.8 16.55ZM20.2 16.55C20.3 16 19.95 15.83 19.4 16L14.9 17.48L14.5 20.43C15.75 20.38 16.63 20.25 17.38 19.83C18.63 19 19.75 17.88 20.2 16.55ZM3.15 13C3.15 12.25 3.3 11.85 3.75 11.7C5 11.3 6.5 10.95 7.8 10.73C7.05 11.5 6.85 12.5 6.85 13.38C6.85 14.4 7.15 15.3 7.83 16.02L3.85 14.78C3.35 14.6 3.15 14.13 3.15 13ZM20.85 13C20.85 12.25 20.7 11.85 20.25 11.7C19 11.3 17.5 10.95 16.2 10.73C16.95 11.5 17.15 12.5 17.15 13.38C17.15 14.4 16.85 15.3 16.18 16.02L20.15 14.78C20.65 14.6 20.85 14.13 20.85 13ZM9.88 10.35L14.13 10.35C15.5 10.75 16.1 12 16.1 13.38C16.1 14.88 15.45 15.95 14.4 16.65L9.6 16.65C8.55 15.95 7.9 14.88 7.9 13.38C7.9 12 8.5 10.75 9.88 10.35ZM10.2 17.7L13.8 17.7L13.43 20.43L10.58 20.43Z"/>',
+  interioron: '<path style="fill:currentColor;stroke:none" fill-rule="evenodd" d="M12 1.83C18.13 1.83 22.95 6.75 22.95 12.7C22.95 15 22.13 17.38 21.13 18.75C19.88 20.5 18.5 21.5 17 21.9C15.5 22.2 13.75 22.2 12 22.2C10.25 22.2 8.5 22.2 7 21.9C5.5 21.5 4.13 20.5 2.88 18.75C1.88 17.38 1.05 15 1.05 12.7C1.05 6.75 5.88 1.83 12 1.83ZM12 3.6C8.88 3.6 6.25 5 4.65 7.25C4.3 8.25 4 8.75 3.5 9.4C2.98 10.13 3.25 10.63 4.25 10.48C6.25 9.9 8.25 9.48 9.88 9.3L14.13 9.3C15.75 9.48 17.75 9.9 19.75 10.48C20.75 10.63 21.03 10.13 20.5 9.4C20 8.75 19.7 8.25 19.35 7.25C17.75 5 15.13 3.6 12 3.6ZM3.8 16.55C3.7 16 4.05 15.83 4.6 16L9.1 17.48L9.5 20.43C8.25 20.38 7.38 20.25 6.63 19.83C5.38 19 4.25 17.88 3.8 16.55ZM20.2 16.55C20.3 16 19.95 15.83 19.4 16L14.9 17.48L14.5 20.43C15.75 20.38 16.63 20.25 17.38 19.83C18.63 19 19.75 17.88 20.2 16.55ZM3.15 13C3.15 12.25 3.3 11.85 3.75 11.7C5 11.3 6.5 10.95 7.8 10.73C7.05 11.5 6.85 12.5 6.85 13.38C6.85 14.4 7.15 15.3 7.83 16.02L3.85 14.78C3.35 14.6 3.15 14.13 3.15 13ZM20.85 13C20.85 12.25 20.7 11.85 20.25 11.7C19 11.3 17.5 10.95 16.2 10.73C16.95 11.5 17.15 12.5 17.15 13.38C17.15 14.4 16.85 15.3 16.18 16.02L20.15 14.78C20.65 14.6 20.85 14.13 20.85 13ZM9.88 10.35L14.13 10.35C15.5 10.75 16.1 12 16.1 13.38C16.1 14.88 15.45 15.95 14.4 16.65L9.6 16.65C8.55 15.95 7.9 14.88 7.9 13.38C7.9 12 8.5 10.75 9.88 10.35ZM10.2 17.7L13.8 17.7L13.43 20.43L10.58 20.43Z"/>',
+  timer: '<circle cx="12" cy="13.75" r="8"/><path d="M9.75 2.13H14.25M12 2.25V5.75M12 9.25V13.75L15 15.5M18.5 6.13l1.38 1.38"/>',
+  pin: '<path d="M12 21.6C8.96 17.28 4.96 13.6 4.96 9.44A7.04 7.04 0 0 1 19.04 9.44C19.04 13.6 15.04 17.28 12 21.6Z"/><circle cx="12" cy="9.44" r="2.64"/>',
+  tyregauge: '<ellipse cx="10.78" cy="13.52" rx="3.65" ry="7.9"/><ellipse cx="10.78" cy="13.52" rx="1.14" ry="3.8"/><path d="M10.78 5.62H6.23C3.8 6.38 2.13 9.57 2.13 13.52S3.8 20.66 6.23 21.42H10.78M2.43 10.94L4.41 11.7M2.43 15.95L4.41 16.71M18.84 5.62L19.9 4.56M18.84 8.81V13.67Q18.84 15.8 16.71 15.8H14.73"/><circle cx="18.84" cy="5.62" r="3.04"/>',
+  road: '<path d="M8.75 3.5L3.25 20.5M15.25 3.5L20.75 20.5M12 3.75v2M12 9.75v3M12 16.75v3.75"/>',
+  plan: '<path d="M19.84 7.36A9.2 9.2 0 1 0 14.88 20.05M11.36 6.72V11.52L8.96 13.92M20 10.4L15.04 16.8H17.76L16.96 21.76L22.24 15.2H19.36Z"/>',
+  drop: '<path d="M12 2.75C15 6.25 18.25 10.25 18.25 14.5A6.25 6.25 0 0 1 5.75 14.5C5.75 10.25 9 6.25 12 2.75ZM9 14.75a3 3 0 0 0 2.5 2.88"/>',
+  wrench: '<path d="M15 6.5a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.13-3.12A5.63 5.63 0 0 1 14 13.75L7.75 20A2.58 2.58 0 0 1 4 16.25L10.25 10A5.63 5.63 0 0 1 17.63 2.88ZM6.38 17.63h0"/>',
   limit: '<rect x="7" y="4.6" width="10" height="16.4" rx="2.2"/><path d="M10 2.2h4"/><path class="a" d="M12.6 8.6 9.9 13.2h2.1l-.6 3.6 2.7-4.6h-2.1z"/><path d="M3.6 10.4h3M17.4 10.4h3" stroke-width="1.9"/>',
   nolimit: '<path d="M12 12c-1.8-2.6-3.4-4-5.2-4a4 4 0 0 0 0 8c1.8 0 3.4-1.4 5.2-4zm0 0c1.8 2.6 3.4 4 5.2 4a4 4 0 0 0 0-8c-1.8 0-3.4 1.4-5.2 4z"/>',
   poweron: "<path d=\"M12 3v9M7 5.5a8 8 0 1 0 10 0\"/><circle class=\"k\" cx=\"19\" cy=\"19\" r=\"3\"/>",
@@ -590,29 +763,16 @@ const ICONS = {
   solar: "<path d=\"M5 13h14l2 8H3zM9 13l-1 8M15 13l1 8M4 17h16M12 2v2M4 5l2 2M20 5l-2 2\"/><path class=\"a\" d=\"M8 10a4 4 0 0 1 8 0z\"/>",
   garage: "<path d=\"m2 10 10-7 10 7M4 9v12h16V9M7 21V11h10v10M7 14h10M7 17h10\"/>",
   trip: "<circle cx=\"6\" cy=\"5\" r=\"2\"/><circle cx=\"18\" cy=\"19\" r=\"2\"/><path d=\"M8 5h8a4 4 0 0 1 0 8H8a3 3 0 0 0 0 6h8\"/>",
-  pin: "<path d=\"M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0z\"/><circle class=\"a\" cx=\"12\" cy=\"10\" r=\"2.5\"/>",
+  cal: '<rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
+  nav: '<path d="M20 4 3.5 11l7 2.5L13 20.5z"/>',
   /* Two corners leaving the box: Expand Map, never a location pin. */
   expand: "<path d=\"M9 4H4v5M15 20h5v-5\"/><path class=\"a\" d=\"M4 4l6 6M20 20l-6-6\"/>",
-  timer: "<circle cx=\"12\" cy=\"14\" r=\"8\"/><path d=\"M9 2h6M12 2v4M18 5l2 2M12 9v5l3 2\"/>",
-  precond: '<path style="fill:currentColor;stroke:none" transform="translate(1 3.273) scale(0.03051)" fill-rule="evenodd" d="M46 548 L46 557 L48 562 L51 566 L61 571 L618 571 L627 567 L631 562 L633 557 L633 548 L630 542 L625 537 L617 534 L292 534 L291 535 L280 535 L279 534 L62 534 L54 537 L48 543 Z M506 0 L498 4 L492 12 L491 17 L491 65 L490 66 L470 55 L453 43 L442 39 L430 42 L425 47 L422 54 L423 65 L429 73 L478 104 L483 106 L491 112 L491 140 L492 141 L492 151 L491 152 L491 214 L489 215 L479 210 L474 206 L457 197 L389 156 L380 155 L371 159 L365 167 L364 177 L366 183 L372 190 L402 207 L410 213 L419 217 L447 235 L469 247 L470 249 L373 303 L367 309 L365 313 L364 323 L366 329 L373 336 L377 338 L388 338 L413 325 L452 302 L478 289 L489 282 L491 283 L491 366 L485 371 L470 379 L428 405 L424 410 L422 416 L422 424 L425 431 L429 435 L435 438 L446 438 L457 432 L465 426 L489 413 L490 414 L490 469 L491 473 L497 481 L503 484 L511 485 L520 481 L524 477 L527 471 L527 457 L528 456 L527 453 L527 434 L528 433 L528 415 L529 414 L544 422 L567 438 L574 441 L583 441 L589 438 L594 433 L597 423 L596 416 L594 412 L589 407 L540 376 L528 367 L528 283 L529 282 L538 286 L548 293 L559 298 L612 329 L616 383 L620 392 L623 395 L632 399 L641 398 L646 395 L652 387 L653 384 L652 362 L651 361 L651 351 L652 350 L697 375 L709 374 L713 372 L718 366 L720 362 L720 351 L718 347 L709 339 L686 327 L670 317 L672 315 L706 299 L711 294 L714 287 L714 280 L712 274 L708 269 L700 265 L691 265 L656 282 L654 282 L632 294 L628 294 L612 284 L601 279 L594 274 L566 259 L559 254 L552 251 L550 248 L629 205 L688 237 L699 238 L705 236 L709 233 L714 224 L714 216 L712 210 L705 203 L672 186 L670 183 L711 161 L716 156 L718 152 L719 142 L717 137 L712 131 L704 128 L698 128 L680 136 L655 150 L654 149 L654 143 L655 142 L658 117 L659 116 L658 105 L656 101 L649 95 L641 93 L635 94 L627 99 L622 109 L622 115 L620 122 L620 128 L619 129 L619 135 L618 136 L618 142 L617 143 L613 171 L610 174 L529 217 L528 216 L528 113 L538 105 L543 103 L592 72 L597 64 L598 55 L595 47 L590 42 L586 40 L578 39 L567 43 L529 67 L528 66 L528 14 L527 11 L520 3 L513 0 Z M243 0 L236 2 L228 10 L208 47 L199 61 L194 72 L181 93 L177 101 L176 111 L179 118 L183 122 L189 125 L222 125 L224 127 L225 146 L230 168 L236 183 L258 224 L264 241 L266 251 L266 265 L262 284 L254 301 L230 337 L218 359 L213 371 L208 394 L208 421 L212 440 L218 456 L229 476 L238 487 L247 491 L256 491 L265 487 L271 480 L273 475 L273 463 L271 458 L262 445 L254 426 L252 417 L253 395 L256 384 L263 368 L289 327 L299 307 L306 287 L307 277 L308 276 L308 268 L309 267 L308 242 L303 220 L297 205 L288 187 L283 180 L273 159 L268 144 L267 127 L269 125 L302 125 L305 124 L313 117 L315 111 L315 104 L310 93 L294 67 L290 58 L285 51 L262 9 L256 3 L252 1 Z M67 0 L56 5 L51 12 L46 23 L42 28 L20 69 L7 90 L1 102 L1 107 L0 108 L2 116 L10 124 L13 125 L46 125 L49 127 L50 144 L55 165 L64 186 L84 221 L90 237 L92 247 L92 266 L87 285 L74 309 L57 332 L47 348 L39 364 L32 391 L32 417 L33 418 L34 428 L37 439 L47 461 L56 475 L65 486 L75 491 L85 491 L93 487 L98 482 L101 475 L101 462 L98 456 L84 437 L78 423 L76 415 L76 393 L80 381 L88 365 L113 329 L126 305 L134 280 L135 264 L136 263 L135 241 L130 219 L114 185 L99 159 L93 141 L92 127 L96 125 L127 125 L131 123 L138 115 L139 103 L86 8 L81 3 L77 1 Z"/>',
   wifi: "<path d=\"M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0M8 16a6 6 0 0 1 8 0\"/><circle class=\"k\" cx=\"12\" cy=\"20\" r=\"1\"/>",
   shield: "<path d=\"m12 2 8 4v6c0 5-8 10-8 10S4 17 4 12V6z\"/><path class=\"a\" d=\"m8 12 3 3 5-6\"/>",
   /* ── Control buttons ── */
-  lock: '<g transform="translate(12 12) scale(.66) translate(-24 -24)" stroke-width="2.7" fill="none"><rect x="12" y="22" width="24" height="18" rx="4.5"/><path d="M17 22V16a7 7 0 0 1 14 0v6"/><g opacity=".5"><path d="M24 29v5"/></g></g>',
-  unlock: '<g transform="translate(12 12) scale(.66) translate(-24 -24)" stroke-width="2.7" fill="none"><rect x="12" y="22" width="24" height="18" rx="4.5"/><path d="M17 22V15a7 7 0 0 1 14 0v2"/><g opacity=".5"><path d="M24 29v5"/></g></g>',
-  windowclosed: '<g transform="translate(12 12) scale(.66) translate(-24 -24)" stroke-width="2.7" fill="none"><path d="M10 31.5 17 16.2Q18 14 20.4 14H34.5Q38 14 38 17.5V31.5Q38 34 35.5 34H12.5Q9.4 34 10 31.5Z"/><g opacity=".5"><path d="M21 23.5l3 3M26 21l3 3"/></g></g>',
-  windowopen: '<g transform="translate(12 12) scale(.66) translate(-24 -24)" stroke-width="2.7" fill="none"><path d="M10 31.5 17 16.2Q18 14 20.4 14H34.5Q38 14 38 17.5V31.5Q38 34 35.5 34H12.5Q9.4 34 10 31.5Z"/><g opacity=".5"><path d="M26 19.5v8m-3.5-3.5 3.5 3.5 3.5-3.5"/></g></g>',
-  trunk: '<g transform="translate(12 12) scale(.66) translate(-24 -24)" stroke-width="2.7" fill="none"><path d="M8.5 14.3C16 14.3 21 14.4 26.5 16.4 31 18 36 20.5 39.6 21.9L38.6 31.5Q38.2 35.9 33.4 35.9H28.5"/><path d="M8.2 35.7H15.9"/><circle cx="22.2" cy="34.6" r="5.7"/></g>',
-  trunkopen: '<g transform="translate(12 12) scale(.66) translate(-24 -24)" stroke-width="2.7" fill="none"><path d="M8.5 14.3C13 14.3 17 14.3 21 14.9"/><path d="M24.5 15.6C28 11.5 33 8 40.2 6.6"/><path d="M40.2 6.6 40 9.5"/><path d="M39.6 21.9L38.6 31.5Q38.2 35.9 33.4 35.9H28.5"/><path d="M8.2 35.7H15.9"/><circle cx="22.2" cy="34.6" r="5.7"/></g>',
   tirealert: '<path d="M7.8 3.6c-.3 1.1-.9 1.8-1.7 2.7C4.2 8.3 3.2 10 3.2 12.2c0 2.3.7 4.2 2 5.7M16.2 3.6c.3 1.1.9 1.8 1.7 2.7 1.9 2 2.9 3.7 2.9 5.9 0 2.3-.7 4.2-2 5.7"/><path d="M6.4 17.9h11.2"/><path d="M7.2 17.9v2.3M10.1 17.9v2.3M13.9 17.9v2.3M16.8 17.9v2.3" stroke-width="1.5"/><path d="M12 6.6v5.6"/><circle class="k" cx="12" cy="14.9" r=".9"/>',
   chat: '<path class="a" d="M12 4.2c-4.6 0-8.3 2.9-8.3 6.5 0 1.9 1 3.6 2.7 4.8-.1 1.4-.8 2.7-1.8 3.7 2-.1 3.7-.8 5-1.8.8.2 1.6.3 2.4.3 4.6 0 8.3-2.9 8.3-6.5S16.6 4.2 12 4.2z"/><path d="M12 4.2c-4.6 0-8.3 2.9-8.3 6.5 0 1.9 1 3.6 2.7 4.8-.1 1.4-.8 2.7-1.8 3.7 2-.1 3.7-.8 5-1.8.8.2 1.6.3 2.4.3 4.6 0 8.3-2.9 8.3-6.5S16.6 4.2 12 4.2z"/>',
-  interioron: '<rect x="2.8" y="4.4" width="18.4" height="6.4" rx="2.4"/><path class="a" d="M9.4 6h5.2v3.2H9.4z"/><circle cx="8.2" cy="16.4" r="3.6"/><circle cx="8.2" cy="16.4" r=".9"/><path d="M4.9 15.7h2.4M9.1 15.7h2.4M8.2 17.4v2.1"/><path d="M14.4 14.2c1.2-1 2.3 1 3.5 0s2.3 1 3.1 0M14.4 17c1.2-1 2.3 1 3.5 0s2.3 1 3.1 0M14.4 19.8c1.2-1 2.3 1 3.5 0s2.3 1 3.1 0" stroke-width="1.3"/>',
-  snow: '<path d="M12 3.2v17.6M4.4 7.6l15.2 8.8M4.4 16.4l15.2-8.8"/><path d="M9.7 4.9 12 6.8l2.3-1.9M9.7 19.1 12 17.2l2.3 1.9M5.5 10.2l2.9-.5-.8-2.8M18.5 13.8l-2.9.5.8 2.8M5.5 13.8l2.9.5-.8 2.8M18.5 10.2l-2.9-.5.8-2.8"/>',
-  snowoff: '<path d="M12 3.2v17.6M4.4 7.6l15.2 8.8M4.4 16.4l15.2-8.8"/><path d="M9.7 4.9 12 6.8l2.3-1.9M9.7 19.1 12 17.2l2.3 1.9M5.5 10.2l2.9-.5-.8-2.8M18.5 13.8l-2.9.5.8 2.8M5.5 13.8l2.9.5-.8 2.8M18.5 10.2l-2.9-.5.8-2.8"/><path d="M4 4l16 16"/>',
   fan: FAN,
-  headlight: '<path class="a" d="M13.4 5.6a6.4 6.4 0 0 1 0 12.8h-1.6V5.6z"/><path d="M3.6 8.6h5.4M3.6 12h5.4M3.6 15.4h5.4"/>',
-  horn: '<path class="a" d="M3.6 10.2h3.2l7.4-3.8v11.2l-7.4-3.8H3.6z"/><path d="M6.8 15.2l.9 3.4h2.2l-.9-3"/><path d="M17 9.4a3.6 3.6 0 0 1 0 5.2M19.6 7a7 7 0 0 1 0 10"/>',
-  find: '<g transform="translate(12 12) scale(.66) translate(-24 -24)" stroke-width="2.7" fill="none"><path d="M15 15.8H33Q34 15.8 34.6 16.7L37.4 21.3Q38.9 23 38.9 25V36.6Q38.9 39 36.5 39H34.8Q33.7 39 33.2 38L32 35H15.4L14.2 38Q13.7 39 12.6 39H11Q8.5 39 8.5 36.6V25Q8.5 23 10 21.3L12.8 16.7Q13.4 15.8 15 15.8Z"/><path d="M7.5 21.5H10.5M37 21.5H40.3"/><path d="M17.4 28.7H30.6"/><g opacity=".5"><path d="M16.6 9.2 19 13.1M23.8 7.5V12.1M31.2 9.2 28.8 13.1"/></g></g>',
   refresh: '<path d="M19.6 12a7.6 7.6 0 1 1-2.3-5.5"/><path d="M19.7 4.4v4.3h-4.3"/>',
   /* ── General UI ── */
   check: '<path d="M5.2 12.6l4.3 4.3 9.3-9.6"/>',
@@ -643,8 +803,7 @@ const ICONS = {
   /* ── Vehicle ── */
   carside: '<path d="M3.5 15.5v-2.2c0-.7.4-1.3 1-1.6l2.6-1.1 2.1-2.6c.3-.4.8-.6 1.3-.6h4.2c.5 0 1 .2 1.3.6l2 2.6 2.1.7c.6.2 1 .8 1 1.4v2.8"/><path class="a" d="M9.4 8.5l-1.3 2.6h8.2l-1.6-2.6"/><circle cx="7.6" cy="16" r="1.9"/><circle cx="16.6" cy="16" r="1.9"/><path d="M3.5 15.5h2.2M9.5 15.5h5.2M18.5 15.5h2"/>',
   cartop: '<path d="M8.2 3.8h7.6c1.1 0 2 .9 2 2v12.4c0 1.1-.9 2-2 2H8.2c-1.1 0-2-.9-2-2V5.8c0-1.1.9-2 2-2z"/><path class="a" d="M8.4 8.4h7.2l.6 4.1H7.8z"/><path d="M8.6 17.2h6.8"/><path d="M4.6 8.4v2M19.4 8.4v2"/>',
-  interior: '<rect x="2.8" y="4.4" width="18.4" height="6.4" rx="2.4"/><path class="a" d="M9.4 6h5.2v3.2H9.4z"/><circle cx="8.2" cy="16.4" r="3.6"/><circle cx="8.2" cy="16.4" r=".9"/><path d="M4.9 15.7h2.4M9.1 15.7h2.4M8.2 17.4v2.1"/><path d="M14.6 14.2h6.2M14.6 17h6.2M14.6 19.8h6.2" stroke-width="1.3"/>',
-  steering: '<circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="1.9"/><path d="M3.9 12h6.2M13.9 12h6.2M12 14v6.2"/>',
+  steering: '<path style="fill:currentColor;stroke:none" fill-rule="evenodd" d="M12 1.83C18.13 1.83 22.95 6.75 22.95 12.7C22.95 15 22.13 17.38 21.13 18.75C19.88 20.5 18.5 21.5 17 21.9C15.5 22.2 13.75 22.2 12 22.2C10.25 22.2 8.5 22.2 7 21.9C5.5 21.5 4.13 20.5 2.88 18.75C1.88 17.38 1.05 15 1.05 12.7C1.05 6.75 5.88 1.83 12 1.83ZM12 3.6C8.88 3.6 6.25 5 4.65 7.25C4.3 8.25 4 8.75 3.5 9.4C2.98 10.13 3.25 10.63 4.25 10.48C6.25 9.9 8.25 9.48 9.88 9.3L14.13 9.3C15.75 9.48 17.75 9.9 19.75 10.48C20.75 10.63 21.03 10.13 20.5 9.4C20 8.75 19.7 8.25 19.35 7.25C17.75 5 15.13 3.6 12 3.6ZM3.8 16.55C3.7 16 4.05 15.83 4.6 16L9.1 17.48L9.5 20.43C8.25 20.38 7.38 20.25 6.63 19.83C5.38 19 4.25 17.88 3.8 16.55ZM20.2 16.55C20.3 16 19.95 15.83 19.4 16L14.9 17.48L14.5 20.43C15.75 20.38 16.63 20.25 17.38 19.83C18.63 19 19.75 17.88 20.2 16.55ZM3.15 13C3.15 12.25 3.3 11.85 3.75 11.7C5 11.3 6.5 10.95 7.8 10.73C7.05 11.5 6.85 12.5 6.85 13.38C6.85 14.4 7.15 15.3 7.83 16.02L3.85 14.78C3.35 14.6 3.15 14.13 3.15 13ZM20.85 13C20.85 12.25 20.7 11.85 20.25 11.7C19 11.3 17.5 10.95 16.2 10.73C16.95 11.5 17.15 12.5 17.15 13.38C17.15 14.4 16.85 15.3 16.18 16.02L20.15 14.78C20.65 14.6 20.85 14.13 20.85 13ZM9.88 10.35L14.13 10.35C15.5 10.75 16.1 12 16.1 13.38C16.1 14.88 15.45 15.95 14.4 16.65L9.6 16.65C8.55 15.95 7.9 14.88 7.9 13.38C7.9 12 8.5 10.75 9.88 10.35ZM10.2 17.7L13.8 17.7L13.43 20.43L10.58 20.43Z"/>',
   heatwave: '<path d="M8.5 4.5c-1.6 1.6 1.6 3.4 0 5s1.6 3.4 0 5M12.5 4.5c-1.6 1.6 1.6 3.4 0 5s1.6 3.4 0 5M16.5 4.5c-1.6 1.6 1.6 3.4 0 5s1.6 3.4 0 5"/><path d="M6 19h12"/>',
   seat: SEAT,
   seatheat: '<path class="k" fill-rule="evenodd" d="M4.6 5.2C4.1 3.3 5.2 1.7 7 1.7c1.7 0 2.8 1.3 2.5 2.9l1.7 7.1c1.2.5 2 .6 3 .6h4.4c1.6 0 2.9 1.2 2.9 2.8 0 1.4-1.1 2.5-2.5 2.5H9.7c-1.2 0-2.2-.8-2.5-1.9zM5.74 5.53L8.04 13.93C8.3 14.45 9.1 14.73 10.2 14.73L18.5 14.73L18.5 15.68L10.2 15.68C9.5 15.68 9.1 14.8 8.96 13.68L6.66 5.28Z"/><path class="k" d="M7.6 19.3h12.4a.9.9 0 0 1 0 1.8H7.6a.9.9 0 0 1 0-1.8z"/><g fill="none" style="stroke:var(--w,#ff6a4d)" stroke-width="1.5" stroke-linecap="round"><path d="M12.6 10.2c-1.3-1.3 1.3-2.5 0-3.8s1.3-2.5 0-3.8"/><path d="M15.4 10.2c-1.3-1.3 1.3-2.5 0-3.8s1.3-2.5 0-3.8"/><path d="M18.2 10.2c-1.3-1.3 1.3-2.5 0-3.8s1.3-2.5 0-3.8"/></g>',
@@ -654,12 +813,10 @@ const ICONS = {
   /* ── Measurements ── */
   gauge: '<path d="M4.6 17.6a8.2 8.2 0 1 1 14.8 0"/><path class="a" d="M12 14.2l3.6-4.6 1 .8z"/><circle cx="12" cy="14.8" r="1.2" class="k"/>',
   thermo: '<path d="M10 14.2V5.9a2 2 0 1 1 4 0v8.3a3.9 3.9 0 1 1-4 0z"/><path d="M12 9.5v6.3" stroke-width="2"/>',
-  drop: '<path class="a" d="M12 3.6s5.4 5.6 5.4 9.6a5.4 5.4 0 0 1-10.8 0c0-4 5.4-9.6 5.4-9.6z"/>',
   fuel: '<path d="M5 20V6.2C5 5.5 5.5 5 6.2 5h5.6c.7 0 1.2.5 1.2 1.2V20M4 20h10"/><path class="a" d="M7 7.6h4.2v3.4H7z"/><path d="M13 9.4h2.2c.8 0 1.5.7 1.5 1.5v4.7a1.5 1.5 0 0 0 3 0V8.3l-2.4-2.4"/>',
   battery: '<rect x="3" y="7.4" width="16.2" height="9.2" rx="2.4"/><path d="M21.4 10.6v2.8"/><path class="a" d="M5.6 10h5.2v4H5.6z"/>',
   battery12: '<rect x="3" y="8.2" width="18" height="11" rx="2.2"/><path d="M7 8.2V5.9h3v2.3M14 8.2V5.9h3v2.3"/><path d="M6.8 13.7h3.2M14.2 13.7h3.2M15.8 12.1v3.2"/>',
   leaf: '<path class="a" d="M5 19c0-8 4.6-13.4 14-14 .4 8.6-4.6 13.6-12.6 13.2"/><path d="M5 19c2.6-4.6 5.4-7 9-8.6"/>',
-  road: '<path d="M8.4 3.6 5 20.4M15.6 3.6 19 20.4"/><path d="M12 5v2.6M12 10.7v2.6M12 16.4V19" stroke-width="1.8"/>',
   /* ── Diagnostics (telltales) ── */
   airbag: '<circle cx="12" cy="12" r="9.6" stroke-width="1.7"/><circle cx="11.2" cy="9.1" r="2.4" class="k"/><circle cx="15.6" cy="7.6" r="1.25" class="k"/><path d="M7.9 16.5l3-4" stroke-width="1.8"/><path d="M12.7 13.5l3.1-3" stroke-width="2.3"/><path d="M13.7 14.8l.2 2.2" stroke-width="1.3"/><path d="M17.7 9.2l1-.5" stroke-width="1"/>',
   abs: '<circle cx="12" cy="12" r="9.6" stroke-width="1.7"/><text x="12" y="14.4" text-anchor="middle" font-size="6.6" font-weight="700" font-family="sans-serif" fill="currentColor" stroke="none">ABS</text>',
@@ -1163,13 +1320,348 @@ const CONTROLS_CSS = `
 :is(.btn1,.btn2,.mt .btn,.enpanel .cc-button):disabled{opacity:.45;cursor:default}
 :is(.btn1,.btn2,.mt .btn,.enpanel .cc-button):focus-visible{outline:2px solid var(--cp-accent);outline-offset:2px}
 :is(.btn1,.btn2,.mt .btn,.enpanel .cc-button) :is(.i,ha-icon){--is:18px;--mdc-icon-size:18px}
-.mt .tabs,.enpanel .en-cost-tabs,.enpanel .cct-mode{display:flex;gap:4px;box-sizing:border-box;padding:3px;border:1px solid var(--cp-off-line,var(--divider-color));border-radius:var(--cp-ctl-r,12px);background:var(--cp-off-bg)}
-:is(.mt .tabs,.enpanel .en-cost-tabs,.enpanel .cct-mode)>button{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:1 1 0;min-width:0;min-height:38px;padding:4px 12px;border:0;border-radius:calc(var(--cp-ctl-r,12px) - 3px);background:transparent;color:var(--ds-fg2,var(--secondary-text-color));font:inherit;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-:is(.mt .tabs,.enpanel .en-cost-tabs,.enpanel .cct-mode)>button:is([aria-pressed=true],[aria-selected=true]){background:var(--cp-on-bg);color:var(--cp-accent-text,var(--cp-accent));box-shadow:inset 0 0 0 1px var(--cp-on-line)}
-:is(.mt .tabs,.enpanel .en-cost-tabs,.enpanel .cct-mode)>button:focus-visible{outline:2px solid var(--cp-accent);outline-offset:-2px}
+.mt .tabs,.enpanel .en-cost-tabs{display:flex;gap:4px;box-sizing:border-box;padding:3px;border:1px solid var(--cp-off-line,var(--divider-color));border-radius:var(--cp-ctl-r,12px);background:var(--cp-off-bg)}
+:is(.mt .tabs,.enpanel .en-cost-tabs)>button{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:1 1 0;min-width:0;min-height:38px;padding:4px 12px;border:0;border-radius:calc(var(--cp-ctl-r,12px) - 3px);background:transparent;color:var(--ds-fg2,var(--secondary-text-color));font:inherit;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+:is(.mt .tabs,.enpanel .en-cost-tabs)>button{position:relative}:is(.mt .tabs,.enpanel .en-cost-tabs)>button::before{content:"";position:absolute;inset:-3px -2px}
+:is(.mt .tabs,.enpanel .en-cost-tabs)>button:is([aria-pressed=true],[aria-selected=true]){background:var(--cp-on-bg);color:var(--cp-accent-text,var(--cp-accent));box-shadow:inset 0 0 0 1px var(--cp-on-line)}
+:is(.mt .tabs,.enpanel .en-cost-tabs)>button:focus-visible{outline:2px solid var(--cp-accent);outline-offset:-2px}
 `;
 /* Shared header for all sheets (Settings, Notifications, Diagnostics, Energy): icon + title + close */
-const sheetHd = (icon, title, sub = "") => `<div class="hd sh"><span class="eic">${ico(icon)}</span><div class="ttl"><h3>${esc(title)}</h3>${sub ? `<small class="ver">${esc(sub)}</small>` : ""}</div><button class="x" data-close aria-label="Close">${ico("close")}</button></div>`;
+const sheetHd = (icon, title, sub = "") => `<div class="hd sh"><span class="eic">${ico(icon)}</span><div class="ttl"><h3>${esc(KIT.soft(title))}</h3>${sub ? `<small class="ver">${esc(sub)}</small>` : ""}</div><button class="x" data-close aria-label="Close">${ico("close")}</button></div>`;
+/* ───────────────────────── Design kit ─────────────────────────
+ * The building blocks that every window shares: a segmented ring, a 24-hour dial, rows, a choice bar, chips, tiles and
+ * the picture slot behind a header. Pure markup and one stylesheet: no state, no listeners, no Home Assistant access.
+ * The card uses it directly; the Control Center and its modules through window.__DEEPAL_COMPANION_UI.kit.
+ * Icons are passed in as markup, because the card draws its own and the Control Center uses ha-icon. Texts are passed in
+ * already translated and formatted (dates, times and numbers come from ui/formatters.js); esc() is applied here.
+ * Something that is off is marked data-dim, never data-off: the card hides everything with data-off (styles/card-base.css). */
+const KIT_CSS = `
+.dk{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0}
+.dk :is(h3,h4,p){margin:0}
+[data-dk]{--dk-t:var(--ds-ac,var(--ds-ok,52,211,153))}
+[data-dk=ok]{--dk-t:var(--ds-ok,52,211,153)}[data-dk=warn]{--dk-t:var(--ds-warn,250,204,21)}[data-dk=bad]{--dk-t:var(--ds-bad,248,113,113)}[data-dk=info]{--dk-t:var(--ds-info,121,173,255)}
+[data-dk=charge]{--dk-t:var(--pc-charge)}[data-dk=climate]{--dk-t:var(--pc-climate)}[data-dk=heat]{--dk-t:var(--pc-heat)}[data-dk=security]{--dk-t:var(--pc-security)}[data-dk=finance]{--dk-t:var(--pc-finance)}[data-dk=service]{--dk-t:var(--pc-service)}[data-dk=health]{--dk-t:var(--pc-health)}[data-dk=neutral]{--dk-t:var(--pc-neutral)}[data-dk=fuel]{--dk-t:var(--pc-finance)}
+.dk-ring{position:relative;flex:none;box-sizing:border-box;width:min(var(--dk-size,220px),64vw);aspect-ratio:1;margin:0 auto;container-type:inline-size}
+.dk-ring svg.dk-svg{display:block;width:100%;height:100%;overflow:visible;filter:drop-shadow(0 0 10px rgba(var(--dk-t),.26))}
+.dk-s{fill:color-mix(in srgb,var(--primary-text-color,currentColor) 11%,transparent)}
+.dk-s:is(.on,.go){fill:var(--c,rgb(var(--dk-t)))}
+.dk-mark{fill:var(--primary-text-color,currentColor)}
+.dk-mid{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:2px;text-align:center;color:var(--primary-text-color)}
+.dk-mid>*{max-width:62cqi}
+.dk-mid :is(.i,ha-icon){--is:clamp(20px,12cqi,30px);--mdc-icon-size:clamp(20px,12cqi,30px);color:color-mix(in srgb,rgb(var(--dk-t)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
+.dk-mid b{display:block;font-size:19cqi;line-height:1.05;font-weight:720;letter-spacing:-.025em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dk-mid b[data-len=m]{font-size:16cqi}.dk-mid b[data-len=s]{font-size:13cqi;letter-spacing:-.015em}.dk-mid b[data-len=w]{font-size:clamp(15px,10.5cqi,24px);letter-spacing:-.01em;line-height:1.15;white-space:normal;overflow-wrap:anywhere}.dk-mid b[data-long]{font-size:clamp(12.5px,7.2cqi,18px)}.dk-mid:has(>b[data-len=w]){padding-bottom:7cqi}
+.dk-mid b i{margin-inline-start:.12em;font-size:.5em;font-style:normal;font-weight:650;letter-spacing:0}
+.dk-mid small{font-size:clamp(11px,5.6cqi,13.5px);line-height:1.3;color:color-mix(in srgb,var(--primary-text-color) 76%,transparent);text-wrap:balance;overflow-wrap:anywhere}
+.dk-ring[data-dim] .dk-mid b{color:var(--cp-muted-text,var(--secondary-text-color))}
+.dk-dial{position:relative;box-sizing:border-box;width:min(316px,100%);margin:0 auto;padding:22px 0}
+.dk-dial .dk-ring{width:min(var(--dk-size,212px),calc(100% - 96px))}
+.dk-h{position:absolute;font-size:11px;line-height:1;white-space:nowrap;color:var(--cp-muted-text,var(--secondary-text-color));font-variant-numeric:tabular-nums;text-shadow:0 0 4px var(--card-background-color),0 0 9px var(--card-background-color)}
+.dk-h:nth-of-type(1){top:3px;left:50%;transform:translateX(-50%)}.dk-h:nth-of-type(2){top:50%;right:0;width:44px;text-align:center;transform:translateY(-50%)}.dk-h:nth-of-type(3){bottom:3px;left:50%;transform:translateX(-50%)}.dk-h:nth-of-type(4){top:50%;left:0;width:44px;text-align:center;transform:translateY(-50%)}
+.dk-step{position:relative;display:flex;align-items:center;justify-content:center;gap:12px}.dk-step .dk-ring{margin:0;width:min(var(--dk-size,220px),calc(100% - 124px))}
+.dk-pm{flex:none;display:grid;place-items:center;box-sizing:border-box;width:50px;height:50px;padding:0;border:1px solid var(--cp-off-line);border-radius:50%;background:color-mix(in srgb,var(--card-background-color) 62%,transparent);color:var(--primary-text-color);font:inherit;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.dk-pm:disabled{opacity:.4;cursor:default}.dk-step:has(>input:focus-visible)>.dk-ring{outline:2px solid var(--cp-accent);outline-offset:8px;border-radius:50%}
+.dk-exact{display:flex;align-items:center;justify-content:center;gap:16px}.dk-exact>b{min-width:92px;font-size:22px;font-weight:700;letter-spacing:-.01em;text-align:center;font-variant-numeric:tabular-nums}.dk-exact>.dk-pm{width:44px;height:44px}
+.dk-ic{display:block;width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.dk-chips{display:flex;justify-content:center;flex-wrap:wrap;gap:8px}
+/* a row of states stays one row in every language; only a list of any length (.dk-wrap) goes on below */
+.dk-chips:not(.dk-wrap):has(>.dk-chip+.dk-chip){flex-wrap:nowrap}.dk-chips:not(.dk-wrap)>.dk-chip:not(:only-child){min-width:0;white-space:nowrap}.dk-chips:not(.dk-wrap)>.dk-chip:not(:only-child)>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.dk-chip{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;min-height:30px;max-width:100%;padding:4px 12px;border:1px solid var(--cp-off-line);border-radius:999px;background:color-mix(in srgb,var(--card-background-color) 62%,transparent);color:var(--primary-text-color);font-size:12.5px;font-weight:600;line-height:1.25}
+.dk-chip :is(.i,ha-icon){--is:16px;--mdc-icon-size:16px;flex:none;color:color-mix(in srgb,rgb(var(--dk-t)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
+button.dk-chip{position:relative;margin:0;font-family:inherit;cursor:pointer}button.dk-chip::after{content:"";position:absolute;inset:-7px -3px}.dk-chip[data-tone]{border-color:rgba(var(--dk-t),.45);background:color-mix(in srgb,rgba(var(--dk-t),.14),var(--card-background-color) 40%)}
+.dk-chip>i.dk-tick{flex:none;width:3px;height:14px;border-radius:2px;background:currentColor}
+/* equal choices, but never narrower than their own word: a long one takes its room from the short ones */
+.dk-seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(max-content,1fr);gap:4px;box-sizing:border-box;padding:4px;border:1px solid var(--cp-off-line);border-radius:14px;background:color-mix(in srgb,var(--card-background-color) 55%,var(--cp-off-bg))}
+.dk-seg>button{display:flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;min-width:0;min-height:44px;margin:0;padding:4px 6px;border:0;border-radius:11px;background:transparent;color:var(--cp-muted-text,var(--secondary-text-color));font:inherit;font-size:13.5px;font-weight:600;line-height:1.2;text-align:center;white-space:nowrap;cursor:pointer}
+.dk-seg>button:is([aria-pressed=true],[aria-selected=true]){background:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.18);color:var(--cp-accent-text,var(--cp-accent));box-shadow:inset 0 0 0 1px rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.55)}
+.dk-seg>button:disabled{opacity:.5;cursor:default}.dk-seg>button[hidden]{display:none}
+.dk-lab>span+span{flex:none;white-space:nowrap}.dk-lab{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 2px -6px;font-size:13px;line-height:1.35;color:var(--cp-muted-text,var(--secondary-text-color))}
+.dk-lk{position:relative;display:inline-flex;align-items:center;gap:5px;min-width:0;min-height:0;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:end;cursor:pointer}.dk-lk::after{content:"";position:absolute;inset-block:-13px;inset-inline:-12px 0}.dk-lk :is(.i,ha-icon){--is:17px;--mdc-icon-size:17px;flex:none}.dk-lk[data-accent]{color:var(--cp-accent-text,var(--cp-accent));font-weight:700}
+.dk-go{display:flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;width:100%;min-height:52px;margin:0;padding:8px 16px;border:0;border-radius:15px;background:var(--cp-accent);color:var(--cp-ink);font:inherit;font-size:15px;font-weight:700;line-height:1.25;cursor:pointer}
+.dk-go[data-quiet]{border:1px solid var(--cp-off-line);background:var(--cp-off-bg);color:var(--primary-text-color)}
+.dk-go:disabled{opacity:.5;cursor:default}
+.dk-go :is(.i,ha-icon){--is:20px;--mdc-icon-size:20px;flex:none}
+.dk-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.dk-tile{position:relative;display:block;box-sizing:border-box;min-width:0;min-height:74px;margin:0;padding:12px 14px;border:1px solid var(--cp-off-line);border-radius:15px;background:color-mix(in srgb,var(--card-background-color) 45%,var(--cp-off-bg));text-align:start}
+.dk-two>.dk-tile{display:grid;grid-template-columns:minmax(0,1fr);align-content:space-between}
+.dk-tile>small{display:flex;align-items:center;gap:6px;font-size:12px;line-height:1.3;color:var(--cp-muted-text,var(--secondary-text-color))}
+.dk-tile>small :is(.i,ha-icon,.dk-ic){--is:16px;--mdc-icon-size:16px;width:16px;height:16px;flex:none}
+.dk-tile>b{display:block;margin-top:5px;font-size:21px;line-height:1.25;font-weight:700;letter-spacing:-.01em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.dk-tile[data-dim]>b{color:var(--cp-muted-text,var(--secondary-text-color))}
+.dk-time{cursor:pointer}.dk-time>input{position:absolute;inset:0;box-sizing:border-box;width:100%;height:100%;margin:0;padding:22px 14px 2px;border:0;border-radius:inherit;background:transparent;color:inherit;font:inherit;font-size:19px;font-weight:700;opacity:0;cursor:pointer}
+.dk-time>input::-webkit-calendar-picker-indicator{cursor:pointer}
+.dk-time:focus-within>input{inset:auto 0 0;height:50px;padding:0 14px;opacity:1}.dk-time:focus-within>b{visibility:hidden}.dk-time:focus-within{border-color:var(--cp-accent)}.dk-time>input:focus{outline:0}
+.dk-time:has(>input:disabled){cursor:default;opacity:.65}.dk-time>input:disabled{cursor:default}
+.dk-list{box-sizing:border-box;min-width:0;border:1px solid var(--cp-off-line);border-radius:16px;background:color-mix(in srgb,var(--card-background-color) 45%,var(--cp-off-bg));overflow:hidden}
+.dk-list>*+*{border-top:1px solid var(--cp-off-line)}
+.dk-row{display:flex;align-items:center;gap:12px;box-sizing:border-box;width:100%;min-height:58px;margin:0;padding:9px 14px;border:0;border-radius:0;background:transparent;color:var(--primary-text-color);font:inherit;text-align:start;text-decoration:none}
+.dk-list>*+.dk-row{border-top:1px solid var(--cp-off-line)}
+:is(button,a,summary,label).dk-row{cursor:pointer}.dk-row:disabled{opacity:.55;cursor:default}
+.dk-g{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:10px;background:rgba(var(--dk-t),.14);color:color-mix(in srgb,rgb(var(--dk-t)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
+.dk-g :is(.i,ha-icon){--is:20px;--mdc-icon-size:20px}
+.dk-x{flex:1;min-width:0;font-size:14px;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+.dk-x small{display:block;margin-top:2px;font-size:12px;font-weight:400;line-height:1.4;color:var(--cp-muted-text,var(--secondary-text-color))}
+.dk-v{display:inline-flex;align-items:center;justify-content:flex-end;gap:3px;flex:none;max-width:48%;font-size:13.5px;font-weight:600;line-height:1.3;text-align:end;color:var(--cp-muted-text,var(--secondary-text-color));font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.dk-v[data-strong]{color:var(--primary-text-color)}
+.dk-chev{display:block;width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;color:var(--cp-muted-text,var(--secondary-text-color));transition:transform .2s ease}
+:is(details[open]>summary,[aria-expanded=true])>.dk-chev[data-down]{transform:rotate(180deg)}[aria-expanded=true]>.dk-v>.dk-chev{transform:rotate(90deg)}
+.dk-fold{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;box-sizing:border-box;padding:6px 14px 16px}.dk-list>.dk-fold{border-top:0}
+.dk-ib{display:grid;place-items:center;flex:none;box-sizing:border-box;width:44px;height:44px;margin:0 -8px 0 -4px;padding:0;border:0;border-radius:12px;background:transparent;color:var(--cp-muted-text,var(--secondary-text-color));font:inherit;cursor:pointer}.dk-ib :is(.i,ha-icon,.dk-ic){--is:20px;--mdc-icon-size:20px;width:20px;height:20px}
+.dk-in{flex:0 1 auto;box-sizing:border-box;width:46%;min-width:88px;min-height:44px;margin:0 -6px 0 0;padding:4px 10px;border:1px solid transparent;border-radius:11px;background:transparent;color:var(--primary-text-color);font:inherit;font-size:16px;text-align:end}.dk-in::placeholder{color:var(--cp-muted-text,var(--secondary-text-color));opacity:1}.dk-in:hover:not(:disabled){border-color:var(--cp-off-line)}.dk-in:focus{border-color:var(--cp-accent);outline:0;background:var(--card-background-color)}.dk-in:disabled{opacity:.55}
+.dk-pick{position:relative;cursor:pointer}.dk-pick>select{position:absolute;inset:0;box-sizing:border-box;width:100%;height:100%;margin:0;padding:0 14px;border:0;opacity:0;font:inherit;font-size:16px;cursor:pointer;-webkit-appearance:none;appearance:none}.dk-pick:has(>select:focus-visible){outline:2px solid var(--cp-accent);outline-offset:-3px;border-radius:14px}.dk-pick:has(>select:disabled){opacity:.55;cursor:default}
+.dk-list>summary{list-style:none}.dk-list>summary::-webkit-details-marker{display:none}
+details.dk-list[open]>summary+*{border-top:1px solid var(--cp-off-line)}
+.dk-sw{position:relative;flex:none;box-sizing:border-box;width:var(--cp-sw-w,44px);height:var(--cp-sw-h,24px);border-radius:999px;background:var(--cp-track,color-mix(in srgb,var(--primary-text-color) 18%,transparent));box-shadow:inset 0 0 0 1px var(--cp-off-line);transition:background-color .22s ease}
+.dk-sw::after{content:"";position:absolute;top:calc((var(--cp-sw-h,24px) - var(--cp-sw-k,20px)) / 2);inset-inline-start:calc((var(--cp-sw-h,24px) - var(--cp-sw-k,20px)) / 2);width:var(--cp-sw-k,20px);height:var(--cp-sw-k,20px);border-radius:50%;background:var(--cp-sw-knob,var(--primary-text-color));box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .3s cubic-bezier(.3,1.3,.5,1)}
+.dk-tg>input:checked~.dk-sw,.dk-row[aria-checked=true]>.dk-sw{background:var(--cp-sw-on,var(--cp-accent));box-shadow:inset 0 0 0 1px var(--cp-sw-edge,var(--cp-on-edge,transparent))}
+.dk-tg>input:checked~.dk-sw::after,.dk-row[aria-checked=true]>.dk-sw::after{transform:translateX(calc(var(--cp-sw-w,44px) - var(--cp-sw-h,24px)));background:var(--cp-sw-knob-on,var(--cp-ink))}
+.dk-tg{position:relative;flex:none;display:grid;place-items:center;width:max(44px,var(--cp-sw-w,44px));height:44px}.dk-tg>input{position:absolute;inset:0;z-index:1;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}.dk-tg>input:disabled{cursor:default}.dk-tg>input:disabled~.dk-sw{opacity:.45}.dk-tg>input:focus-visible~.dk-sw{outline:2px solid var(--cp-accent);outline-offset:2px}
+.dk-pill{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:4px;box-sizing:border-box;flex:none;max-width:52%;min-height:36px;margin:0;padding:4px 13px;border:1px solid var(--cp-off-line);border-radius:11px;background:transparent;color:var(--primary-text-color);font:inherit;font-size:13px;font-weight:600;line-height:1.2;text-align:center}
+button.dk-pill{cursor:pointer}button.dk-pill::after{content:"";position:absolute;inset:-5px -3px}
+.dk-pill[data-tone]{border-color:rgba(var(--dk-t),.45);background:rgba(var(--dk-t),.1);color:color-mix(in srgb,rgb(var(--dk-t)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
+.dk-pill:disabled{opacity:.5;cursor:default}.dk-pill :is(.i,ha-icon,.dk-chev){--is:17px;--mdc-icon-size:17px;color:inherit}
+.dk-pill .dk-chev{width:16px;height:16px;margin-inline-end:-4px}
+.dk-more{display:flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;width:100%;min-height:46px;margin:0;padding:6px 14px;border:0;background:transparent;color:var(--cp-accent-text,var(--cp-accent));font:inherit;font-size:13.5px;font-weight:700;cursor:pointer}
+.dk-add{display:flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;width:100%;min-height:50px;margin:0;padding:8px 14px;border:1px dashed color-mix(in srgb,var(--primary-text-color) 26%,transparent);border-radius:15px;background:transparent;color:var(--cp-accent-text,var(--cp-accent));font:inherit;font-size:14px;font-weight:700;line-height:1.25;cursor:pointer}
+.dk-add:disabled{opacity:.5;cursor:default}
+.dk-card{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;box-sizing:border-box;min-width:0;padding:14px;border:1px solid var(--cp-off-line);border-radius:18px;background:color-mix(in srgb,var(--card-background-color) 45%,var(--cp-off-bg))}
+.dk-hl{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.dk-title{margin:0;font-size:15px;font-weight:700;line-height:1.3;color:var(--primary-text-color)}
+.dk-note{margin:0;font-size:12.5px;line-height:1.5;color:var(--cp-muted-text,var(--secondary-text-color));overflow-wrap:anywhere}
+.dk-note[data-center]{text-align:center;text-wrap:balance}
+.dk-note button{display:inline;min-height:0;margin:0;padding:6px 2px;border:0;background:none;color:var(--cp-accent-text,var(--cp-accent));font:inherit;font-weight:700;cursor:pointer}
+.dk-why:empty{display:none}
+.dk-warnbox{display:flex;align-items:flex-start;gap:10px;margin:0;padding:11px 14px;border:1px solid rgba(var(--dk-t),.35);border-radius:14px;background:rgba(var(--dk-t),.08);font-size:13px;line-height:1.45;color:var(--primary-text-color)}
+.dk-warnbox :is(.i,ha-icon){--is:18px;--mdc-icon-size:18px;flex:none;margin-top:1px;color:color-mix(in srgb,rgb(var(--dk-t)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
+.dk-steps{display:flex;gap:6px}.dk-steps>i{flex:1;height:5px;border-radius:3px;background:color-mix(in srgb,var(--primary-text-color) 14%,transparent)}.dk-steps>i.on{background:var(--cp-accent)}
+.dk-opts{display:grid;gap:10px}
+.dk-opt{display:flex;align-items:center;gap:12px;box-sizing:border-box;width:100%;min-height:62px;margin:0;padding:10px 14px;border:1px solid var(--cp-off-line);border-radius:15px;background:var(--cp-off-bg);color:var(--primary-text-color);font:inherit;font-size:14px;font-weight:600;line-height:1.3;text-align:start;cursor:pointer}
+.dk-opt small{display:block;margin-top:2px;font-size:12px;font-weight:400;line-height:1.4;color:var(--cp-muted-text,var(--secondary-text-color))}
+.dk-opt>i{flex:none;box-sizing:border-box;width:20px;height:20px;border:2px solid var(--cp-muted-text,var(--secondary-text-color));border-radius:50%}
+.dk-opt[aria-checked=true]{border-color:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.6);background:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.12)}.dk-opt[aria-checked=true]>i{border:6px solid var(--cp-accent)}
+.dk-opt:disabled{opacity:.55;cursor:default}
+.dk-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.dk-days>button{box-sizing:border-box;min-width:0;min-height:44px;margin:0;padding:2px;border:1px solid var(--cp-off-line);border-radius:12px;background:color-mix(in srgb,var(--card-background-color) 55%,transparent);color:var(--cp-muted-text,var(--secondary-text-color));font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.dk-days>button[aria-pressed=true]{border-color:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.5);background:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.18);color:var(--cp-accent-text,var(--cp-accent))}
+.dk-days>button:disabled{opacity:.55;cursor:default}
+.dk-period{display:grid;grid-template-columns:minmax(min-content,1fr) auto minmax(min-content,1fr);align-items:center;gap:8px;min-width:0}
+.dk-period>span{display:flex;gap:8px}.dk-period>span:last-child{justify-content:flex-end}
+.dk-period>div{min-width:0;text-align:center}.dk-period>div b{display:block;font-size:15px;font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums}.dk-period>div small{display:block;margin-top:1px;font-size:12px;line-height:1.35;color:var(--cp-muted-text,var(--secondary-text-color))}
+.dk-rb{display:grid;place-items:center;flex:none;box-sizing:border-box;width:44px;height:44px;margin:0;padding:0;border:1px solid var(--cp-off-line);border-radius:50%;background:var(--cp-off-bg);color:var(--primary-text-color);font:inherit;cursor:pointer}
+.dk-rb :is(.i,ha-icon){--is:20px;--mdc-icon-size:20px}.dk-rb:disabled{opacity:.35;cursor:default}
+.dk-rb[aria-expanded=true]{border-color:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.55);color:var(--cp-accent-text,var(--cp-accent))}
+.dk-bar{display:flex;gap:3px;height:10px}.dk-bar>i{display:block;min-width:5px;border-radius:5px;background:rgb(var(--dk-t))}.dk-bar>i[data-rest]{background:color-mix(in srgb,var(--primary-text-color) 14%,transparent)}
+.dk-big{font-size:36px;line-height:1.1;font-weight:730;letter-spacing:-.025em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.dk-big>i{margin-inline-start:.3em;font-size:.5em;font-style:normal;letter-spacing:0}
+.dk-clock{position:relative;display:block;text-align:center;color:var(--primary-text-color)}.dk-clock>small{display:block;font-size:13px;line-height:1.35}.dk-clock>b{display:block;font-size:54px;line-height:1.12;font-weight:720;letter-spacing:-.03em;font-variant-numeric:tabular-nums}.dk-clock>b>i{margin-inline-start:.12em;font-size:.42em;font-style:normal;font-weight:650;letter-spacing:0}
+label.dk-clock{cursor:pointer}.dk-clock>input{position:absolute;left:50%;bottom:4px;box-sizing:border-box;width:min(250px,100%);height:56px;margin:0;padding:0 10px;border:1px solid var(--cp-accent);border-radius:14px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit;font-size:30px;font-weight:700;text-align:center;opacity:0;transform:translateX(-50%);cursor:pointer}.dk-clock:focus-within>input{opacity:1}.dk-clock:focus-within>b{visibility:hidden}.dk-clock>input:focus{outline:0}.dk-clock>input:disabled{cursor:default}
+:is(.dk,.dk-list,.dk-card,.dk-seg,.dk-days,.dk-step,.dk-two) :is(button,summary,a):focus-visible{outline:2px solid var(--cp-accent);outline-offset:2px}
+.dk-list>:is(.dk-row,.dk-more,summary):focus-visible{outline:2px solid var(--cp-accent);outline-offset:-3px;border-radius:14px}
+:has(>.dk-art){position:relative;isolation:isolate}
+.dk-art{position:absolute;z-index:-1;inset:0 0 auto 0;height:var(--dk-ah,430px);max-height:100%;border-radius:inherit;pointer-events:none;background:radial-gradient(78% 58% at 50% 42%,rgba(var(--dk-t),.17),rgba(var(--dk-t),.05) 58%,transparent 78%)}
+.dk-art[data-pic]{background:var(--dk-img) var(--dk-ap,72% 18%)/var(--dk-as,cover) no-repeat;-webkit-mask-image:linear-gradient(180deg,rgba(0,0,0,.8),rgba(0,0,0,.64) 45%,transparent),linear-gradient(90deg,rgba(0,0,0,.3),#000 74%);-webkit-mask-composite:source-in;mask-image:linear-gradient(180deg,rgba(0,0,0,.8),rgba(0,0,0,.64) 45%,transparent),linear-gradient(90deg,rgba(0,0,0,.3),#000 74%);mask-composite:intersect}
+/* the pictures are drawn for a dark window; on a light one they keep their own colours, lighter and very faint */
+:host([data-scheme=light]) .dk-art[data-pic]{opacity:.36;filter:contrast(.6) brightness(1.55) saturate(1.5)}ha-card[data-scheme=light] .dk-art[data-pic]{opacity:.36;filter:contrast(.6) brightness(1.55) saturate(1.5)}
+@media (prefers-reduced-motion:reduce){.dk-chev,.dk-sw,.dk-sw::after{transition:none}}
+.dk-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media (max-width:340px){.dk .dk-chips:not(.dk-wrap){gap:5px}.dk .dk-chips:not(.dk-wrap)>.dk-chip:not(:only-child){gap:4px;padding-inline:8px;font-size:11.5px}}
+@media (max-width:360px){.dk-chips:not(.dk-wrap){gap:6px}.dk-chips:not(.dk-wrap)>.dk-chip:not(:only-child){padding-inline:10px;font-size:12px}.dk-step{gap:8px}.dk-step .dk-ring{width:min(var(--dk-size,220px),calc(100% - 112px))}.dk-pm{width:46px;height:46px}.dk-seg>button{font-size:12.5px;padding:4px}.dk-tile{padding:10px 11px}.dk-tile>b{font-size:18px}.dk-row{gap:10px;padding:9px 11px}.dk-clock>b{font-size:46px}}
+`;
+/* Pictures behind a window's header: name -> [file in images/control-center/, position, size]. A name without a picture keeps the
+   soft glow in the window's own tone, so nothing is requested that is not there. */
+const KIT_ART = {
+  plan: ["charge-plan-bg.webp", "74% 10%"], quiet: ["quiet-hours-bg.webp", "76% 0", "auto 135%"], climate: ["climate-bg.webp", "74% 10%"], morning: ["schedule-bg.webp", "90% 0"],
+  departure: ["departure-bg.webp", "60% 20%", "auto 150%"],
+  protection: ["battery-protection-bg.webp", "82% 5%"], fuel: ["fuel-bg.webp", "85% 5%"], service: ["maintenance-bg.webp", "100% 5%"],
+};
+const KIT = {
+  css: KIT_CSS,
+  attrs: (o) => Object.entries(o || {}).map(([k, v]) => (v === false || v === null || v === undefined ? "" : v === true ? ` ${k}` : ` ${k}="${esc(v)}"`)).join(""),
+  /* A long German word in a narrow title gets its break point (a soft hyphen: shown only where the line really breaks), because
+     not every browser has the word list that hyphens:auto needs. For shown text only, never for a value or a label to compare. */
+  soft: (text) => String(text ?? "").replace(/(\p{L}{6,}ungs)(?=\p{L}{5,})/gu, "$1\u00ad").replace(/(\p{L}{8,})(?=[bdfgklmnprtz]ungen(?!\p{L}))/gu, "$1\u00ad"),
+  chev: (down) => `<svg class="dk-chev" viewBox="0 0 24 24" aria-hidden="true"${down ? " data-down" : ""}><path d="${down ? "m6 9 6 6 6-6" : "m9 6 6 6-6 6"}"/></svg>`,
+  sign: (name) => `<svg class="dk-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${{ plus: "M12 5v14M5 12h14", minus: "M5 12h14", close: "M6 6l12 12M18 6 6 18", left: "m15 6-6 6 6 6", right: "m9 6 6 6-6 6", check: "m5 12.5 4.5 4.5L19 7.5", play: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM10.2 8.8v6.4l5.2-3.2Z", stop: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM9.3 9.3h5.4v5.4H9.3Z" }[name]}"/></svg>`,
+  /* The segments of a ring. from/to are parts of the whole (0–1); from > to runs over the top, as a night does on a day dial.
+     bar: [width, height] for a ring under 100 px (a tile): fewer, thicker bars, the first just after the top, and a thicker mark.
+     run: { from, to, at }: a part that is on its way (class "go"; --i is the place of each bar in the wave, the window moves it). */
+  segments({ n = 60, from = 0, to = 0, at = null, mark = null, bar = null, run = null } = {}) {
+    const [w, h] = bar || [8.4, 26], y = bar ? 1.2 : 7, rx = bar ? (w * 0.38).toFixed(1) : 3.2;
+    let out = "", k = 0;
+    for (let i = 0; i < n; i++) {
+      const p = (i + 0.5) / n, on = from === to ? false : from < to ? p >= from && p < to : p >= from || p < to, go = !on && !!run && p >= run.from && p < run.to;
+      const c = on && at ? at(p) : go && run.at ? run.at(p) : "", css = [c ? `--c:${c}` : "", go ? `--i:${k++}` : ""].filter(Boolean).join(";");
+      out += `<rect class="dk-s${on ? " on" : go ? " go" : ""}" x="${120 - w / 2}" y="${y}" width="${w}" height="${h}" rx="${rx}" transform="rotate(${((bar ? i + 0.5 : i) * 360 / n).toFixed(2)} 120 120)"${css ? ` style="${css}"` : ""}/>`;
+    }
+    if (Number.isFinite(mark)) out += `<rect class="dk-mark" ${bar ? `x="115.9" y="-7.2" width="8.2" height="${(h + 16.8).toFixed(1)}" rx="4.1"` : 'x="118.1" y="0" width="3.8" height="40" rx="1.9"'} transform="rotate(${(mark * 360).toFixed(2)} 120 120)"/>`;
+    return out;
+  },
+  /* The text in the middle: an icon, a line above, the value with its unit, a line below. Long values take a smaller size. */
+  middle({ icon = "", top = "", value = "", unit = "", sub = "", word = false } = {}) {
+    const len = String(value).length + (String(unit).length > 3 ? 1 : 0);
+    return icon + (top ? `<small>${esc(top)}</small>` : "") + (value !== "" ? `<b data-dk-val data-len="${word ? "w" : len <= 3 ? "l" : len <= 5 ? "m" : "s"}"${word && /\S{12}/.test(value) ? " data-long" : ""}>${esc(value)}${unit ? `<i>${esc(unit)}</i>` : ""}</b>` : "") + (sub ? `<small data-dk-sub>${esc(sub)}</small>` : "");
+  },
+  /* The same ring with new values, in place: used while a button is held or a slider moves, so nothing that has the
+     finger or the focus is ever replaced. The icon stays as it is. */
+  paint(ring, o = {}) {
+    if (!ring) return;
+    const svg = ring.querySelector(".dk-svg"), mid = ring.querySelector(".dk-mid"), next = document.createElement("div");
+    svg.innerHTML = this.segments(o); next.innerHTML = o.mid || this.middle(o);
+    for (const part of ["[data-dk-val]", "[data-dk-sub]"]) { const now = mid.querySelector(part), to = next.querySelector(part); if (now && to && now.outerHTML !== to.outerHTML) now.replaceWith(to); }
+    if (o.label) ring.setAttribute("aria-label", o.label);
+    ring.toggleAttribute("data-dim", !!o.off);
+  },
+  ring(o = {}) {
+    return `<div class="dk-ring" data-dk="${esc(o.tone || "")}"${o.size ? ` style="--dk-size:${Number(o.size)}px"` : ""}${o.off ? " data-dim" : ""}${o.label ? ` role="img" aria-label="${esc(o.label)}"` : ""}${this.attrs(o.attrs)}><svg class="dk-svg" viewBox="0 0 240 240" aria-hidden="true">${this.segments(o)}</svg><div class="dk-mid"${o.label ? ' aria-hidden="true"' : ""}>${o.mid || this.middle(o)}</div></div>`;
+  },
+  /* A ring that is a day: midnight on top, noon at the bottom. from/to in minutes of the day; hours = the four formatted labels. */
+  dial(o = {}) {
+    const day = (v) => (Number.isFinite(v) ? (((v % 1440) + 1440) % 1440) / 1440 : 0), known = Number.isFinite(o.from) && Number.isFinite(o.to);
+    return `<div class="dk-dial">${this.ring({ n: 48, size: 212, ...o, from: known ? day(o.from) : 0, to: known ? day(o.to) : 0 })}${(o.hours || []).map((h) => `<span class="dk-h" aria-hidden="true">${esc(this.hour(h))}</span>`).join("")}</div>`;
+  },
+  /* "06:00" or "6:00 am", already written by the shared clock formatter, as a short dial label */
+  hour: (text) => String(text || "").replace(/[:.]00(?=\D*$)/, ""),
+  /* minutes from start to end of a daily window (it may run over midnight); null when a time is missing */
+  span: (from, to) => (Number.isFinite(from) && Number.isFinite(to) ? (to - from + 1440) % 1440 : null),
+  icon: (html, tone = "") => `<span class="dk-g" data-dk="${esc(tone)}" aria-hidden="true">${html}</span>`,
+  /* One line of a list. end is markup (a switch, a value, a button); href, act or tag make the whole line a control. */
+  row({ icon = "", tone = "", title = "", sub = "", end = "", tag = "div", cls = "", attrs = {}, subAttrs = {}, more = "" } = {}) {
+    return `<${tag} class="dk-row${cls ? " " + cls : ""}"${tag === "button" ? ' type="button"' : ""}${this.attrs(attrs)}>${icon ? this.icon(icon, tone) : ""}<span class="dk-x">${esc(title)}${sub ? `<small${this.attrs(subAttrs)}>${esc(sub)}</small>` : ""}${more}</span>${end}</${tag}>`;
+  },
+  sw: () => '<span class="dk-sw" aria-hidden="true"></span>',
+  toggle: (label, checked, { disabled = false, attrs = {} } = {}) => `<span class="dk-tg"><input type="checkbox" role="switch" aria-label="${esc(label)}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}${KIT.attrs(attrs)}><span class="dk-sw" aria-hidden="true"></span></span>`,
+  /* A line whose value is chosen from a list: the native select lies over the whole line. shown = the text of the chosen value. */
+  pick({ icon = "", tone = "", title = "", sub = "", options = [], value, shown, label = "", attrs = {}, disabled = false } = {}) {
+    return `<label class="dk-row dk-pick">${icon ? this.icon(icon, tone) : ""}<span class="dk-x">${esc(title)}${sub ? `<small>${esc(sub)}</small>` : ""}</span>${this.value(shown ?? (options.find(([k]) => k === value) || [])[1] ?? "", { chev: true, attrs: { "data-picked": true } })}<select aria-label="${esc(label || title)}"${this.attrs(attrs)}${disabled ? " disabled" : ""}>${options.map(([k, text]) => `<option value="${esc(k)}"${k === value ? " selected" : ""}>${esc(text)}</option>`).join("")}</select></label>`;
+  },
+  /* A small round-cornered icon button at the end of a line. */
+  iconButton: (html, label, attrs) => `<button type="button" class="dk-ib" aria-label="${esc(label)}"${KIT.attrs(attrs)}>${html}</button>`,
+  /* How long something lasts, for the middle of a dial: "8 hours", "4:20 hours", "45 min". words = translated [min, hour, hours]. */
+  length(minutes, [min, hour, hours]) {
+    if (minutes < 60) return { value: String(minutes), unit: min };
+    const h = Math.floor(minutes / 60), m = minutes % 60;
+    return { value: m ? `${h}:${String(m).padStart(2, "0")}` : String(h), unit: minutes === 60 ? hour : hours };
+  },
+  value: (text, { chev = false, strong = false, attrs = {} } = {}) => `<span class="dk-v"${strong ? " data-strong" : ""}${KIT.attrs(attrs)}>${esc(text)}${chev ? KIT.chev() : ""}</span>`,
+  list: (rows, attrs) => `<div class="dk-list"${KIT.attrs(attrs)}>${Array.isArray(rows) ? rows.join("") : rows}</div>`,
+  /* One choice out of a few. items: [value, label, icon markup, extra attributes]. */
+  seg({ items = [], value, label = "", cls = "", attr = "data-v", attrs = {}, extra = {}, disabled = false, tabs = false } = {}) {
+    return `<div class="dk-seg${cls ? " " + cls : ""}" role="${tabs ? "tablist" : "group"}"${label ? ` aria-label="${esc(label)}"` : ""}${this.attrs(attrs)}>${items.map(([v, text, icon = "", more = {}]) => `<button type="button"${tabs ? ` role="tab" aria-selected="${v === value}"` : ` aria-pressed="${v === value}"`} ${attr}="${esc(v)}"${this.attrs({ ...extra, ...more })}${disabled ? " disabled" : ""}>${icon}${esc(text)}</button>`).join("")}</div>`;
+  },
+  chip: (text, { icon = "", tone = "", tick = false, tag = "span", cls = "", strong = false, before = "", attrs = {} } = {}) => `<${tag} class="dk-chip${cls ? " " + cls : ""}"${tag === "button" ? ' type="button"' : ""} data-dk="${esc(tone)}"${strong ? " data-tone" : ""}${KIT.attrs(attrs)}>${tick ? '<i class="dk-tick" aria-hidden="true"></i>' : ""}${icon}<span>${before}${esc(text)}</span></${tag}>`,
+  chips: (list) => (list.some(Boolean) ? `<div class="dk-chips">${list.filter(Boolean).join("")}</div>` : ""),
+  /* A small button at the end of a row; tone "warn" is the one look for "a price is missing". */
+  pill: (text, { tone = "", icon = "", chev = false, tag = "button", attrs = {} } = {}) => `<${tag} class="dk-pill"${tag === "button" ? ' type="button"' : ""}${tone ? ` data-tone data-dk="${esc(tone)}"` : ""}${KIT.attrs(attrs)}>${icon}${esc(text)}${chev ? KIT.chev() : ""}</${tag}>`,
+  add: (text, attrs) => `<button type="button" class="dk-add"${KIT.attrs(attrs)}>${KIT.sign("plus")}<span>${esc(text)}</span></button>`,
+  go: (text, { icon = "", quiet = false, cls = "", attrs = {} } = {}) => `<button type="button" class="dk-go${cls ? " " + cls : ""}"${quiet ? " data-quiet" : ""}${KIT.attrs(attrs)}>${icon}<span>${esc(text)}</span></button>`,
+  pm: (name, label, attrs) => `<button type="button" class="dk-pm" aria-label="${esc(label)}"${KIT.attrs(attrs)}>${KIT.sign(name)}</button>`,
+  label: (text, end = "") => `<div class="dk-lab"><span>${esc(text)}</span>${end}</div>`,
+  note: (text, attrs) => `<p class="dk-note"${KIT.attrs(attrs)}>${esc(text)}</p>`,
+  box: (text, { icon = "", tone = "warn", attrs = {} } = {}) => `<p class="dk-warnbox" data-dk="${esc(tone)}"${KIT.attrs(attrs)}>${icon}<span>${esc(text)}</span></p>`,
+  steps: (n, done) => `<div class="dk-steps" aria-hidden="true">${Array.from({ length: n }, (_, i) => `<i${i < done ? ' class="on"' : ""}></i>`).join("")}</div>`,
+  /* A start or end time: the text in the Home Assistant clock format, with the native time field (machine value) over it. */
+  time: ({ icon = "", label = "", name = "", text = "", value = "", type = "time", cls = "", attrs = {}, disabled = false }) => `<label class="dk-tile dk-time${cls ? " " + cls : ""}"><small>${icon}${esc(label)}</small><b aria-hidden="true">${esc(text || "—")}</b><input type="${type}" value="${esc(value || "")}" aria-label="${esc(name || label)}"${KIT.attrs(attrs)}${disabled ? " disabled" : ""}></label>`,
+  tile: ({ icon = "", label = "", text = "", off = false }) => `<div class="dk-tile"${off ? " data-dim" : ""}><small>${icon}${esc(label)}</small><b>${esc(text || "—")}</b></div>`,
+  /* "7:30 am" split so the am/pm part is written smaller */
+  clock(text) {
+    const m = /^(\D*)(\d{1,2}[:.]\d{2})(\D*)$/.exec(String(text || "").trim());
+    return m ? `${m[1] ? `<i>${esc(m[1].trim())}</i> ` : ""}${esc(m[2])}${m[3].trim() ? `<i>${esc(m[3].trim())}</i>` : ""}` : esc(text || "—");
+  },
+  /* The period line: earlier, the period with a line below, later, the calendar (or extra: a control of the window itself). */
+  period({ title = "", sub = "", cls = "", titleAttrs = {}, prev = null, next = null, calendar = null, icon = "", labels = {}, extra = "", calendarFirst = false }) {
+    const round = (attrs, label, body) => (attrs ? `<button type="button" class="dk-rb" aria-label="${esc(label || "")}" title="${esc(label || "")}"${KIT.attrs(attrs)}>${body}</button>` : "");
+    return `<div class="dk-period${cls ? " " + cls : ""}"><span>${round(prev, labels.prev, KIT.sign("left"))}</span><div><b${KIT.attrs(titleAttrs)}>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</div><span>${calendarFirst ? round(calendar, labels.calendar, icon) : ""}${round(next, labels.next, KIT.sign("right"))}${calendarFirst ? "" : round(calendar, labels.calendar, icon)}${extra}</span></div>`;
+  },
+  /* The cool-to-warm scale of a cabin temperature ring, 18 to 32 °C: cool, comfortable, warm. The lowest temperature
+     still lights a short cool arc, so 18 °C never looks like an empty ring. */
+  heat(part) {
+    const p = Math.max(0, (part - 0.14) / 0.86);
+    if (p < 0.28) return `color-mix(in srgb,rgb(var(--ds-ok,52,211,153)) ${(p / 0.28 * 100).toFixed(0)}%,rgb(var(--pc-climate)))`;
+    if (p <= 0.43) return "rgb(var(--ds-ok,52,211,153))";
+    return `color-mix(in srgb,rgb(var(--pc-heat)) ${((p - 0.43) / 0.57 * 100).toFixed(0)}%,rgb(var(--ds-ok,52,211,153)))`;
+  },
+  heatPart: (temp) => 0.14 + 0.86 * Math.max(0, Math.min(1, (Number(temp) - 18) / 14)),
+  /* The picture (or the glow) behind a window. The window is position:relative and isolated; see .dk-art. */
+  art(name, tone = "", height = 0) {
+    const pic = KIT_ART[name], size = height ? `--dk-ah:${Number(height)}px;` : "";
+    if (!pic) return `<span class="dk-art" aria-hidden="true" data-dk="${esc(tone)}"${size ? ` style="${size}"` : ""}></span>`;
+    return `<span class="dk-art" aria-hidden="true" data-pic data-dk="${esc(tone)}" style="${size}--dk-img:url('${esc(layerAsset(`${SCRIPT_BASE}images/control-center/${pic[0]}`))}');--dk-ap:${esc(pic[1] || "72% 18%")}${pic[2] ? `;--dk-as:${esc(pic[2])}` : ""}"></span>`;
+  },
+};
+/* the styles of Map and trips: in the card, and in a host outside it (tripsMount) */
+const TRIPS_CSS = `
+/* Map and trips (companion-trips.js): the strip on the card and its two windows. Rows, tabs, tiles and the period line are the
+ * design kit's; only what the kit does not have is here. Every tone is a design token. */
+.trstrip { position:relative; display:flex; align-items:center; gap:12px; box-sizing:border-box; min-height:80px; padding:8px 12px 8px 8px; border:1px solid var(--ds-line); border-radius:18px; background:var(--ds-soft); color:var(--ds-fg); }
+.trstrip:hover { background:color-mix(in srgb, var(--ds-soft) 70%, var(--card-background-color)); }
+.tr-hit { position:absolute; inset:0; margin:0; padding:0; border:0; border-radius:inherit; background:none; cursor:pointer; }
+.tr-hit:focus-visible { outline:2px solid var(--cp-accent); outline-offset:-2px; }
+.tr-thumb { position:relative; flex:none; display:grid; place-items:center; width:92px; height:64px; overflow:hidden; border-radius:12px; background:rgba(var(--ds-ac), .1); color:var(--cp-accent-text, var(--cp-accent)); pointer-events:none; }
+.tr-thumb > svg { width:100%; height:100%; fill:none; }
+.tr-thumb .rail { stroke:color-mix(in srgb, var(--primary-text-color) 16%, transparent); stroke-width:3; stroke-linecap:round; }
+.tr-thumb .run { stroke:currentColor; stroke-width:4; stroke-linecap:round; stroke-linejoin:round; }
+.tr-thumb .stop { fill:var(--card-background-color); stroke:currentColor; stroke-width:3.4; }
+.tr-thumb .end { fill:currentColor; stroke:var(--card-background-color); stroke-width:3; }
+/* the picture is the real map at half its size: its own buttons and texts fall outside the frame, and the window shows them */
+.tr-thumb > .loc-map { position:absolute; left:50%; top:50%; width:264px; height:208px; margin:-104px 0 0 -132px; border-radius:0; transform:scale(.5); }
+.tr-tx { flex:1; min-width:0; }
+.tr-tx b { display:block; font-size:15.5px; font-weight:700; line-height:1.25; overflow-wrap:anywhere; }
+.tr-tx small { display:block; margin-top:2px; font-size:12px; line-height:1.35; color:var(--ds-fg2); }
+.tr-tx small:empty { display:none; }
+.trstrip .dk-chev { color:var(--ds-fg2); }
+
+.trbox .dk > [data-s] { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; min-width:0; }
+.trbox .dk > [data-s]:empty { display:none; }
+.tr-map { position:relative; box-sizing:border-box; height:clamp(200px, 36vh, 300px); overflow:hidden; border:1px solid var(--cp-off-line); border-radius:18px; background:var(--cp-off-bg); isolation:isolate; }
+.tr-map > .loc-map { position:absolute; inset:0; height:auto; border-radius:0; }
+.tr-map .loc-nomap { position:absolute; inset:0; display:grid; place-items:center; height:auto; margin:0; padding:16px; color:var(--ds-fg2); font-size:13px; text-align:center; }
+/* above the map's own credit line, which has to stay readable */
+.tr-fab { position:absolute; right:10px; bottom:30px; z-index:2; display:grid; gap:8px; }
+.tr-fab > button { display:grid; place-items:center; box-sizing:border-box; width:44px; height:44px; margin:0; padding:0; border:1px solid var(--cp-off-line); border-radius:13px; background:color-mix(in srgb, var(--card-background-color) 90%, transparent); color:var(--primary-text-color); font:inherit; cursor:pointer; }
+.tr-ln { flex:none; width:5px; align-self:stretch; margin:5px 0; border-radius:3px; background:var(--t); }
+.tr-three { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px; }
+.tr-three > .dk-tile { padding-inline:12px; }
+.tr-three > .dk-tile > b { font-size:18px; }
+.tr-bars { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:4px; }
+.tr-bars > button { display:grid; justify-items:center; align-content:end; gap:5px; box-sizing:border-box; min-width:0; height:112px; margin:0; padding:4px 2px; border:0; border-radius:10px; background:none; color:var(--cp-muted-text, var(--secondary-text-color)); font:inherit; font-size:11px; line-height:1.2; font-variant-numeric:tabular-nums; cursor:pointer; }
+.tr-bars > button { position:relative; } .tr-bars > button::before { content:""; position:absolute; inset:0 -2px; } /* the touch areas of two days meet */
+.tr-bars > button > i { display:block; width:100%; max-width:30px; min-height:3px; border-radius:6px 6px 3px 3px; background:rgba(var(--ds-ac), .42); }
+.tr-bars > button > span { white-space:nowrap; }
+.tr-bars > button[aria-pressed="true"] { color:var(--primary-text-color); font-weight:700; }
+.tr-bars > button[aria-pressed="true"] > i { background:rgb(var(--ds-ac)); }
+.tr-bars > button:disabled { cursor:default; opacity:.6; }
+.tr-bars > button:focus-visible { outline:2px solid var(--cp-accent); outline-offset:-1px; }
+/* the calendar of the window: a month, first day and last day */
+.tr-month { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+.tr-hint { margin:0; text-align:center; font-size:13px; line-height:1.35; color:var(--cp-muted-text, var(--secondary-text-color)); }
+.tr-hint[data-bad] { color:rgb(var(--ds-warn)); }
+.tr-grid { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); row-gap:2px; }
+.tr-grid > small { overflow:hidden; padding:4px 0; text-align:center; white-space:nowrap; font-size:11px; color:var(--cp-muted-text, var(--secondary-text-color)); }
+.tr-grid > button { display:grid; place-items:center; box-sizing:border-box; min-width:0; height:44px; margin:0; padding:0; border:0; background:none; color:var(--primary-text-color); font:inherit; font-size:15px; font-variant-numeric:tabular-nums; cursor:pointer; }
+.tr-grid > button > span { display:grid; place-items:center; box-sizing:border-box; width:36px; max-width:100%; height:36px; border:1px solid transparent; border-radius:50%; }
+.tr-grid > button[aria-current] > span { border-color:var(--cp-off-line); }
+.tr-grid > button[aria-pressed="true"] { background:linear-gradient(rgba(var(--ds-ac), .14), rgba(var(--ds-ac), .14)) center / 100% 36px no-repeat; }
+.tr-grid > button[data-edge] { background:none; }
+.tr-grid > button[data-edge] > span { border-color:rgb(var(--ds-ac)); background:rgba(var(--ds-ac), .28); font-weight:700; }
+.tr-grid > button:disabled { cursor:default; opacity:.35; }
+.tr-grid > button:focus-visible { outline:none; }
+.tr-grid > button:focus-visible > span { outline:2px solid var(--cp-accent); outline-offset:1px; }
+.tr-quick { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
+.tr-quick > .dk-go { min-width:0; margin:0; padding-inline:8px; }
+.tr-wait { display:grid; place-items:center; min-height:120px; }
+@media (max-width:360px) {
+  .tr-thumb { width:60px; }
+  .trstrip { gap:9px; padding-right:8px; }
+  .tr-three { gap:6px; }
+  .tr-three > .dk-tile { padding-inline:8px; }
+  .tr-three > .dk-tile > b { font-size:15px; }
+}
+/* one height for every day and tab (the limit of the window still counts), so it never jumps */
+.box.wide.trbox { height:100%; }
+@media (min-width:640px) { .box.wide.trbox { max-width:640px; height:min(100%, 760px); } .tr-map { height:340px; } }
+/* full size: the map takes what the header, the tabs and the first row leave, so there is always a place to scroll the window */
+.tr-map[data-full] { height:clamp(240px, calc(92vh - 300px), 760px); }
+`;
+const TRIP_HOST_CSS = `.loc-map{position:relative;width:100%;overflow:hidden}.loc-map>*{display:block;width:100%;height:100%}.loc-map>hui-map-card,.loc-map>ha-map-card{--ha-card-border-width:0;--ha-card-border-radius:0;--ha-card-border-color:transparent;--ha-card-box-shadow:none;--ha-card-background:transparent}.msbody{display:grid;gap:14px;min-width:0}` + TRIPS_CSS;
 
 /* One shared loading animation: a spinning ring with the screen's icon in the middle. The icon styling is part of the loader, so it also draws where the card's own stylesheet is not loaded (Settings). */
 const LOADER_CSS = `.ldr.dc-loader{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:28px 20px;color:var(--ds-fg2,var(--secondary-text-color));font-size:13.5px}.dc-loader .dc-loader-ring{position:relative;display:grid;place-items:center;flex:none;width:95.2px;height:95.2px}.dc-loader .dc-loader-ring::before{content:none}.dc-loader .i{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.dc-loader .i .a{fill:currentColor;fill-opacity:.2}.dc-loader .dc-loader-ring .dc-loader-arc{position:absolute;inset:0;width:100%;height:100%;animation:ds-spin 1.1s linear infinite}.dc-loader .dc-loader-ring .i{--is:40.8px;width:40.8px;height:40.8px;position:relative;color:rgb(var(--ds-ac,var(--ds-ok,52,211,153)));animation:dc-pulse 1.4s ease-in-out infinite}.dc-loader-initials{position:relative;font-family:"Segoe Script","Brush Script MT","Apple Chancery",cursive;font-size:34px;font-weight:600;font-style:italic;letter-spacing:-5px;padding-right:5px;line-height:1;transform:rotate(-9deg);color:rgb(var(--ds-ac))}@keyframes ds-spin{to{transform:rotate(360deg)}}@keyframes dc-pulse{0%,100%{transform:scale(.88);opacity:.7}50%{transform:scale(1.12);opacity:1}}@media(prefers-reduced-motion:reduce){.dc-loader .dc-loader-ring .dc-loader-arc,.dc-loader .dc-loader-ring .i{animation:none}}`;
@@ -1219,7 +1711,7 @@ const I18N = {
     return new Promise((res) => {
       if (LANGS[code]) return res(true);
       const s = document.createElement("script");
-      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261219-02`; s.async = true;
+      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261225-13`; s.async = true;
       s.onload = () => res(!!LANGS[code]); s.onerror = () => res(false);
       document.head.appendChild(s);
     });
@@ -1415,7 +1907,7 @@ const OTHER_KEYS = [
  * Assistant zone and says how old the reading is. It never renders, never polls, never stores and never sends
  * anything. The coordinates stay in the browser: no request, no log line, no file.
  * A missing, unknown or unavailable reading is a normal state, not an error. */
-const LOCATION_MODES = ["embed", "expand", "popup", "hero"];
+const LOCATION_MODES = ["embed", "expand", "popup", "hero", "trips"];
 /* One zoom for every surface (the map card's default_zoom and the engine's own zoom). 15 showed about 1.3 km across
  * the 348 px hero, so a street name was unreadable; 16 shows about 650 m and keeps the car in its context. The modal is
  * large enough for 16 as well, so a marker never jumps when the window opens. */
@@ -1631,6 +2123,13 @@ function locAgo(ms) {
   return T("{0} d ago", Math.floor(min / 1440));
 }
 
+/* What the time of a reading measures (a GPS fix or the tracker's own update) and its accuracy, in one line. */
+function locFix(m, now) {
+  const when = m.observed || m.updated, age = when ? (now || Date.now()) - Date.parse(when) : NaN;
+  const time = Number.isFinite(age) && age >= 0 ? T(m.observed ? "Last GPS fix" : "Last tracker update") + " · " + locAgo(age) : "";
+  return [time, m.accuracy !== null ? `±${Math.round(m.accuracy)} ${m.accuracyUnit}` : ""].filter(Boolean).join(" · ");
+}
+
 /* What every surface shows: the name, the icon, the tone and the small second line.
  * Unknown, unavailable and missing readings never look like a position. */
 function locView(m, now) {
@@ -1661,7 +2160,8 @@ function locSig(hass, c) {
 
 /* The Quick Action is shown only in Popup mode, and only when it has something to say (or hiding is off). */
 function locAction(hass, c) {
-  if (!c || !c.location_on || locMode(c) !== "popup") return false;
+  if (!c || !c.location_on) return false;
+  if (locMode(c) === "trips") return true; // its window has the trips also for a car without a position
   const m = locRead(hass, c);
   return m.status === "ok" || c.location_hide !== true;
 }
@@ -1691,7 +2191,14 @@ const TIRES = [ // bx/by: value box centre on the top-view image (%); tx/ty: whe
   ["lime", "Lime", "130,225,0", "95,155,0", "20,32,4", "20,32,4",-73],
   ["coral", "Coral", "255,99,71", "200,55,20", "46,16,8", "255,255,255",-149],
   ["orange", "Orange", "255,140,0", "190,84,0", "40,18,0", "255,255,255",-125],
-];/*accents:end*/
+];
+/* An accent that keeps its bright shade on a light theme (green) is too light under the white switch knob: this one is used there. */
+const SWITCH_LIGHT = "4,120,87";/*accents:end*/
+const switchTones = (el, id, dark, own = false) => { /* an empty value removes the property, so a dark theme keeps the shared tokens */
+  const row = ACCENTS.find((a) => a[0] === id) || ACCENTS[0], on = `rgb(${row[2] === row[3] ? SWITCH_LIGHT : row[3]})`, set = el.style;
+  set.setProperty("--cp-sw-knob", dark ? "" : "#fff"); set.setProperty("--cp-sw-knob-on", dark ? "" : "#fff");
+  set.setProperty("--cp-sw-on", dark ? "" : own ? `var(--ds-ok-sw,${on})` : on); set.setProperty("--cp-sw-edge", dark ? "" : "transparent");
+};
 const CAR_COLORS = [["black", "Black", "#1b1c22"], ["blue", "Blue", "#4a86b8"], ["grey", "Grey", "#6b6d72"], ["silver", "Silver", "#b9bcc0"], ["white", "White", "#f1f2f4"]];
 const VIEW_ICON = { iso: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAAA+CAYAAADj/hPOAAAQAElEQVR4AezcBZRtR5UG4E6YyQwMw8wwbri7OwtYuLu7u8NCF+7u7u7u7u5OCMGSkBBICHES8vi/s+6+1D19bt/b3bfl9eOt87/yOlV779q1a9e5vffSHvpv165dpw7OE1wyuEFw9+BhwYuDtwafCr4b7BccPMKvEx45wlEJjw6OCY4NKi1P+pDkFQ5MfN/gy8GHgjcHzwseHHjvdRNeOjCWf9lMluxoAQhBTxPcJHh68Jlg/+DQ4JAQ+evBm4PnBw8JbhVcPThr8G/Bn4KDg/2D7zT4XOKfD74wwpcTwtcS6hO+lbh2v07o0d+ZE7lIcOXgRsHdgycGzwveEXwm0PdhGd9JwXHBAcHXglcFBOVaCc+Xegt7dpQAhDj7BDcNXhNg0FtDqTsG/x/8LHhf8KIA0eHZib8geGHw0hGekfBZIzw3IQEB9YXqagMvTvlrgjcEbw++GfxjcN7gYoHwPxLuE/Sf45JxeHBAQFh+mhB+nvCg4NhA2wsmvHXg/e9O+M3M7cTgiOBLwdOCqyZ/Tc+OEIAQ4LzBXUMBK/l0Ca3IJyd8QPCg4JHBkwLMw6y3Jf6B4NPBZwMrGr6U+E+CfYP9gopLi4P8wo9TB9P/OaH33CuhFXryhB713pLIwwOrngY4R+JwgYSXDK4UXCO45ghXS3jF4BIBAVL3nIljsjnRKickfcrgosH9gw9k/j9KuOpntxaATPrqwSsz6wcHiIvwuxJHoOMT/m1g9f19wpMFi3j0D7aIE9MhjYIx/5u451P57/YBxl0r4aMCKv57CY8K1vJ43y/S8NXB5QPajQbRH02RrCV2CkEUnxu7pQCE6WcKqOObZKZHB98OPhEgzFcTWg2/T/i7gJpFLAxLctmDuCclVzkkOvfjnVahBp/Mf1bq3RJ+MdjI5x7p3JZAqI2dENhyLIYUzf/sdgIQxj8207OqrGzql9q2uhhsmH1MygkF/DHxlR7MJxwIKKQ1tJcGaX0AQrd9Mdr+a5RBAzHq9DfK2vDgVXmDbQcP4W+Svk7owwhNdL5Hw/lqbnGtTOziwesyjP8O7MlWO7V4aNKYTR1i3pGjtG0A01Ziyl6pS5BsHf+Q+ClGqC1DebKW0Elf4uD0wLIXtxrfI7IF+Fje+cDA+GqeFwid0CfZ058q0bDi2zbMhB6dwd05+G3guEXF/yZxK95KJQAV2pcRo1avlS2d6hMPhsqnRvt0wHj2gzKh1QU6YFCeWyR4WmAbSLBlj/e/M2831gTdc+bQjO+hzesK+v/1J94v39J0JmGvZ/j8TwbCoqbeWMEYb8VjutDKx2hMrZWPYQUMTRcTD+ZPZAwkMJ+G0I/iK+S/Gwceq+8VIpsI4zCX0lj16mcmYt4Jxg+a/XCcmhLZtgIQ5t83Y35EcERg1ZuMVU/FY7ZVD4SgVj2G/V3qCwHBIFkTTxl7iDlRMJCgSQiYrec5o3IC6Mg3Sq47IGRgrHhi5Rq/PPORX8D8f8ob/zVw5D1LQsfIobnQBIzTVBl+vGy4ZAtyw/RTBqcIENp5GtO/kqEcGPwhwPACppRxhlD2bURCuILyIcIQAPv9SlpAO/WE+v943l/PzSoyZ6j9SlWtXlBHXTCHCsXNrcD4vFwqEwL7PX+BOsla9lw29DwoOPuykmRsuQBkYKcKbh1ww/LaOcqQesc5k7PvW/UY3oK6RxDGm7APc5OXaS57lCE4AZklBASA0VedMEQZn5WeFXqXcVjVQv3JI7C8huLyQbzqFfPbPG2Nl6vZKYRz6QcZAA2QYOpDe30nNH5tv4bO+3mbneYbd4zjEePM+VUGwCuHyNQ/5lP5VD11jHGIdarUs4pJvrS5IJBy7WgMeam27FGfABE0bZZVaDIYn2X0ef8TmrKhqP681ztAnCapsRqvOtKEF4wDCIVy0JYwEAT12TpoYKFg/vvzct7DBHM9+rtFhODw4AzVwuAqvulhBmKiVsH98vJTBy5dnOtd1mA8IHqtfMxFEO0w2BEQaAn7sjyrWrl66XLZw4VqD11WMJDBu3fvJn8e1W+FoitgYI1FWAyWj/Hg9g9zjFcb9ox5mxNYvTfNGD4YoA+7qI6gyVr1w1vo3qJr6IVdZIv++/e8lxqzr/Oe0QQYiQAk3spXhqkIayVZBQQiTZcQ1MoBBEZYq0XZNOiXhphW3uZ/uEm4O2CTNFlTo5hozJhqbBiM1gw4cflgfubDa0kj8STeIr3ycn43IfVu+7lP4qcN1v2MOjjjKOwcHBXf8DArnoHnzvvaiXNdnisvfXzAq+VSBmMwvICIKe7GiYCIhoDisxit3Xrgls97qg8XSxWfJzRWzDdOWoxb2i0fLWUFY7YLLMdcjObYciPpdHGpvIAwJ9iQx2LpOm4n2GUs6r8w2AcX10joutJdPEseg915u5Hj3OHSJd386VSdSSMaJi9qKGvp57ZpdKGgHq7eis8bEl6agPV98zQiUFb19xOnTdxOXi9xR7kEm/qgcffChQlAGO1mzocXP0iclPPNc5G6rrx03sYxUYxlADH6Lp58RHAHT93yarlNc+63KlzyfDR1WN6uchHNZQsGMR4dFe3TtoJUW8jjKpZ7te3MPNr0PHHHV6v6ZanMp+Fen4AnueUPrdQNYs0CECa7g39OQmdMkv7e9MiYI/EMO2pm/KKUreXRBwa7O79MOnC9yveOQbxfNAkB+UbKCEwLDCBU3KSvT7njJRX7ksR9yCFOsBhEvguotj4SSZXx4z5/nJgSIdwEh3HJaNQXY3NK9a3PDt98bNLtrXOPJo1OH7wksMKdRe+ZxqW618vsdLXQBwN8CeQTr/OnZ9uMDzDsrzSSOMEisIzRVBl8zMvnYjQQrxrnS1sRs7mFCQ5D1rGxLd+u8fMY2FwaIAy/aODq1SdLnDVWuPZ7Am6YSbIBaCDOKcZcsrrH9whdZJv+54RhvGwvNomTRg21s3FmCkAY7/xJsu23VkN1sCeGPG7XHU3c1uRMPkpuq8CFmQ9GCKjx3jKjY4vwrxCEJJeu77+pAhDG8yGTnquk4p7O+JBg/Di2Uvtsj3HmNorYjmjpl2dMvmHkTNovcQLhxOUjVMfS84fHZxkUgBRwN34kjXjnEvz12U0o4MKKgWylY3J/2I6hvnhmwzmRPGCZAIT5mP6mtGSBJ9itHnue7wa2y6DLe8mF7aRE/WIMGGuBR1Ceemsdu3n7OFU/HGnT+qEh2DK8qWdYJgBpxdJlQRt8ktv64Wtw1va9P98BCfe10GYPmnGFeRiJqdzNVhmUW1uIMcpBXQLBvU040Lv6EV/NHLTzpRJ1P087x2JjOPmEAGT1Pz2t6+ZrO+77XKl+7GGyzudUnZstBiqrlovVBxKZxoY+CI6BVhHGYjRgsDxlBSsSCAhGYzjoA8SL4RWulvZ8Ga7OvXOeiTvR+bjmZBMCkJbO9at9eZot7CGVVBktxEfubM037ijmO/s75U0I7drYRxBWu7ouafxSBzE3SgCs1rx+CSMxFLFBXFnlV1qeOBTjMRjTQV+A3vgA9mWQPy9oG25mwjdvG/XQbJeXSixl9fNmrWbfN/mu7Tr++2Xa+rCS4eJugLOF586toAmZHMcLYro65cBBMKueJ4v3jTC4JuXg8fu7dDn1wQBWMAMX0VxC8Rb6aRbhmdowBcZjHBiNofrSBjOl+5CvDqT5xIPuGI3eFYqDsonKMxI1/rYa1/jY398WNHHb5XHty/iqm/KZUS+ZWWmFClSWIyaDhCqn3uVRqQjNO2dM10kfjl7ct5dN3FXmYQnVJUDsFfcNnWcr+dMet413SKE7CMch9wpPSZqf3pX0QxP30SlGJrrsKYYqEBfOAmHF4IK0+xCMxiDXwwTbzaGyWf0NlfvVUStk3NHSNI/60/pF7+NbAXiM2psIqtp52n231YjBfmZlHBhK7RMQqt61Mbctdy6PHDeuuL3/P2eM2V53l9ThouXQSnTZY992l2ELRNAh7YZpGrYERT9pDBbH3IL6mAwWC/Cg+iDD10yYr50+1wrbpf282uu7Zf5SCqQTLHGLCwsE4ACDpv596YLQVbhTQlevbg19QjXPnHyYYSvyK1z2SNsGrTBbHsZJiwuhZTxmu/G0ujHdVz+YLr/60HY1sN0Q1LZNK9DG5J1sJHWkhQWLqeJCbv2HGrjEU/PfWgeWptvyoc6p9lKF8w7SiiEEjpeEAOHlCfuqH5HREKx4DLAlYTqGi2P6vO8eque9ftrOvUvIqo5t0i1mpZ2A5FVau/qKiCC6/ayyCk/YO8bfaZJiUCXYMQ/7wA0exq11Ur5RsH0gKmIy/vRXQoD5Fk3LeISm2uUpW+u7tSN8Tjmuum1JhIqtoAyMi/ErDt7pczpx8PNyQsjGYcDKa7Frr732OpzkUk8m0xbOihvQrDobUe5WC1NW6hsRfGqFWSvVm1Vm1XGtYjwB0B+07axIhLfPC9fLdNqKavZhLPXO0aVfC5RxV+82HnRwSqo87y4+0kTGaiHwm1QdfVWcgHXfA5AsjTWowlnhetXarP775ZjhnO9Cg3rul1caszizqMvKGwoxDIbK2rw3JmFP1W+iS1Y/OqGXxWNF6kdc+Vrgws2XT+wUX0NhmlMOJuPN/6VTR+EE3SPfAvSXRLqM/GccGEorJLlkO1BOoGilal/zUMd7OwEoZpqcgu0ERo/Pvk+fQfkUzM+hXWYkOfhQiaz4wcJkmitL2d5MPfqFjeNmigYf3zH6KyBFOMRHJ0JQq3+w4YxMFrgV7kZR6LcQNBfGegdN5yZvyD/hmOr92tRrCCQ1X1rCSpdW7vcVhEC8cFLUf6c9SnJJD5VSFdrQscyfLfHnV/iQ7Ukkq60zT9ygYZ666jjiUGUtg+yJJqe8D0zyp1j6+ZXWDqEIFennb6BihQSh6vVDjhZ9IzzmA1Vr1fXrTktbmTxvLmLcW1DxhMC79Y3hvrDyiRp/hL+BQNtxefsJmJMMwXdJRwO643fxU+/TPx7SGPL4Omguf1aGUPGXyC94dxcvAWC4+LSryxz9V8yilqgTRyMOGd+t+8SKaxZ44DhYqF6rj+QaECFBNBM0CANEfJKpbPSaLiD1CCu0Evi2eSYdyziJSLEPRqm2rkHvP20Jpnq9onHSijUGY5NpTBUSBLeg0n24ZDIH7byHEBGmfr1+2lyd0X1Q4ytgR1JzwRj9WcHK/KUwdOUPUQfN+n2p61tGi/FdKaSZEoyf4hUvp8x98p9P4Ti/2A9JLhFYBv+vsvoJnrxuC6jGXcboP3mYAbKoy2nEt185MvkAwQq8dhqQaJMEhMBwQESEp34wWj0eOa5gzh4XUZw8PHTcvv4ejq9wfL2if6sx3S97EM0KWVYwyrBiMd9+PcqaCOyR5jGROUoQDkKL+eiC+fobFU8Etit/oMpi+VBKuLQxhXbFfKucFrWKMdRP4NAiVRfyEHIdcWp5ry2BVjhbMhn7x4b5E++jATAk5d3DALHaXSuqiGkKEID0cMP6FIow+JhSiNN9rgAABxhJREFUGeLZW9t9hlGD8YA5+gHvaiEP4RFLXwXE1qctAMFJr8kQmqrThgjsnW1eGy9B9j7zaMvEq7wIKK8FehBmqx/aMmOiJXw67mLKKrZi0dIpwt0GL6df+/g9H4O2bb/IeI2f7UCj2erA1kkAxSfeVwJAshk7/i6eHzHcLrX88QNHCCsAgahYRxTqB0Hsaam2pFPMIWHSwKKlZggOhiM8AgKBoAlAPgHquymrnfpWm5WrP5pI/y3UIfFtXhu3vfXThIvalW/rs9WIG5uwD8RDI+XeZ07GY0XbmjBdHXsr93ZdNvk03YKiffp9bkS6BEDfxoi/NTd5FopwDBVqcPZPTCXRGO0jwtbQGDcaiJg8lVNFLFsEspIRjQAhnDhUvrgtg1HDceFOH3iw+P75+rmo2RwXTudu/hJMPPqw+iYym0S7YnkGzVceteg+oj0y0jZN03EUTQgAgbWHIySNY1HYZwk8elHr9nsG7LjxJkZo7Xqd7YgGrrTQYhWOUQJADVNNJHhcuI4ILWElsD4Jh8GQRCsbEQkEgnoFNe/Gj7C5DEJI+7kffkizhnnlbpPKjM4EEw9BI7wTmaOElY4ILoy850zJRyRC4EbQ2JLVPbYwW02X6P2nDaG1qup9XM3UutVeAt9rtrAkepXGJPArdUyjDZUfk/3fHCbKCIC93B7McJkoXGficWnvFs6PKp0Q/DLHluK3gYjHQKJpMKEGZpI0hZXJgk4X4wcDq15lIgytVel+SNjkeYc90W/7S/DYMrYujhZ1CCeI94Hp2iG+hUI47esEqV93EWnzNBbaxtjZFBaVBUrTGse099BoaNUvtxj7ed0pwEcVJmKvWlZhARnsBQ4aBpE/0Wp1O+c67/JT+7beEYh6opoJJWI7BfhWoIZgfyuGVp60M3Wl+6F+Kq+sYR+TyGPzELbWzyB/CFQ6m8FvEgm0tkP1VpNnbEDoMduJiL2FyUIakwCYo3rVtziaCiuvH9J6tF/lH5bVP1gfsRlQ9q6qvJkhA49kuqnyhxatZgMlCMbhWMiaFgcqWFjAQG0q3Q+dVjh52BGIzBqmfXxYQq1bLX1N0+9D2tGOwUcTSK8W5kRbWWgYS9it6FrZbApMxXDj/EMYBkcmPDo4rgc2CUuf8Oh7PJ4mglbKjkhbWqQp+kt07xSyYk2O2uF8GVIff2mx2BgBBL0iiNMHLWFi8kgx160PRHyz0Fd9xmwbUXcI+rGa7O9+haw/86MNCFlpg2orr+JrDREdszGgVjUhZ6dQ3weH5r8J+sz9Y/L+FJwY6GPF96eO+uZOEAgy4bTyCRkh8u5fpB6NMrWvjvipdEJArdnfdKIBYjAonP2dnaXlLxI0QL8/jiEuUCtUGU8WG8IvgRlz8sAkqUerSXoIVpR8fRm/kwTGuEeXLkLrl6ZgD6m/GmA2mjF0reh9Q0v4WcKDgsMDBtjxCedi7mpenj4Jwu8THhBg+M8T/jLwbsKwYnedAFSNNCJN1CSpQWAhKSPBiOWYZM+0isSr6VpDDBxq61jH+0crDJXLo/6NSXwWjJlmMT9aw18n8W7CbXswH9qir2H6/XqfdoQOwX8YmmE2wv828aMC/ffbbdv0hAAYZSbgQwH7hkkRBgJgDzExRCfpJF5ckxYISWVTuW3+tPhKBLeaXII4SfjNvV/o+osijDDbAd8BV/G0vuWXhmGA6o9A8SlwwSp32nCep/kchYfGg+n2XCv6R6HP/kGnwnWwu2OZAPQnlMlSMYiDeISgX6VNEwxGDu3R5rt+tQoduYTSpUGo0LZuG/c+ThbXprSCH4NwtLBZCGVbdyjOy1j5hIEnUV6NzzcGVc4usJcaj3nYU12cYLp929ZRdXdMOFMAaqYRBOqNncCoGlopVbVCK6fi9mCagxEklB7SIFV/USFDqPrCWDaBK9nKa0MCYM88JHOl/ah442zr7Lj43AJQMw9xGDWufPkN7IWIhpkIbJUg2oGpZ/tQx6rCCGUEpxWM6najQvv1PH3TSFa8DyWMdZ42O6LOqgWgZh0Gu1q0F7I690uaMWSfpDattKXkqcNCZZEq+0nyCAbHSmkDhCccBIjKr1csKnS0ndUXj6BxOIvPqrsty9c6qDULwFpfqF2EwLHTOZjlTNUSDgL045Rx7DA8nUA4SKxIFjot0xcQQjNLo+jHpRIfgNf3wS5Qx+qn0frlOzq9JQIwi6IRAoank8jvEqc9fpqQlukEJHHHL+AltMXMEgJGI+Fx9m9fTzAIlvYcNW3ZHhHflgKwGspHGGgI6ntWM1qk/TbAKYRgsGEOTT+2oVl97Ljy3V4AcCTMc0R1VreSZU2D412VWfniNM0et/ebOOwIATCRCIHjKduBNqDuZa8E9oPtxf6/Ur0dXbZjBACXIgSMS0Ylf4U9nVHH6UP9O4KCtGMqo9P2oekeiz8DAAD//+lillsAAAAGSURBVAMAwEKRpX3XMPoAAAAASUVORK5CYII=", top: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAC0AAABgCAYAAACJ3PsoAAAPFUlEQVR4AcTcd8wlVRkG8PkWUFbABgo2UEFjbIgaFTUmgsGKwU7E3ruCJWpMjN0Ee8WaYIu9YYkxtj/sFf+w945dxAKW5fmdue/svXO//XaXvfPtZp4573nnPed9znvazP1mdkt3Ef5t27Ztn2D/4KDg4ODQ4PDgmODY4LjghOD4QJ7+iMjs2Cu3Nfl9LoL7brdIx8khwW3j6PHBc4IzgvcEnwg+Hrw7eEvw+uAVgfTMpO8MXP9k0ncFyr0g6Wmp76TgipF3+dgp6VS4byBCN06tLwmeETw6OCW4XXCd4NDgUsHFg//PsDZLL5H0ksFlgssG1wuUu3fSRwXqOyM+9MZhSfeLbsNjh6RTeC04LKWvG5wYvCiQv3LSA4OtgfJF6pDkwXW4SvJXChDVoEvPZOUidobGQREOnuH0pHcMjuY3UHeyy8e6F1LgYjG9efCQ4NTgkcFPg78Eonb5pEiABiAuygiRpWPsnzJ0iGoIkA+I/scz3C/p4wJ+zQV1Jrt4LJEOYRXrOuP22JjfIPhhcPVAJDiLuJJDcDT8zqntiOCzwTWDWwZPDE6e8Ym4/VggHQNddodcNtmQR/BbyV8ruFUgKklWehjDhs/xqfWkwKTWGEPtLsmfGF77Jh2OBdLR6i7kdLGJ9IfojguODqY+ELt+nDww+Gvwn8BQvFPShdVlTNoqwOC8GCp4k6QmVZJNO0xgfjn8X06HB0cGwzEmbVyJ8LZYGFsaEXHTD6uOIQKGrIYMJMakj8oV3WSYWN6S3WvH1eL5T4F139yK2B9j0ga/8Xx+Lu+tKMd1O0T7X5FwtDFF7A+KXurPWkRnHdY1vXbvnfH5d9zbC5L0B4K91J8NC9G2xPWavXu+RtzrcatIxP4Yk7ZruTdg2Fvs3bMNzcphzxiYjElb6Mc6xlYT6dQw6eZ9VH6B00Im1laOJO34bzt3nbVyJk6eCE4R5dfyC4I5OB+TZlAXka4KSreqdEf1Is1HpfgJ5DyvpYeAMlaplkLJKlsPyuwukFmvLuSqLr7Z2Fw2jPQFrAL7fhVKdqlxdFAOpBq3EdgAG2XXA4Js+NbTbOQXyoxbjCxDBRiD/NiODkRGhex2FcrtDOpC3CZX8lBmTIaRiwogTjampDsC0sBeOQ0nS4GO43mbHdVFL9pS9npeHUDXMCb9j2jtQJwq5LpoRr10uAv8drSfCjy4vimpRyYPvM+M/OzguYG8h9hXRj6z6zoPuF+P7CkoydLBH2gsHkAeDJEaMhHs9VrHMNn2HCctiNg7kvFk40Hh5MieMJB6dWTXPpj0rOBDwQeC9wca9cakLwueFtw3uEVwQvCagN8kw1G9iywuAjlcHJN2H80QGGmxVMHnRfDkLXqeZv6e/EaHGW8n2+ge5lep4FXBjQIPzjU8+RWgqNs+gRe5YUz6n9EaPwoU8a9F94RAtJK0lcTjkXuUdR88GQXqEUE9l2yHCH87KvPmGN0t+Grg0ADjG49zKQoqKVkqeow55Ow7UT4s+HRwucBThBtyz4rKSjXAXZiouncB0UWO7Fa3Uvb0bsyUSZXt8HR0hUg/CTxufTdpHUgLZuVb1IZMBN0gyoYDx8i6w/JwIK8Ck1XD2JisdKBcqhgOedfZUbKRJ4u6+vSW+g2Tv+UCP27WvhzZ9SSd8iY9uUG0mjA7aREjDpD7bfQihaTouwZkPcHeEDBR2BRcK7CllycD8nxomPrd8OsF/nD6dfyqkx1/ghlVfzDopf5sGeKAMUOOFJbSQ8kqQ6CcI1Doa+vPpVOnshqpsUBWv3px8RuIlYMdnRr4MGzJDQybMDsxRlZFGqD1SNHTib5KQB6hWdHdSjRAHUirEzSCH3pzoHi4xm5wMCbNEFHjSReRFQCVFTgdKtkDQaOrTpFFEIxz/kXe0kk3uBmTRkZkdYeJYWWgE1WVDwVXLNRQ48Mk9SDrSdxSxz9Og8uBdH56Iiv8wlz9WGBn84Crq5Kd/Kioc+SB1u76kWTcGpw/45ds1y95UZjBnsUMi2/mypcCy5DhsRZ5sw+bys/j1K3AN5IK5pHhiU+3JYLZan1kWN1AZqAR0pTbtKPGsaGp9zlGGqejwnc/SsTMWt1j/Li/0AiLvN3r2kptIvyOh5ONxw+SRgBe+JmsW5EGO87vQsw2ff+kWoswI79RR7Vphx/zRdYK4q8ED4hnPyXYePDchrDl5Jy1tTWrBaJ07gvI1s7N+Jk3vIZDdK1WhoP7HUveAWtra1aSc2J13pZktkEyDuNbC4Ex0pYf1zYDFgTBsvTxbxXBBa8OTxDVeTIMkWQEWqx1mzVEPBj8MoT4TdJpgF43xuUb1iONeOmtJj+Kpb8OJJn8QJo/fsEERNxQGZwXuVLIi7C0dN+PYHIkmfzw5z/+ELY/SDklSxvmyVG4CGRQ6AcRdFGSyQ8B+168WD0scfL4LPBcyMSYAUTsFELa3w9rjNFPBbcLyNoJ+eZHig/IN4xJyzNUmKEx5RbVDdSBXdfKTHWymViH/xgH/OIhTXbxQHJeY8CbqfN6G4yKLD/ztquWbWj2CkQRVr/A1RCRb5gnR8GITiqvAqloq5Q8Fdxr2EDUzy/gsUukGSJuiKgAVGbMkaeCjcXDhvpxkFbEyQOQGzIRykghpE3EqDtPNColTwUrlDGtfr6h+FTqWn8/3aT+pEtAl7jzU9AVE9FvFeSpoCcr0vyCOVaBG/yOI42wKGu11O7I2JJXsvwUEBT3HOouXzgIHl70DWPSWqWgFUTqVyOGWl2y/BSwXetRdSPNv0hL+advGJOmRJwRuA+gM6anJi1QNTx+FqeiK9IRF48xaS1DDhRya6qEtVokyFPBPBJV9fPHv4bwS6ZvGJN2UetUYKGv65Y8XdYKTXQyj+wHqsfj9xGs3eQNVw9Dg4GII+pZMWU7LQbyVFB/Lase+wxJkxMfxAe/FclSMCBbfozpyls/DRnXpoJAIar+4qV39bxg0jfUxZbJSYsYecRJtv0KL0Xe2CJPBQT5V7+ASQ1TjeFfvmE90nTVTWVsgijcCk100pPlz9rMTfmsxtAt7YiUSFdUkaXT8qpAfgrwWWQrNc75qsaQl0gbGlqFOAM7oRSMc+lUEBTBUb8lT2rI0OMl31DkWiYnBknaaiGtdZo8NWnjV8D40sO4ISvKQN/gQhNmJ13EUAVUCkuhdOQpwHf5EyxjXKRxXPBNMU9AQaQZi7rCrqtsoSDliqEna3gYltZoLooPuWFMmpKOoUoUpjMx5MlTwaSr4cFf/VqLz0LAKOZJICsvyn78q5YbU7rLtamgd4u0iVj+cHFt8Dsmbf+vVtlgaodSoPTkKSDStfMZlm14xBHC7kEi9seYtC4pckjrpt6y60pf+VWn6hdV9Yq0AJKRxoXcsKWdt590SekUqjGtQpN0u+XqJZHmR81I19O/hpTetaXNxfZd41ohqwZDhBcKUq4Y6kdctfOk8dkw0vOk/aDtZ16VmJCIk6dE9bI/x/kjP19I40VuKKPOH2CisUqUzlsBUbXDr0sKQ1NMdDI8q2rzi4wTfoaJ/MLw0D1IFWkToBnl5CUShar7olrpUauDP11UxbWS4AX8t2tFUMakMww8scgzlEJVNhSkXCFqebvpXJ0twsnjM7+KbY+0v2XEwLitCvwZw9u9xja9lltRYrbyo4JhGKrcGK7oWxAW/M5HmrFI166kIOL+pGDYIL0wixVYEYogPz5c8OftCh4+9BX57ZGeOUe6usLwMJa9w6yQ3XHcyFmxPU7U64caBH1u5QumutepYetac8S4CbMTwtZIWZNOi81iBRT2xY9rq8YjUiHfgqOHPY3XQkAngDjErFuKtIui7SKyUqBX6K7JPD8wxpPs8WFYvDS1+OtZ+U228SofgnjBbM651i42YXbys5SbFVktrgmioEjT++rHW48+4/MCoS/nNMTXbk+KgdfhvGF2w8gPDnxOdVrSpwfe6WPv0773Ju9tSC8lRuz4RVzvr0VRaza/EFV/MOil/ox0GSDtOnh50KsUvVXXmeX+fHbrKHympyHeinxQ8ggjfvvI3o58eFIfkN0nqZ5iL7JeFLAyRN0Or4D6yxbCenZr03YdPnjNsl2H0JCJYLKZEBE7Y8pkUIFXznxTRb+r0DvDjN+FQl5I+WLscNLD5lSyHU4bkuaIEWNQEGmf3hkSvpaj3wiGys1i4DXMSpPd8FDv52Phz38IA99RtWFjgyE3aFUTZiddUZGmMhnAGq2Se0Spq719wzbZhcPLsG+Lppyoy+uYn4lufAjQV6J8bPDUwMT3VzT+IKp2iLJ6WsZpTFpL5w2MqzWGgTFuWfpC5FMCE+3uSU0wE+vtkZ8VrHd4k9e3t+xMVt8fHhND73LoQXd15klUbVjySwZ8vOtBbhiTNtlESWQZzG+fIk03D++iekHLR8De+q3773kbsjq90MXOS131Y71r4Lrdl2xoFGn1iXTdIru+NBG1yJjWTQyQ9pdUjZvvMtdWCeQ8SCNu7a4t/M9xYhjiFbE/kOml/lwGXuSjqUqekkwNk4grP0TXmLZUGoaCxYlXlPRC/dhOtxRpLdYVus9yZeWw7LkHsS63QhOcRNYP+G6BLbUggF5YwYc8uB1HGmld4TNVu533m9gYYw9NKd+86j6RSXYnx84vI+fW10bk7o4f/vyI70N5ZH+TauyWSfqDQS/lPNvfLWeGB3Imjb99iLjbUkuTNxNfHHNdea+kdkUvZ4mUGyx2xr8yUnl6b3xZcXwA7FsC5W3pvuD3mTc79oaEjUxjyJ8Lr1oY4q5bGh5ebjJ+fElhLOk2n0V7I9LqIe+LzNuktPsKy5evLNz0WM4sa+4pvLloh/tw7Py3A29N+tpAY9k/ObKe04CrRhbhJJ3l1K5oLunl00NYz7s2YCHSpY2h6Kr4o9GJuLXyDZF96qHLlDNETB6z3qetPih2S+kpWgpexZ+HFxQRQnIt9TksaW4T1G9YqNMmdWp4/ILBGJyPdS2fAip7XTJ2LF9IiLhxLsK+ovfiqg1FV9qCvRN6duzBELMLSt0IueFyXRTZK6f8Y2LvBkvPqv/lyfv/Ec6Mf0tvssvHDkkzTUHv7J2blFNdbjz7dsU49G2LcenBwPZukkrd7dG5sfc2pfw9U58vK+ygvnFRzmZjOL0v1wyfs+Ln7IA/K1fU6x8XAgAA//8rD6/4AAAABklEQVQDADk12uYrX5HmAAAAAElFTkSuQmCC" };
 const INT_SIZE = { w: 550, h: 560 };
@@ -1708,10 +2215,13 @@ const INT_LAYERS = ["seat_heat_driver_on", "seat_heat_passenger_on", "seat_vent_
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 const STATE_TX = { not_charging: "Not charging", charging: "Charging", charge_complete: "Charge complete", charged: "Charge complete", fully_charged: "Charge complete", on: "On", off: "Off", locked: "Locked", unlocked: "Unlocked", open: "Open", closed: "Closed", unknown: "Unknown", unavailable: "unavailable", parked: "Parked", driving: "Driving" };
 const stateText = (s) => { const k = String(s).trim().toLowerCase().replace(/[\s-]+/g, "_"); return STATE_TX[k] || cap(String(s).replace(/_/g, " ")); };
+/* What the Windows and Trunk buttons open, for the message after a press: which sensors belong to it and how long it explains them
+   (Deepal Alternative waits up to 60 seconds for the car). */
+const OWN_OPENING = { windows: { item: /_window_open$/, done: "Windows opened" }, trunk: { item: /^binary_sensor\.trunk$/, done: "Trunk opened" } }, OWN_OPENING_MS = 90000;
 const CONF_ICO = { unlock: "unlock", lock: "lock", trunk: "trunkopen", windows: "windowopen", climate: "snow", climate_temp: "snow", flash: "headlight", honk: "horn", find: "find", refresh: "refresh", limit_resume: "bolt" };
 const CONF_HEAD = { unlock: "Doors", lock: "Doors", trunk: "Trunk", windows: "Windows", climate: "Climate", climate_temp: "Climate", flash: "Lights", honk: "Horn", find: "Locate", refresh: "Refresh" };
 /* The card's sheets, topmost first. A new sheet is added here once; nothing else lists them. */
-const SHEETS = ["_confirm", "_diagSheet", "_lockSheet", "_planSheet", "_enSheet", "_nfSheet", "_pcSheet", "_locSheet", "_numSheet", "_stSheet"];
+const SHEETS = ["_confirm", "_diagSheet", "_lockSheet", "_depSheet", "_planSheet", "_enSheet", "_nfSheet", "_pcSheet", "_tripOne", "_tripSheet", "_numSheet", "_stSheet"];
 const CONFIRM_MS = 8000; /* how long a command question may be answered */
 const CONFIRM_TEXT = {
   unlock: ["Unlock the vehicle?", "The vehicle will unlock."],
@@ -1784,10 +2294,10 @@ ha-icon.i { --mdc-icon-size: var(--is, 20px); width: var(--is, 20px); height: va
 /* switches, segments, tabs and press feedback: source/companion-shared.css */
 `;
 /* Shared interface rules from source/companion-shared.css (written by scripts/build-tokens.cjs). */
-const SHARED_CSS = /*ui:begin*/":where(svg.i){width:var(--is,20px);height:var(--is,20px);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}\n:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot){-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:scale .32s var(--cp-spring),background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease,opacity .18s ease,transform .2s ease,filter .18s ease}\n:where(summary,.cp-row){--cp-press:.985}\n:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):not(:disabled,[aria-disabled=true]):active{scale:var(--cp-press);transition:scale 70ms ease-out,background-color .18s ease,border-color .18s ease,color .18s ease}\n.sw,.pcsw>i,.preview-click-toggle input,.design-root label>input.peer+div{--k:var(--cp-sw-k);position:relative!important;display:block!important;box-sizing:border-box!important;flex:none!important;width:var(--cp-sw-w)!important;min-width:var(--cp-sw-w)!important;height:var(--cp-sw-h)!important;min-height:var(--cp-sw-h)!important;margin:0!important;padding:0!important;border:0!important;border-radius:999px!important;background:var(--cp-track)!important;box-shadow:inset 0 0 0 1px var(--cp-off-line)!important;transition:background-color .22s ease,box-shadow .22s ease!important}\n.pcsw{position:relative;display:block;flex:none;width:var(--cp-sw-w);height:var(--cp-sw-h);cursor:pointer}\n.pcsw>i{position:absolute!important;inset:0!important;pointer-events:none}\n.pcsw input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}\n.preview-click-toggle input{-webkit-appearance:none;appearance:none;cursor:pointer}\n.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{content:\"\"!important;display:block!important;position:absolute!important;top:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;left:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;right:auto!important;width:var(--k)!important;height:var(--cp-sw-k)!important;margin:0!important;border:0!important;border-radius:999px!important;background:var(--cp-sw-knob,var(--primary-text-color,#fff))!important;box-shadow:0 1px 3px rgba(0,0,0,.35)!important;transform:translateX(0)!important;transition:transform .38s cubic-bezier(.3,1.3,.5,1),width .16s ease!important}\n.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked{background:var(--cp-accent)!important;box-shadow:inset 0 0 0 1px var(--cp-on-edge,transparent)!important}\n:is(.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked)::after{transform:translateX(calc(var(--cp-sw-w) - var(--k) - var(--cp-sw-h) + var(--cp-sw-k)))!important;background:var(--cp-sw-knob-on,var(--cp-ink))!important}\n:is(button,label):active>.sw,:is(button,label):active .sw,.pcsw:active>i,.preview-click-toggle:active input,.design-root label:active>input.peer+div{--k:calc(var(--cp-sw-k) + 5px)}\n.pcsw input:disabled+i,.preview-click-toggle input:disabled,.design-root label>input.peer:disabled+div,[disabled]>.sw{opacity:.45}\n.pcsw input:focus-visible+i,.preview-click-toggle input:focus-visible,.design-root label>input.peer:focus-visible+div,:focus-visible>.sw{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\ninput.sw{-webkit-appearance:none;appearance:none;cursor:pointer}\ninput.sw:active{--k:calc(var(--cp-sw-k) + 5px)}\ninput.sw:disabled{opacity:.45;cursor:default}\ninput.sw:focus-visible{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\n.seg{display:flex;padding:3px;gap:3px;border-radius:14px;background:var(--ds-soft);border:1px solid var(--ds-line)}\n.seg button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 6px;border-radius:11px;border:0;background:transparent;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--ds-fg2);white-space:nowrap}\n.seg button .i{--is:16px}\n.seg.wide{width:100%;box-sizing:border-box}.seg.wide button{flex:1}\n.seg:not(.hp)>button.on,.seg.hp>.vpill,.pc .pill[aria-pressed=true],.design-root button.live-chip[aria-pressed=true]{background:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.seg.hp>button.on,.seg.hp>button.on .i{color:var(--cp-ink)}\n.hp{position:relative}.hp>button{position:relative;z-index:1}.seg.hp>button.on,.tabs.hp>button.on{background:none}.seg.hp>button.bg-emerald-400{background:transparent!important}\n.hp>.vpill{position:absolute;left:0;top:3px;bottom:3px;border-radius:11px;pointer-events:none;transition:transform .32s cubic-bezier(.3,.8,.3,1),width .32s cubic-bezier(.3,.8,.3,1)}\n.tabs.hp>.vpill{top:0;bottom:0;border-radius:999px;border:1px solid transparent;box-sizing:border-box}\n.tabs.hp>button.on{border-color:transparent}\n@media (prefers-reduced-motion:reduce){.hp>.vpill{transition:none}}\n.design-root button.bg-emerald-400,.supplied-costs button.bg-emerald-400{background-color:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.design-root #master-power-icon.bg-emerald-400{background-color:var(--cp-accent)!important;color:var(--cp-ink)!important}\n.design-root button.bg-emerald-400 :is(span,i,svg,ha-icon),.supplied-costs button.bg-emerald-400 :is(span,i,svg,ha-icon){color:inherit!important}\n.tabs:not(.hp)>button.on,.tabs.hp>.vpill,.icons button.on,.tile.on{background:var(--cp-on-bg)!important;border-color:var(--cp-on-line)!important;color:var(--cp-accent-text,var(--cp-accent))}\n.tile .tk,.pc .ptk{flex:none;position:relative;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--cp-off-line);box-sizing:border-box;transition:background-color .2s ease,border-color .2s ease,transform .38s cubic-bezier(.2,.9,.3,1.5)}\n.tile .tk::after,.pc .ptk::after{content:\"\";position:absolute;left:5.5px;top:2.5px;width:4px;height:8px;border:solid var(--cp-ink);border-width:0 2px 2px 0;transform:rotate(45deg);clip-path:inset(0 100% 100% 0);transition:clip-path .28s ease-out}\n.tile.on .tk,.pc .ptile:has(input:checked) .ptk{background:var(--cp-accent);border-color:transparent;transform:scale(1.08)}\n.tile.on .tk::after,.pc .ptile:has(input:checked) .ptk::after{clip-path:inset(0);transition-delay:.06s}\n.tile:active .tk,.pc .ptile:active .ptk{transform:scale(.88)}\n.cp-block{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-block-r);padding:var(--cp-block-p);background:var(--cp-block-bg)}\n.cp-item{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-item-r);padding:var(--cp-item-p);background:var(--cp-off-bg)}\n@media (prefers-reduced-motion:reduce){.tile .tk,.pc .ptk,.tile .tk::after,.pc .ptk::after{transition:none}:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):active{scale:none}.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{transition:none!important}}\n.page-head{display:flex;align-items:center;gap:12px;min-width:0;margin:0 0 12px;padding:0 2px}\n.ph-icon{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;background:var(--cp-accent);color:var(--cp-ink);box-shadow:0 0 10px rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.15)}\n.ph-icon ha-icon{--mdc-icon-size:20px;color:inherit}\n.ph-text{min-width:0}\n.ph-title{margin:0;font-size:16px;font-weight:700;line-height:1.25;letter-spacing:-.01em;color:var(--ds-fg,var(--primary-text-color,inherit));overflow-wrap:anywhere}\n.ph-sub{margin:2px 0 0;font-size:11px;line-height:1.4;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));overflow-wrap:anywhere}\n.cp-empty{box-sizing:border-box;grid-column:1/-1;margin:0;padding:24px 16px;border:1px dashed var(--cp-off-line);border-radius:var(--cp-item-r);text-align:center;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));font-size:13px;line-height:1.6}\n:host{--chart-line-w:2.5px;--chart-grid-dash:3 4;--chart-grid-opacity:.55;--chart-axis-size:10px;--chart-axis-curve:11px;--chart-area:.10;--chart-tip-r:10px;--chart-tip-pad:5px 10px;--chart-tip-size:11.5px;--chart-accent:light-dark(color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) 55%,var(--primary-text-color,currentColor)),rgb(var(--ds-ac,var(--ds-ok,52,211,153))))}"/*ui:end*/;
+const SHARED_CSS = /*ui:begin*/":where(svg.i){width:var(--is,20px);height:var(--is,20px);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}\n:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot){-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:scale .32s var(--cp-spring),background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease,opacity .18s ease,transform .2s ease,filter .18s ease}\n:where(summary,.cp-row){--cp-press:.985}\n:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):not(:disabled,[aria-disabled=true]):active{scale:var(--cp-press);transition:scale 70ms ease-out,background-color .18s ease,border-color .18s ease,color .18s ease}\n.sw,.pcsw>i,.preview-click-toggle input,.design-root label>input.peer+div{--k:var(--cp-sw-k);position:relative!important;display:block!important;box-sizing:border-box!important;flex:none!important;width:var(--cp-sw-w)!important;min-width:var(--cp-sw-w)!important;height:var(--cp-sw-h)!important;min-height:var(--cp-sw-h)!important;margin:0!important;padding:0!important;border:0!important;border-radius:999px!important;background:var(--cp-track)!important;box-shadow:inset 0 0 0 1px var(--cp-off-line)!important;transition:background-color .22s ease,box-shadow .22s ease!important}\n.pcsw{position:relative;display:block;flex:none;width:var(--cp-sw-w);height:var(--cp-sw-h);cursor:pointer}\n.pcsw>i{position:absolute!important;inset:0!important;pointer-events:none}\n.pcsw input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}\n.preview-click-toggle input{-webkit-appearance:none;appearance:none;cursor:pointer}\n.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{content:\"\"!important;display:block!important;position:absolute!important;top:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;left:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;right:auto!important;width:var(--k)!important;height:var(--cp-sw-k)!important;margin:0!important;border:0!important;border-radius:999px!important;background:var(--cp-sw-knob,var(--primary-text-color,#fff))!important;box-shadow:0 1px 3px rgba(0,0,0,.35)!important;transform:translateX(0)!important;transition:transform .38s cubic-bezier(.3,1.3,.5,1),width .16s ease!important}\n.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked{background:var(--cp-sw-on,var(--cp-accent))!important;box-shadow:inset 0 0 0 1px var(--cp-sw-edge,var(--cp-on-edge,transparent))!important}\n:is(.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked)::after{transform:translateX(calc(var(--cp-sw-w) - var(--k) - var(--cp-sw-h) + var(--cp-sw-k)))!important;background:var(--cp-sw-knob-on,var(--cp-ink))!important}\n:is(button,label):active>.sw,:is(button,label):active .sw,.pcsw:active>i,.preview-click-toggle:active input,.design-root label:active>input.peer+div{--k:calc(var(--cp-sw-k) + 5px)}\n.pcsw input:disabled+i,.preview-click-toggle input:disabled,.design-root label>input.peer:disabled+div,[disabled]>.sw{opacity:.45}\n.pcsw input:focus-visible+i,.preview-click-toggle input:focus-visible,.design-root label>input.peer:focus-visible+div,:focus-visible>.sw{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\ninput.sw{-webkit-appearance:none;appearance:none;cursor:pointer}\ninput.sw:active{--k:calc(var(--cp-sw-k) + 5px)}\ninput.sw:disabled{opacity:.45;cursor:default}\ninput.sw:focus-visible{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\n.seg{display:flex;padding:3px;gap:3px;border-radius:14px;background:var(--ds-soft);border:1px solid var(--ds-line)}\n.seg button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 6px;border-radius:11px;border:0;background:transparent;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--ds-fg2);white-space:nowrap}\n.seg button .i{--is:16px}\n.seg.wide{width:100%;box-sizing:border-box}.seg.wide button{flex:1}\n.seg:not(.hp)>button.on,.seg.hp>.vpill,.pc .pill[aria-pressed=true],.design-root button.live-chip[aria-pressed=true]{background:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.seg.hp>button.on,.seg.hp>button.on .i{color:var(--cp-ink)}\n.hp{position:relative}.hp>button{position:relative;z-index:1}.seg.hp>button.on,.tabs.hp>button.on{background:none}.seg.hp>button.bg-emerald-400{background:transparent!important}\n.hp>.vpill{position:absolute;left:0;top:3px;bottom:3px;border-radius:11px;pointer-events:none;transition:transform .32s cubic-bezier(.3,.8,.3,1),width .32s cubic-bezier(.3,.8,.3,1)}\n.tabs.hp>.vpill{top:0;bottom:0;border-radius:999px;border:1px solid transparent;box-sizing:border-box}\n.tabs.hp>button.on{border-color:transparent}\n@media (prefers-reduced-motion:reduce){.hp>.vpill{transition:none}}\n.design-root button.bg-emerald-400,.supplied-costs button.bg-emerald-400{background-color:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.design-root #master-power-icon.bg-emerald-400{background-color:var(--cp-accent)!important;color:var(--cp-ink)!important}\n.design-root button.bg-emerald-400 :is(span,i,svg,ha-icon),.supplied-costs button.bg-emerald-400 :is(span,i,svg,ha-icon){color:inherit!important}\n.tabs:not(.hp)>button.on,.tabs.hp>.vpill,.icons button.on,.tile.on{background:var(--cp-on-bg)!important;border-color:var(--cp-on-line)!important;color:var(--cp-accent-text,var(--cp-accent))}\n.tile .tk,.pc .ptk{flex:none;position:relative;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--cp-off-line);box-sizing:border-box;transition:background-color .2s ease,border-color .2s ease,transform .38s cubic-bezier(.2,.9,.3,1.5)}\n.tile .tk::after,.pc .ptk::after{content:\"\";position:absolute;left:5.5px;top:2.5px;width:4px;height:8px;border:solid var(--cp-ink);border-width:0 2px 2px 0;transform:rotate(45deg);clip-path:inset(0 100% 100% 0);transition:clip-path .28s ease-out}\n.tile.on .tk,.pc .ptile:has(input:checked) .ptk{background:var(--cp-accent);border-color:transparent;transform:scale(1.08)}\n.tile.on .tk::after,.pc .ptile:has(input:checked) .ptk::after{clip-path:inset(0);transition-delay:.06s}\n.tile:active .tk,.pc .ptile:active .ptk{transform:scale(.88)}\n.cp-block{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-block-r);padding:var(--cp-block-p);background:var(--cp-block-bg)}\n.cp-item{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-item-r);padding:var(--cp-item-p);background:var(--cp-off-bg)}\n@media (prefers-reduced-motion:reduce){.tile .tk,.pc .ptk,.tile .tk::after,.pc .ptk::after{transition:none}:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):active{scale:none}.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{transition:none!important}}\n.page-head{display:flex;align-items:center;gap:12px;min-width:0;margin:0 0 12px;padding:0 2px}\n.ph-icon{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;background:var(--cp-accent);color:var(--cp-ink);box-shadow:0 0 10px rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.15)}\n.ph-icon ha-icon{--mdc-icon-size:20px;color:inherit}\n.ph-text{min-width:0}\n.ph-title{margin:0;font-size:16px;font-weight:700;line-height:1.25;letter-spacing:-.01em;color:var(--ds-fg,var(--primary-text-color,inherit));overflow-wrap:anywhere}\n.ph-sub{margin:2px 0 0;font-size:11px;line-height:1.4;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));overflow-wrap:anywhere}\n.cp-empty{box-sizing:border-box;grid-column:1/-1;margin:0;padding:24px 16px;border:1px dashed var(--cp-off-line);border-radius:var(--cp-item-r);text-align:center;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));font-size:13px;line-height:1.6}\n:host{--chart-line-w:2.5px;--chart-grid-dash:3 4;--chart-grid-opacity:.55;--chart-axis-size:10px;--chart-axis-curve:11px;--chart-area:.10;--chart-tip-r:10px;--chart-tip-pad:5px 10px;--chart-tip-size:11.5px;--chart-accent:light-dark(color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) 55%,var(--primary-text-color,currentColor)),rgb(var(--ds-ac,var(--ds-ok,52,211,153))))}"/*ui:end*/;
 const VARS = `
-  --ds-r: 16px; --ds-tr: 16px; --ctl-r: var(--cp-ctl-r); --ctl-pill: 999px; --ctl-cta: 16px; /*tokens:begin*/--ds-ok: 52,211,153; --ds-warn: 250,204,21; --ds-bad: 248,113,113; --ds-info: 121,173,255; --ds-ok-sp: 52 211 153; --ds-warn-sp: 250 204 21; --ds-bad-sp: 248 113 113; --ds-info-sp: 121 173 255; --ds-ac: 52,211,153; --ds-ac-sp: 52 211 153; --ds-ac-ink: 11,21,16; --ds-ac-rot: 0deg; --ds-ac-sat: 1;/*tokens:end*/ --ds-ev: var(--ds-ok); --ds-fu: var(--ds-ok);
-  /*cp:begin*/--cp-ink-keep:100%;--cp-accent-keep:100%;--cp-muted-keep:100%;--cp-track-mix:49%;--cp-edge-keep:100%;--cp-accent:rgb(var(--ds-ac,var(--ds-ok,52,211,153)));--cp-on-bg:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.12);--cp-on-line:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.45);--cp-off-bg:rgba(var(--rgb-primary-text-color,255,255,255),.04);--cp-off-line:var(--divider-color,rgba(127,127,127,.25));--cp-on-edge:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-edge-keep,100%),var(--primary-text-color,currentColor));--cp-accent-text:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-accent-keep,100%),var(--primary-text-color,currentColor));--cp-muted-text:color-mix(in srgb,var(--secondary-text-color,currentColor) var(--cp-muted-keep,100%),var(--primary-text-color,currentColor));--cp-track:color-mix(in srgb,var(--primary-text-color,#fff) var(--cp-track-mix,49%),transparent);--cp-figure:var(--primary-text-color);--cp-ink:rgb(var(--ds-ac-ink,16,21,18));--cp-sw-knob:var(--primary-text-color,#fff);--cp-sw-knob-on:var(--cp-ink);--pc-charge:45,212,170;--pc-climate:96,165,250;--pc-heat:251,146,60;--pc-security:129,161,234;--pc-finance:167,139,250;--pc-service:236,138,96;--pc-neutral:148,163,184;--pc-health:52,211,153;--series-drive:light-dark(#2457c5,#82acff);--series-parked:light-dark(#768391,#8693a5);--series-fuel:light-dark(#6d3fd1,#b79cff);--series-free:light-dark(#087f5b,#34e5a4);--series-paid:light-dark(#2457c5,#82acff);--series-unpriced:light-dark(#a85a06,#ffcb66);--series-missing:light-dark(#7b848e,#7d8590);--cp-scrim:rgba(0,0,0,.6);--cp-shadow:0 24px 60px rgba(0,0,0,.5);--cp-press:.965;--cp-spring:cubic-bezier(.2,.9,.3,1.25);--cp-sw-w:44px;--cp-sw-h:24px;--cp-sw-k:20px;--cp-block-r:20px;--cp-block-p:16px;--cp-block-bg:var(--ha-card-background,var(--card-background-color,#1c1c1e));--cp-item-r:14px;--cp-item-p:12px;--cp-ctl-h:44px;--cp-ctl-r:12px;--cp-x:32px;--cp-sheet-r:26px;--cp-sheet-p:16px;/*cp:end*/
+  --ds-r: 16px; --ds-tr: 16px; --ctl-r: var(--cp-ctl-r); --ctl-pill: 999px; --ctl-cta: 16px; /*tokens:begin*/--ds-ok: 52,211,153; --ds-warn: 250,204,21; --ds-warnlock: 249,115,22; --ds-bad: 248,113,113; --ds-info: 121,173,255; --ds-ok-sp: 52 211 153; --ds-warn-sp: 250 204 21; --ds-warnlock-sp: 249 115 22; --ds-bad-sp: 248 113 113; --ds-info-sp: 121 173 255; --ds-ac: 52,211,153; --ds-ac-sp: 52 211 153; --ds-ac-ink: 11,21,16; --ds-ac-rot: 0deg; --ds-ac-sat: 1;/*tokens:end*/ --ds-ev: var(--ds-ok); --ds-fu: var(--ds-ok);
+  /*cp:begin*/--cp-ink-keep:100%;--cp-accent-keep:100%;--cp-muted-keep:100%;--cp-track-mix:49%;--cp-edge-keep:100%;--cp-accent:rgb(var(--ds-ac,var(--ds-ok,52,211,153)));--cp-on-bg:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.12);--cp-on-line:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.45);--cp-off-bg:rgba(var(--rgb-primary-text-color,255,255,255),.04);--cp-off-line:var(--divider-color,rgba(127,127,127,.25));--cp-on-edge:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-edge-keep,100%),var(--primary-text-color,currentColor));--cp-accent-text:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-accent-keep,100%),var(--primary-text-color,currentColor));--cp-muted-text:color-mix(in srgb,var(--secondary-text-color,currentColor) var(--cp-muted-keep,100%),var(--primary-text-color,currentColor));--cp-track:color-mix(in srgb,var(--primary-text-color,#fff) var(--cp-track-mix,49%),transparent);--cp-figure:var(--primary-text-color);--cp-ink:rgb(var(--ds-ac-ink,16,21,18));--cp-sw-knob:var(--primary-text-color,#fff);--cp-sw-knob-on:var(--cp-ink);--pc-charge:45,212,170;--pc-climate:96,165,250;--pc-heat:251,146,60;--pc-security:129,161,234;--pc-finance:167,139,250;--pc-service:236,138,96;--pc-neutral:148,163,184;--pc-health:52,211,153;--series-drive:light-dark(#2457c5,#82acff);--series-trip:light-dark(#8a3fb0,#c792ea);--series-parked:light-dark(#768391,#8693a5);--series-fuel:light-dark(#6d3fd1,#b79cff);--series-free:light-dark(#087f5b,#34e5a4);--series-paid:light-dark(#2457c5,#82acff);--series-unpriced:light-dark(#a85a06,#ffcb66);--series-missing:light-dark(#7b848e,#7d8590);--cp-scrim:rgba(0,0,0,.6);--cp-shadow:0 24px 60px rgba(0,0,0,.5);--cp-press:.965;--cp-spring:cubic-bezier(.2,.9,.3,1.25);--cp-sw-w:44px;--cp-sw-h:24px;--cp-sw-k:20px;--cp-block-r:20px;--cp-block-p:16px;--cp-block-bg:var(--ha-card-background,var(--card-background-color,#1c1c1e));--cp-item-r:14px;--cp-item-p:12px;--cp-ctl-h:44px;--cp-ctl-r:12px;--cp-x:32px;--cp-sheet-r:26px;--cp-sheet-p:16px;/*cp:end*/
   --ds-fg: var(--primary-text-color, #fff); --ds-fg2: color-mix(in srgb, var(--primary-text-color, #fff) 72%, transparent);
   --ds-line: rgba(var(--rgb-primary-text-color, 255,255,255), .12); --ds-soft: rgba(var(--rgb-primary-text-color, 255,255,255), .06);
   --ds-card: var(--ha-card-background, var(--card-background-color, #202226));
@@ -1808,6 +2318,7 @@ ha-card[data-pad="none"] .stats { gap:8px; }
 ha-card[data-pad="none"] > .hero { border-radius:0; }
 ha-card[data-ppad="half"] .sheet { padding:5px; } ha-card[data-ppad="half"] .box { padding:8px 7px 6px; }
 ha-card[data-ppad="none"] .sheet { padding:0; } ha-card[data-ppad="none"] .box { padding:8px 4px 4px; border-radius:24px 24px 0 0; border-inline:0; border-bottom:0; }
+@media (min-width:640px) { ha-card[data-ppad="none"] .box { padding-bottom:12px; border-radius:var(--cp-sheet-r); border:1px solid var(--ds-line); } }
 ${BASE_CSS}
 
 /* Hero */
@@ -1826,10 +2337,33 @@ ${BASE_CSS}
 .sky > svg, .sky > img.mn { position:absolute; left:0; right:0; bottom: calc(100cqw * var(--ds-fx, 0)); width:100%; height: calc(100% - 100cqw * (var(--ds-hx, 0) + var(--ds-fx, 0))); animation: ds-skyin .8s ease; }
 .sky > svg { overflow:visible; }
 .sky > img.mn { object-fit:cover; object-position:60% 100%; transform:scale(1.2); transform-origin:60% 100%; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 calc(min(1, var(--ds-hx, 0) * 1000) * 20%), #000 calc(100% - min(1, var(--ds-fx, 0) * 1000) * 12%), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 calc(min(1, var(--ds-hx, 0) * 1000) * 20%), #000 calc(100% - min(1, var(--ds-fx, 0) * 1000) * 12%), transparent 100%); }
+/* time-of-day photos: photo and light ring are one layer tied to the car (centre of .hbox, image zoom), not to the hero box, so the ring stays around the wheels at
+   every hero height. In the car's own 750x500 pixels the ring centre is 91.1 below the car centre and its outer radius 322: the front wheel (y 385) stands inside the
+   dark groove. --pw is the photo width; it never gets narrower than the card. Above and below the photo its own edge
+   colours (left, middle, right; measured in each photo) continue the sky and the floor. */
+.sky { --cy: calc(50% + 50cqw * (var(--ds-hx, 0) - var(--ds-fx, 0))); --pw: max(101cqw, var(--ds-cvs, 1.08) * 98.44cqw); }
+.sky[data-p="morning"] { background: linear-gradient(90deg, rgb(239,232,228), rgb(195,203,213), rgb(163,183,203)) 0 0 / 100% var(--cy) no-repeat, linear-gradient(90deg, rgb(81,80,84), rgb(67,73,80), rgb(61,67,76)); }
+.sky[data-p="afternoon"] { background: linear-gradient(90deg, rgb(86,144,199), rgb(126,167,209), rgb(49,120,184)) 0 0 / 100% var(--cy) no-repeat, linear-gradient(90deg, rgb(138,137,135), rgb(183,178,171), rgb(120,120,122)); }
+.sky[data-p="evening"] { background: linear-gradient(90deg, rgb(107,110,129), rgb(144,129,140), rgb(148,129,135)) 0 0 / 100% var(--cy) no-repeat, linear-gradient(90deg, rgb(53,50,56), rgb(83,64,59), rgb(81,63,57)); }
+.sky[data-p="night"] { background: linear-gradient(90deg, rgb(5,11,22), rgb(7,13,27), rgb(13,23,37)) 0 0 / 100% var(--cy) no-repeat, linear-gradient(90deg, rgb(36,43,51), rgb(67,67,70), rgb(30,39,48)); }
+.sky > img.mn.sk, .sky > svg.lkring { right:auto; bottom:auto; left: calc(50% - var(--pw) * .4994); top: calc(var(--cy) + var(--ds-cvs, 1.08) * 12.15cqw - var(--pw) * .53443); width: var(--pw); height: calc(var(--pw) * .70389); }
+.sky > img.mn.sk { object-fit:fill; transform:none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16%, #000 90%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 16%, #000 90%, transparent 100%); }
+/* lock state circle on the time-of-day photos: the theme colour when locked (like the lock button), orange when unlocked, nothing when unknown */
+.sky > svg.lkring { display:none; }
+.hero[data-lock="locked"] .sky > svg.lkring { display:block; --lk: var(--ds-ac, var(--ds-ok)); } .hero[data-lock="unlocked"] .sky > svg.lkring { display:block; --lk: var(--ds-warnlock); }
+/* no blend mode: the circle on the floor is white, and a screen blend would wash the colour out by day */
+.lkring stop { stop-color: rgb(var(--lk)); transition: stop-color .4s ease; } .lkring path { transition: fill .4s ease; }
+.lkring .rim { fill: rgb(var(--lk)); opacity:.5; } .lkring .line { fill: rgb(var(--lk)); opacity:.95; } .lkring .core { fill: color-mix(in srgb, rgb(var(--lk)) 72%, white); opacity:.8; }
 .sky > img.bg { position:absolute; inset:-6%; width:112%; height:112%; object-fit:cover; object-position:60% 100%; filter: blur(26px) brightness(.85) saturate(1.1); display: var(--ds-bgd, none); }
 .sky[data-p="morning"] { --sk: 120,170,230; } .sky[data-p="afternoon"] { --sk: 90,150,220; } .sky[data-p="evening"] { --sk: 150,90,130; } .sky[data-p="night"] { --sk: 24,34,78; }
 .sky[data-p]:not([data-p^="neon"])::before { content:""; position:absolute; left:0; right:0; top:0; height: calc(100cqw * var(--ds-hx, 0) + 10%); background: linear-gradient(to bottom, rgba(var(--sk, 0,0,0), .38), transparent); opacity: calc(min(1, var(--ds-hx, 0) * 1000)); }
 @keyframes ds-skyin { from { opacity:0 } }
+/* Top view road: tied to the car (centre of .hbox, car zoom), not to the hero box */
+.sky > svg.road { bottom:auto; height:78cqw; top: calc(50% + 50cqw * (var(--ds-hx, 0) - var(--ds-fx, 0))); transform: translateY(-50%) scale(calc(var(--ds-tvs, .96) / .96)); }
+.hero[data-lamps] :is(.rd-h, .rd-t) { display:none; } /* the car reports its lamps: they are drawn on the car (.lmp) as they are, not by the road */
+/* Top view parking bay: same anchor as the road; the charger layer lies over the car */
+.sky > svg.bay, .bayover > svg.bay { position:absolute; left:0; width:100%; height:76.39cqw; top: calc(50% + 50cqw * (var(--ds-hx, 0) - var(--ds-fx, 0))); bottom:auto; overflow:visible; transform: translateY(-50%) scale(calc(var(--ds-tvs, .96) / .96 * 1.05)); }
+.bayover { position:absolute; inset:0; z-index:1; pointer-events:none; overflow:hidden; } .hero:not([data-style="carview"]) .bayover { display:none; }
 .hero[data-style="carview"] .shade-left { width:46%; background: linear-gradient(90deg, rgba(0,0,0,.6), rgba(0,0,0,.28) 60%, transparent); }
 .hero[data-style="carview"] { background: radial-gradient(ellipse 72% calc(.6 * 100cqw / var(--ds-ar0, 1.4)) at 56% calc(100% - .24 * 100cqw / var(--ds-ar0, 1.4)), #3b4654 0%, #1a1e25 58%, #0e0f13 100%); }
 .cva::before, .cvb::before { content:""; position:absolute; pointer-events:none; background: radial-gradient(ellipse at center, rgba(0,0,0,.72), rgba(0,0,0,.3) 45%, transparent 72%); filter: blur(6px); }
@@ -1873,27 +2407,44 @@ ${BASE_CSS}
 /* Unlocked: the door handles light up (amber, with a soft pulsing glow) */
 .hdl { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; opacity:0; transition: opacity .4s ease; filter: drop-shadow(0 0 2px rgba(var(--ds-warn), .95)) drop-shadow(0 0 7px rgba(var(--ds-warn), .6)); }
 .hero.unlocked .hdl { opacity:1; }
-.hdl rect { fill: rgb(var(--ds-warn)); animation: ds-hdl 2.4s ease-in-out infinite; } .hdl rect.off { display:none; }
+.hdl rect { fill: rgb(var(--ds-warnlock)); animation: ds-hdl 2.4s ease-in-out infinite; } .hdl rect.off { display:none; }
 @keyframes ds-hdl { 0%, 100% { opacity:.72; } 50% { opacity:1; } }
 /* Turn signals: the lamp strips blink like the car's LEDs (soft glow, tapered ends, semi-transparent), only while the sensor is on */
+/* lamp artwork, the same in every theme: the one amber of every signal lamp, the red of the tail lamps, the white of the light on the floor */
+.cva, .cvt { --lamp-amber: 255,150,24; --lamp-red: 255,64,52; --lamp-white: 247,248,246; }
+/* lamps drawn in code (companion-vehicle-view.js): data-l = the lamp, .on = lit, .sg = a signal, on the beat of the others */
+.lmp, .hlo { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
+.lmp [data-l] { opacity:0; transition: opacity .35s ease; } .lmp [data-l].on { opacity:1; } .lmp .sg { transition:none; }
+.cva.flip .lmp :is([data-l="beam"], [data-l="high"]).on { opacity:.7; } /* the mirrored car lights the clear side of the picture; on the left the light lies under the shade behind the writing */
+.lmp path, .hlo path { fill:none; stroke: rgb(255,255,255); stroke-linecap:round; } .lmp path.lr { stroke: rgb(var(--lamp-red)); } .lmp path.la { stroke: rgb(var(--lamp-amber)); }
+.lmp stop { stop-color: rgb(var(--lamp-white)); } .hlo stop { stop-color: rgb(255,240,214); } :is(.lmp, .hlo) stop.lr { stop-color: rgb(var(--lamp-red)); } .lmp stop.la { stop-color: rgb(var(--lamp-amber)); }
+.lmp .sg.on { animation: ds-trn .7s linear infinite; } @media (prefers-reduced-motion: reduce) { .lmp [data-l] { transition:none; } .lmp .sg.on { animation:none; opacity:.9; } }
+/* Welcome light: once, when the lock opens. Nothing of it exists before or after, so it never looks like a lamp that stays on. */
+.hlo { display:none; } :is(.cva, .cvt).hello .hlo { display:block; } .hlo.hw { left:31.333%; top:43%; width:14.667%; height:9%; background: rgb(255,255,255); -webkit-mask-size:100% 100%; mask-size:100% 100%; }
+.hello .hp { animation: ds-hello-p 1.6s ease-in-out both; } .hello .hl { animation: ds-hello-l 1.6s ease-in-out both; } .hello .hw { animation: ds-hello-w 1.6s ease-in-out both; }
+@keyframes ds-hello-p { 0% { opacity:0; transform: scale(.47); } 35% { opacity:1; transform:none; } 80% { opacity:1; } 100% { opacity:0; transform:none; } }
+@keyframes ds-hello-l { 0%, 15% { opacity:0; } 65%, 80% { opacity:1; } 100% { opacity:0; } }
+@keyframes ds-hello-w { 0%, 15% { opacity:.95; clip-path: inset(-40% 100% -40% -10%); } 65%, 80% { opacity:.95; clip-path: inset(-40% -15% -40% -10%); } 100% { opacity:0; clip-path: inset(-40% -15% -40% -10%); } }
 .trn { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
 .trn g { fill:none; stroke-linecap:round; opacity:0; }
 .trn g.on { animation: ds-trn .7s linear infinite; }
 .trn .gl { stroke-width:7; stroke-opacity:.5; filter: blur(2.6px); }
-.trn .cr { stroke-opacity:.9; filter: drop-shadow(0 0 1.2px rgba(var(--ds-warn), .8)); }
+.trn .cr { stroke-opacity:.9; filter: drop-shadow(0 0 1.2px rgba(var(--lamp-amber), .8)); }
 @keyframes ds-trn { 0%, 46% { opacity:1; } 52%, 96% { opacity:.03; } 100% { opacity:1; } }
-@media (prefers-reduced-motion: reduce) { .trn g.on { animation:none; opacity:.9; } .amb.on { animation:none; opacity:.9; } }
+@media (prefers-reduced-motion: reduce) { .trn g.on { animation:none; opacity:.9; } }
 /* Position lamp (DRL): the daylight line and the triangle are tinted (dim = off, bright = on); on top the turn signal flashes amber on the line only. High beam = the low beam layer twice as strong. */
 .tnt, .amb { position:absolute; left:31.333%; top:43%; width:14.667%; height:9%; pointer-events:none; -webkit-mask-size:100% 100%; mask-size:100% 100%; }
 .tnt { background: rgb(28,32,40); opacity:.6; transition: opacity .25s; }
 .tnt.lit { background: linear-gradient(rgb(255,255,255), rgb(238,240,242)); opacity:.85; filter: drop-shadow(0 0 3px rgba(255,255,255,.85)); }
 .amb { background: linear-gradient(rgb(255,176,40), rgb(255,128,0)); opacity:0; filter: drop-shadow(0 0 2px rgba(255,150,20,.9)) drop-shadow(0 0 6px rgba(255,120,0,.55)); }
-.amb.on { animation: ds-trn .7s linear infinite; }
+.amb.on { animation: ds-trn .7s linear infinite; } @media (prefers-reduced-motion: reduce) { .amb.on { animation:none; opacity:.9; } } /* after the rule it switches off */
 .trn g.drlc { opacity:0; transition: opacity .25s; }
 .trn g.drlc.lit { opacity:1; }
 .trn .dgw { stroke:rgb(255,255,255); stroke-width:5; stroke-opacity:.5; filter: blur(2.2px); }
 .trn .dcw { stroke:#fff; stroke-width:1.8; filter: drop-shadow(0 0 1.5px rgba(255,255,255,.9)); }
 .cva img.hb { mix-blend-mode: screen; filter: brightness(1.5); }
+/* the beam picture keeps the glow at the two headlamps and what lies outside the car: no white haze over the bumper; the light on the floor is .lmp */
+.cva img[data-n="low_beam_on"] { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 750 500' preserveAspectRatio='none'%3E%3Cdefs%3E%3CradialGradient id='g'%3E%3Cstop offset='.35' stop-color='white'/%3E%3Cstop offset='1' stop-color='white' stop-opacity='0'/%3E%3C/radialGradient%3E%3ClinearGradient id='d' x1='0' x2='1' y1='0' y2='0'%3E%3Cstop offset='.2' stop-color='white' stop-opacity='.9'/%3E%3Cstop offset='.55' stop-color='white' stop-opacity='.24'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M-20 0H106V318L112 331L150 342L250 346H420V520H-20Z' fill='url(%23d)' stroke='white' stroke-width='6' stroke-opacity='.1'/%3E%3Cellipse cx='270' cy='298' rx='54' ry='30' fill='url(%23g)'/%3E%3Cellipse cx='112' cy='278' rx='26' ry='22' fill='url(%23g)'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 750 500' preserveAspectRatio='none'%3E%3Cdefs%3E%3CradialGradient id='g'%3E%3Cstop offset='.35' stop-color='white'/%3E%3Cstop offset='1' stop-color='white' stop-opacity='0'/%3E%3C/radialGradient%3E%3ClinearGradient id='d' x1='0' x2='1' y1='0' y2='0'%3E%3Cstop offset='.2' stop-color='white' stop-opacity='.9'/%3E%3Cstop offset='.55' stop-color='white' stop-opacity='.24'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M-20 0H106V318L112 331L150 342L250 346H420V520H-20Z' fill='url(%23d)' stroke='white' stroke-width='6' stroke-opacity='.1'/%3E%3Cellipse cx='270' cy='298' rx='54' ry='30' fill='url(%23g)'/%3E%3Cellipse cx='112' cy='278' rx='26' ry='22' fill='url(%23g)'/%3E%3C/svg%3E"); -webkit-mask-size:100% 100%; mask-size:100% 100%; }
 .cva.flip { transform: scaleX(-1); }
 .cva .pl { position:absolute; display:none; pointer-events:none; background-repeat:no-repeat; transform: scaleX(-1) rotate(-14deg); -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent), linear-gradient(0deg, transparent, #000 22%, #000 78%, transparent); -webkit-mask-composite: source-in; mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent), linear-gradient(0deg, transparent, #000 22%, #000 78%, transparent); mask-composite: intersect; }
 .cva.flip .pl { display:block; }
@@ -1902,7 +2453,7 @@ ${BASE_CSS}
 .chs { position:absolute; left:0; right:0; top:50%; transform: translateY(-50%); aspect-ratio: 1344 / 756; }
 .chs img, .chs-fx { position:absolute; inset:0; width:100%; height:100%; }
 .chs img { opacity:0; transition: opacity .35s ease; } .chs img.on { opacity:1; }
-.chs .chs-bg { -webkit-mask-image: linear-gradient(transparent, #000 22%); mask-image: linear-gradient(transparent, #000 22%); }
+.chs .chs-bg { -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 72%, transparent); mask-image: linear-gradient(transparent, #000 22%, #000 72%, transparent); } /* fades at both ends: a hero taller than the picture must not show a cut edge */
 .chs-fx path { fill:none; stroke-linecap:round; }
 /* the charger's light strip: the picture's own strip is covered with dark glass, then drawn in the theme colour (steady while plugged in, pulsing with the light pulse) */
 .chs-ledbg { stroke:#0a0b0d; stroke-width:7; filter: blur(.8px); }
@@ -1910,25 +2461,33 @@ ${BASE_CSS}
 .chs-ledc { stroke: rgb(var(--ds-ac)); stroke-width:3.2; }
 .hero[data-fx~="port"] .chs-ledl { animation: chs-led 1.6s ease-in-out infinite; }
 @keyframes chs-led { 0%,100% { opacity:.3; } 50% { opacity:1; } }
-/* cable flow: the cable breathes in the theme colour and a light with a fading tail travels from the charger to the car (the path is 868 units long) */
+/* cable flow (drawn twice as thick as the photo's cable so it reads on small screens): the cable breathes in the theme colour and a light with a fading tail travels from the charger to the car (the path is 868 units long) */
 .chs-cab, .chs-sw { display:none; }
 .hero[data-fx~="flow"] .chs-cab, .hero[data-fx~="sweep"] .chs-sw { display:inline; }
 .chs-cab path { stroke: rgb(var(--ds-ac)); }
-.chs-br { stroke-width:12; filter: blur(4px); animation: chs-br 2.6s ease-in-out infinite; }
-.chs-brc { stroke-width:3; animation: chs-brc 2.6s ease-in-out infinite; }
+.chs-br { stroke-width:24; filter: blur(6px); animation: chs-br 2.6s ease-in-out infinite; }
+.chs-brc { stroke-width:6; animation: chs-brc 2.6s ease-in-out infinite; }
 @keyframes chs-br { 0%,100% { opacity:.05; } 50% { opacity:.22; } }
 @keyframes chs-brc { 0%,100% { opacity:.2; } 50% { opacity:.5; } }
 .chs-fx .chs-c { stroke-linecap:butt; animation: chs-cm 2.4s cubic-bezier(.45,0,.55,1) infinite; }
-.chs-c1 { stroke-width:14.4; opacity:.14; stroke-dasharray: 0 0 180 1088; filter: blur(3px); }
-.chs-c2 { stroke-width:9.9; opacity:.26; stroke-dasharray: 0 60 120 1088; filter: blur(3px); }
-.chs-c3 { stroke-width:6.3; opacity:.5; stroke-dasharray: 0 115 65 1088; filter: drop-shadow(0 0 3px rgb(var(--ds-ac))); }
-.chs-c4 { stroke-width:3.8; opacity:1; stroke-dasharray: 0 156 24 1088; filter: drop-shadow(0 0 3px rgb(var(--ds-ac))); }
+.chs-c1 { stroke-width:28.8; opacity:.14; stroke-dasharray: 0 0 180 1088; filter: blur(3px); }
+.chs-c2 { stroke-width:19.8; opacity:.26; stroke-dasharray: 0 60 120 1088; filter: blur(3px); }
+.chs-c3 { stroke-width:12.6; opacity:.5; stroke-dasharray: 0 115 65 1088; filter: drop-shadow(0 0 3px rgb(var(--ds-ac))); }
+.chs-c4 { stroke-width:7.6; opacity:1; stroke-dasharray: 0 156 24 1088; filter: drop-shadow(0 0 3px rgb(var(--ds-ac))); }
 @keyframes chs-cm { from { stroke-dashoffset:180; } to { stroke-dashoffset:-868; } }
 /* light sweep: a band in the theme colour that passes over the car only */
 .chs-sw { mix-blend-mode: screen; } .chs-bandg stop { stop-color: rgb(var(--ds-ac)); }
 .chs-band { animation: chs-band 3.4s ease-in-out infinite; }
 @keyframes chs-band { from { transform: translateX(0); } to { transform: translateX(980px); } }
 @media (prefers-reduced-motion: reduce) { .chs-fx *, .hero[data-fx~="port"] .chs-ledl { animation:none !important; } .chs-c, .chs-sw { display:none !important; } .chs-br { opacity:.15; } .chs-brc { opacity:.4; } }
+/* top view: the same cable flow along the drawn cable (only while charging, when the chosen effect includes it) */
+.by-flow { display:none; } .hero[data-fx~="flow"] .by-flow { display:inline; }
+.by-flow path { fill:none; stroke: rgb(var(--ds-ac)); stroke-linecap:round; }
+.by-flow .br { stroke-width:18; filter: blur(5px); animation: chs-br 2.6s ease-in-out infinite; } .by-flow .brc { stroke-width:5; animation: chs-brc 2.6s ease-in-out infinite; }
+.by-flow .c { stroke-linecap:butt; animation: chs-cm 2.4s cubic-bezier(.45,0,.55,1) infinite; }
+.by-flow .c1 { stroke-width:22; opacity:.16; stroke-dasharray: 0 0 180 1088; filter: blur(3px); } .by-flow .c2 { stroke-width:15; opacity:.3; stroke-dasharray: 0 60 120 1088; filter: blur(3px); }
+.by-flow .c3 { stroke-width:10; opacity:.6; stroke-dasharray: 0 115 65 1088; filter: drop-shadow(0 0 3px rgb(var(--ds-ac))); } .by-flow .c4 { stroke-width:6; stroke-dasharray: 0 156 24 1088; filter: drop-shadow(0 0 3px rgb(var(--ds-ac))); }
+@media (prefers-reduced-motion: reduce) { .by-flow path { animation:none !important; } .by-flow .c { display:none; } .by-flow .br { opacity:.15; } .by-flow .brc { opacity:.4; } }
 .shade-top, .shade-bot { position:absolute; left:0; right:0; pointer-events:none; z-index:5; }
 .shade-top { top:0; height:38%; background: linear-gradient(180deg, rgba(0,0,0,.72), transparent); }
 .shade-left { position:absolute; left:0; top:0; bottom:0; width:62%; pointer-events:none; z-index:5; background: linear-gradient(90deg, rgba(0,0,0,.78), rgba(0,0,0,.45) 55%, transparent); }
@@ -1957,6 +2516,7 @@ ${BASE_CSS}
 /* the buttons at the top right are grouped into ONE glass capsule: same height/alignment, readable over the moon, clouds or a white car */
 .meta { display:flex; align-items:center; gap:2px; margin: -4px -6px 0 0; padding:3px; border-radius:999px; background: rgba(10,11,15,.08); border:1px solid rgba(255,255,255,.18); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); box-shadow: 0 2px 10px rgba(0,0,0,.35); }
 .meta .rfs { width:30px; height:30px; background:transparent !important; border:0 !important; box-shadow:none !important; backdrop-filter:none; -webkit-backdrop-filter:none; }
+.meta .rfs::before { content:""; position:absolute; inset:-7px -1px; border-radius:12px; } /* 44px high touch area around the 30px button */
 .meta .rfs:not(:last-child)::after { content:""; position:absolute; right:-1px; top:8px; bottom:8px; width:1px; background: rgba(255,255,255,.14); }
 .meta .rfs:not(:last-child)[hidden]::after { display:none; }
 .meta .rfs.ok { background: rgba(var(--ds-ok), .16) !important; } .meta .rfs.bad { background: rgba(var(--ds-bad), .16) !important; }
@@ -1994,7 +2554,7 @@ ${BASE_CSS}
 @keyframes ds-glow { 0%,100% { opacity:.30 } 50% { opacity:1 } }
 @keyframes ds-core { 0%,100% { opacity:.25 } 55% { opacity:1 } }
 /* Notification: a small glass capsule in the centre (bottom or top), with an icon, a colour per type and a timeline; tap to close. It does not span the full width so it does not cover the buttons and information. */
-.toast { --tc: 255,255,255; position:absolute; left:50%; right:auto; bottom:12px; top:auto; z-index:40; display:flex; align-items:center; gap:9px; width:max-content; max-width:calc(100% - 28px); box-sizing:border-box; padding:8px 15px 8px 12px; overflow:hidden; font-size:13px; font-weight:500; line-height:1.3; color:#fff;
+.toast { --tc: 255,255,255; position:absolute; left:50%; right:auto; bottom:58px; top:auto; /* above the status line */ z-index:40; display:flex; align-items:center; gap:9px; width:max-content; max-width:calc(100% - 28px); box-sizing:border-box; padding:8px 15px 8px 12px; overflow:hidden; font-size:13px; font-weight:500; line-height:1.3; color:#fff;
   border-radius:999px; border:1px solid rgba(var(--tc), .6); background: linear-gradient(0deg, rgba(var(--tc), .16), rgba(var(--tc), .16)), rgba(10,11,15,.9); box-shadow: 0 6px 20px rgba(0,0,0,.5);
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); opacity:0; transform: translate(-50%, 14px) scale(.96); pointer-events:none; transition: opacity .22s ease, transform .26s cubic-bezier(.2,.8,.2,1); }
 .toast .i { --is:18px; flex:none; color: rgb(var(--tc)); } .toast .tm { min-width:0; overflow-wrap:anywhere; }
@@ -2002,7 +2562,7 @@ ${BASE_CSS}
 @keyframes ds-toast { to { transform: scaleX(0); } }
 .toast.pos-top { top:12px; bottom:auto; transform: translate(-50%, -14px) scale(.96); }
 .toast.show { opacity:1; transform: translate(-50%, 0) scale(1); pointer-events:none; }
-.toast.ok { --tc: var(--ds-ok); } .toast.warn { --tc: var(--ds-warn); } .toast.error { --tc: var(--ds-bad); } .toast.info { --tc: var(--ds-info); }
+.toast.ok { --tc: var(--ds-ok); } .toast.warn { --tc: var(--ds-warn); } .toast.error { --tc: var(--ds-bad); } .toast.info { --tc: var(--ds-info); } .toast.warn[data-k="unlock"] { --tc: var(--ds-warnlock); }
 @media (prefers-reduced-motion: reduce) { .toast { transition: opacity .01s; } .toast .tp { animation:none; display:none; } }
 
 /* Buttons (round, like the app) */
@@ -2019,17 +2579,20 @@ ${BASE_CSS}
 .actions.fit .cell { flex:1 1 0; } .actions.fit .act { --bs: clamp(32px, 11cqw, 52px); }
 .cell { --c: var(--ds-info); display:flex; flex-direction:column; align-items:center; gap:6px; min-width:0; }
 .cell.warn { --c: var(--ds-warn); } .cell.bad { --c: var(--ds-bad); }
-.cell .cap { max-width:100%; font-size:12px; line-height:1.15; text-align:center; color: var(--ds-fg2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.cell .cap.t { color: var(--ds-fg); font-weight:600; font-size:12.5px; }
+/* a long word gets the gap between two buttons and, on a narrow card, a slightly smaller size before it is cut */
+.cell .cap { max-width:calc(100% + 4px); margin-inline:-2px; font-size:clamp(10px, 3.1cqw, 12px); line-height:1.15; text-align:center; color: var(--ds-fg2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cell .cap.t { color: var(--ds-fg); font-weight:600; font-size:clamp(10.5px, 3.25cqw, 12.5px); }
 .cell .cap.s.wait { white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; text-wrap:balance; } /* the waiting text (Car waking up · 12s) wraps instead of being cut with … */
 .cell.warn .cap.s, .cell.bad .cap.s { color: rgb(var(--c)); }
 .act { --c: var(--ds-info); position:relative; flex:none; display:grid; place-items:center; width: var(--bs); height: var(--bs); padding:0; cursor:pointer; border-radius:50%;
   border:1px solid var(--ds-line); background: var(--ds-soft); color: var(--ds-fg);
   -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring), background .25s ease, border-color .25s ease, box-shadow .25s ease; }
-.act .i { width: 46%; height: 46%; color: var(--ds-fg); transition: color .25s ease; } .act .i.w { width: 72%; height: auto; }
+.act .i { width: 46%; height: 46%; stroke-width: 1.65; overflow: visible; color: var(--ds-fg); transition: color .25s ease; } .act .i.w { width: 72%; height: auto; }
 .act.ok { --c: var(--ds-ac); } .cell.ok { --c: var(--ds-ac); }
 .act.warn { --c: var(--ds-warn); } .act.bad { --c: var(--ds-bad); }
 .act.warn:not(.on), .act.bad:not(.on) { border-color: rgba(var(--c), .55); } .act.warn:not(.on) .i, .act.bad:not(.on) .i { color: rgb(var(--c)); }
+/* the lock button of an unlocked car: the same orange as the circle under the car */
+.act.warn[data-id="lock"], .cell.warn:has(> .act[data-id="lock"]) { --c: var(--ds-warnlock); }
 .act.on { background: rgb(var(--c)); border-color: transparent; box-shadow: 0 6px 18px rgba(var(--c), .35); }
 .act.on .i { color:#fff; } .act.on.warn .i { color:#1d1400; }
 .act { --cp-press:.92; } .act:focus-visible { outline: 2px solid rgb(var(--c)); outline-offset: 2px; }
@@ -2053,7 +2616,7 @@ ha-card[data-pfx="neon"] .act .ring { display:none; } ha-card[data-pfx="neon"] .
 .status { position:absolute; left:18px; bottom:14px; min-height:36px; z-index:8; max-width: 62%; display:flex; align-items:center; gap:10px; color:#fff; text-shadow: 0 1px 10px rgba(0,0,0,.65); }
 .status .i { --is: 24px; color: rgb(var(--st)); filter: drop-shadow(0 1px 6px rgba(0,0,0,.6)); }
 .status .t { font-size: 14px; font-weight: 600; line-height:1.2; } .status .s { font-size: 11.5px; opacity:.78; margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.status > div { min-width:0; }
+.status > div { min-width:0; } .status .rl .cw { min-width:0; grid-template-columns:minmax(0,1fr); } .status .rf { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 /* rolling message under the status (status_sub): same motion as "Charging now" */
 .status .s.ok { color: rgb(var(--ds-ok)); opacity:1; } .status .s.w { color: rgb(var(--ds-warn)); opacity:1; } .status .rf.ok { color: rgb(var(--ds-ok)); } .status .rf.w { color: rgb(var(--ds-warn)); } .status .rl.ticker .rf.ok { color: rgba(255,255,255,.74); }
 .status .rl { display:flex; align-items:center; gap:8px; } .status .rl .cw { display:grid; overflow:hidden; white-space:nowrap; line-height:1.4; }
@@ -2096,7 +2659,7 @@ ha-card[data-pfx="neon"] .act .ring { display:none; } ha-card[data-pfx="neon"] .
     linear-gradient(to top, color-mix(in srgb, var(--card-background-color) 92%, transparent) 0%, color-mix(in srgb, var(--card-background-color) 60%, transparent) 24%, transparent 48%); }
 .locamb-b { position:absolute; left:0; right:0; bottom:0; z-index:2; display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; padding:0 12px 12px; border:0; background:none; color:var(--primary-text-color); font:inherit; text-align:start; cursor:pointer; }
 .locamb-b:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:-2px; }
-.locamb-k { flex-basis:100%; font-size:9.5px; letter-spacing:.16em; text-transform:uppercase; font-weight:800; color:var(--ds-fg2); }
+.locamb-k { flex-basis:100%; font-size:10.5px; font-weight:800; color:var(--ds-fg2); }
 .locamb-c { flex-basis:100%; margin:0; font-size:11px; color:var(--ds-fg2); }
 .locamb-c:empty, .locamb-c[hidden] { display:none; }
 
@@ -2150,7 +2713,7 @@ ha-card[data-pfx="neon"] .act .ring { display:none; } ha-card[data-pfx="neon"] .
     linear-gradient(to top, color-mix(in srgb, var(--card-background-color) 94%, transparent) 0%, color-mix(in srgb, var(--card-background-color) 82%, transparent) 32%, transparent 52%); }
 .hmap-info { position:absolute; left:18px; right:62px; bottom:14px; z-index:4; display:grid; gap:2px; color:var(--primary-text-color); }
 /* The label sits over map tiles: the primary token, slightly soft, stays readable on light and on dark tiles. */
-.hmap-k { font-size:10px; letter-spacing:.16em; text-transform:uppercase; font-weight:800; color:color-mix(in srgb, var(--primary-text-color) 82%, transparent); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hmap-k { font-size:11px; font-weight:800; color:color-mix(in srgb, var(--primary-text-color) 82%, transparent); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .hmap-info b { font-size:clamp(18px, 4.8vw, 22px); font-weight:750; line-height:1.15; overflow-wrap:anywhere; }
 .hmap.muted .hmap-info b { font-size:clamp(16px, 4.2vw, 19px); font-weight:650; }
 .hmap-info small { font-size:12px; line-height:1.35; color:var(--ds-fg2); overflow-wrap:anywhere; }
@@ -2166,7 +2729,7 @@ ha-card[data-pfx="neon"] .act .ring { display:none; } ha-card[data-pfx="neon"] .
    control sits in the top-left corner, and a white title over a bright map has no contrast. */
 .hero[data-hmap="1"] .hbox, .hero[data-hmap="1"] .status, .hero[data-hmap="1"] .tells, .hero[data-hmap="1"] .fxs,
 .hero[data-hmap="1"] .shade-left, .hero[data-hmap="1"] .shade-top, .hero[data-hmap="1"] .shade-bot,
-.hero[data-hmap="1"] .sky, .hero[data-hmap="1"] .fx, .hero[data-hmap="1"] .title, .hero[data-hmap="1"] .plate { visibility:hidden; opacity:0; }
+.hero[data-hmap="1"] .sky, .hero[data-hmap="1"] .bayover, .hero[data-hmap="1"] .fx, .hero[data-hmap="1"] .title, .hero[data-hmap="1"] .plate { visibility:hidden; opacity:0; }
 .hero[data-hmap="1"] .foot { display:none; }
 .hero[data-hmap="1"] .total { display:none; }
 @media (prefers-reduced-motion: reduce) { .hmap { transition:none; } .loc-chev { transition:none; } }
@@ -2179,10 +2742,67 @@ ha-card[data-pfx="neon"] .act .ring { display:none; } ha-card[data-pfx="neon"] .
 
 /* ── The shared window in the card's own box ──
  * The map is the surface, so the box gives it every pixel: no padding, no gap, no separate card around it. */
-.box.loc { padding:0; gap:0; }
-.box.loc.wide { max-width:720px; }
 /* A section on the card follows the same width and edges as the other sections. */
 ha-card[data-pad="none"] > .locsec { margin-inline:3px; }
+${TRIPS_CSS}
+/* Departure (companion-departure.js): what the design kit does not have. Every tone is a design token. */
+.dpbox [data-s] { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; min-width:0; }
+.dpbox [data-s]:empty, .dpbox [data-dp-parts][hidden] { display:none; }
+.dpbox [data-s]:focus, .dpbox .hd h3:focus { outline:0; }
+.dpbox .dk-clock { width:max-content; max-width:100%; margin:6px auto 4px; }
+.dp-time { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:2px 0; }
+.dpbox .dp-time > .dk-clock { flex:0 1 auto; min-width:0; margin:0; }
+.dpbox [data-s$="-set"] { border-top:0; }
+.dp-x { margin:0; padding:0; border:0; background:none; color:inherit; font-family:inherit; text-align:start; cursor:pointer; }
+.dp-more { flex:none; margin:0 -6px; pointer-events:none; }
+.dp-more > .dk-chev { width:18px; height:18px; }
+.dp-x[aria-expanded="true"] + .dp-more > .dk-chev { transform:rotate(180deg); }
+.dpbox .dk-row { position:relative; }
+/* the whole line opens its setting, not only the words; the switch stays above it */
+.dp-x::after { content:""; position:absolute; inset:0; }
+.dpbox .dk-tg { z-index:1; }
+.dpbox [data-dp-notes] { display:grid; gap:4px; }
+.dpbox [data-dp-notes]:empty { display:none; }
+/* while a new estimate is on its way the old one steps back a little, only when it takes long enough to see */
+.dpbox [data-s="line"] { transition:opacity .2s ease; }
+.dpbox [data-soon] [data-s="line"] { opacity:.45; transition-delay:.5s; }
+.dpbox .dk-go.dp-soon:disabled { opacity:.82; }
+.dp-st { display:grid; place-items:center; flex:none; width:26px; height:26px; border-radius:50%; background:rgba(var(--dk-t), .16); color:color-mix(in srgb, rgb(var(--dk-t)) var(--cp-ink-keep, 100%), var(--primary-text-color)); }
+.dp-st > svg { --is:16px; width:16px; height:16px; }
+.dpbox .dp-line { gap:9px; padding:16px 14px 12px; }
+.dp-bar { position:relative; height:12px; overflow:hidden; border-radius:6px; background:color-mix(in srgb, var(--primary-text-color) 12%, transparent); }
+.dp-bar > i { position:absolute; top:0; bottom:0; border-radius:6px; background:rgb(var(--dk-t)); }
+.dp-bar[data-open] > i:first-child { background:linear-gradient(90deg, rgb(var(--dk-t)), rgba(var(--dk-t), .15)); }
+.dp-lab { position:relative; height:34px; font-size:12px; line-height:1.35; color:var(--cp-muted-text, var(--secondary-text-color)); }
+.dp-lab > span { position:absolute; top:0; text-align:center; white-space:nowrap; transform:translateX(-50%); }
+.dp-lab b { display:block; font-size:13px; color:var(--primary-text-color); font-variant-numeric:tabular-nums; }
+[data-dep-entry] { margin-top:12px; }
+[data-dep-entry]:empty { display:none; }
+@media (max-width:360px) { .dp-lab { font-size:11px; } .dp-lab b { font-size:12px; } .dp-time { gap:4px; } }
+@media (min-width:640px) { .box.wide.dpbox { max-width:560px; } }
+@media (prefers-reduced-motion:reduce) { .dpbox [data-s="line"] { transition:none; } }
+@media (max-width:330px) {
+  .dpbox .dk-row { gap:8px; padding-inline:9px; }
+  .dpbox .dk-x { font-size:12.8px; letter-spacing:-.01em; }
+  .dpbox .dk-x small { letter-spacing:0; }
+  .dpbox .dk-g { width:28px; height:28px; }
+  .dpbox .dk-g > svg { --is:17px; }
+  .dp-more { margin:0 -7px 0 -8px; }
+  .dp-more > .dk-chev { width:15px; height:15px; }
+  .dpbox .dk-go { padding-inline:8px; font-size:14px; }
+}
+/* Xmas mode (companion-xmas.js): a winter picture that moves and scales with the car, like the lock ring. Its floor circle has its centre at .93945 of its width. */
+.sky[data-p="xmas"] { --sk: 8,18,44; --sw: max(100cqw, var(--ds-cvs, 1.08) * 92.593cqw); --st: calc(var(--cy) + var(--ds-cvs, 1.08) * 12.15cqw - var(--sw) * .93945); background: linear-gradient(rgb(9,20,48) 0 55%, rgb(24,28,48) 100%); }
+.sky > img.xms, .sky > canvas.xml { position:absolute; left: calc(50% - var(--sw) * .5); top: var(--st); width: var(--sw); height: calc(var(--sw) * 1.13864); }
+.sky > img.xms { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 8%, #000 94%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 8%, #000 94%, transparent 100%); }
+.sky > canvas.xml { top: calc(var(--st) + var(--sw) * .45455); height: calc(var(--sw) * .36364); }
+.xmf { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; } .xmn { z-index:1; }
+.xmc { position:absolute; left:13.753%; top:21.163%; width:77.16%; height:50.506%; pointer-events:none; transition: opacity .35s ease; } .xmc.open { opacity:0; } .xmc canvas { position:absolute; inset:0; width:100%; height:100%; }
+.xmb { position:absolute; right:46px; bottom:12px; z-index:9; display:grid; place-items:center; width:26px; height:26px; padding:0; border-radius:50%; border:1px solid rgba(255,255,255,.16); background: rgba(10,11,15,.55); cursor:pointer; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.xmb::after { content:""; position:absolute; inset:-10px -5px -10px -15px; } /* 44px touch area that stays clear of the Settings gear */
+.xmb svg { width:17px; height:17px; } .xmb .t { fill: rgba(255,255,255,.55); } .xmb .o { fill: rgba(255,255,255,.85); }
+.xmb[aria-pressed="true"] { background: rgba(12,58,36,.85); border-color: rgba(255,206,110,.75); } .xmb[aria-pressed="true"] .t { fill: rgb(64,184,108); } .xmb[aria-pressed="true"] .o { fill: rgb(255,214,110); } .xmb[aria-pressed="true"] .o.r { fill: rgb(255,92,80); }
+.xmb.solo { right:12px; } .xmb.up { bottom:58px; right:12px; } .hero[data-hmap="1"] .xmb { display:none; }
 /* Temperature / battery tiles */
 .stats { display:grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .t2 { position:relative; overflow:hidden; min-height:118px; padding: 10px 14px 12px; border-radius: var(--ds-tr); background: var(--ds-soft); border:1px solid var(--ds-line); text-align:left; color: var(--ds-fg); }
@@ -2190,20 +2810,20 @@ ha-card[data-pad="none"] > .locsec { margin-inline:3px; }
 .t2 .tt { position:relative; z-index:1; font-size: 14.5px; font-weight: 600; letter-spacing:-.01em; }
 .t2 .ts { margin-top: 2px; font-size: 12.5px; color: var(--ds-fg2); line-height:1.35; }
 .t2 .ts b { font-weight:600; color: var(--ds-fg); font-size: 13px; }
-.cmf { --hc:251,146,60; position:relative; z-index:2; display:flex; flex-wrap:wrap; gap:4px; width:max-content; max-width:calc(100% - 79px); min-width:20px; margin:8px 0 0; padding:0; border:0; background:none; font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:transparent; } .cmf::before { content:""; position:absolute; inset:-8px; }
+.cmf { --hc:251,146,60; position:relative; z-index:2; display:flex; width:max-content; min-width:20px; margin:0; padding:0; border:0; background:none; font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:transparent; } .cmf::before { content:""; position:absolute; inset:-12px -8px; }
 .cmf .it { position:relative; width:20px; height:20px; border-radius:50%; display:grid; place-items:center; box-sizing:border-box; --c:var(--hc); color:rgb(var(--c)); --w:currentColor; background:rgba(var(--c), .14); border:1px solid rgba(var(--c), .5); } .cmf .it.v { --c:var(--ds-info); } .cmf .it .i { --is:13px; } .cmf .it.m .i { transform:scaleX(-1); }
 .cmf .dt { position:absolute; top:-1px; right:-1px; width:6px; height:6px; border-radius:50%; background:rgb(var(--c)); box-shadow:0 0 0 1.5px var(--ds-soft); } .cmf .dt::after { content:""; position:absolute; inset:0; border-radius:50%; background:rgb(var(--c)); animation:dcCmf 1.8s ease-out infinite; }
 @keyframes dcCmf { 0% { transform:scale(1); opacity:.65; } 100% { transform:scale(3); opacity:0; } } @media (prefers-reduced-motion: reduce) { .cmf .dt::after { animation:none; } }
 .t2.tempc { container-type: inline-size; } /* the tile's own width decides the chip place, so a narrow card still keeps them clear of the knob */
-/* On a wide tile the comfort chips sit at the bottom, not under the temperature text; 14 px and 12 px are the tile's
-   own left and bottom padding. On a narrow one the round knob covers that corner, so they stay under the text. */
-@container (min-width: 150px) { .t2.tempc .cmf { position:absolute; left:14px; bottom:12px; margin:0; } } /* a size container is measured on its content box: 155 px at a 390 px card, 120 px at 320 px */
+/* The comfort chips are one row in the free bottom corner at every width, so the tile keeps its height when they appear; 14 px and 12 px are the
+   tile's own left and bottom padding. A narrow tile lets them overlap a little instead of wrapping (container width = content box: 155 px at a 390 px card, 120 px at 320 px). */
+.t2.tempc .cmf { position:absolute; left:14px; bottom:12px; } .t2.tempc .cmf .it + .it { margin-left:clamp(-6px, calc(17cqw - 24px), 4px); }
 .t2.tempc .ts b { font-size: 24px; line-height: 1.05; } /* inside temperature value only */
 /* The title is a .tt, the same class as the 30 px icons, which gave the title a 30 px box: 14 px of empty space under the word. The title now sizes to its text, and the first line sits 6 px below it. */
 .t2.tempc .tt, .t2.batt .tt { width:auto; height:auto; } .t2.tempc .ts, .t2.batt .ts { margin-top: 6px; }
 .t2w:has(> .cpb) > .t2.batt .tt, .t2w:has(> .cpb) > .t2.batt .lg { margin-right:28px; } .t2w:has(> .cpb + .cpl) > .t2.batt .tt { margin-right:64px; } /* the plan button sits in the top-right corner: keep the title and range rows out of its column */
 .t2.batt .lg:not(.hv) { margin-top:7px; gap:.4px; } .t2.batt .lg span { line-height:1; } /* the two range rows share the Temperature tile's lines: 7 px puts "115" on the "Inside" line (both tops at the same y), and the .4 px gap puts "492" on the 22 °C line, so the two rows are as far apart as Inside and 22 °C (measured at 390 px: 14.9 px both sides) */
-.t2 .ts.chg, .t2 .ts.chg b { color: rgb(var(--ds-ac)); } .t2.batt .ts { max-width: 58%; } .t2 .ts .sub { font-size: 12px; color: var(--ds-fg2); }
+.t2 .ts.chg, .t2 .ts.chg b { color: rgb(var(--ds-ac)); } .t2.batt .ts { max-width: 58%; } .t2 .ts .sub { font-size: 12px; color: var(--ds-fg2); } .t2.batt .ts.chg b { letter-spacing: -.01em; } /* the charge-time line clears the liquid gauge with a two-digit hour */
 /* "Charging now" ↔ time remaining: fast upward scroll with blur (6 s cycle, ~2.5 s rest). --d keeps the phase the same when the tile is rebuilt. */
 .t2 .ts.chg .cw { display:grid; overflow:hidden; white-space:nowrap; line-height:1.5; }
 .t2 .ts.chg .cf { grid-area:1/1; animation-duration:6s; animation-timing-function:cubic-bezier(.5,0,.1,1); animation-iteration-count:infinite; animation-fill-mode:both; animation-delay:var(--d,0s); }
@@ -2230,7 +2850,7 @@ ha-card[data-pad="none"] > .locsec { margin-inline:3px; }
 .t2.temp { display:grid; grid-template-columns: 1fr auto; grid-template-rows: auto 1fr auto; align-items:start; min-height:132px; }
 .t2.temp .tt { grid-column:1; grid-row:1; align-self:start; } /* same title height as the Energy tile (it used to sit 2px lower because of the button) */
 .tpw { --kc: var(--ds-info); grid-column:2; grid-row:1; position:relative; width:40px; height:40px; margin:-6px -8px 0 0; border-radius:50%; border:1px solid var(--ds-line); background: var(--ds-soft); display:grid; place-items:center; padding:0; cursor:pointer; color: var(--ds-fg2); -webkit-tap-highlight-color: transparent; transition: background .25s ease, color .25s ease, scale .32s var(--cp-spring), box-shadow .25s ease; }
-.tpw .i { --is:18px; } .tpw { --cp-press:.92; } .tpw[disabled] { opacity:.4; cursor:not-allowed; }
+.tpw::before { content:""; position:absolute; inset:-3px; } .tpw .i { --is:18px; } .tpw { --cp-press:.92; } .tpw[disabled] { opacity:.4; cursor:not-allowed; }
 .tpw.on { background: rgb(var(--kc)); border-color: transparent; color:#fff; box-shadow: 0 4px 14px rgba(var(--kc), .4); }
 .tpw:focus-visible, .cs:focus-visible { outline: 2px solid rgb(var(--ds-info)); outline-offset: 2px; }
 .tpw .ring { position:absolute; inset:-3px; width: calc(100% + 6px); height: calc(100% + 6px); pointer-events:none; overflow:visible; }
@@ -2238,11 +2858,31 @@ ha-card[data-pad="none"] > .locsec { margin-inline:3px; }
 .t2.temp .ct { grid-column:1 / -1; grid-row:2; align-self:center; display:flex; align-items:baseline; gap:8px; padding-top:2px; }
 .t2.temp .cur { font-size:38px; font-weight:300; letter-spacing:-.03em; line-height:1; color: var(--ds-fg); }
 .t2.temp .lbl { font-size:12px; color: var(--ds-fg2); }
+.t2.temp { container-type:inline-size; } .t2.temp .ct > .cmf { margin-left:auto; align-self:center; } .t2.temp .ct > .cmf .it + .it { margin-left:-6px; } /* comfort chips on the temperature row */
+@container (max-width: 140px) { .t2.temp .ct:has(> .cmf) > .lbl { display:none; } } @container (max-width: 125px) { .t2.temp .tt { font-size:12.5px; } }
 .cstep { grid-column:1 / -1; grid-row:3; display:flex; align-items:center; justify-content:space-between; gap:6px; margin-top:6px; padding:3px; border-radius:999px; background: rgba(0,0,0,.22); border:1px solid var(--ds-line); }
-.cstep.idle .cv b { color: var(--ds-fg2); }
-.cs { width:34px; height:34px; flex:none; border-radius:50%; border:0; display:grid; place-items:center; padding:0; cursor:pointer; background: var(--ds-soft); color: var(--ds-fg); -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring), background .2s ease; }
-.cs .i { --is:16px; } .cs { --cp-press:.9; } .cs:active { background: rgba(var(--ds-info), .25); } .cs[disabled] { opacity:.4; }
-.cv { display:flex; flex-direction:column; align-items:center; line-height:1.1; min-width:0; } .cv small { font-size:11px; color: var(--ds-fg2); } .cv b { font-size:15px; font-weight:600; color: rgb(var(--ds-info)); }
+.cstep.idle .cv b { color: var(--ds-fg2); } ha-card[data-scheme=light] .cstep { background: var(--ds-soft); }
+.cs { position:relative; width:34px; height:34px; flex:none; border-radius:50%; border:0; display:grid; place-items:center; padding:0; cursor:pointer; background: var(--ds-soft); color: var(--ds-fg); -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring), background .2s ease; }
+.cs::before { content:""; position:absolute; inset:-5px; } .cs .i { --is:16px; } .cs { --cp-press:.9; } .cs:active { background: rgba(var(--ds-info), .25); } .cs[disabled] { opacity:.4; }
+.cv { display:flex; flex-direction:column; align-items:center; line-height:1.1; min-width:0; } .cv small { font-size:11px; color: var(--ds-fg2); } .cv b { font-size:15px; font-weight:600; color: rgb(var(--ds-info)); } ha-card[data-scheme=light] .cstep:not(.idle) .cv b { color: color-mix(in srgb, rgb(var(--ds-info)) 52%, var(--ds-fg)); }
+/* Climate tile, Ring design: the inside temperature on a ring from cool to warm, with the power button in its middle. The text column is in the
+   normal flow and the ring stands at the right; cqw is the tile's inner width (99 px on a 296 px card, 155 px at 390 px). */
+.t2.dial { --ct:var(--pc-climate); --keep:100%; container-type:inline-size; box-sizing:border-box; display:flex; flex-direction:column; align-items:flex-start; min-height:142px; padding-bottom:10px; } ha-card[data-scheme=light] .t2.dial { --keep:56%; }
+.t2.dial .tt { width:auto; height:auto; line-height:17px; white-space:nowrap; }
+.dl-t { position:relative; z-index:1; display:grid; justify-items:start; margin-top:6px; pointer-events:none; } .dl-t small { font-size:12.5px; line-height:15px; color:var(--ds-fg2); }
+.dl-t > b { margin-top:1px; font-size:clamp(21px, 21cqw, 30px); font-weight:680; line-height:1; letter-spacing:-.035em; color:var(--ds-fg); }
+.dl-go { display:inline-flex; align-items:center; gap:4px; margin-top:4px; font-size:14px; font-weight:680; line-height:17px; white-space:nowrap; color:color-mix(in srgb, rgb(var(--ct)) var(--keep), var(--ds-fg)); } .dl-go .i { --is:14px; stroke-width:2.2; } .dl-go i { display:none; font-style:normal; font-weight:500; font-size:12.5px; color:var(--ds-fg2); }
+.t2.dial .cmf { margin-top:auto; } .t2.dial .cmf::before { inset:-14px -12px -12px; } .t2.dial .cmf .it { width:22px; height:22px; } .t2.dial .cmf .it + .it { margin-left:-6px; }
+.dl-r { --d:clamp(66px, 63cqw, 88px); position:absolute; z-index:3; pointer-events:none; right:12px; bottom:calc(54px - var(--d) / 2); width:var(--d); height:var(--d); } .dl-r > svg { display:block; width:100%; height:100%; overflow:visible; }
+.t2.dial[data-on="0"] .dk-s.on { opacity:.55; } .dl-r .dk-s.go { opacity:.38; animation:dl-run 1.8s ease-in-out infinite; animation-delay:calc(var(--i) * .14s - 6s); } @keyframes dl-run { 0%,100% { opacity:.25; } 40% { opacity:.95; } }
+.dl-pw { pointer-events:auto; position:absolute; inset:15.5%; display:grid; place-items:center; padding:0; border:0; border-radius:50%; color:var(--ds-fg); background:var(--ds-soft); box-shadow:inset 0 0 0 1px var(--ds-line); cursor:pointer; --cp-press:.94; } .dl-pw .i { --is:26px; }
+.dl-pw.on { color:var(--ds-card); background:rgb(var(--ct)); box-shadow:0 3px 14px rgba(var(--ct), .35); } ha-card[data-scheme=light] .dl-pw.on { color:var(--ds-fg); } .dl-pw[disabled] { opacity:.4; cursor:not-allowed; } .dl-pw:focus-visible { outline:2px solid var(--ds-fg); outline-offset:2px; }
+.dl-pw .ring { position:absolute; inset:-3px; width:calc(100% + 6px); height:calc(100% + 6px); pointer-events:none; overflow:visible; } .dl-pw .ring rect { fill:none; stroke:rgb(var(--ct)); stroke-width:5; stroke-linecap:round; stroke-dasharray:20 80; animation:ds-dash 1.2s linear infinite; } .dl-pw.on .ring rect { stroke:var(--ds-fg); }
+@container (min-width: 190px) { .dl-t > b { font-size:34px; } .dl-go .i { display:none; } .dl-go i { display:inline; } .t2.dial .cmf .it + .it { margin-left:4px; } }
+@container (max-width: 140px) { .t2.dial .cmf .it + .it { margin-left:-6.5px; } .dl-go { gap:3px; font-size:13.5px; } }
+@container (max-width: 125px) { .dl-r { right:10px; } .dl-pw { inset:15%; } .dl-pw .i { --is:21px; } .t2.dial .cmf .it { width:20px; height:20px; } .dl-go { gap:2px; font-size:12.5px; letter-spacing:-.02em; } .dl-go .i { --is:10px; stroke-width:2.8; } }
+@container (max-width: 105px) { .dl-go .i { display:none; } .t2.dial .cmf .it + .it { margin-left:-8px; } } /* 22,5° needs the room of the arrow */
+@media (prefers-reduced-motion: reduce) { .dl-r .dk-s.go, .dl-pw .ring rect { animation:none; } } /* a still arc still says that the car has not answered yet */
 ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .t2 .ts.chg.cap-b { margin:0; max-width:none; padding:2px 10px; border-radius:999px; background: rgba(var(--ds-ac), .15); border:1px solid rgba(var(--ds-ac), .22); font-size:11px; } .t2 .ts.chg.cap-b b { font-size:11px; }
 .cap-g { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; } .cap-g.one { grid-template-columns:minmax(0,1fr); }
@@ -2257,17 +2897,21 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .cap-f { display:flex; justify-content:space-between; font-size:11.5px; color: var(--ds-fg2); padding:0 2px; } .cap-f b { color: var(--ds-fg); font-weight:600; }
 @container (max-width: 249px) { .cap-w { display:none; } }
 @media (prefers-reduced-motion: reduce) { .cap-t .fp { animation:none; opacity:0; } }
-.knob { --kc: var(--ds-info); position:absolute; right:-18px; bottom:-16px; width: 112px; height: 112px; border-radius:50%; border:0; cursor:pointer; padding:0;
+.knob { --kc: var(--ds-info); --kd: clamp(76px, calc(80cqw - 1.6px), 112px); /* smaller on a narrow tile, so it never covers the temperature */ position:absolute; right:-18px; bottom:-16px; width: var(--kd); height: var(--kd); border-radius:50%; border:0; cursor:pointer; padding:0;
   display:grid; place-items:center; box-sizing:border-box;
   background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.16), rgba(255,255,255,.05) 70%); box-shadow: inset 0 0 0 1px var(--ds-line), 0 10px 24px rgba(0,0,0,.25);
   -webkit-tap-highlight-color: transparent; transition: background .3s ease, scale .32s var(--cp-spring), box-shadow .3s ease; }
 .knob .i { --is: 32px; color: var(--ds-fg2); transition: color .3s ease; }
 .knob.on { background: radial-gradient(circle at 35% 30%, rgba(var(--kc), .95), rgba(var(--kc), .7)); box-shadow: 0 10px 28px rgba(var(--kc), .4); } .knob.on .i { color:#fff; }
 .knob { --cp-press:.94; } .knob[disabled] { opacity:.4; }
-.knob .ring { position:absolute; inset:-2px; width: calc(100% + 4px); height: calc(100% + 4px); pointer-events:none; overflow:visible; }
-.knob .ring rect { fill:none; stroke: rgb(var(--kc)); stroke-width: 3.5; stroke-linecap: round; stroke-dasharray: 20 80; animation: ds-dash 1.2s linear infinite; }
+/* waiting for the car: the arc turns round the power icon, where the tile edge does not cut it */
+.knob .ring { position:absolute; inset:24%; width:52%; height:52%; pointer-events:none; overflow:visible; }
+.knob .ring rect { fill:none; stroke: rgb(var(--kc)); stroke-width: 6; stroke-linecap: round; stroke-dasharray: 20 80; animation: ds-dash 1.2s linear infinite; }
+.knob.on .ring rect { stroke:#fff; }
 .t2.batt { container-type: inline-size; }
 @container (max-width: 175px) { .gauge { width:116px; height:116px; right:-28px; bottom:-28px; } .gauge .c { font-size:22px; } .gauge .c .gf { font-size:12px; } .gauge .c small { font-size:10px; } .gauge .c .lim { font-size:9.5px; } .gauge .c.hl { padding-bottom:14px; } .t2.batt .ts { max-width: 100%; } .t2.batt .lg { margin-top:6px; } }
+@container (max-width: 125px) { .t2 .lg.hv { gap:3px; } .t2 .lg.hv span { gap:2px; } .t2 .lg.hv .i { --is:12px; } .t2 .lg.hv b { font-size:12.5px; letter-spacing:-.02em; } .t2 .lg.hv small { font-size:10px; } } /* half gauge: both ranges on one line of a narrow tile */
+@container (max-width: 125px) { .t2.batt > .ts.chg ~ .gauge { width:94px; height:94px; right:-22px; bottom:-22px; } .t2.batt > .ts.chg ~ .gauge .c { font-size:19px; } .t2.batt > .ts.chg ~ .gauge .c .gf { font-size:11px; } } /* narrow and charging: the status line moves the ranges down, so the ring makes room */
 
 /* Vehicle */
 .veh { display:flex; flex-direction:column; gap:10px; flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-width:none; } .veh::-webkit-scrollbar { display:none; }
@@ -2280,7 +2924,7 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 /* the temperature on the car's screen (same position as the screen in the photo) */
 .dscr { position:absolute; left:39.2%; top:24.5%; width:23%; height:27%; box-sizing:border-box; display:flex; flex-direction:column; align-items:center; justify-content:center; border-radius:2.2cqw; background: rgba(2,4,8,.82); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07), 0 0 3cqw rgba(56,189,248,.12); }
 .dbig { font-size: clamp(18px, 6.6cqw, 44px); font-weight:300; letter-spacing:-.03em; line-height:1; } .dbig small { font-size:.42em; font-weight:400; margin-left:1px; letter-spacing:0; opacity:.85; }
-.dst { display:inline-flex; align-items:center; gap:.9cqw; margin-top:.8cqw; font-size: clamp(9px, 2.4cqw, 14px); font-weight:600; letter-spacing:.06em; text-transform:uppercase; opacity:.85; }
+.dst { display:inline-flex; align-items:center; gap:.9cqw; margin-top:.8cqw; font-size: clamp(9px, 2.4cqw, 14px); font-weight:600; opacity:.85; }
 .dst i { width: clamp(5px, 1.2cqw, 7px); height: clamp(5px, 1.2cqw, 7px); border-radius:50%; background: rgb(var(--ds-bad)); box-shadow:0 0 6px rgb(var(--ds-bad)); } .dst.on i { background: rgb(var(--ds-ok)); box-shadow:0 0 6px rgb(var(--ds-ok)); }
 .dov .dpc { position:absolute; left:10px; bottom:10px; pointer-events:auto; display:inline-flex; align-items:center; gap:6px; width:auto; height:32px; min-height:32px; padding:0 12px 0 10px; border-radius:999px; border:1px solid rgba(255,255,255,.14); font-size:12px; font-weight:600; letter-spacing:.01em; line-height:1; color:#fff; background: rgba(10,11,15,.62); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); --is:15px; --bs:32px; }
 .dov .dpc svg { width:15px !important; height:15px !important; flex:none; }
@@ -2394,19 +3038,32 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .status[data-ent], .total[data-ent] { cursor:pointer; }
 
 /* Information */
-.info { display:flex; gap:8px; overflow-x:auto; scrollbar-width:none; } .info::-webkit-scrollbar { display:none; }
-.info[data-r] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 34px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 34px), transparent); }
-.info[data-l] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 34px); mask-image: linear-gradient(90deg, transparent, #000 34px); }
-.info[data-l][data-r] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 34px, #000 calc(100% - 34px), transparent); mask-image: linear-gradient(90deg, transparent, #000 34px, #000 calc(100% - 34px), transparent); }
+/* the information strip (Precision Cockpit): styles/info-tiles.css */
 .tile:focus-visible, .total:focus-visible { outline: 2px solid rgb(var(--ds-info)); outline-offset: 2px; }
-.tile { flex:1 0 auto; min-width: 88px; display:flex; align-items:center; gap:11px; padding:12px 15px; border-radius: min(var(--ds-tr), 16px); background: var(--ds-soft); border:1px solid var(--ds-line); }
-.tile .i { --is: 24px; color: rgb(var(--ds-ac, var(--ds-ok, 52,211,153))); }
-.tile .v { font-size:16px; font-weight:600; color: var(--ds-fg); white-space:nowrap; } .tile .v small { display:block; font-size:12px; font-weight:500; color: var(--ds-fg2); } .tile .l { font-size:13px; color: var(--ds-fg2); white-space:nowrap; }
-.tile[data-ms] { position:relative; cursor:pointer; } .tile[data-ms] .v .sub { font-size:12px; font-weight:500; color: var(--ds-fg2); margin-left:4px; }
-.tile[data-ms][data-tone="warn"] .v, .tile[data-ms][data-tone="warn"] .i { color: rgb(var(--ds-warn)); } .tile[data-ms][data-tone="bad"] .v, .tile[data-ms][data-tone="bad"] .i { color: rgb(var(--ds-bad)); }
-.tile[data-ms] .cpd { top:10px; right:12px; background: rgb(var(--ds-warn)); }
-.ms-sheet .msbody { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:grid; align-content:start; gap:10px; padding:4px 2px 2px; } .ms-sheet .msbody h4 { margin:6px 2px -2px; font-size:13px; font-weight:650; color: var(--ds-fg2); } .ms-sheet .mshint { margin:0; font-size:13px; line-height:1.5; color: var(--ds-fg2); }
-.ms-sheet .msopen { display:flex; align-items:center; justify-content:center; min-height:var(--cp-ctl-h); border-radius:var(--cp-ctl-r); border:1px solid var(--cp-off-line); background: var(--cp-off-bg); color: var(--ds-fg); text-decoration:none; font-size:13px; font-weight:600; }
+/* The information strip: one surface, items separated by thin dividers. Each item is a framed icon, then the value with a smaller unit
+   over its name. An item is as wide as its own words; when there are more than fit, the next one shows at the edge and fades out. */
+.info { position:relative; overflow:hidden; border-radius: var(--ds-tr); background: var(--ds-soft); border:1px solid var(--ds-line); }
+.itrack { --e:0px; --fl:0px; --fr:0px; display:flex; overflow-x:auto; scroll-snap-type:x proximity; scrollbar-width:none; overscroll-behavior-x:contain; }
+.itrack::-webkit-scrollbar { display:none; }
+.itrack[data-scroll] { cursor:grab; -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); }
+.itrack[data-l] { --fl:22px; } .itrack[data-r] { --fr:26px; }
+.itrack[data-dragging] { cursor:grabbing; scroll-snap-type:none; user-select:none; -webkit-user-select:none; }
+.tile { position:relative; display:flex; align-items:center; gap:10px; flex:1 0 116px; min-width:max-content; box-sizing:border-box; height:62px; padding:0 calc(14px + var(--e)) 0 12px; scroll-snap-align:start; border-radius:12px; }
+.itrack[data-tight] .tile { gap:7px; flex-basis:96px; padding:0 8px; } .itrack[data-tight] .tile > .i { --is:16px; --mdc-icon-size:16px; padding:6px; border-radius:9px; }
+.tile + .tile::before { content:""; position:absolute; left:0; top:15px; bottom:15px; width:1px; background: var(--ds-line); }
+.tile > div { display:grid; gap:1px; min-width:0; max-width:190px; }
+.tile > .i { --is:18px; --t: var(--ds-ac, var(--ds-ok, 52,211,153)); --mdc-icon-size:18px; flex:none; box-sizing:content-box; padding:8px; border-radius:11px; color: rgb(var(--t)); background: rgba(var(--t), .13); }
+.tile .l { min-width:0; margin:0; height:16px; line-height:16px; font-size:12px; color: var(--ds-fg2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .tile .l > span { display:inline-block; white-space:nowrap; will-change:auto; }
+.tile .l[data-mq] { text-overflow:clip; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent); }
+.tile .v { min-width:0; height:22px; line-height:22px; font-size:18px; font-weight:650; letter-spacing:-.01em; color: var(--ds-fg); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric: tabular-nums; }
+.tile .v .u, .tile .v small, .tile .v .sub { display:inline; margin:0; font-size:12px; font-weight:500; letter-spacing:0; color: var(--ds-fg2); }
+.tile .v[data-txt] { font-size:16px; font-weight:600; letter-spacing:0; } .tile .v[data-na] { color: var(--ds-fg2); font-weight:500; }
+.tile[data-ent], .tile[data-plan], .tile[data-ms], .tile[data-cl-tile] { cursor:pointer; }
+.tile:focus-visible { outline:2px solid var(--cp-accent, rgb(var(--ds-ac))); outline-offset:-2px; }
+.tile[data-ms][data-tone="warn"] .v, .tile[data-ms][data-tone="warn"] .i { --t: var(--ds-warn); color: rgb(var(--ds-warn)); } .tile[data-ms][data-tone="bad"] .v, .tile[data-ms][data-tone="bad"] .i { --t: var(--ds-bad); color: rgb(var(--ds-bad)); }
+.info .tile[data-ms] .cpd, .info .tile[data-plan] .cpd { top:11px; right:auto; left:39px; } .info .tile[data-ms] .cpd { background: rgb(var(--ds-warn)); }
+/* rows keep their full height: the list clips its corners, so an automatic row would shrink it to the window and nothing would scroll */
+.ms-sheet .msbody { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; align-content:start; grid-auto-rows:max-content; padding:4px 2px 2px; }
 .tells { position:absolute; right:14px; bottom:14px; z-index:8; display:flex; align-items:center; gap:4px; } .tells[hidden] { display:none; }
 .tell { --c: var(--ds-bad); position:relative; width:36px; height:36px; padding:0; border:0; background:none; display:grid; place-items:center; cursor:pointer;
   color: rgb(var(--c)); filter: drop-shadow(0 0 8px rgba(var(--c), .5)) drop-shadow(0 1px 4px rgba(0,0,0,.75)); -webkit-tap-highlight-color: transparent; }
@@ -2423,7 +3080,7 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .dgtog .i { --is:20px; flex:none; } .dgtog span { flex:1; } .dgtog em { font-style:normal; font-weight:600; padding:1px 8px; border-radius:9px; background: rgba(var(--ds-ok), .16); } .dgtog { --cp-press:.985; }
 .dgsum { margin:4px 2px 10px; font-size:13px; font-weight:600; color: var(--ds-fg2); } .dgsum.ok { color: rgb(var(--ds-ok)); } .dgsum.bad { color: rgb(var(--ds-bad)); }
 .dgbody { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:0 2px; }
-.dgh { display:flex; align-items:center; gap:7px; margin:12px 2px 6px; font-size:11.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color: var(--ds-fg2); } .dgh em { font-style:normal; font-weight:600; padding:1px 7px; border-radius:9px; background: var(--ds-soft); letter-spacing:0; }
+.dgh { display:flex; align-items:center; gap:7px; margin:12px 2px 6px; font-size:11.5px; font-weight:700; color: var(--ds-fg2); } .dgh em { font-style:normal; font-weight:600; padding:1px 7px; border-radius:9px; background: var(--ds-soft); letter-spacing:0; }
 .dgh.bad { color: rgb(var(--ds-bad)); } .dgh.ok { color: rgb(var(--ds-ok)); }
 .dglist { display:grid; grid-template-columns: 1fr; gap:6px; } .dglist.ok, .dglist.na { grid-template-columns: 1fr 1fr; }
 .dgrow { --c: var(--ds-ok); display:flex; align-items:center; gap:10px; padding:8px 10px; min-height:52px; border-radius:14px; border:1px solid rgba(var(--c), .3); background: rgba(var(--c), .09); color: var(--ds-fg); text-align:left; cursor:pointer; font:inherit; -webkit-tap-highlight-color: transparent; }
@@ -2443,7 +3100,7 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .chgbox > b { font-size:20px; color: rgb(var(--tone)); } .chgbox.beside > b { font-size:22px; }
 .chgbox.icons { gap:5px; font-size:13px; font-weight:700; } .chgbox.icons .ir { display:flex; align-items:center; gap:6px; } .chgbox.icons .i { --is:14px; color: rgb(var(--tone)); }
 .chgbox.split { gap:3px; } .chgbox.split b { font-size:16px; } .chgbox.split .l b { color: rgb(var(--tone)); }
-.chgbox.split .u { padding:0 7px; border-radius:8px; border:1px solid rgb(var(--tone)); color: rgb(var(--tone)); font-size:10.5px; font-weight:800; text-transform:uppercase; }
+.chgbox.split .u { padding:0 7px; border-radius:8px; border:1px solid rgb(var(--tone)); color: rgb(var(--tone)); font-size:10.5px; font-weight:800; }
 .chgbox[hidden] { display:none; }
 /* Car View: the socket is in a different place than in the photos and moves with the width and zoom; the charging text is tied to it (cqw = 1% of the hero width) */
 /* Car View background by time of day: dark-theme friendly skies (deep blue by day, dusk in the evening); the soft ground shadow under the car stays */
@@ -2451,8 +3108,8 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .hero[data-style="carview"][data-sky="afternoon"] { background: radial-gradient(ellipse 60% calc(.5 * 100cqw / var(--ds-ar0, 1.4)) at 56% calc(100% - .2 * 100cqw / var(--ds-ar0, 1.4)), rgba(15,30,50,.40) 0%, rgba(15,30,50,0) 70%), linear-gradient(180deg, #17365a 0%, #2c5b8e 52%, #5683b0 100%); }
 .hero[data-style="carview"][data-sky="evening"] { background: radial-gradient(ellipse 60% calc(.5 * 100cqw / var(--ds-ar0, 1.4)) at 56% calc(100% - .2 * 100cqw / var(--ds-ar0, 1.4)), rgba(20,10,30,.45) 0%, rgba(20,10,30,0) 70%), linear-gradient(180deg, #1c1d4a 0%, #54386a 50%, #a8654f 100%); }
 .hero[data-style="carview"][data-sky^="neon"] .shade-top { opacity:.55; } .hero[data-style="carview"][data-sky^="neon"] .shade-left { opacity:.6; } .hero[data-style="carview"][data-sky^="neon"] .hero-top { text-shadow: 0 1px 6px rgba(0,0,0,.6); }
-.hero[data-style="carview"][data-sky="morning"] .shade-top, .hero[data-style="carview"][data-sky="afternoon"] .shade-top, .hero[data-style="carview"][data-sky="evening"] .shade-top { opacity:.6; }
-.hero[data-style="carview"][data-sky="morning"] .shade-left, .hero[data-style="carview"][data-sky="afternoon"] .shade-left, .hero[data-style="carview"][data-sky="evening"] .shade-left { opacity:.7; }
+.hero[data-style="carview"][data-sky="morning"] .shade-top, .hero[data-style="carview"][data-sky="afternoon"] .shade-top, .hero[data-style="carview"][data-sky="evening"] .shade-top, .hero[data-style="carview"][data-sky^="road"] .shade-top, .hero[data-style="carview"][data-sky^="bay"] .shade-top { opacity:.6; }
+.hero[data-style="carview"][data-sky="morning"] .shade-left, .hero[data-style="carview"][data-sky="afternoon"] .shade-left, .hero[data-style="carview"][data-sky="evening"] .shade-left, .hero[data-style="carview"][data-sky^="road"] .shade-left, .hero[data-style="carview"][data-sky^="bay"] .shade-left { opacity:.7; }
 .hero[data-style="carview"][data-sky="morning"] .hero-top, .hero[data-style="carview"][data-sky="afternoon"] .hero-top, .hero[data-style="carview"][data-sky="evening"] .hero-top { text-shadow: 0 1px 6px rgba(0,0,0,.45); }
 .hero[data-style="carview"] { --ds-px: calc(50% + var(--ds-cvs, 1.08) * 26.47cqw); --ds-py: calc(50% + var(--ds-cvs, 1.08) * .27cqw); }
 /* Charging scene: the details sit on and beside the wall charger, which moves with the width and zoom like the car (cqw = 1% of the hero width).
@@ -2474,6 +3131,9 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
   :host([data-app]) ha-card { height:auto; min-height: calc(var(--card-page-h, 100dvh) - var(--card-pad, 0px)); box-sizing:border-box; }
   :host([data-app]) ha-card > .hero { flex:1 1 0; aspect-ratio:auto; min-height:max(230px, 32dvh); }
   :host([data-app]) .hbox { top:auto; height: calc(100cqw / var(--ds-ar0, 1.7778)); -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16%); mask-image: linear-gradient(to bottom, transparent 0, #000 16%); }
+  /* full page: the car's box sits at the bottom of a taller hero, so the top-view road and bay follow it there */
+  :host([data-app]) .sky { --cy: calc(100% - 100cqw * var(--ds-fx, 0) - 50cqw / var(--ds-ar0, 1.7778)); }
+  :host([data-app]) .sky > svg.road, :host([data-app]) .sky > svg.bay, :host([data-app]) .bayover > svg.bay { top: calc(100% - 100cqw * var(--ds-fx, 0) - 50cqw / var(--ds-ar0, 1.7778)); }
   :host([data-app]) ha-card > :not(.hero):not(.sheet) { flex:none; }
 }
 @container (max-width: 370px) { .chgbox > b, .chgbox.beside > b { font-size:17px; } .chgbox.split b { font-size:14px; } .chgbox small { font-size:10px; } }
@@ -2503,18 +3163,18 @@ ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off
 .box.wide { overflow:hidden; } .box.confirm { min-height:0; }
 /* The Energy & Costs workspace is the one wide workspace: its two-column composition needs the room. */
 .box.wide.enw { max-width:1040px; }
-.stpanel { display:flex; flex-direction:column; gap:12px; overflow-y:auto; overscroll-behavior:contain; padding:2px 2px 4px; min-height:0; }
-.sth { display:flex; align-items:flex-end; justify-content:space-between; gap:10px; } .sth b { font-size:34px; font-weight:800; line-height:1; font-variant-numeric:tabular-nums; } .sth span { margin-left:4px; font-size:15px; font-weight:600; color: var(--ds-fg2); } .sth small { font-size:11.5px; color: var(--ds-fg2); text-align:right; }
-.sttabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; padding:4px; border-radius:12px; background: rgba(var(--rgb-primary-text-color,255,255,255),.05); border:1px solid var(--ds-line); } .sttabs button { height:36px; border:0; border-radius:9px; background:transparent; color: var(--ds-fg2); font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; } .sttabs button.on { background: rgba(var(--ds-ac, var(--ds-ok)), .16); color: rgb(var(--ds-ac, var(--ds-ok))); }
-.stc { padding:10px 8px 4px; border-radius:16px; background: rgba(var(--rgb-primary-text-color,255,255,255),.035); border:1px solid var(--ds-line); } .stsvg { display:block; width:100%; height:auto; touch-action:pan-y; cursor:crosshair; }
+.stpanel { display:flex; flex-direction:column; gap:14px; overflow-y:auto; overscroll-behavior:contain; padding:2px 2px 4px; min-height:0; } .stpanel > * { flex:none; } .stpanel[aria-busy] > :is(.stc,.stg,.stread,.stblank,.stnote) { opacity:.45; } @media (prefers-reduced-motion:no-preference) { .stpanel > :is(.stc,.stg,.stblank) { transition:opacity .16s; } }
+.sth { display:flex; align-items:flex-end; justify-content:space-between; gap:10px; } .sth > div { white-space:nowrap; } .sth b { font-size:44px; font-weight:800; line-height:1; font-variant-numeric:tabular-nums; } .sth div > span { margin-left:5px; font-size:19px; font-weight:700; } .sth div > span[data-tight] { margin-left:1px; } .sth > [data-none] > :is(b,span) { font-size:26px; color:var(--ds-fg2); } .sth > [data-none] > span { font-size:17px; } .sth small { padding-bottom:3px; font-size:12.5px; line-height:1.35; color: var(--ds-fg2); text-align:right; text-wrap:balance; } .stlevel { --dk-t:var(--ds-ac, var(--ds-ok)); }
+.stblank { display:grid; gap:4px; text-align:center; text-wrap:balance; } .stblank > div { display:flex; align-items:flex-end; gap:8px; height:130px; margin-bottom:10px; padding:0 4px; border-bottom:1px solid var(--ds-line); } .stblank > div > i { flex:1; border-radius:6px 6px 0 0; background:color-mix(in srgb,var(--primary-text-color) 9%,transparent); } .stblank > b { font-size:15px; font-weight:700; } .stblank > p { margin:0; font-size:12.5px; line-height:1.45; color:var(--ds-fg2); }
+.stc { padding:10px 8px 4px; border-radius:16px; background: rgba(var(--rgb-primary-text-color,255,255,255),.035); border:1px solid var(--cp-off-line,var(--ds-line)); } .stsvg { display:block; width:100%; height:auto; touch-action:pan-y; cursor:crosshair; }
 .stsvg .gl { stroke: var(--ds-line); stroke-dasharray:var(--chart-grid-dash,3 4); opacity:var(--chart-grid-opacity,.55); } .stsvg .ax { fill: var(--ds-fg2); font-size:var(--chart-axis-size,10px); font-variant-numeric:tabular-nums; } .stsvg .bar { fill: var(--chart-accent, rgb(var(--ds-ac, var(--ds-ok)))); opacity:.85; } .stsvg .bar.z { opacity:.25; } .stsvg .bar.sel { opacity:1; stroke: var(--ds-fg); stroke-width:1.5; }
 .stsvg .ln { fill:none; stroke: var(--chart-accent, rgb(var(--ds-ac, var(--ds-ok)))); stroke-width:var(--chart-line-w,2.5px); stroke-linejoin:round; stroke-linecap:round; } .stsvg .area { fill: rgba(var(--ds-ac, var(--ds-ok)), .12); } .stsvg .band { fill: rgba(var(--ds-info), .14); } .stsvg .cur { stroke: var(--ds-fg2); stroke-dasharray:3 3; } .stsvg .dot { fill: var(--chart-accent, rgb(var(--ds-ac, var(--ds-ok)))); stroke: var(--ds-fg); stroke-width:2; }
-.stread { margin:-4px 0 0; font-size:var(--chart-tip-size,11.5px); color: var(--ds-fg2); text-align:center; min-height:16px; font-variant-numeric:tabular-nums; } .stc > .hint { margin:0; padding:26px 14px; border:1px dashed var(--ds-line); border-radius:14px; background:color-mix(in srgb,var(--ds-card,var(--card-background-color)) 55%,transparent); font-size:12.5px; line-height:1.45; color:var(--ds-fg2); text-align:center; }
-.stg { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:1fr; gap:6px; } .stk { display:flex; flex-direction:column; justify-content:center; gap:2px; padding:7px 10px; border-radius:14px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color,255,255,255),.04); min-width:0; min-height:48px; } .stk .sv { display:flex; align-items:baseline; justify-content:space-between; gap:6px; min-width:0; } .stk b { flex:0 0 auto; font-size:14px; line-height:1.2; font-weight:800; font-variant-numeric:tabular-nums; white-space:nowrap; } .stk i { flex:0 1 auto; min-width:0; font-style:normal; font-size:9.5px; line-height:1.2; opacity:.75; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .stk small { font-size:10.5px; line-height:1.2; color: var(--ds-fg2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.stread { margin:-4px 0 0; font-size:var(--chart-tip-size,11.5px); color: var(--ds-fg2); text-align:center; min-height:16px; font-variant-numeric:tabular-nums; }
+.stg { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:1fr; gap:6px; } .stk { display:flex; flex-direction:column; justify-content:center; gap:2px; padding:7px 10px; border-radius:14px; border:1px solid var(--cp-off-line,var(--ds-line)); background: rgba(var(--rgb-primary-text-color,255,255,255),.04); min-width:0; min-height:48px; } .stk .sv { display:flex; align-items:baseline; justify-content:space-between; gap:6px; min-width:0; } .stk b { flex:0 0 auto; font-size:14px; line-height:1.2; font-weight:800; font-variant-numeric:tabular-nums; white-space:nowrap; } .stk i { flex:0 1 auto; min-width:0; font-style:normal; font-size:9.5px; line-height:1.2; opacity:.75; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .stk small { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-size:10.5px; line-height:1.25; color: var(--ds-fg2); overflow-wrap:break-word; hyphens:auto; }
 .rgt { display:grid; gap:9px; margin:4px 0 0; } .rgt h4 { margin:8px 0 0; font-size:12.5px; font-weight:600; color:var(--ds-fg2); letter-spacing:.02em; } .rgt .r { display:grid; grid-template-columns:70px minmax(0,1fr) 58px; align-items:center; gap:10px; font-size:12.5px; color:var(--ds-fg2); } .rgt .r .b { height:10px; border-radius:5px; background:var(--ds-soft); overflow:hidden; } .rgt .r .b i { display:block; height:100%; border-radius:5px; background:rgb(var(--ds-ac)); opacity:.5; } .rgt .r.now .b i { opacity:1; } .rgt .r.now > span { color:var(--ds-fg); } .rgt .r b { color:var(--ds-fg); text-align:right; font-variant-numeric:tabular-nums; font-weight:600; }
-.rgtog { width:100%; display:flex; align-items:center; gap:8px; min-height:44px; padding:10px 12px; border-radius:14px; border:1px solid var(--ds-line); background: var(--ds-soft); color: var(--ds-fg); font:inherit; font-size:13px; font-weight:600; cursor:pointer; } .rgtog span { flex:1; text-align:left; } .rgtog .i { --is:20px; flex:none; }
-.rginfo { display:grid; gap:6px; margin:0; padding:12px; border-radius:14px; border:1px solid var(--ds-line); background: var(--ds-soft); font-size:12px; color: var(--ds-fg2); } .rginfo b { color: var(--ds-fg); } .rginfo[hidden], .rgtemp[hidden] { display:none; }
-.stnote { margin:0; font-size:11px; } .stsvg .ln2 { fill:none; stroke: var(--ds-fg2); stroke-width:var(--chart-line-w,2.5px); stroke-dasharray:5 4; stroke-linecap:round; stroke-linejoin:round; pointer-events:none; } .rgl { display:flex; gap:4px 10px; flex-wrap:wrap; padding:0 6px 4px; font-size:11px; color: var(--ds-fg2); } .rgl span { display:inline-flex; align-items:center; gap:6px; } .rgl i { width:16px; height:0; border-top:3px solid var(--chart-accent, rgb(var(--ds-ac, var(--ds-ok)))); border-radius:2px; } .rgl i.p { border-top:2px dashed var(--ds-fg2); } .stg.rg2, .stg.rg3, .stg.rg4 { grid-template-columns:repeat(var(--n),minmax(0,1fr)); } .stg.rg2 { --n:2; } .stg.rg3 { --n:3; } .stg.rg4 { --n:4; } .stg.rg2 .stk, .stg.rg3 .stk, .stg.rg4 .stk { align-items:center; text-align:center; padding:8px 4px; } .stg.rg2 .stk small, .stg.rg3 .stk i, .stg.rg4 .stk i { flex:none; font-size:10.5px; opacity:.85; } .stg.rg3 .stk small, .stg.rg4 .stk small { max-width:100%; font-size:10px; } @media (max-width:340px) { .stg:not(.rg2):not(.rg3):not(.rg4) { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+.rgtog { width:100%; display:flex; align-items:center; gap:8px; min-height:44px; padding:10px 12px; border-radius:14px; border:1px solid var(--cp-off-line,var(--ds-line)); background: var(--ds-soft); color: var(--ds-fg); font:inherit; font-size:13px; font-weight:600; cursor:pointer; } .rgtog span { flex:1; text-align:left; } .rgtog .i { --is:20px; flex:none; }
+.rginfo { display:grid; gap:6px; margin:0; padding:12px; border-radius:14px; border:1px solid var(--cp-off-line,var(--ds-line)); background: var(--ds-soft); font-size:12px; color: var(--ds-fg2); } .rginfo b { color: var(--ds-fg); } .rginfo[hidden], .rgtemp[hidden] { display:none; }
+.stnote { margin:0; font-size:11.5px; font-weight:400; line-height:1.45; color:var(--ds-fg2); } .stsvg .ln2 { fill:none; stroke: var(--ds-fg2); stroke-width:var(--chart-line-w,2.5px); stroke-dasharray:5 4; stroke-linecap:round; stroke-linejoin:round; pointer-events:none; } .rgl { display:flex; gap:4px 10px; flex-wrap:wrap; padding:0 6px 4px; font-size:11px; color: var(--ds-fg2); } .rgl span { display:inline-flex; align-items:center; gap:6px; } .rgl i { width:16px; height:0; border-top:3px solid var(--chart-accent, rgb(var(--ds-ac, var(--ds-ok)))); border-radius:2px; } .rgl i.p { border-top:2px dashed var(--ds-fg2); } .stg.rg2, .stg.rg3, .stg.rg4 { grid-template-columns:repeat(var(--n),minmax(0,1fr)); } .stg.rg2 { --n:2; } .stg.rg3 { --n:3; } .stg.rg4 { --n:4; } .stg.rg2 .stk, .stg.rg3 .stk, .stg.rg4 .stk { align-items:center; text-align:center; padding:8px 4px; } .stg.rg2 .stk small, .stg.rg3 .stk i, .stg.rg4 .stk i { flex:none; font-size:10.5px; opacity:.85; } .stg.rg3 .stk small, .stg.rg4 .stk small { max-width:100%; font-size:10px; } @media (max-width:340px) { .stg:not(.rg2):not(.rg3):not(.rg4) { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 /* mobile: the confirmation window does not stick to the bottom edge (bottom bar/gestures) – it moves up and the buttons grow */
 @media (max-width:639px) {
   /* mobile: the window is a "bottom sheet" stuck to the bottom edge, edge to edge, with only the top corners rounded; the background reaches the bottom and the content sits above the phone's rounded corners/gesture bar */
@@ -2532,24 +3192,16 @@ ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off
 .lksw button.on { color: rgb(var(--ds-ac)); background: rgba(var(--ds-ac), .16); box-shadow: inset 0 0 0 2px rgb(var(--ds-ac)); } .lksw button.on.w { color: rgb(var(--ds-warn)); background: rgba(var(--ds-warn), .16); box-shadow: inset 0 0 0 2px rgb(var(--ds-warn)); }
 .lksw button:disabled { opacity:.6; cursor:default; } .lksw button.go { color: var(--cp-accent); background: var(--cp-on-bg); box-shadow: inset 0 0 0 1px var(--cp-on-line); } .lkh.q { color: var(--ds-fg); font-weight:600; font-size:14px; }
 .btn.ic { display:flex; align-items:center; justify-content:center; gap:8px; } .btn.ic .i { --is:20px; }
-.t2.batt { position:relative; } .t2w { position:relative; display:flex; min-width:0; } .t2w > .t2 { flex:1; min-width:0; } @container (min-width:176px) { .t2w:has(> .cpb) .gauge { right:-30px; bottom:-49px; } .t2w:has(> .cpb) .gauge .c.hl { padding-bottom:22px; } } /* on a wide tile the ring would touch the clock button, so it sits a little lower and further left (the limit tick stays clear of the clock at every value) */ /* the plan button sits beside the tile, not inside it, so the two controls never nest */
-.cpb { position:absolute; top:7px; right:8px; z-index:3; width:28px; height:28px; padding:0; border-radius:50%; border:1px solid var(--ds-line); background: var(--ds-soft); color: var(--ds-fg2); display:flex; align-items:center; justify-content:center; cursor:pointer; } .cpb .i { --is:17px; } .t2w > .cpb + .cpl { right:44px; } .cpb.cpl.n { flex-direction:column; gap:1px; } .cpb.cpl.n .i { --is:11px; } .cpn { font-size:10px; font-weight:700; letter-spacing:-.03em; line-height:1; font-variant-numeric:tabular-nums; } /* the limit button sits left of the clock, the same 28 px circle: the limit icon with the number under it, or the no-limit icon alone */ .cpb.on { color: rgb(var(--ds-ac)); border-color: rgba(var(--ds-ac), .5); }
+.t2.batt { position:relative; } .t2w { position:relative; display:flex; min-width:0; container:energy / inline-size; } .t2w > .t2 { flex:1; min-width:0; } @container (min-width:176px) { .t2w:has(> .cpb) .gauge { right:-30px; bottom:-49px; } .t2w:has(> .cpb) .gauge .c.hl { padding-bottom:22px; } } /* on a wide tile the ring would touch the clock button, so it sits a little lower and further left (the limit tick stays clear of the clock at every value) */ /* the plan button sits beside the tile, not inside it, so the two controls never nest */
+.cpb { position:absolute; top:7px; right:8px; z-index:3; width:28px; height:28px; padding:0; border-radius:50%; border:1px solid var(--ds-line); background: var(--ds-soft); color: var(--ds-fg2); display:flex; align-items:center; justify-content:center; cursor:pointer; } .cpb .i { --is:17px; } .t2w > .cpb + .cpl { right:44px; } .t2w > .cpb::before { content:""; position:absolute; inset:-9px; } .t2w > .cpb + .cpl::before { inset:-9px -1px -9px -17px; } /* finger-sized areas (44 px, measured from inside the 1 px border) that do not overlap */
+@container energy (max-width: 150px) { .t2w > .cpb { width:24px; height:24px; top:8px; right:6px; } .t2w > .cpb + .cpl { right:32px; } .t2w > .t2.batt .tt { font-size:13px; } .t2w > .t2.batt .ts.chg, .t2w > .t2.batt .ts.chg b { font-size:11.3px; letter-spacing:-.025em; } } /* narrow tile: the title and both buttons side by side */
+ .cpb.cpl.n { flex-direction:column; gap:1px; } .cpb.cpl.n .i { --is:11px; } .cpn { font-size:10px; font-weight:700; letter-spacing:-.03em; line-height:1; font-variant-numeric:tabular-nums; } /* the limit button sits left of the clock, the same 28 px circle: the limit icon with the number under it, or the no-limit icon alone */ .cpb.on { color: rgb(var(--ds-ac)); border-color: rgba(var(--ds-ac), .5); }
 .tile[data-plan] { position:relative; cursor:pointer; } .tile[data-plan] .cpd { top:10px; right:12px; }
 .tile[data-cl-tile] { cursor:default; } .tile[data-cl-tile="stopped"] { cursor:pointer; } .tile[data-cl-tile="paused"] .i, .tile[data-cl-tile="unavailable"] .i, .tile[data-cl-tile="no_target"] .i { color: rgb(var(--ds-warn)); } .tile[data-cl-tile="failed"] .i { color: rgb(var(--ds-bad)); }
 .cpd { position:absolute; top:-2px; right:-2px; width:9px; height:9px; border-radius:50%; background: rgb(var(--ds-ac)); } .cpd::after { content:""; position:absolute; inset:0; border-radius:50%; background: rgb(var(--ds-ac)); animation: cppulse 1.8s ease-out infinite; }
 @keyframes cppulse { 0% { transform:scale(1); opacity:.7; } 100% { transform:scale(3); opacity:0; } } @media (prefers-reduced-motion: reduce) { .cpd::after { animation:none; } }
-.cpp { padding: 4px 2px 2px; min-width:0; } .cpr { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; box-sizing:border-box; margin:6px 0 14px; padding:10px 12px; border:1px solid var(--ds-line); border-radius: var(--ctl-r); background: var(--ds-soft); color: var(--ds-fg); font:inherit; text-align:left; cursor:pointer; } .cpr > span { flex:1; min-width:0; font-size:15px; } .cpr small { display:block; margin-top:2px; font-size:12px; color: var(--ds-fg2); }
-.cpc { box-sizing:border-box; display:grid; align-content:start; gap:8px; min-width:0; padding:12px; border:1px solid var(--ds-line); border-radius: var(--ctl-r); background: var(--ds-soft); }
-.pc.cpq .cpc > .lab { min-height:26px; } .pc.cpq .cpc input[type=time] { width:100%; box-sizing:border-box; }
-.pc .cpfp { position:relative; flex:none; min-height:0; margin:0; padding:3px 10px; border:1px solid var(--ds-line); border-radius:9px; background:transparent; color:var(--ds-fg2); font:inherit; font-size:12px; font-weight:600; line-height:1.3; cursor:pointer; } .cpfp::after { content:""; position:absolute; inset:-9px -6px; }
-.pc .cpfp.on { border-color: color-mix(in srgb, rgb(var(--ds-ac)) 45%, transparent); background: color-mix(in srgb, rgb(var(--ds-ac)) 14%, transparent); color: color-mix(in srgb, rgb(var(--ds-ac)) 70%, var(--ds-fg)); } .pc .cpfp:focus-visible { outline:2px solid rgb(var(--ds-ac)); outline-offset:2px; } .pc .cpfp:disabled { opacity:.6; cursor:default; }
-.cpfb { box-sizing:border-box; min-height:46px; padding:6px 12px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:2px 10px; border:1px solid var(--ds-line); border-radius: var(--ctl-r); background: var(--ds-card, transparent); } .cpfb b { min-width:0; font-size:14px; font-weight:600; color:var(--ds-fg); } .cpfb span { font-size:12px; color:var(--ds-fg2); }
-.pc.cpq .two { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap:10px; align-items:stretch; } @media (max-width:300px) { .pc.cpq .two { grid-template-columns: minmax(0, 1fr) !important; } }
-.pc.cpq .cpc, .cpr { padding:10px; border-radius: var(--ctl-r); } .cpr { margin:6px 0 10px; } .pc.cpq { margin:0; }
-.pc.cpq .cpc { grid-template-rows:auto 1fr; } .pc.cpq .cpc > .lab { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:32px; min-width:0; }
-.pc.cpq .cpc input[type=time], .pc.cpq .cpfb { height:52px; min-height:52px; box-sizing:border-box; margin:0; width:100%; min-width:0; }
-.pc.cpq .cpfb { flex-wrap:nowrap; flex-direction:row; align-items:center; justify-content:space-between; gap:5px; padding:0 8px; overflow:hidden; } .pc.cpq .cpfb b { flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:5px; margin:0; text-align:left; font-size:12px; line-height:1.2; white-space:nowrap; } .pc.cpq .cpfb em { font-style:normal; min-width:0; overflow:hidden; text-overflow:ellipsis; } .pc.cpq .cpfb b em { flex:0 1 auto; } .pc.cpq .cpfb .i { flex:none; width:16px; height:16px; --mdc-icon-size:16px; color: rgb(var(--ds-ac)); } .pc.cpq .cpfb span { flex:none; font-size:10px; line-height:1.2; white-space:nowrap; }
-.cpsave { width:100%; margin-top:14px; min-height:48px; border:0; border-radius: var(--ctl-cta); background: rgb(var(--ds-ac)); color:rgb(var(--ds-ac-ink)); font:inherit; font-size:15px; font-weight:600; cursor:pointer; } .cpsave:disabled { background: var(--ds-soft); color: var(--ds-fg2); box-shadow: inset 0 0 0 1px var(--ds-line); cursor:default; } .cptz { margin:8px 0 0; text-align:center; font-size:11px; line-height:1.3; color: var(--ds-fg2); opacity:.8; } .cpne { margin:10px 2px 0; font-size:12px; line-height:1.35; color: var(--ds-fg2); }
+.cpp { min-width:0; padding:2px 0 0; }
+.cptz { margin:-4px 0 0; text-align:center; font-size:11.5px; line-height:1.3; color: var(--ds-fg2); }
 .lkask { margin-top:14px; padding:14px; border-radius:var(--cp-item-r); border:1px solid var(--cp-off-line); background: var(--cp-off-bg); animation: lkask .22s ease-out; } .lkask.w { border-color: rgba(var(--ds-warn), .45); background: rgba(var(--ds-warn), .08); } .lkask b { display:block; font-size:15px; color: var(--ds-fg); } .lkask p { margin:4px 0 12px; font-size:13px; color: var(--ds-fg2); }
 .lkbtn { display:flex; gap:10px; } .lkbtn button { flex:1; min-height:48px; border-radius:var(--cp-item-r); border:1px solid var(--cp-off-line); background:transparent; color: var(--ds-fg); font:inherit; font-size:15px; font-weight:600; cursor:pointer; } .lkbtn button.go { color: var(--cp-accent); background: var(--cp-on-bg); border-color: var(--cp-on-line); } .lkask.w .lkbtn button.go { color: rgb(var(--ds-warn)); background: rgba(var(--ds-warn), .16); border-color: rgba(var(--ds-warn), .5); }
 @keyframes lkask { from { opacity:0; transform: translateY(10px); } to { opacity:1; transform:none; } } @media (prefers-reduced-motion:reduce) { .lkask { animation:none; } }
@@ -2563,9 +3215,11 @@ ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off
 .hd, .vtop { -webkit-user-select:none; user-select:none; } .vtop { touch-action:pan-x; }
 .hd { touch-action:none; flex:none; display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
 .box.nfl { min-height:0; } .nfpanel { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:4px 2px 2px; --design-ok: var(--ds-ac-sp); --design-pass: var(--ds-ok-sp); --design-inner: var(--ds-soft); --design-line: var(--ds-line); --design-fg: var(--ds-fg); --design-muted: var(--ds-fg2); --design-bad: var(--ds-bad-sp); --design-warn: var(--ds-warn-sp); --design-info: var(--ds-info-sp); --design-accent-fg: var(--cp-ink); }
-.nfpanel .activity-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:0 0 10px; } .nfpanel .activity-heading h3 { display:none; } .nfpanel .activity-heading { justify-content:flex-end; } .nfpanel .activity-count { font-size:12px; color:var(--ds-fg2); } .nfpanel .activity-alert { border-radius:16px; } .nfpanel .activity-title { font-weight:600; } .nfpanel .activity-heading>div { display:flex; align-items:center; gap:10px; } .nfpanel .activity-list { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
-.nfpanel button { font:inherit; cursor:pointer; color:var(--ds-fg); border-radius:12px; border:1px solid var(--ds-line); background:var(--ds-soft); padding:8px 12px; min-height:36px; } .nfpanel .activity-delete-all, .nfpanel .activity-confirm-delete { color:rgb(var(--ds-bad)); border-color:rgba(var(--ds-bad),.3); background:rgba(var(--ds-bad),.08); } .nfpanel .activity-confirm-delete { color:#fff; background:rgb(var(--ds-bad)); } .nfpanel .activity-delete { width:40px; min-width:40px; height:40px; padding:0; background:none; border:0; color:var(--ds-fg2); } .nfpanel .activity-footer { display:flex; justify-content:center; padding:12px 0 0; } .nfpanel .activity-footer:empty { display:none; } .nfpanel .activity-footer>div { min-height:40px; } .nfpanel [hidden] { display:none !important; } .nfpanel .hint, .nfpanel .notification-info { font-size:12px; color:var(--ds-fg2); text-align:center; margin:8px 0; }
-.hd.sh { gap:12px; padding:2px 4px 0; margin-bottom:6px; } .hd.sh .ttl { flex:1; } .hd.sh h3 { margin:0; font-size:18px; font-weight:600; letter-spacing:.01em; } .hd .eic { flex:none; width:36px; height:36px; border-radius:50%; display:grid; place-items:center; background: rgba(var(--ds-ac), .16); color: rgb(var(--ds-ac)); } .hd .eic .i { --is:19px; }
+.nfpanel button:where(:not(.dk *,[class*="dk-"])) { font:inherit; cursor:pointer; color:var(--ds-fg); border-radius:12px; border:1px solid var(--ds-line); background:var(--ds-soft); padding:8px 12px; min-height:36px; } .nfpanel [hidden] { display:none !important; } .nfpanel .hint, .nfpanel .notification-info { font-size:12px; color:var(--ds-fg2); text-align:center; margin:8px 0; }
+/* The one window header, the same as in the Control Center: a square icon tile, title with one line below, and 44 px buttons. */
+.hd.sh { gap:12px; min-height:48px; padding:2px 2px 0; margin-bottom:10px; } .hd.sh .ttl { flex:1; } .hd.sh h3 { margin:0; font-size:18px; font-weight:700; line-height:1.25; letter-spacing:-.012em; overflow-wrap:anywhere; -webkit-hyphens:auto; hyphens:auto; } @media (max-width:360px) { .hd.sh h3 { font-size:16.5px; } } .hd.sh .ver { margin-top:2px; font-size:12.5px; font-weight:400; line-height:1.35; letter-spacing:0; opacity:1; }
+.hd .eic { flex:none; box-sizing:border-box; width:44px; height:44px; border-radius:13px; display:grid; place-items:center; border:1px solid rgba(var(--ds-ac), .28); background: rgba(var(--ds-ac), .14); color: rgb(var(--ds-ac)); } .hd .eic .i { --is:24px; }
+.hd.sh > .x { width:44px; height:44px; border-radius:13px; border-color: var(--cp-off-line); background: var(--cp-off-bg); } .dk-art ~ .hd.sh { text-shadow:0 0 5px var(--card-background-color), 0 0 12px var(--card-background-color); } .hd.sh > .x .i { --is:20px; } .hd.sh { gap:8px; } .hd.sh .eic { margin-inline-end:4px; }
 /* Energy and Costs sit in the sheet like Preconditioning: the same 2px wrapper, so the content is 9px from the edge */
 .box > .enpanel { padding:4px 2px 2px; }
 ${LOADER_CSS}
@@ -2629,7 +3283,7 @@ ha-card .actions.noacts { display:none; }
 .box:focus { outline:none; }
 /* Car View: soft floor shadow and the "all good" message */
 .isoi::before { content:""; position:absolute; left:20%; right:14%; bottom:19%; height:9%; background: radial-gradient(ellipse at center, rgba(0,0,0,.6), transparent 70%); filter: blur(5px); pointer-events:none; }
-${SHARED_CSS}${CONTROLS_CSS}${POPUP_CSS}${maintenanceCss()}
+${SHARED_CSS}${CONTROLS_CSS}${KIT_CSS}${POPUP_CSS}${maintenanceCss()}/*lightwindow:begin*/ha-card[data-scheme=light] .box{--ds-ok:4,120,87;--ds-ok-sp:4 120 87;--ds-warn:146,84,0;--ds-warn-sp:146 84 0;--ds-warnlock:178,70,8;--ds-warnlock-sp:178 70 8;--ds-bad:190,32,46;--ds-bad-sp:190 32 46;--ds-info:37,88,200;--ds-info-sp:37 88 200;--pc-charge:13,148,118;--pc-climate:37,99,235;--pc-heat:204,92,16;--pc-security:67,97,190;--pc-finance:109,77,220;--pc-service:190,90,50;--pc-neutral:90,100,115;--pc-health:16,150,100;}ha-card[data-scheme=light][data-ac=green] .box{--ds-ac:4,120,87;--ds-ac-sp:4 120 87;--cost-ac:4 120 87;--ds-ac-ink:255,255,255;--cp-accent:rgb(var(--ds-ac,var(--ds-ok,52,211,153)));--cp-on-bg:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.12);--cp-on-line:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.45);--cp-on-edge:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-edge-keep,100%),var(--primary-text-color,currentColor));--cp-accent-text:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-accent-keep,100%),var(--primary-text-color,currentColor));--cp-ink:rgb(var(--ds-ac-ink,16,21,18));--cp-sw-knob-on:var(--cp-ink);}/*lightwindow:end*/
 `;
 
 const SETTINGS_CSS = `
@@ -2646,10 +3300,10 @@ ${BASE_CSS}
 .tabs button .i { --is:16px; }
 .tabs button.on span { color: var(--ds-fg); }
 .hint { margin:0; font-size:12px; color: var(--ds-fg2); line-height:1.4; }
-h4 { margin:0 0 2px; font-size:11.5px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color: var(--ds-fg2); }
+h4 { margin:0 0 2px; font-size:11.5px; font-weight:700; color: var(--ds-fg2); }
 .grp { display:flex; flex-direction:column; gap:10px; box-sizing:border-box; border:1px solid var(--cp-off-line); border-radius:var(--cp-block-r); padding:var(--cp-block-p); background:var(--cp-block-bg); }
 .grp > .gh { display:flex; align-items:center; gap:8px; width:100%; padding:2px 0; margin:0; border:0; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; } .gh h4 { flex:1; margin:0; } .gn { flex:none; font-size:11px; font-weight:700; padding:1px 7px; border-radius:999px; color:var(--ds-fg2); background:var(--ds-soft); font-variant-numeric:tabular-nums; } .gv { flex:none; width:7px; height:7px; margin:0 4px 3px 2px; border-right:2px solid var(--ds-fg2); border-bottom:2px solid var(--ds-fg2); transform:rotate(45deg); transition:transform .15s; } .grp.cl .gv { transform:rotate(-45deg); margin-bottom:0; } .grp > .gb { display:flex; flex-direction:column; gap:10px; min-width:0; } .grp.cl > .gb { display:none; } .gh:focus-visible { outline:2px solid rgb(var(--ds-ac, var(--ds-ok))); outline-offset:3px; border-radius:6px; }
-.adv-cat { margin:10px 4px 0; font-size:11px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; color: rgb(var(--ds-ac, var(--ds-ok))); } .adv-cat:first-child { margin-top:0; } .grp .row, .grp .chk { background: rgba(var(--rgb-primary-text-color, 255,255,255), .05); }
+.adv-cat { margin:10px 4px 0; font-size:11px; font-weight:700; color: rgb(var(--ds-ac, var(--ds-ok))); } .adv-cat:first-child { margin-top:0; } .grp .row, .grp .chk { background: rgba(var(--rgb-primary-text-color, 255,255,255), .05); }
 .grp input[type=text], .grp input[type=number], .grp select, .grp textarea { background: rgba(var(--rgb-primary-text-color, 255,255,255), .06); }
 .orow { display:grid; grid-template-columns:1fr 96px; gap:4px 12px; align-items:start; } .orow input { width:100%; box-sizing:border-box; } .oi summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:8px; font-size:13.5px; min-height:36px; } .oi summary::-webkit-details-marker { display:none; } .oi .qm { flex:none; width:18px; height:18px; border-radius:50%; border:1px solid var(--ds-fg2); color:var(--ds-fg2); font:600 11px/16px sans-serif; text-align:center; font-style:normal; } .oi[open] .qm { background:var(--ds-fg2); color:#1c1c1c; } .oi p { margin:0 0 6px; font-size:11.5px; line-height:1.4; color:var(--ds-fg2); }
 .opt { display:flex; flex-direction:column; gap:7px; } .opt .ol { font-size:13.5px; } .opt .ol small { display:block; margin-top:2px; font-size:11.5px; color: var(--ds-fg2); line-height:1.35; }
@@ -2689,7 +3343,12 @@ h4 { margin:0 0 2px; font-size:11.5px; font-weight:700; letter-spacing:.08em; te
 .pl.above { left:73.8%; top:1px; transform:translateX(-50%); align-items:center; } .pl.beside { right:37%; top:39%; transform:translateY(-50%); align-items:flex-end; } .pl.beside::after { content:""; position:absolute; left:calc(100% + 2px); top:50%; width:8px; height:1px; background: rgb(var(--ds-ac, var(--ds-ok))); }
 .pl.icn { left:79%; top:20%; gap:1px; align-items:flex-start; } .pl.icn span { display:flex; align-items:center; gap:2px; } .pl.icn .i { --is:7px; color: rgb(var(--ds-ac, var(--ds-ok))); }
 .pl.lft { right:32%; top:39%; transform:translateY(-50%); } .pl.rgt { right:3px; top:39%; transform:translateY(-50%); }
-.pt { position:absolute; inset:8px 10px; display:flex; flex-direction:column; justify-content:center; color: var(--ds-fg); } .pt small { font-size:9px; color: var(--ds-fg2); font-weight:600; } .pt b { font-size:16px; font-weight:800; } .pring { position:absolute; right:0; top:50%; width:46px; height:46px; transform:translateY(-50%) rotate(-90deg); } .pring circle, .pgauge path { fill:none; stroke: rgba(var(--rgb-primary-text-color,255,255,255),.12); stroke-width:4; stroke-linecap:round; } .pring .v, .pgauge .v { stroke: rgb(var(--ds-ac, var(--ds-ok))); } .pring .f { stroke: var(--energy-fuel); } .pt.g { align-items:center; text-align:center; } .pgauge { width:66px; height:36px; margin-bottom:-14px; } .pt.g b { font-size:14px; } .pvp:has(.pt.en) { height:104px; } .pt.en.l .pr { right:6px; bottom:6px; width:clamp(64px, 46%, 84px); } .pt.en.l .pr path.lm-t { fill:rgba(var(--rgb-primary-text-color,255,255,255),.12); stroke:none; } .pt.en.l .pr path.lm-w { fill:rgb(var(--ds-ac, var(--ds-ok))); stroke:none; opacity:.85; } .pt.en.l .lm-f { fill:none; stroke:var(--energy-fuel); stroke-width:3.4; stroke-linecap:round; } .pt.en.l .lm-ft { stroke:rgba(var(--rgb-primary-text-color,255,255,255),.12); } .pt.en.l .pc { font-size:12px; } .pt.en { inset:0; display:block; text-align:left; } .pt.en .et { position:absolute; left:11px; top:9px; font-style:normal; font-size:11px; font-weight:700; color: var(--ds-fg); } .pt.en .ei { display:flex; align-items:center; gap:3px; font-size:9.5px; color: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .ei .i, .pt.en .pf .i { --is: 11px; } .pt.en .ei b { font-size:12px; font-weight:700; color: var(--ds-fg); } .pt.en .ei small { font-size:9px; } .pt.en .el { position:absolute; left:11px; top:34px; display:flex; flex-direction:column; gap:6px; } .pt.en .pr { position:absolute; right:-14px; bottom:-22px; width:clamp(78px, 58%, 112px); aspect-ratio:1; } .pt.en .pr svg { position:absolute; inset:0; width:100%; height:100%; } .pt.en .pr path { fill:none; stroke: rgba(var(--rgb-primary-text-color,255,255,255),.1); stroke-width:8; stroke-linecap:round; } .pt.en .pr path.v { stroke: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .pr path.v.f { stroke: rgba(var(--ds-ac, var(--ds-ok)),.6); } .pt.en .pc { position:absolute; display:flex; flex-direction:column; align-items:center; gap:1px; line-height:1; } .pt.en .pr .pc { inset:0; justify-content:center; } .pt.en .pc b { font-size:19px; font-weight:800; color: var(--ds-fg); } .pt.en .pc b small { font-size:10px; color: var(--ds-fg2); } .pt.en .pf { display:flex; align-items:center; gap:2px; font-size:10px; font-weight:700; color: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .pf small { font-size:8px; } .pt.en .phg { position:absolute; left:50%; top:22px; width:112px; height:auto; transform:translateX(-50%); } .pt.en .phg path { fill:none; stroke: rgba(var(--rgb-primary-text-color,255,255,255),.1); stroke-width:14; stroke-linecap:round; } .pt.en .phg path.v { stroke: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .phg .in path.v { stroke: rgba(var(--ds-ac, var(--ds-ok)),.6); } .pt.en.g .pc { left:50%; top:46px; transform:translateX(-50%); } .pt.en .pbo { position:absolute; left:10px; right:10px; bottom:6px; display:flex; justify-content:space-between; }
+.pt { position:absolute; inset:8px 10px; display:flex; flex-direction:column; justify-content:center; color: var(--ds-fg); } .pt small { font-size:9px; color: var(--ds-fg2); font-weight:600; } .pt b { font-size:16px; font-weight:800; } .pring { position:absolute; right:0; top:50%; width:46px; height:46px; transform:translateY(-50%) rotate(-90deg); } .pring circle, .pgauge path { fill:none; stroke: rgba(var(--rgb-primary-text-color,255,255,255),.12); stroke-width:4; stroke-linecap:round; } .pring .v, .pgauge .v { stroke: rgb(var(--ds-ac, var(--ds-ok))); } .pring .f { stroke: var(--energy-fuel); } .pt.g { align-items:center; text-align:center; } .pgauge { width:66px; height:36px; margin-bottom:-14px; } .pt.g b { font-size:14px; } .pvp:has(.pt.en) { height:104px; } .pt.en.l .pr { right:6px; bottom:6px; width:clamp(64px, 46%, 84px); } .pt.en.l .pr path.lm-t { fill:rgba(var(--rgb-primary-text-color,255,255,255),.12); stroke:none; } .pt.en.l .pr path.lm-w { fill:rgb(var(--ds-ac, var(--ds-ok))); stroke:none; opacity:.85; } .pt.en.l .lm-f { fill:none; stroke:var(--energy-fuel); stroke-width:3.4; stroke-linecap:round; } .pt.en.l .lm-ft { stroke:rgba(var(--rgb-primary-text-color,255,255,255),.12); } .pt.en.l .pc { font-size:12px; } .pt.en { inset:0; display:block; text-align:left; } .pt.en .et { position:absolute; left:11px; top:9px; font-style:normal; font-size:11px; font-weight:700; color: var(--ds-fg); } .pt.en .ei { display:flex; align-items:center; gap:3px; font-size:9.5px; color: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .ei .i, .pt.en .pf .i { --is: 11px; } .pt.en .ei b { font-size:12px; font-weight:700; color: var(--ds-fg); } .pt.en .ei small { font-size:9px; } .pt.en .el { position:absolute; left:11px; top:34px; display:flex; flex-direction:column; gap:6px; } .pt.en .pr { position:absolute; right:-14px; bottom:-22px; width:clamp(78px, 58%, 112px); aspect-ratio:1; } .pt.en .pr > svg { position:absolute; inset:0; width:100%; height:100%; } .pt.en .pr > svg path { fill:none; stroke: rgba(var(--rgb-primary-text-color,255,255,255),.1); stroke-width:8; stroke-linecap:round; } .pt.en .pr path.v { stroke: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .pr path.v.f { stroke: rgba(var(--ds-ac, var(--ds-ok)),.6); } .pt.en .pc { position:absolute; display:flex; flex-direction:column; align-items:center; gap:1px; line-height:1; } .pt.en .pr .pc { inset:0; justify-content:center; } .pt.en .pc b { font-size:19px; font-weight:800; color: var(--ds-fg); } .pt.en .pc b small { font-size:10px; color: var(--ds-fg2); } .pt.en .pf { display:flex; align-items:center; gap:2px; font-size:10px; font-weight:700; color: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .pf small { font-size:8px; } .pt.en .phg { position:absolute; left:50%; top:22px; width:112px; height:auto; transform:translateX(-50%); } .pt.en .phg path { fill:none; stroke: rgba(var(--rgb-primary-text-color,255,255,255),.1); stroke-width:14; stroke-linecap:round; } .pt.en .phg path.v { stroke: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .phg .in path.v { stroke: rgba(var(--ds-ac, var(--ds-ok)),.6); } .pt.en.g .pc { left:50%; top:46px; transform:translateX(-50%); } .pt.en .pbo { position:absolute; left:10px; right:10px; bottom:6px; display:flex; justify-content:space-between; }
+.pt.en.r2 { display:flex; flex-direction:row; align-items:flex-end; justify-content:space-evenly; padding:0 4px 8px; } .pt.en.r2 .ei { gap:1px; } .pt.en.r2 .ei b { font-size:10.5px; } .pt.en.r2 .ei small { font-size:8px; } .pt.en .rc { display:grid; justify-items:center; gap:5px; } .pt.en .rg { position:relative; display:block; width:46px; height:46px; } .pt.en .rg svg { display:block; width:100%; height:100%; } .pt.en .rg b { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:13px; } .pt.en .rg b small { font-size:8px; } .pt.en .rg circle { fill:none; stroke:rgba(var(--rgb-primary-text-color,255,255,255),.12); stroke-width:7; stroke-linecap:round; } .pt.en .rg circle.v { stroke:var(--series-fuel); }
+.pt.en .dk-s { fill:rgba(var(--rgb-primary-text-color,255,255,255),.12); } .pt.en .dk-s:is(.on,.go) { fill:var(--c, rgb(var(--ds-ac, var(--ds-ok)))); } .pt.en .dk-s.go { opacity:.5; } .pt.en .dk-mark { fill:var(--ds-fg); }
+.pt.en .ct { position:absolute; left:11px; top:28px; display:grid; justify-items:start; gap:1px; } .pt.en .ct b { font-size:17px; line-height:1; color:var(--ds-fg); } .pt.en .ct em { font-style:normal; font-size:11px; font-weight:700; color:rgb(var(--pc-climate)); }
+.pt.en .cp { position:absolute; right:5px; top:5px; display:grid; place-items:center; width:21px; height:21px; border-radius:50%; box-sizing:border-box; background:rgba(var(--rgb-primary-text-color,255,255,255),.08); border:1px solid var(--ds-line); color:var(--ds-fg); } .pt.en .cp .i { --is:12px; } .pt.en .cp.big { right:-10px; top:auto; bottom:-10px; width:72px; height:72px; } .pt.en .cp.big .i { --is:22px; } .pt.en.cl .pr { right:8px; bottom:9px; width:clamp(50px, 44%, 62px); } .pt.en.cl .pr .cp { inset:16%; width:auto; height:auto; } .pt.en .cp.on { background:rgb(var(--pc-climate)); color:var(--ds-card); } .pt.en .pr .cp .i { --is:19px; }
+.pt.en .cs { position:absolute; left:9px; right:9px; bottom:8px; display:flex; align-items:center; justify-content:space-between; padding:3px 9px; border-radius:99px; background:rgba(var(--rgb-primary-text-color,255,255,255),.08); color:var(--ds-fg); } .pt.en .cs b { font-size:11px; } .pt.en .cs i { font-style:normal; font-size:13px; line-height:1; }
 .pfxd { position:absolute; left:50%; top:50%; width:38px; height:38px; margin:-19px 0 0 -19px; border-radius:50%; background: rgba(var(--rgb-primary-text-color,255,255,255),.08); border:1px solid var(--ds-line); box-sizing:border-box; }
 .pfxd.arc::before { content:""; position:absolute; inset:-4px; border-radius:50%; background: conic-gradient(rgb(var(--ds-ac, var(--ds-ok))) 0 28%, transparent 28%); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px)); animation: pfx-spin 1.1s linear infinite; }
 .pfxd.pulse { animation: pfx-pulse 1.6s ease-in-out infinite; border-color: rgba(var(--ds-ac, var(--ds-ok)),.6); }
@@ -2778,7 +3437,7 @@ function mergeConfig(yaml, local) {
   if (y.button_layout === "scroll" || y.button_layout === "fit") y.button_layout = "split"; /* these layouts were removed */
   const c = { ...clone(DEFAULTS), ...y, ...(local || {}) };
   /* "capsule" was offered in Card Settings but never implemented: fall back to the classic ring */
-  if (c.energy_ui !== "gauge" && c.energy_ui !== "liquid") c.energy_ui = "ring";
+  if (!["gauge", "liquid", "rings"].includes(c.energy_ui)) c.energy_ui = "ring";
   c.info_order = [...new Set([...(Array.isArray(c.info_order)?c.info_order:[]), ...INFO_IDS])].filter(id=>INFO_IDS.includes(id));
   /* Wrong types from the YAML (e.g. a list that became text) must not "crash" the card: whatever does not match the default's type takes the default */
   for (const [k, d] of Object.entries(DEFAULTS)) {
@@ -2802,44 +3461,86 @@ function mergeConfig(yaml, local) {
     return [...a, ...all.filter((x) => !a.includes(x))];
   };
   c.order = fix(c.order, SECTIONS);
+  const named = [(local || {}).buttons, y.buttons].find(Array.isArray) || []; /* the buttons the saved list knows */
   c.buttons = fix(c.buttons, BUTTON_IDS);
   c.hidden = (c.hidden || []).filter((x) => SECTIONS.includes(x));
-  c.buttons_hidden = (c.buttons_hidden || []).filter((x) => BUTTON_IDS.includes(x));
+  c.buttons_hidden = uniq([...(c.buttons_hidden || []).filter((x) => BUTTON_IDS.includes(x)), ...OPTIONAL_BUTTONS.filter((x) => !named.includes(x))]);
   c.top_buttons = fix(c.top_buttons, TOP_BTN_IDS);
   c.top_buttons_hidden = (c.top_buttons_hidden || []).filter((x) => TOP_BTN_IDS.includes(x));
   return c;
 }
 
-/* Car View background: on top of black, sun/moon, clouds, hills and the curved wall line are added, depending on the time of day. */
-const SKY_PH = {
-  morning:   { sun: [30, 24, "#ffe9bf"], r: 3.2, glow: .27, cl: "#f4f8ff", ca: .35, line: "#ffffff", la: .57, hill: "#9fb3c8", ha: .44, stars: 0, moon: 0 },
-  afternoon: { sun: [66, 10, "#ffffff"], r: 3.6, glow: .30, cl: "#ffffff", ca: .50, line: "#ffffff", la: .75, hill: "#8fb0d2", ha: .52, stars: 0, moon: 0 },
-  evening:   { sun: [68, 24, "#ffb871"], r: 3.8, glow: .33, cl: "#ffb98a", ca: .46, line: "#ffcfa8", la: .63, hill: "#8a5f86", ha: .60, stars: .25, moon: 0 },
-  night:     { sun: [66, 11, "#eaf0ff"], r: 2.6, glow: .18, cl: "#7f9ad8", ca: .18, line: "#8fb0ff", la: .42, hill: "#35508f", ha: .44, stars: 1, moon: 1 },
+/* the ring painted on the floor, the same in all four photos, in their own pixels (1182x832). Each edge was fitted to the photos on its own
+   (centre x, centre y, radius x, radius y), so the perspective is exact: the dark groove, then the inner and the outer edge of the white band. */
+const SKY_RING = { groove: [590.5, 628, 487.8, 85.5], inner: [590.2, 630.4, 505.7, 89.1], outer: [590.3, 631.7, 515.5, 91.4] };
+/* the ring lights up with the lock state (colour and visibility from data-lock on the hero). The spill is a gradient, not a CSS blur: iOS Safari does
+   not blur shapes inside an SVG. */
+const RING_SPILL = [[0, .1], [.45, .12], [.62, .22], [.7, .42], [.735, .68], [.75, .76], [.765, .64], [.8, .36], [.87, .11], [.94, .03], [1, 0]]; /* .75 = the middle of the white band */
+const skyRing = (ph) => {
+  const { groove, inner, outer } = SKY_RING, mix = (k) => inner.map((v, i) => v + (outer[i] - v) * k), mid = mix(.5);
+  const el = ([x, y, a, b]) => `M${x - a} ${y}a${a} ${b} 0 1 0 ${2 * a} 0a${a} ${b} 0 1 0 ${-2 * a} 0z`, band = (c, a, b) => `<path class="${c}" fill-rule="evenodd" d="${el(a)}${el(b)}"/>`;
+  const stops = RING_SPILL.map(([o, a]) => `<stop offset="${o}" stop-opacity="${a}"/>`).join("");
+  return `<svg class="lkring" viewBox="0 0 1182 832" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><defs><radialGradient id="lkg-${ph}">${stops}</radialGradient></defs><ellipse cx="${mid[0]}" cy="${mid[1]}" rx="${mid[2] / .75}" ry="${mid[3] / .75}" fill="url(#lkg-${ph})"/>${band("rim", groove, inner)}${band("line", inner, outer)}${band("core", mix(.3), mix(.7))}</svg>`;
 };
-const skySvg = (ph) => {
-  const T = SKY_PH[ph], [sx, sy, sc] = T.sun;
-  const st = T.stars ? Array.from({ length: 46 }, (_, i) => `<circle cx="${i * 37 % 100}" cy="${i * 53 % 30}" r="${i % 3 ? .16 : .28}" fill="#fff" opacity="${(T.stars * (.35 + (i % 4) * .15)).toFixed(2)}"/>`).join("") : "";
-  return `<svg viewBox="0 0 100 72" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>
-<radialGradient id="skg" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="${sc}" stop-opacity="${T.glow}"/><stop offset="1" stop-color="${sc}" stop-opacity="0"/></radialGradient>
-<filter id="skb"><feGaussianBlur stdDeviation="1.6"/></filter><filter id="sks"><feGaussianBlur stdDeviation=".5"/></filter>
-<mask id="skm"><rect width="100" height="72" fill="#fff"/><circle cx="${sx + 1.4}" cy="${sy - 1}" r="2.5" fill="#000"/></mask>
-<linearGradient id="skhx" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="40" y2="0"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#fff" stop-opacity=".7"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
-<linearGradient id="skhy" gradientUnits="userSpaceOnUse" x1="0" y1="32" x2="0" y2="41"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
-<mask id="skhm1" maskUnits="userSpaceOnUse" x="-10" y="0" width="120" height="72"><rect x="-10" width="120" height="72" fill="url(#skhx)"/></mask>
-<mask id="skhm2" maskUnits="userSpaceOnUse" x="-10" y="0" width="120" height="72"><rect x="-10" width="120" height="72" fill="url(#skhy)"/></mask>
-<linearGradient id="skl" gradientUnits="userSpaceOnUse" x1="34" y1="0" x2="100" y2="0"><stop offset="0" stop-color="${T.line}" stop-opacity="0"/><stop offset=".4" stop-color="${T.line}"/><stop offset="1" stop-color="${T.line}"/></linearGradient></defs>${st}
-<circle cx="${sx}" cy="${sy}" r="20" fill="url(#skg)"/>
-${T.moon ? `<circle cx="${sx}" cy="${sy}" r="${T.r}" fill="${sc}" mask="url(#skm)" opacity=".95"/>` : `<circle cx="${sx}" cy="${sy}" r="${T.r}" fill="${sc}" opacity=".9" filter="url(#sks)"/>`}
-<g filter="url(#skb)" fill="${T.cl}" opacity="${T.ca}"><ellipse cx="62" cy="6" rx="15" ry="3"/><ellipse cx="76" cy="9.5" rx="12" ry="2.8"/><ellipse cx="90" cy="4.5" rx="10" ry="2.4"/><ellipse cx="52" cy="11" rx="8" ry="1.9"/><ellipse cx="30" cy="18" rx="9" ry="1.6" opacity=".6"/></g>
-<g mask="url(#skhm1)"><g mask="url(#skhm2)"><g filter="url(#sks)" fill="${T.hill}"><path d="M0 36Q9 31.5 19 33.4T38 34.6V40H0Z" opacity="${T.ha}"/><path d="M0 38Q12 35 24 36.8T38 37.6V42H0Z" opacity="${(T.ha * .8).toFixed(2)}"/></g></g></g>
-<path d="M100 8C86 17 62 24 34 28" fill="none" stroke="url(#skl)" stroke-opacity="${T.la}" stroke-width=".35" filter="url(#sks)"/></svg>`;
+/* Car View background by time of day: one photo per phase (images/sky/sky_<phase>.jpg), a building with a marked circle for the car. */
+const SKY_PH = ["morning", "afternoon", "evening", "night"];
+
+/* Top view background: a road seen from above, by day or by night, running the way the car faces (left). Fixed artwork.
+   viewBox units: the card width is 1000 and the centre of the car is (500, 410), so the lines and lamps stay on the car
+   at every hero size. The drawing runs far past the viewBox to fill taller heroes; the hero clips it.
+   One lane: a solid road-edge line on the driver's right (top), a dashed lane line on the left (right-hand traffic). */
+const roadSvg = (ph) => {
+  const night = ph === "road-night";
+  const C = night
+    ? { ground: "#0b0f14", trees: ["#0f1a15", "#132019", "#0f1a15"], shoulder: "#1d2128", road: "#1d2128", line: .6, grain: .05 }
+    : { ground: "#3d5a34", trees: ["#2f4a2a", "#4a6b3b", "#385630"], shoulder: "#6d665a", road: "#4a4e55", line: .85, grain: .1 };
+  /* evenly scattered, the same on every paint (no random numbers) */
+  const dots = (n, size, make) => Array.from({ length: n }, (_, i) => make(Math.round(i * .7548776662 % 1 * size), Math.round(i * .5698402909 % 1 * size), i)).join("");
+  /* a crown that crosses a tile edge is drawn again on the other side, so the repeated tile never cuts it */
+  const trees = dots(44, 220, (x, y, i) => [-220, 0, 220].flatMap((dx) => [-220, 0, 220].map((dy) => [x + dx, y + dy])).filter(([a, b]) => a > -33 && a < 253 && b > -33 && b < 253)
+    .map(([a, b]) => `<circle cx="${a}" cy="${b}" r="${14 + i * 7 % 19}" fill="${C.trees[i % 3]}"/>`).join(""));
+  const grain = dots(40, 200, (x, y, i) => `<circle cx="${x}" cy="${y}" r="${1 + (i % 3) * .5}" fill="${i % 2 ? "#fff" : "#000"}" opacity="${i % 2 ? C.grain : .16}"/>`);
+  const dashes = Array.from({ length: 16 }, (_, i) => `<rect x="${i * 200 - 1030}" y="648" width="100" height="10" rx="2"/>`).join("");
+  const beam = (y, d) => `<path d="M175 ${y - 20}C90 ${y - 38} 20 ${y - 70 + d} -60 ${y - 95 + d}V${y + 95 + d}C20 ${y + 70 + d} 90 ${y + 38} 175 ${y + 20}Z" fill="url(#rd-beam)"/>`;
+  const tail = (y) => `<ellipse cx="900" cy="${y}" rx="105" ry="55" fill="url(#rd-tail)"/>`;
+  /* SVG blur filters, not CSS filter: Safari does not apply CSS filter to elements inside an SVG */
+  const lamps = night ? `<ellipse cx="560" cy="410" rx="420" ry="300" fill="url(#rd-amb)"/><g class="rd-h" filter="url(#rd-b1)">${beam(298, -8)}${beam(522, 8)}</g><g class="rd-t" filter="url(#rd-b2)">${tail(304)}${tail(516)}</g>` : "";
+  const defs = night ? `<linearGradient id="rd-beam" gradientUnits="userSpaceOnUse" x1="175" x2="-20" y1="0" y2="0"><stop offset="0" stop-color="#fff4cc" stop-opacity=".9"/><stop offset=".45" stop-color="#fff1c0" stop-opacity=".35"/><stop offset="1" stop-color="#fff1c0" stop-opacity="0"/></linearGradient>
+<radialGradient id="rd-tail"><stop offset="0" stop-color="#ff3b30" stop-opacity=".95"/><stop offset=".4" stop-color="#ff3b30" stop-opacity=".4"/><stop offset="1" stop-color="#ff3b30" stop-opacity="0"/></radialGradient>
+<radialGradient id="rd-amb"><stop offset="0" stop-color="#8fa7d6" stop-opacity=".3"/><stop offset="1" stop-color="#8fa7d6" stop-opacity="0"/></radialGradient>
+<filter id="rd-b1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter><filter id="rd-b2" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="18"/></filter>` : "";
+  return `<svg class="road" viewBox="0 20 1000 780" aria-hidden="true"><defs><pattern id="rd-trees" width="220" height="220" patternUnits="userSpaceOnUse">${trees}</pattern><pattern id="rd-grain" width="200" height="200" patternUnits="userSpaceOnUse">${grain}</pattern>${defs}</defs>
+<rect x="-1000" y="-1500" width="3000" height="1650" fill="${C.ground}"/><rect x="-1000" y="-1500" width="3000" height="1650" fill="url(#rd-trees)"/>
+<rect x="-1000" y="150" width="3000" height="1650" fill="${C.shoulder}"/><rect x="-1000" y="172" width="3000" height="1628" fill="${C.road}"/><rect x="-1000" y="172" width="3000" height="1628" fill="url(#rd-grain)"/>
+<g fill="#e8e6df" opacity="${C.line}"><rect x="-1000" y="186" width="3000" height="10"/>${dashes}</g>${lamps}</svg>`;
 };
 
+
+/* Top view, car parked: the owner's floor picture with a marked bay, and with the cable connected the wall charger.
+   Picture units (1131 x 864): the middle of the bay is the middle of the car. The floor is mirrored strip by strip past
+   the picture, so taller heroes have no gap. The car faces left; the charge port is on the passenger side at the back (top). */
+const BAY_BOX = '<svg class="bay" viewBox="0 99 1131 864" aria-hidden="true">';
+const bayScene = (floor) => {
+  const img = `<image href="${floor}" width="1131" height="864"/>`;
+  const strip = (at, from, h, flip) => `<g${flip ? ` transform="translate(0 ${2 * at + h}) scale(1 -1)"` : ""}><svg y="${at}" width="1131" height="${h}" viewBox="0 ${from} 1131 ${h}">${img}</svg></g>`;
+  const extra = [0, 1, 2, 3].map((k) => strip(-190 * (k + 1), 0, 190, k % 2 === 0) + strip(864 + 110 * k, 754, 110, k % 2 === 0)).join("");
+  return `${BAY_BOX}<rect x="-1500" y="-1500" width="4000" height="4000" fill="#77746f"/>${extra}${img}</svg>`;
+};
+/* drawn above the car: the charger on the wall, the cable and the plug, its tip hidden under the edge of the body */
+const bayPlug = (charger, plug) => {
+  const cable = "M645 260C645 325 720 312 785 285S890 262 890 329";
+  /* cable flow while charging (same timing as the 3/4 scene), shown by data-fx on the hero; under the charger and the plug */
+  const flow = ["br", "brc", "c c1", "c c2", "c c3", "c c4"].map((k) => `<path class="${k}" pathLength="868" d="${cable}"/>`).join("");
+  return `${BAY_BOX}<defs><filter id="by-soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter><filter id="by-drop" x="-40%" y="-40%" width="180%" height="180%"><feDropShadow dx="2" dy="3" stdDeviation="2" flood-color="#000" flood-opacity=".6"/></filter><radialGradient id="by-port"><stop offset="0" stop-color="#000" stop-opacity=".85"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient><clipPath id="by-edge"><path d="M840 0H940V372Q890 366 840 372Z"/></clipPath></defs>
+<path d="${cable}" transform="translate(5 7)" fill="none" stroke="#000" stroke-opacity=".45" stroke-width="10" filter="url(#by-soft)"/><path d="${cable}" fill="none" stroke="#17181a" stroke-width="5.5" stroke-linecap="round"/><path d="${cable}" transform="translate(-1 -.6)" fill="none" stroke="#5a5d62" stroke-width="1.5"/>
+<g class="by-flow">${flow}</g>
+<image href="${charger}" x="585" y="185" width="190" height="78"/><ellipse cx="890" cy="371" rx="14" ry="5" fill="url(#by-port)"/>
+<g clip-path="url(#by-edge)"><g filter="url(#by-drop)"><image href="${plug}" width="106" height="40" transform="translate(890 384) rotate(-90) scale(.62) translate(-8 -20)"/></g></g></svg>`;
+};
 /* Feature components that update after each card render. The order is fixed here, not by file order; a module registers its
    component once with registerCardComponent({ id, update(card), mount?(card), destroy?(card) }). update runs after every _render
    call, also when the base render stops early at its signature check; mount runs on connect, destroy (in reverse order) on disconnect. */
-const CARD_COMPONENT_ORDER = ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost", "location"];
+const CARD_COMPONENT_ORDER = ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost", "location", "trips", "departure", "xmas"];
 const CARD_COMPONENTS = new Map();
 function registerCardComponent(component) {
   if (!CARD_COMPONENT_ORDER.includes(component.id)) throw new Error("Unknown card component: " + component.id);
@@ -2882,7 +3583,7 @@ class DeepalS05Card extends HTMLElement {
     /* touch (bound once, the shadowRoot outlives _build): the click that follows pointerup "lands" on the just-opened window and closed it immediately; we swallow it */
     this.shadowRoot.addEventListener("click", (e) => { if (Date.now() < (this._noClickUntil || 0)) { e.stopPropagation(); e.preventDefault(); } }, true);
     this._pending = {}; this._flashes = {}; this._opt = {}; this._last = {};
-    this._toastState = null; this._confirm = null; this._numSheet = null; this._diagSheet = false; this._lockSheet = false; this._lockAsk = null; this._enSheet = false; this._enEl = null; this._nfSheet = false; this._nfEl = null; this._nfAct = null; this._pcSheet = false; this._pcEl = null; this._pcAct = null; this._planSheet = false; this._chargingPart = null; this._pcStyle = undefined; this._stSheet = null; this._statsPart = null;
+    this._toastState = null; this._confirm = null; this._numSheet = null; this._diagSheet = false; this._lockSheet = false; this._lockAsk = null; this._enSheet = false; this._enEl = null; this._nfSheet = false; this._nfEl = null; this._nfAct = null; this._pcSheet = false; this._pcEl = null; this._pcAct = null; this._planSheet = false; this._depSheet = false; this._chargingPart = null; this._pcStyle = undefined; this._stSheet = null; this._statsPart = null;
     this._sig = null; this._built = false;
     this._heroMap = false; /* Hero Map: true shows the map in the hero instead of the vehicle. Temporary UI state, never saved. */
   }
@@ -2921,9 +3622,12 @@ class DeepalS05Card extends HTMLElement {
     I18N.subs.add(this); I18N.watch(this.shadowRoot);
     if (!this._onKey) this._onKey = (e) => this._key(e);
     document.addEventListener("keydown", this._onKey, true);
+    if (!this._onVis) this._onVis = () => { if (!document.hidden) this._helloFrom = Date.now() + 5000; }; /* what changed while the page was away is not news */
+    document.addEventListener("visibilitychange", this._onVis); this._helloWas = null; this._helloDue = 0;
     if (Object.values(this._winS || {}).some((w) => w.q.length)) this._winKick(); /* a window glide stopped by disconnectedCallback resumes instead of freezing until the next sensor reading */
-    if (!this._skyTick) this._skyTick = setInterval(() => { this._tickAge(); if (this._el && this._c && ["auto", "neon"].includes(this._c.hero_sky)) this._skySet(this._el.hero.dataset.style === "carview"); }, 30000); /* the day phase changes even without another update */
+    if (!this._skyTick) this._skyTick = setInterval(() => { this._tickAge(); if (this._sigLit && this._sigOld()) { this._sigLit = false; this._force(); } if (this._el && this._c && (["auto", "neon"].includes(this._c.hero_sky) || this._skyP?.startsWith("road-"))) this._skySet(this._el.hero.dataset.style === "carview"); }, 30000); /* the day phase changes even without another update */
     if (window.IntersectionObserver && !this._io) { this._io = new IntersectionObserver(([e]) => { if (this._el && this._el.card) this._el.card.classList.toggle("off", !e.isIntersecting); }); this._io.observe(this); }
+    if (this._el) this._scSoon(); /* a card that returns to the page measures its strips again */
     runCardComponents(this, "mount");
   }
   /* Order and visibility of the small buttons at the top right (bell, view, refresh) */
@@ -2947,7 +3651,8 @@ class DeepalS05Card extends HTMLElement {
     runCardComponents(this, "destroy");
     const en = this._enEl; this._enEl = null; en?.energyCleanup?.();
     clearTimeout(this._pendTick); cancelAnimationFrame(this._scRaf); this._scRaf = 0; cancelAnimationFrame(this._winRaf); this._winRaf = 0;
-    for (const a of [this._el && this._el.actions, this._el && this._el.info]) if (a && a._scRO) { a._scRO.disconnect(); a._scRO = null; }
+    for (const a of [this._el && this._el.actions]) if (a && a._scRO) { a._scRO.disconnect(); a._scRO = null; }
+    infoTilesDestroy(this._el && this._el.info);
     for (const image of this.shadowRoot.querySelectorAll("img")) { clearTimeout(image._retryTimer); image._retryTimer = null; }
     clearInterval(this._skyTick); this._skyTick = 0; this._notifications?.destroy();
     this._ctGone = true; { const w = this._ctWin; this._ctWin = null; try { w?.close?.(); } catch (_) { /* the card must never be blocked by the window */ } }
@@ -2955,6 +3660,7 @@ class DeepalS05Card extends HTMLElement {
     /* timers that concern only the screen (not the saving ones) */
     for (const t of ["_toastTimer", "_confirmTimer", "_optTimer"]) clearTimeout(this[t]);
     this._toastState = null; if (this._confirm) { this._confirm = null; this._tpend = undefined; }
+    clearTimeout(this._helloT); for (const box of [this._el?.cva, this._el?.cvt]) box?.classList.remove("hello"); if (this._onVis) document.removeEventListener("visibilitychange", this._onVis);
     I18N.subs.delete(this); if (this._onKey) document.removeEventListener("keydown", this._onKey, true); if (this._io) { this._io.disconnect(); this._io = null; } }
   getCardSize() { return 9; }
   getGridOptions() { return { columns: 12, min_columns: 6, rows: "auto" }; }
@@ -3078,13 +3784,13 @@ class DeepalS05Card extends HTMLElement {
     }
     return this._last[key] !== undefined ? { v: this._last[key], stale: true } : { v: null, stale: false };
   }
-  _allKeys() { return [...OTHER_KEYS, ...OPEN_ITEMS.map((x) => x[0]), ...DIAG.map((x) => x[0]), ...INFO_IDS.map((i) => INFO_ITEMS[i][0]), ...TIRES.map((t) => `binary_sensor.${t.id}_tire_alarm`)]; }
+  _allKeys() { return [...OTHER_KEYS, "binary_sensor.rear_fog_lamp", ...OPEN_ITEMS.map((x) => x[0]), ...DIAG.map((x) => x[0]), ...INFO_IDS.map((i) => INFO_ITEMS[i][0]), ...TIRES.map((t) => `binary_sensor.${t.id}_tire_alarm`)]; }
   _signature() {
     const st = this._allKeys().map((k) => this._obj(k)?.state ?? "∅").join("|");
     const ms = JSON.stringify(this._compMaintenance || null);
     const cu = [...(this._c.info_custom || [])].map((x) => this._eobj(x.entity)?.state ?? "∅").join("|");
     return [st, cu, ms, Math.floor(Date.now() / 60000), Object.keys(this._pending).join(","),
-      Object.entries(this._flashes).map(([k, v]) => k + v.type).join(","), this._confirm ? this._confirm.id + !!this._confirm.expired : "", String(this._lockAsk), SHEETS.map((k) => (k === "_stSheet" ? this[k] : k === "_numSheet" ? this[k]?.id : !!this[k])).join(), String(this._heroMap), locSig(this._hass, this._c), (this._obj("switch.charge_schedule") || {}).state, (this._obj("time.charge_schedule_start") || {}).state, (this._obj("time.charge_schedule_end") || {}).state,
+      Object.entries(this._flashes).map(([k, v]) => k + v.type).join(","), this._confirm ? this._confirm.id + !!this._confirm.expired : "", String(this._lockAsk), SHEETS.map((k) => (k === "_stSheet" ? this[k] : k === "_numSheet" ? this[k]?.id : !!this[k])).join(), String(this._heroMap), locSig(this._hass, this._c), (this._obj("switch.charge_schedule") || {}).state, (this._obj("time.charge_schedule_start") || {}).state, (this._obj("time.charge_schedule_end") || {}).state, this._planSheet ? this._charging().planMark() : "",
       JSON.stringify(this._c), JSON.stringify(this._opt), String(this._tpend), String(this._moreOpen), String(this._imgOpen), String((this._tgt() || {}).state), String(this._view), JSON.stringify((this._hass && this._hass.locale) || null), String((this._obj("lock.doors") || {}).last_changed), this._toastState ? this._toastState.msg : ""].join("#");
   }
   _force() { this._sig = null; if (this._hass && this._c) this._render(); }
@@ -3139,8 +3845,9 @@ class DeepalS05Card extends HTMLElement {
     if (this._scRaf) return; this._scRaf = requestAnimationFrame(() => { this._scRaf = 0; if (this._el && this.isConnected) this._scUpd(); });
   }
   _scUpd() {
-    /* edge fades for the two scrolling rows (action buttons, info tiles) */
-    for (const a of [this._el && this._el.actions, this._el && this._el.info]) {
+    /* edge fades for the scrolling action buttons; the information strip lays itself out in infoTilesLayout */
+    infoTilesLayout(this._el && this._el.info, this); /* information strip: what is off the edge, long names (companion-info-tiles.js) */
+    for (const a of [this._el && this._el.actions]) {
       if (!a) continue;
       if (!a._scBound) { a._scBound = true; a.addEventListener("scroll", () => this._scUpd(), { passive: true }); }
       if (!a._scRO && typeof ResizeObserver === "function") { a._scRO = new ResizeObserver(() => this._scUpd()); a._scRO.observe(a); }
@@ -3211,6 +3918,8 @@ class DeepalS05Card extends HTMLElement {
       .catch(() => { this._lhKey = ""; });
   }
   _inUse() { return this._is("binary_sensor.engine", "on") || this._is("sensor.power_status", "on"); }
+  /* the vehicle's entities do not exist at all (a wrong prefix); entities without a value, or a Home Assistant that is still starting, are only a lost connection */
+  _missing() { const run = this._hass?.config?.state; return !(run && run !== "RUNNING") && !this._obj("binary_sensor.cloud_connection") && !this._obj("lock.doors"); }
   _offline() { const o = this._obj("binary_sensor.cloud_connection"), s = o && o.state; return s === "off" || s === "unavailable"; } /* "unknown" is not offline; a missing entity is not offline */
   _status(v) {
     const cloudOk = this._is("binary_sensor.cloud_connection", "on");
@@ -3221,14 +3930,14 @@ class DeepalS05Card extends HTMLElement {
     }
     const pl = this._pending && this._pending.lock;
     if (pl) { const un = pl.before === "locked"; return { icon: un ? "unlock" : "lock", text: un ? "Unlocking…" : "Locking…", sub: "Waiting for confirmation from the vehicle", rgb: "var(--ds-warn)" }; }
-    if (this._s("binary_sensor.cloud_connection") === null && this._s("lock.doors") === null) return { icon: "alert", text: "Vehicle not found", sub: "Check the prefix in Card & appearance → Vehicle → Vehicle setup", rgb: "var(--ds-warn)" };
+    if (this._missing()) return { icon: "alert", text: "Vehicle not found", sub: "Check the prefix in Card & appearance → Vehicle → Vehicle setup", rgb: "var(--ds-warn)" };
     if (!cloudOk) return { icon: "cloudoff", text: "Offline", sub: T("Last update {0}", this._age()), rgb: "var(--ds-bad)" };
     if (v.charging) return { icon: "bolt", text: "Charging", sub: "", rgb: "var(--ds-ac)" };
     const alerts = this._diagItems().filter((d) => d.on).length, warn = alerts ? T(alerts === 1 ? "{0} warning" : "{0} warnings", alerts) : "";
     if (v.plugged) return { icon: "plug", text: "Charger connected", sub: warn, rgb: "var(--ds-warn)" };
     if (this._inUse()) return { icon: "engine", text: "In use", sub: warn, rgb: "var(--ds-ac)", plain: true, warn, inUse: true }; /* the lock is polled every few minutes and the car may lock itself while driving, so no lock claim while the engine runs */
-    if (this._s("lock.doors") === "unlocking") return { icon: "unlock", text: "Unlocking…", sub: warn, rgb: "var(--ds-warn)" };
-    if (v.unlocked) return { icon: "unlock", text: "Unlocked", sub: warn, rgb: "var(--ds-warn)", plain: true, warn, locked: false };
+    if (this._s("lock.doors") === "unlocking") return { icon: "unlock", text: "Unlocking…", sub: warn, rgb: "var(--ds-warnlock)" };
+    if (v.unlocked) return { icon: "unlock", text: "Unlocked", sub: warn, rgb: "var(--ds-warnlock)", plain: true, warn, locked: false };
     const ls = this._s("lock.doors"); /* "locked" must be known before the car is shown as locked */
     if (ls === "locking") return { icon: "lock", text: "Locking…", sub: warn, rgb: "var(--ds-warn)" };
     if (ls !== "locked") return { icon: "alert", text: "Unknown state", sub: "The lock is not reporting its state", rgb: "var(--ds-warn)" };
@@ -3248,10 +3957,10 @@ class DeepalS05Card extends HTMLElement {
     if (st.inUse) { const on = en && en.state === "on" ? eT : NaN; if (Number.isFinite(on)) out.push({ t: T("Engine on since {0}", stamp(on)) }); }
     else if (st.locked && Number.isFinite(et) && !(et <= lt)) out.push({ t: T("Locked after {0}", stamp(et)) }); /* the lock cannot be caught between two polls, so a car that was driven since the last lock change was locked after the engine stopped */
     else if (Number.isFinite(lt)) out.push({ t: T(st.locked ? "Locked at {0}" : "Unlocked at {0}", stamp(lt)) });
-    if (mode === "roll") { if (!st.warn) out.push({ t: this._vehicle().blind ? T("Some sensors are not reporting") : T("All closed · no warnings") }); return out.slice(0, 2); }
+    if (mode === "roll") { if (!st.warn) out.push({ t: this._vehicle().blind ? T("Some sensors are not reporting") : T("All closed") }); return out.slice(0, 2); }
     const pw = this._obj("sensor.power_status"), pt = pw && Date.parse(pw.last_changed);
     if (pw && pw.state !== "on" && pw.state !== "unavailable" && pw.state !== "unknown" && Number.isFinite(pt)) out.push({ t: T("Parked {0}", this._since(Date.now() - pt)) });
-    const r = this._n("sensor.remaining_range"); if (r !== null) out.push({ t: T("Range {0} km", this._fmtNum(r)) });
+    const r = this._n("sensor.remaining_range"); if (r !== null) out.push({ t: T("Range {0} {1}", this._fmtNum(r), this._unit("sensor.remaining_range") || "km") });
     return out.slice(0, 3);
   }
 
@@ -3285,13 +3994,15 @@ class DeepalS05Card extends HTMLElement {
       precondition: (() => { this._pcFetch(); const p = this._climate.pcInfo || {}, ok = !!(this._hass && this._hass.companionRequest);
         return { on: !!p.active, icon: "precond", tone: p.active ? "ok" : "", pcsheet: true, pulse: !!p.scheduled && !p.active, disabled: !ok,
           sub: !ok ? "unavailable" : p.active ? (p.remaining ? `on · ${Math.ceil(p.remaining / 60)} min` : "on") : p.scheduled ? "scheduled" : "off" }; })(),
-      tires: (() => { const s = this._tiresSummary(); return { icon: "tirealert", ...s, open: "iso" }; })(),
+      tires: (() => { const s = this._tiresSummary(); return { icon: "tyregauge", ...s, open: "iso" }; })(),
       cabin: (() => { const s = this._cabinSummary(climateOn); return { icon: s.on ? "interioron" : "interior", ...s, open: "climate" }; })(),
       flash: { confirm: "flash", icon: "headlight", sub: "flash", btn: "button.flash_lights", call: ["button", "press", "button.flash_lights"] },
       honk: { confirm: "honk", icon: "horn", sub: "sound signal", btn: "button.honk_horn", call: ["button", "press", "button.honk_horn"] },
       find: { confirm: "find", icon: "find", sub: "locate", btn: "button.flash_lights_and_honk", call: ["button", "press", "button.flash_lights_and_honk"] },
       refresh: { confirm: "refresh", icon: "refresh", sub: this._age(), btn: "button.refresh_vehicle_data", watch: "sensor.last_updated", timeout: 25000, call: ["button", "press", "button.refresh_vehicle_data"] },
-      /* Read-only: it opens the shared Vehicle Location window and never sends a command. Hidden unless Popup mode is on. */
+      /* Read-only: it opens the Map and trips window and never sends a command. Shown in every display mode while the feature is on. */
+      departure: this._departurePart().button(),
+      trips: this._tripsPart().button(),
       location: (() => { const v = locActionView(this._hass, this._c); return { icon: v.icon, sub: v.text, locsheet: true }; })(),
     };
     return [...BUTTON_IDS, "refresh"].map((id) => {
@@ -3313,7 +4024,7 @@ class DeepalS05Card extends HTMLElement {
   }
   /* Which seat and wheel comforts are working right now: one small chip per running function, nothing when all are off (the tile stays as it is). */
   /* Climate presentation: source/companion-climate.js. */
-  _airTone(v) { climateAirTone(this._el && this._el.dash && this._el.dash.querySelector(".air"), this._c, v); }
+  _airTone(v) { climateAirTone(this._el && this._el.dash && this._el.dash.querySelector(".air"), this._c, climateCelsius(v, this._hass?.config?.unit_system?.temperature)); }
   _seatInd() { return climateSeatIndicator(this._c, (k) => this._level(k)); }
   _tiresSummary() {
     const rs = TIRES.map((t) => this._tire(t)), vals = rs.map((r) => r.bar).filter((x) => x !== null);
@@ -3325,7 +4036,9 @@ class DeepalS05Card extends HTMLElement {
     const a = this._actions().find((x) => x.id === id);
     if (!a || a.disabled || this._pending[id]) return;
     if (a.pcsheet) { this._pcSheet = true; return this._force(); }
-    if (a.locsheet) { if (!locRead(this._hass, this._c).configured) return; this._locSheet = true; return this._force(); }
+    if (a.depsheet) { if (this._isCompanionPreview) return; this._depSheet = true; return this._force(); }
+    if (a.locsheet) return this._locationPart().d.open(); /* Map and trips, at Now */
+    if (a.tripsheet) { if (this._isCompanionPreview) return; this._tripTab = "trips"; this._tripSheet = true; return this._force(); }
     if (a.open) { this._view = a.open; return this._force(); }
     if (!a.call) { this._flash(id, "error"); this._toast(a.unsupported || "The action is not supported", "error"); return; }
     if (a.confirm && this._c.confirm.includes(a.confirm)) {
@@ -3344,6 +4057,8 @@ class DeepalS05Card extends HTMLElement {
   }
   async _run(a) {
     const before = a.watch ? this._s(a.watch) ?? this._obj(a.watch)?.state : null;
+    if (OWN_OPENING[a.id]) this._opening = { ...this._opening, [a.id]: before !== "open" ? { t: Date.now(), told: false } : null }; /* closing it again ends the explanation */
+    this._mark(a, before);
     const me = this._pending[a.id] = { before, watch: a.watch, want: this._want(a, before), t: Date.now(), sent: false }; /* this invocation: a late answer of an older one must not touch the UI */
     this._pending[a.id].timer = setTimeout(() => {
       if (!this._pending[a.id]) return;
@@ -3356,10 +4071,12 @@ class DeepalS05Card extends HTMLElement {
     } catch (err) {
       if (this._pending[a.id] !== me) return; /* already timed out or resolved: reported once */
       clearTimeout(me.timer); delete this._pending[a.id]; this._flash(a.id, "error");
+      if (this._opening?.[a.id]) this._opening = { ...this._opening, [a.id]: null }; /* it never opened: a later opening is not this press */
+      if (this._own?.[a.id]) delete this._own[a.id];
       return this._failToast(err);
     }
     if (this._pending[a.id] !== me) return; /* timed out or already confirmed by the state: no late "sent" message */
-    me.sent = true;
+    me.sent = true; this._mark(a, before);
     if (!a.watch) { clearTimeout(this._pending[a.id]?.timer); delete this._pending[a.id]; this._flash(a.id, "success"); this._actToast = Date.now(); this._toast(this._sentMsg(a, before), "ok"); }
     else { this._actToast = Date.now(); this._toast(this._sentMsg(a, before), "ok"); }
   }
@@ -3385,23 +4102,38 @@ class DeepalS05Card extends HTMLElement {
       if (!p.watch) continue;
       const cur = this._obj(p.watch)?.state;
       if (cur === undefined || cur === p.before || TRANSITIONAL.includes(cur) || BAD.includes(cur) || (p.want && (p.want === "!off" ? cur === "off" : cur !== p.want))) continue;
-      clearTimeout(p.timer); delete this._pending[id]; this._flash(id, "success");
+      clearTimeout(p.timer); delete this._pending[id]; if (this._opening?.[id]) this._opening[id].told = true; this._flash(id, "success");
+      if (this._own?.[id]) this._own[id].t = Date.now();
       const msg = this._doneMsg(id); if (msg) { this._actToast = Date.now(); this._toast(msg, "ok"); }
     }
   }
+  /* The button of this card whose press explains that this door, window or trunk is open now ("" = nobody pressed here). The four
+     window sensors and the trunk sensor change a moment before the button's own entity, or after its waiting time ended. */
+  _openedBy(key) {
+    return Object.keys(OWN_OPENING).find((id) => OWN_OPENING[id].item.test(key) && Date.now() - (this._opening?.[id]?.t || 0) < OWN_OPENING_MS) || "";
+  }
+  /* A button was pressed here: for 8 s the change it asked for has the button's own message. Anything else is still announced. */
+  _mark(a, before) { this._own = { ...this._own, [a.id]: { t: Date.now(), want: this._want(a, before) } }; }
+  _mine(id, now) { const own = this._own?.[id]; return !!own && Date.now() - own.t < 8000 && (!own.want || (own.want === "!off" ? now !== "off" : own.want === now)); }
   /* state changes (e.g. from the app or automatic) → message on the screen */
   _watchChanges(v) {
     const lock = this._s("lock.doors");
-    const cur = { lock, climate: this._s("climate.cabin_climate") === null ? null : this._climateIsOn(), charging: v.charging, plugged: v.plugged, open: v.open.length };
+    const cur = { lock, climate: this._s("climate.cabin_climate") === null ? null : this._climateIsOn(), charging: v.charging, plugged: v.plugged, open: v.open.map((x) => x[0]) };
     const p = this._prevS; this._prevS = cur;
-    if (!p || Date.now() - (this._actToast || 0) < 8000) return;
+    if (!p) return;
     let msg = null, type = "ok";
-    if (p.lock && cur.lock && p.lock !== cur.lock) { if (cur.lock === "locked") msg = "Vehicle locked"; else if (cur.lock === "unlocked") { msg = "Vehicle unlocked"; type = "warn"; } }
-    else if (p.climate !== null && cur.climate !== null && p.climate !== cur.climate) msg = cur.climate ? "Climate turned on" : "Climate turned off";
+    if (p.lock && cur.lock && p.lock !== cur.lock && !this._mine("lock", cur.lock)) { if (cur.lock === "locked") msg = "Vehicle locked"; else if (cur.lock === "unlocked") { msg = "Vehicle unlocked"; type = "warn"; } }
+    else if (p.climate !== null && cur.climate !== null && p.climate !== cur.climate && !this._mine("climate", cur.climate ? "on" : "off")) msg = cur.climate ? "Climate turned on" : "Climate turned off";
     else if (p.charging !== cur.charging) msg = cur.charging ? "Charging started" : "Charging stopped";
     else if (p.plugged !== cur.plugged) msg = cur.plugged ? "Charger connected" : "Charger disconnected";
-    else if (cur.open > p.open) { msg = T("Something was left open: {0}", v.open.slice(0, 2).map((x) => x[1]).join(", ")); type = "error"; }
-    if (msg) setTimeout(() => this._toast(msg, type), 0);
+    else {
+      const fresh = v.open.filter((x) => !p.open.includes(x[0])), others = fresh.filter((x) => !this._openedBy(x[0]));
+      const late = fresh.map((x) => this._openedBy(x[0])).find((id) => id && !this._pending[id] && !this._opening[id].told); /* while it is pending the button gives its own message; a window that follows later is part of the same press */
+      if (others.length) { msg = T("Something was left open: {0}", others.slice(0, 2).map((x) => x[1]).join(", ")); type = "error"; }
+      else if (late) { msg = OWN_OPENING[late].done; this._opening[late].told = true; }
+    }
+    const said = this._actToast;
+    if (msg) setTimeout(() => { if (this._actToast === said) this._toast(msg, type); }, 0); /* a button's own message in between counts */
   }
   _flash(id, type) {
     clearTimeout(this._flashes[id]?.timer);
@@ -3463,9 +4195,7 @@ class DeepalS05Card extends HTMLElement {
     if (Object.hasOwn(this, "_chargingPart") && this._chargingPart) return this._chargingPart;
     return this._chargingPart = new CompanionCharging({ obj: (id) => this._obj(id), s: (id) => this._s(id), id: (key) => this._id(key), config: () => this._c,
       hass: () => this._hass, preview: () => this._isCompanionPreview, previewMode: () => this._previewMode, fmtNum: (v, d) => this._fmtNum(v, d),
-      toast: (m, t) => this._toast(m, t), failToast: (e) => this._failToast(e), closeSheet: () => this._closeSheet(), force: () => this._force(),
-      style: () => this._pcStyle, /* the preconditioning panel stylesheet is shared with that sheet, so the card loads and keeps it */
-      loadStyle: async () => { try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261219-02`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; } } });
+      toast: (m, t) => this._toast(m, t), failToast: (e) => this._failToast(e), closeSheet: () => this._closeSheet(), force: () => this._force() });
   }
   _planHas() { return this._charging().planHas(); }
   _planOn() { return this._charging().planOn(); }
@@ -3517,6 +4247,8 @@ class DeepalS05Card extends HTMLElement {
   _closeTop() {
     const top = this._topSheet();
     if (top === "_confirm" && SHEETS.some((k) => k !== "_confirm" && this[k])) { this._dropConfirm(); return this._force(); }
+    if (top === "_tripOne" && this._tripSheet) { this._tripOne = null; return this._force(); } /* one trip goes back to the list it came from */
+    if (top === "_depSheet" && this._planSheet) { this._depSheet = false; return this._force(); } /* back to the charge plan it was opened from */
     if (top) return this._closeSheet();
     if (this._view) { this._view = null; this._force(); }
   }
@@ -3530,6 +4262,8 @@ class DeepalS05Card extends HTMLElement {
   _askClock(expire) { clearTimeout(this._confirmTimer); this._confirmTimer = setTimeout(() => { expire(); this._force(); if (this._confirm?.expired) this._el?.box.querySelector(".lksw [data-safe]")?.focus({ preventScroll: true }); }, CONFIRM_MS); }
   _dropConfirm() { clearTimeout(this._confirmTimer); if (this._confirm?.temp !== undefined) this._tpend = undefined; this._confirm = null; }
   _key(e) {
+    const at = (e.composedPath?.() || []).find((n) => n instanceof Element && n.localName === this.localName);
+    if (at && at !== this) return; /* the focus is in another card: its keys are its own */
     /* inside the card's shadow root e.target is retargeted to this element, so read the real node from the path;
        getRootNode() keeps a document-level listener from acting on another card's tiles */
     const hit = e.composedPath?.()[0] || e.target;
@@ -3543,7 +4277,7 @@ class DeepalS05Card extends HTMLElement {
         return;
       }
     }
-    const box = this._popupBox(); if (!box) return;
+    const box = this._popupBox(); if (!box || box.querySelector("dialog[open]")) return; /* a question dialog has its own keys */
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return this._closeTop(); }
     if (e.key !== "Tab") return;
     const f = [...box.querySelectorAll('button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter((x) => x.offsetParent !== null || x.getClientRects().length);
@@ -3592,7 +4326,7 @@ class DeepalS05Card extends HTMLElement {
     const card = this, UI = window.__DEEPAL_COMPANION_UI;
     this._ctWin = { loading: true }; this._ctGone = false;
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-control-center.js?v=${CARD_VERSION}&rev=20261219-02`);
+      const mod = await import(`${SCRIPT_BASE}companion-control-center.js?v=${CARD_VERSION}&rev=20261225-13`);
       const host = {
         get _hass() { return card._hass; }, get config() { return card._c || {}; }, get selected() { return card._companion || {}; }, vehicles: [], queue: Promise.resolve(),
         t: (en, ...a) => UI.t(en, ...a), request: (op, data) => card._hass.companionRequest(op, data || {}),
@@ -3613,10 +4347,13 @@ class DeepalS05Card extends HTMLElement {
     if (h && h.user && h.user.is_admin === false) return fail("Notifications are only available to administrators.");
     try {
       const request = (op, data) => h.companionRequest(op, data);
-      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261219-02`), request("notifications_history", { limit: 5 })]);
+      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261225-13`), request("notifications_history", { limit: 10 })]);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
-      this._nfAct = mod.mountActivity(host, request, { loaderHtml, loaderCss:LOADER_CSS, format:haFmt, t: T, compact: true, unread: this._nfOpenUnread || 0 }, (m, err) => this._toast(m, err ? "error" : undefined),()=>this._hass);
+      this._nfAct = mod.mountActivity(host, request, { loaderHtml, loaderCss:LOADER_CSS, format:haFmt, t: T, kit: KIT, compact: true, unread: this._nfOpenUnread || 0, vehicle: String(this._c?.name || "Deepal S05"),
+        /* refuellings that wait for their price (backend list of the refuelling strip), with the way to Costs */
+        pending: () => (this._isCompanionPreview ? [] : this._compRefuelPrompt?.rows || []).map((row) => ({ id: row.id, time: row.t / 1000, title: T("Refuelling detected"), text: "≈ " + FUEL.fmt(this._hass).litres(row.litres),
+          open: () => { this._nfAct?.destroy(); this._nfAct = null; this._nfEl = null; this._nfSheet = false; this._refuelPart().d.openFuelHistory(row.t); } })) }, (m, err) => this._toast(m, err ? "error" : undefined),()=>this._hass);
       this._nfAct.set(page);
     } catch (e) { fail(/Unknown.*operation/i.test((e && e.message) || "") ? "Restart Home Assistant to load notifications, then try again." : "Could not load notifications."); }
   }
@@ -3626,11 +4363,13 @@ class DeepalS05Card extends HTMLElement {
   _clAsk() {
     this._ask({ id: "charger_limit", key: "limit_resume", limit: true });
   }
+  /* The shared cabin steps and press-and-hold (precondition-controls.js), for windows of the card that need them. */
+  _climateControls() { return import(`${SCRIPT_BASE}precondition-controls.js?v=${CARD_VERSION}&rev=20261225-13`); }
   async _loadPrecondition(d) {
     const gone = () => this._pcEl !== d, h = this._hass;
     if (!h || !h.companionRequest) { d.innerHTML = `<p class="hint">${esc(T("Preconditioning needs the Deepal Companion integration."))}</p>`; return; }
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261219-02`);
+      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261225-13`);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._pcAct = mod.mountPrecondition(host, { request: (op, data) => h.companionRequest(op, data), t: T, loaderHtml, loaderCss: LOADER_CSS, mode: "quick", onMore: (section) => this._openPreconditionSettings(section),
@@ -3716,11 +4455,11 @@ class DeepalS05Card extends HTMLElement {
   }
   /* How far a window is open, 0–100, as the sensors say. The opening sensor is used when the vehicle reports it; otherwise the open/closed sensor counts as fully open. */
   _winRaw(p, sd) {
-    const id = `sensor.${p}_${sd}_window_opening`, n = this._n(id), bin = this._is(`binary_sensor.${p}_${sd}_window_open`, "on"), last = this._winGood || (this._winGood = {});
+    const id = `sensor.${p}_${sd}_window_opening`, n = this._n(id), bo = this._s(`binary_sensor.${p}_${sd}_window_open`), bin = bo === "on", last = this._winGood || (this._winGood = {});
     if (n !== null && Number.isFinite(n)) return (last[p + "_" + sd] = Math.max(0, Math.min(100, n)));
-    /* The sensor sometimes reports "unknown" for a moment between two readings: keep the last reading while the open/closed sensor still agrees with it */
+    /* The sensor sometimes reports "unknown" for a moment between two readings: keep the last reading while the open/closed sensor still agrees with it, or has no value either (the connection dropped) */
     const kept = last[p + "_" + sd];
-    if (this._obj(id) && kept != null && bin === (kept > 0)) return kept;
+    if (this._obj(id) && kept != null && (bo === null || bin === (kept > 0))) return kept;
     return bin ? 100 : 0;
   }
   /* How far the drawn glass is open. The sensor only reports now and then, so the glass glides to each new value at a steady speed instead of jumping.
@@ -3789,8 +4528,8 @@ class DeepalS05Card extends HTMLElement {
     door("rear", "left"); door("front", "left");
     /* The windows of the far side are hidden behind the car; when open they are drawn red ON TOP of the car, semi-transparent, as if seen through the glass */
     for (const p of ["front", "rear"]) { const d = () => this._is(dk(p, M("right")), "on"), pc = () => this._winPct(p, M("right")); for (const [o, suf] of [[false, ""], [true, "_door_open"]]) L("common", `window_${p}_right_alert${suf}`, () => pc() > 0 && d() === o, FAR_ALERT, () => this._winClip(p, "right", o, "open", M("right"))); }
-    const hb = () => this._is("binary_sensor.high_beam", "on"), drl = () => this._is("binary_sensor.position_lamp", "on");
-    L("common", "low_beam_on", () => this._is("binary_sensor.low_beam", "on") || hb());
+    const hb = () => this._lampOn("high_beam"), drl = () => this._lampOn("position_lamp");
+    L("common", "low_beam_on", () => this._lampOn("low_beam") || hb());
     L("common", "low_beam_on", hb, null, null, "hb"); /* high beam: the same beam, twice as strong */
     /* White position lamp: the triangle always stays on; the white line is off while the turn signal (or hazard) of this side is on, so only the amber flashes on it */
     const sigL = () => this._sigOn(hero && this._mir ? "binary_sensor.right_turn_signal" : "binary_sensor.left_turn_signal");
@@ -3809,21 +4548,29 @@ class DeepalS05Card extends HTMLElement {
     return `<svg class="hdl" viewBox="0 0 750 ${top ? 750 : 500}" aria-hidden="true">${r.join("")}</svg>`;
   }
   _turnSvg(base) {
-    const st = (o, a) => `<stop offset="${o}" style="stop-color:rgb(var(--ds-warn));stop-opacity:${a}"/>`;
+    const st = (o, a) => `<stop offset="${o}" style="stop-color:rgb(var(--lamp-amber));stop-opacity:${a}"/>`;
     const gr = TURN_ISO.map((t, i) => { const [x1, y1, x2, y2] = t.d.match(/-?[\d.]+/g); return `<linearGradient id="ds-tg${i}" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">${st(0, .5)}${st(.2, 1)}${st(.8, 1)}${st(1, .5)}</linearGradient>`; }).join("");
     const el = TURN_ISO.map((t, i) => `<g data-t="${t.k}" data-i="${i}"${t.show ? ' style="display:none"' : ""}>${t.haze || ""}<path class="gl" d="${t.d}" stroke="url(#ds-tg${i})"${t.haze ? ' style="stroke-width:4.2"' : ""}/><path class="cr" d="${t.d}" stroke-width="${t.w}" stroke="url(#ds-tg${i})"/></g>`).join("");
     const mk = (f) => { const u = esc(layerAsset(`${base}${f}.webp`)); return `-webkit-mask-image:url(${u});mask-image:url(${u})`; };
     const dc = `<g class="drlc"><path class="dgw" d="M129 224.8 L125.9 236.3"/><path class="dcw" d="M129 224.8 L125.9 236.3"/></g>`; /* white corner lamp of the far side while the position lamp is on */
-    return `<div class="tnt" data-mn="${esc(layerAsset(`${base}drl_mask.webp`))}" data-mt="${esc(layerAsset(`${base}drl_mask_tri.webp`))}" style="${mk("drl_mask")}"></div><div class="amb" style="${mk("drl_mask_line")}"></div><svg class="trn" viewBox="0 0 750 500" aria-hidden="true"><defs>${gr}</defs>${dc}${el}</svg>`;
+    return `<div class="tnt" data-mn="${esc(layerAsset(`${base}drl_mask.webp`))}" data-mt="${esc(layerAsset(`${base}drl_mask_tri.webp`))}" style="${mk("drl_mask")}"></div><div class="amb" style="${mk("drl_mask_line")}"></div><svg class="trn" viewBox="0 0 750 500" aria-hidden="true"><defs>${gr}</defs>${dc}${el}</svg>${vehicleIsoLamps("front")}${vehicleHello("front", mk("drl_mask"))}`;
   }
   /* Soft amber haze in the air behind the rear left corner (behind the car, not on the bodywork) while the left turn signal / hazard is on */
   _turnBack() {
     return `<svg class="trn" viewBox="0 0 750 500" aria-hidden="true"><defs><radialGradient id="ds-trg"><stop offset="0" stop-color="rgb(255,170,80)" stop-opacity=".42"/><stop offset=".5" stop-color="rgb(255,150,50)" stop-opacity=".16"/><stop offset="1" stop-color="rgb(255,120,0)" stop-opacity="0"/></radialGradient></defs><g data-t="left"><ellipse cx="655" cy="178" rx="40" ry="24" fill="url(#ds-trg)" transform="rotate(-10 655 178)" style="filter:blur(7px)"/><ellipse cx="653" cy="177.5" rx="18" ry="11" fill="url(#ds-trg)" opacity=".6" style="filter:blur(6px)"/></g></svg>`;
   }
+  /* A turn signal is only true while the report is fresh. Ten minutes are two missed polls at the base integration's default of five. */
+  _sigOld() {
+    if (this._isCompanionPreview && this._previewMode && this._previewMode !== "live") return false;
+    const t = Date.parse(this._s("sensor.last_updated") || "");
+    return this._offline() || (Number.isFinite(t) && Date.now() - t > 10 * 60000);
+  }
+  /* Headlamps and the fog lamp in the picture: like the turn signals, never drawn as lit from an old report */
+  _lampOn(k) { return this._is("binary_sensor." + k, "on") && !this._sigOld(); }
   /* Turn signal state with a minimum show: every change to "on" gives 4 full blinks, even when the sensor goes off again sooner (the sensor updates slower than the lamp blinks) */
   _sigOn(id) {
-    const raw = this._is(id, "on"), h = this._sigHold || (this._sigHold = {}), e = h[id] || (h[id] = { prev: false, until: 0, timer: null }), now = Date.now();
-    if (raw && !e.prev) e.until = now + 4 * 700;
+    const raw = this._is(id, "on") && !this._sigOld(), h = this._sigHold || (this._sigHold = {}), e = h[id] || (h[id] = { prev: false, until: 0, timer: null }), now = Date.now();
+    if (raw && !e.prev) e.until = now + 4 * 700 - 200; /* ends in the dark part of the fourth blink, so no fifth one starts */
     /* the other side is on while this one is off: drop this side's hold at once (both on = hazards keep both) */
     const L = this._msId("binary_sensor.left_turn_signal"), R = this._msId("binary_sensor.right_turn_signal"), oid = id === L ? R : id === R ? L : null;
     if (!raw && oid && this._is(oid, "on")) e.until = 0;
@@ -3833,7 +4580,7 @@ class DeepalS05Card extends HTMLElement {
     return false;
   }
   _turnSync(box) {
-    const L = this._sigOn(this._msId("binary_sensor.left_turn_signal")), R = this._sigOn(this._msId("binary_sensor.right_turn_signal")), D = this._is("binary_sensor.position_lamp", "on");
+    const L = this._sigOn(this._msId("binary_sensor.left_turn_signal")), R = this._sigOn(this._msId("binary_sensor.right_turn_signal")), D = this._lampOn("position_lamp");
     for (const g of box.querySelectorAll(".trn g[data-t]")) {
       const t = g.dataset.i != null ? TURN_ISO[+g.dataset.i] : null;
       g.classList.toggle("on", g.dataset.t === "left" ? L : R);
@@ -3843,7 +4590,35 @@ class DeepalS05Card extends HTMLElement {
     const a = box.querySelector(".amb"), tn = box.querySelector(".tnt"), dc = box.querySelector(".drlc");
     if (a) a.classList.toggle("on", L);
     if (tn) { tn.classList.toggle("lit", D); const m = L ? tn.dataset.mt : tn.dataset.mn; if (tn._m !== m) { tn._m = m; tn.style.setProperty("-webkit-mask-image", `url(${m})`); tn.style.setProperty("mask-image", `url(${m})`); } } /* while this side signals, the tint keeps to the triangle */
-    if (dc) dc.classList.toggle("lit", D);
+    if (dc) dc.classList.toggle("lit", D && !R); /* off while its own side signals, like the near white line */
+    this._lampSync(box, L, R);
+  }
+  /* The lamps drawn in code (light on the floor, tail lamps, and in the top view every lamp), and one beat for all that blink in this view */
+  _lampSync(box, L, R) {
+    const on = (k) => this._is("binary_sensor." + k, "on"), doorL = on("front_left_door"), doorR = on("front_right_door");
+    vehicleLampSync(box, vehicleLampTokens({ pos: this._lampOn("position_lamp"), low: this._lampOn("low_beam"), high: this._lampOn("high_beam"), fog: this._lampOn("rear_fog_lamp"), left: L, right: R, trunk: on("trunk"), doorL, doorR, rearL: this._is(this._msId("binary_sensor.rear_left_door"), "on") }));
+    const beat = L || R ? [box.id, L, R, this._mir, doorL, doorR].join() : "";
+    if (beat !== this._beatKey) this._beatKey = !beat || vehicleSigBeat(box) ? beat : null;
+    this._sigLit = L || R || ["position_lamp", "low_beam", "high_beam", "rear_fog_lamp"].some((k) => this._lampOn(k)); /* the half-minute tick puts them out when the report gets old */
+  }
+  /* Welcome light: only when this card itself sees the lock go from locked to unlocked, now. Not on the first value, after an unknown value,
+     after a reconnect or on return to the page. A window over the car is waited for a few seconds; a card out of sight does not play it later. */
+  _helloWatch() {
+    const o = this._obj("lock.doors"), id = this._id("lock.doors"), s = this._s("lock.doors"), was = this._helloWas, now = Date.now();
+    if (this._hass.connected === false) this._helloFrom = now + 5000;
+    if (s === "unlocking" && was?.id === id && was.s === "locked") return; /* on the way */
+    this._helloWas = { id, s };
+    if (s !== "unlocked") this._helloDue = 0;
+    else if (was?.id === id && was.s === "locked" && now >= (this._helloFrom || 0) && Math.abs(now - Date.parse(o.last_changed)) < 20000) this._helloDue = now + 10000;
+  }
+  _helloPlay() {
+    if (!this._helloDue) return;
+    const el = this._el, over = this._topSheet() || this._view;
+    if (over && Date.now() < this._helloDue) return;
+    const show = Date.now() < this._helloDue && !document.hidden && !el.card.classList.contains("off") && !this._heroMap && el.hero.dataset.style === "carview" && !(el.cvi.hidden && el.cvt.hidden) && !el.cv.classList.contains("chg") && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this._helloDue = 0;
+    if (!show) return;
+    clearTimeout(this._helloT); const box = el.cvi.hidden ? el.cvt : el.cva; box.classList.add("hello"); this._helloT = setTimeout(() => box.classList.remove("hello"), 1650);
   }
   _hdlSync(box) {
     for (const r of box.querySelectorAll(".hdl rect")) { const [p, sd] = r.dataset.d.split("_"); r.classList.toggle("off", this._is(`binary_sensor.${p}_${this._ms(sd)}_door`, "on")); }
@@ -3851,7 +4626,7 @@ class DeepalS05Card extends HTMLElement {
 
   /* Top view (vista_planta): layers 750×750 in the order of the dec_deepal repo. All layers that are painted (and the open doors/bonnet/tailgate/windows) are in the car's colour; only the lights are shared. */
   _topLayers(color) {
-    const out = [], L = (dir, name, fn) => { out.push([name, dir, fn]); };
+    const out = [], L = (dir, name, fn, clip) => { out.push([name, dir, fn, null, clip]); };
     const hood = () => this._is("binary_sensor.hood", "on"), trunk = () => this._is("binary_sensor.trunk", "on");
     L(color, "base", () => true);
     L(color, "hood_closed", () => !hood()); L(color, "hood_open", hood);
@@ -3862,9 +4637,9 @@ class DeepalS05Card extends HTMLElement {
     }
     for (const p of ["front", "rear"]) for (const sd of ["left", "right"]) {
       const d = () => this._is(`binary_sensor.${p}_${sd}_door`, "on"), w = () => this._winPct(p, sd) > 0;
-      L(color, `window_${p}_${sd}_open`, () => w() && !d()); /* with the red of the open window and the door frame in the car's colour */
+      L(color, `window_${p}_${sd}_open`, () => w() && !d(), () => vehicleWinTopClip(p, sd, this._winPct(p, sd) / 100)); /* cut to how far the glass is down; with the red of the open window and the door frame in the car's colour */
     }
-    L("common", "low_beam_on", () => this._is("binary_sensor.low_beam", "on"));
+    L("common", "low_beam_on", () => this._is("binary_sensor.low_beam", "on") || this._is("binary_sensor.high_beam", "on")); /* the high beam alone also lights the road, like the 3/4 view */
     return out;
   }
   /* Which view the hero shows: the device's choice (button) or the default from the settings */
@@ -3883,7 +4658,7 @@ class DeepalS05Card extends HTMLElement {
     const m = this._c.hero_sky;
     if (m === "neon") return this._neonPhase();
     if (m === "neon-day" || m === "neon-afternoon" || m === "neon-night") return m;
-    if (SKY_PH[m]) return m;
+    if (SKY_PH.includes(m)) return m;
     if (m !== "auto") return "";
     const a = this._hass?.states?.["sun.sun"]?.attributes, e = a && a.elevation != null ? Number(a.elevation) : NaN;
     if (!isNaN(e)) return e < -6 ? "night" : e < 8 ? (a.rising ? "morning" : "evening") : a.rising && e < 30 ? "morning" : "afternoon";
@@ -3897,12 +4672,24 @@ class DeepalS05Card extends HTMLElement {
     const h = haFmt(this._hass).hour(Date.now());
     return h >= 6 && h < 16 ? "neon-day" : h >= 16 && h < 20 ? "neon-afternoon" : "neon-night";
   }
+  _skyImg(ph) { const u = esc(layerAsset(`${this._layerBase()}sky/sky_${ph}.jpg`)); return `<img class="mn sk" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()">${skyRing(ph)}`; }
   _neonImg(ph) { const u = esc(layerAsset(`${this._layerBase()}neon/neon_${ph.slice(5)}.webp`)); return `<img class="bg" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()"><img class="mn" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()">`; }
+  /* The top view stands on a road: night from the sun, or the clock */
+  _roadPhase() {
+    const a = this._hass?.states?.["sun.sun"]?.attributes, e = a && a.elevation != null ? Number(a.elevation) : NaN;
+    if (!isNaN(e)) return e < -6 ? "road-night" : "road-day";
+    const h = haFmt(this._hass).hour(Date.now());
+    return h >= 6 && h < 20 ? "road-day" : "road-night";
+  }
   _skySet(on) {
     const el = this._el.sky; if (!el) return;
-    const ph = on ? this._skyPhase() : "";
+    /* top view: the road while the car is on, else the parking bay, with the charger while the cable is in */
+    const plugged = () => this._is("binary_sensor.charger_plugged", "on") || this._is("binary_sensor.charging", "on");
+    const ph = !on ? "" : this._heroView() !== "top" ? (this._xmasPart().active() ? "xmas" : this._skyPhase()) : plugged() ? "bay-chg" : this._inUse() ? this._roadPhase() : "bay";
     if (this._skyP === ph) return;
-    this._skyP = ph; el.dataset.p = ph; el.innerHTML = !ph ? "" : ph.startsWith("neon-") ? this._neonImg(ph) : skySvg(ph); this._el.hero.dataset.sky = ph;
+    const art = (f) => esc(layerAsset(`${this._layerBase()}top/scene/${f}`));
+    this._el.bayover.innerHTML = ph === "bay-chg" ? bayPlug(art("charger.png"), art("plug.png")) : "";
+    this._skyP = ph; el.dataset.p = ph; el.innerHTML = !ph ? "" : ph.startsWith("bay") ? bayScene(art("bay.jpg")) : ph.startsWith("road-") ? roadSvg(ph) : ph.startsWith("neon-") ? this._neonImg(ph) : ph === "xmas" ? this._xmasPart().sky() : this._skyImg(ph); this._el.hero.dataset.sky = ph;
   }
   /* "Car View" style hero: 3/4 render with live doors/bonnet/tailgate/windows/lights; when the charger is connected
      (or the car is charging) it switches to the charging scene (the car plugged into a wall charger, images/charge) with its own charging effects. */
@@ -3911,6 +4698,7 @@ class DeepalS05Card extends HTMLElement {
     const view = this._heroView(), plug = !!(v.charging || v.plugged) && view !== "top";
     el.hero.dataset.style = on ? "carview" : "photo";
     el.hero.classList.toggle("chgscene", on && plug); /* the charging scene: the charging details sit at the charger */
+    el.hero.toggleAttribute("data-lamps", ["position_lamp", "low_beam", "high_beam"].some((k) => this._obj("binary_sensor." + k))); /* a car without lamp sensors keeps the lit night road */
     this._skySet(on && !plug); /* the charging scene has its own studio background */
     el.vtg.hidden = true;
     if (!on) return this._loadPhotos();
@@ -3936,24 +4724,25 @@ class DeepalS05Card extends HTMLElement {
       if (this._cvtKey !== key || !el.cvt.firstChild) {
         this._cvtKey = key; this._cvtL = this._topLayers(color);
         const nb = root + "top/" + color + "/base.webp";
-        el.cvt.innerHTML = nfxGround("top", nb) + this._cvtL.map(([n, d]) => `<img data-n="${n}" data-src="${esc(layerAsset(root + "top/" + d + "/" + n + ".webp"))}" alt="" decoding="async">`).join("") + this._hdlSvg(true);
+        el.cvt.innerHTML = nfxGround("top", nb) + vehicleTopLamps("back") + vehicleTopHello("back") + this._cvtL.map(([n, d]) => `<img data-n="${n}" data-src="${esc(layerAsset(root + "top/" + d + "/" + n + ".webp"))}" alt="" decoding="async">`).join("") + this._hdlSvg(true) + vehicleTopLamps("front") + vehicleTopHello("front");
         this._cvtImgs = [...el.cvt.querySelectorAll("img")];
         this._cvBaseGuard(el.cvt, true);
-        this._cvtFresh = true;
+        this._cvtFresh = true; this._beatKey = null;
       }
       this._cvtImgs.forEach((im, i) => this._layerOn(im, this._cvtL[i]));
       if (this._cvtFresh) { this._cvtFresh = false; this._cvGate(el.cvt, this._cvtImgs); }
       if (v.unlocked) this._hdlSync(el.cvt);
+      this._lampSync(el.cvt, this._sigOn("binary_sensor.left_turn_signal"), this._sigOn("binary_sensor.right_turn_signal"));
     } else {
       const key = color + "|" + wheels + "|" + root;
       this._mir = this._mirrorNow(); el.cva.classList.toggle("flip", this._mir);
       if (this._cvKey !== key || !this._cvImgs || !el.cva.firstChild) {
         this._cvKey = key; this._cvL = this._isoLayers(color, wheels, true);
         const nb = root + "iso/" + color + "/base.webp";
-        el.cva.innerHTML = nfxGround("iso", nb) + this._turnBack() + this._cvL.map(([n, d, , , , k]) => `<img data-n="${n}"${k ? ` class="${k}"` : ""} data-src="${esc(layerAsset(root + "iso/" + d + "/" + n + ".webp"))}" alt="" decoding="async">`).join("") + this._plateFix(nb) + nfxLight("iso", nb) + this._hdlSvg(false) + this._turnSvg(root + "iso/common/");
+        el.cva.innerHTML = nfxGround("iso", nb) + vehicleIsoLamps("back") + vehicleHello("back") + this._turnBack() + this._cvL.map(([n, d, , , , k]) => `<img data-n="${n}"${k ? ` class="${k}"` : ""} data-src="${esc(layerAsset(root + "iso/" + d + "/" + n + ".webp"))}" alt="" decoding="async">`).join("") + this._plateFix(nb) + nfxLight("iso", nb) + this._hdlSvg(false) + this._turnSvg(root + "iso/common/");
         this._cvImgs = [...el.cva.querySelectorAll("img")];
         this._cvBaseGuard(el.cva);
-        this._cvFresh = true;
+        this._cvFresh = true; this._beatKey = null; /* new nodes: the blinking lamps are matched again */
       }
       this._cvImgs.forEach((im, i) => this._layerOn(im, this._cvL[i]));
       if (this._cvFresh) { this._cvFresh = false; this._cvGate(el.cva, this._cvImgs); }
@@ -4074,16 +4863,17 @@ class DeepalS05Card extends HTMLElement {
             <g class="pt" transform="translate(${CHG_PORT[0]} ${CHG_PORT[1]})"><circle class="pg" r="7"/><circle class="pr" r="5"/><circle class="pr r2" r="5"/></g></svg><img class="sweep" alt="" src=""></div>
             <div class="chgbox" id="chgbox" hidden></div>
           </div>
+          <div class="bayover" id="bayover"></div>
           <div class="hmap" id="hmap" hidden>
             <div class="hmap-map" data-loc-map></div><div class="hmap-veil" aria-hidden="true"></div>
-            <div class="hmap-info"><span class="hmap-k" data-loc-kicker>${esc(T("Vehicle location"))}</span><b data-loc-name></b><small data-loc-sub></small><small class="hmap-m" data-loc-meta></small></div>
+            <div class="hmap-info"><span class="hmap-k" data-loc-kicker>${esc(T("Map and trips"))}</span><b data-loc-name></b><small data-loc-sub></small><small class="hmap-m" data-loc-meta></small></div>
             <button class="hmap-open" data-loc-open type="button" aria-label="${esc(T("Open map"))}" title="${esc(T("Open map"))}">${ico("expand")}</button>
           </div>
           <div class="toast" id="toast" role="status" aria-live="polite"></div>
         </div>
         <div class="actions" id="actions"></div>
         <div class="stats" id="stats"></div>
-        <div class="info" id="info"></div>
+        <div class="info" id="info"><div class="itrack" id="itrack"></div></div>
         <div class="diag" id="diag"></div>
         <div class="charge" id="charge" hidden></div>
         <button class="foot" id="foot" aria-label="Open Companion settings"><span class="sets">${ico("sliders")}</span></button>
@@ -4104,7 +4894,7 @@ class DeepalS05Card extends HTMLElement {
     this._dashKeys = {};
     sr.getElementById("toast").addEventListener("click", () => { clearTimeout(this._toastTimer); this._toastState = null; this._force(); });
     this._skyP = undefined;
-    this._el = { card: sr.querySelector("ha-card"), hero: g("hero"), sky: g("sky"), cv: g("cv"), cvi: g("cvi"), cvt: g("cvt"), vtg: g("vtg"), cva: g("cva"), cvb: g("cvb"), sweep: sr.querySelector(".sweep"), imgs: [...sr.querySelectorAll(".stage img")], plate: g("plate"),
+    this._el = { card: sr.querySelector("ha-card"), hero: g("hero"), sky: g("sky"), bayover: g("bayover"), cv: g("cv"), cvi: g("cvi"), cvt: g("cvt"), vtg: g("vtg"), cva: g("cva"), cvb: g("cvb"), sweep: sr.querySelector(".sweep"), imgs: [...sr.querySelectorAll(".stage img")], plate: g("plate"),
       toast: g("toast"), hmap: g("hmap"), locbtn: g("locbtn"), nm: g("nm"), status: g("status"), tells: g("tells"), rfs: g("rfs"), nfbell: g("nfbell"), dgb: g("dgb"), total: g("total"), stats: g("stats"), veh: g("veh"), vtabs: g("vtabs"), vgi: g("vgi"), vgc: g("vgc"), vgs: g("vgs"), viso: g("viso"), vclim: g("vclim"), dov: g("dov"), vseats: g("vseats"), pk: g("pk"), pkp: g("pkp"), pkv: g("pkv"), pkr: g("pkr"), pktk: g("pktk"), vmiss: g("vmiss"), vextra: g("vextra"),
       vsheet: g("vsheet"), vtctl: g("vtctl"), dash: g("dash"), info: g("info"), diag: g("diag"), charge: g("charge"), chgbox: g("chgbox"), actions: g("actions"), foot: g("foot"), sheet: g("sheet"), box: g("box") };
     /* These parts are redrawn on every render. Writing the same markup again only restarts animations and forces layout, so an identical write is skipped. */
@@ -4201,8 +4991,8 @@ class DeepalS05Card extends HTMLElement {
   /* Next Service: the result calculated by the backend, delivered with the card configuration (bridge: _compMaintenance). The preview shows an example;
      its "Service overdue" demo shows the same example three days and 150 km past due. */
   _maintenance() {
-    if (this._isCompanionPreview && this._previewMode === "service-due") return { status: "overdue", item: "general_service", name: "Annual service", remaining_km: -150, remaining_days: -3, due_date: haDayIso(Date.now() - 3 * 864e5, this._hass), due_km: 19850, attention: 1, counts: {}, items: [] };
-    return this._isCompanionPreview ? { status: "ok", item: "general_service", name: "Annual service", remaining_km: 11550, remaining_days: 200, due_date: "2027-06-20", due_km: 31550, attention: 0, counts: {}, items: [] } : this._compMaintenance || null;
+    if (this._isCompanionPreview && this._previewMode === "service-due") return { status: "overdue", item: "general_service", name: "Annual service", remaining_km: -150, remaining_days: -3, km_used: 1, days_used: 1, km_status: "overdue", days_status: "overdue", due_date: haDayIso(Date.now() - 3 * 864e5, this._hass), due_km: 19850, attention: 1, counts: {}, items: [] };
+    return this._isCompanionPreview ? { status: "ok", item: "general_service", name: "Annual service", remaining_km: 11550, remaining_days: 200, km_used: 0.42, days_used: 0.45, km_status: "ok", days_status: "ok", due_date: "2027-06-20", due_km: 31550, attention: 0, counts: {}, items: [] } : this._compMaintenance || null;
   }
   /* A maintenance date is a calendar day, not an instant: it keeps its day in every time zone and follows the Home Assistant date format. */
   _fmtDate(iso) { return haDateOnly(iso, this._hass); }
@@ -4237,7 +5027,8 @@ class DeepalS05Card extends HTMLElement {
     const dark = this._hass?.themes?.darkMode !== false, card = this._el && this._el.card, key = ac[0] + (dark ? "d" : "l");
     if (this._acKey === key && this._acCard === card) return;
     this._acKey = key; this._acCard = card;
-    for (const n of [this, card]) if (n) { n.style.setProperty("--ds-ac", dark ? ac[2] : ac[3]); n.style.setProperty("--ds-ac-sp", (dark ? ac[2] : ac[3]).replaceAll(",", " ")); n.style.setProperty("--cost-ac", (dark ? ac[2] : ac[3]).replaceAll(",", " ")); n.style.setProperty("--ds-ac-ink", dark ? ac[4] : ac[5]); n.style.setProperty("--ds-ac-rot", ac[6] + "deg"); n.style.setProperty("--ds-ac-sat", String(ac[7] ?? 1)); }
+    if (card) { card.dataset.scheme = dark ? "dark" : "light"; card.dataset.ac = ac[0]; } /* the windows take darker status shades on a light theme (scripts/build-tokens.cjs, lightWindow) */
+    for (const n of [this, card]) if (n) { n.style.setProperty("--ds-ac", dark ? ac[2] : ac[3]); n.style.setProperty("--ds-ac-sp", (dark ? ac[2] : ac[3]).replaceAll(",", " ")); n.style.setProperty("--cost-ac", (dark ? ac[2] : ac[3]).replaceAll(",", " ")); n.style.setProperty("--ds-ac-ink", dark ? ac[4] : ac[5]); n.style.setProperty("--ds-ac-rot", ac[6] + "deg"); n.style.setProperty("--ds-ac-sat", String(ac[7] ?? 1)); switchTones(n, ac[0], dark); }
     if (c) lsWrite("dc_accent", ac[0]);
   }
   /* Base render, then the registered feature components (see CARD_COMPONENT_ORDER). */
@@ -4248,7 +5039,7 @@ class DeepalS05Card extends HTMLElement {
     if (!I18N.ready) return;
     if (!this._built) this._build();
     this._applyAccent(this._c);
-    this._resolvePending();
+    this._resolvePending(); this._helloWatch();
     const sig = this._signature();
     if (sig === this._sig) return;
     this._sig = sig;
@@ -4264,13 +5055,14 @@ class DeepalS05Card extends HTMLElement {
 
     /* hero */
     el.hero.classList.toggle("unlocked", v.unlocked);
+    el.hero.dataset.lock = v.unlocked ? "unlocked" : this._s("lock.doors") === "locked" ? "locked" : ""; /* an unknown lock state lights nothing */
     const fx = ["flow_port", "flow", "port", "sweep", "none"].includes(c.charge_fx) ? c.charge_fx : "flow_port";
     el.hero.dataset.fx = v.charging && fx !== "none" ? fx.replace("_", " ") : "";
     el.hero.style.setProperty("--ds-scale", String(c.image_scale));
     this._applyTop();
     this._applyAspect();
     el.imgs.forEach((i) => i.classList.toggle("on", i.dataset.k === v.img));
-    this._heroCv(v);
+    this._heroCv(v); this._helloPlay();
     if (/sweep/.test(el.hero.dataset.fx)) { const on = el.imgs.find((i) => i.classList.contains("on")); if (on && on.src && el.sweep.getAttribute("src") !== on.src) el.sweep.src = on.src; }
     el.plate.textContent = this._s("sensor.license_plate") || "";
     const hs = new Set(c.hero_show || []), sr = this.shadowRoot;
@@ -4281,6 +5073,7 @@ class DeepalS05Card extends HTMLElement {
     const ts = this._toastState;
     if (ts && el.toast._ts !== ts) {
       el.toast._ts = ts;
+      el.toast.dataset.k = ts.msg === "Vehicle unlocked" || ts.msg === T("Vehicle unlocked") ? "unlock" : "";
       const ti = ts.type === "ok" ? "check" : ts.type === "error" || ts.type === "warn" ? "alert" : "info";
       el.toast.style.setProperty("--td", `${ts.ms / 1000}s`);
       el.toast.innerHTML = `${ico(ti)}<span class="tm">${esc(ts.msg)}</span><i class="tp"></i>`;
@@ -4320,7 +5113,7 @@ class DeepalS05Card extends HTMLElement {
       return `<div class="cell ${tone}"><button class="act ${tone} ${a.on && !off ? "on" : ""} ${state}" data-id="${a.id}" ${a.disabled || off ? "disabled" : ""} title="${esc(label)}" aria-label="${esc(label)}">${ico(icon)}${dot}${ring}</button>${showT ? `<span class="cap t">${esc(a.label)}</span>` : ""}${showS && sub ? `<span class="cap s${pend ? " wait" : ""}">${esc(sub)}</span>` : ""}</div>`;
     };
     clearTimeout(this._pendTick); if (Object.keys(this._pending).length) this._pendTick = setTimeout(() => { if (this.isConnected) this._force(); }, 1000); /* the waiting text counts the seconds */
-    const vis = c.buttons.filter((id) => !c.buttons_hidden.includes(id) && !(id === "location" && !locAction(this._hass, c)));
+    const vis = c.buttons.filter((id) => !c.buttons_hidden.includes(id) && !(id === "location" && !locAction(this._hass, c)) && !(id === "departure" && !this._departurePart().offered()) && !(id === "trips" && !this._tripsPart().offered()));
     let imgMore = [], imgInRow = false;
     if (this._moreOpen === undefined) this._moreOpen = !!lsRead(`deepal-companion-more:${this._companion.view_id}`);
     if (lay === "split") {
@@ -4403,7 +5196,7 @@ class DeepalS05Card extends HTMLElement {
     /* status (over the image) */
     const st = this._status(v);
     let connectionBanner=el.hero.querySelector('.connection-banner');
-    const missingVehicle=this._s('binary_sensor.cloud_connection')===null&&this._s('lock.doors')===null;
+    const missingVehicle=this._missing();
     if(this._offline()||missingVehicle){
       if(!connectionBanner){connectionBanner=document.createElement('div');connectionBanner.className='connection-banner';connectionBanner.setAttribute('role','status');connectionBanner.style.cssText='position:absolute;left:12px;right:12px;top:72px;z-index:12;padding:10px 12px;border:1px solid #ef7777;border-radius:10px;background:rgba(112,20,26,.95);color:#fff;font-size:12px;line-height:1.5;pointer-events:none';el.hero.append(connectionBanner);}
       connectionBanner.textContent=T('Check the Deepal Alternative API connection and the entity prefix in Card & appearance → Vehicle → Vehicle setup.');
@@ -4434,31 +5227,45 @@ class DeepalS05Card extends HTMLElement {
     const fu = hasFuel(this._hass, c);
     const parts = [range, fu ? fuel : null].filter((x) => x !== null), total = parts.length ? parts.reduce((s, x) => s + x, 0) : null;
     el.total.dataset.ent = this._id("sensor.remaining_range");
-    el.total.innerHTML = `<div class="w"><div class="big">${num(total)}<small>km</small></div><div class="cap">${fu ? "total range" : "range"}</div></div>`;
+    el.total.innerHTML = `<div class="w"><div class="big">${num(total)}<small>${esc(this._unit("sensor.remaining_range") || "km")}</small></div><div class="cap">${fu ? "total range" : "range"}</div></div>`;
     const cl = (x) => (x === null ? 0 : Math.min(100, Math.max(0, x)));
     const climOn = this._climateIsOn(), tgt = (() => { const t = this._tgt(); const n = t ? parseFloat(t.state) : NaN; return Number.isFinite(n) ? n : null; })(), pendC = !!this._pending.climate, climOk = this._s("climate.cabin_climate") !== null;
     const tgtShown = this._tpend ?? tgt;
     const leftTxt = this._fmtLeft(this._s("sensor.remaining_charge_time_h_mm"));
-    { const t = new Date(this._s("sensor.last_updated")).getTime(); /* one shared set of values for the Minimal / Cockpit layouts (companion-design.js) */
-      this._dv = { bat, range, fuel, fu, total, evRgb, fuRgb, fuelPct: fuelPct === null ? null : cl(fuelPct), charging: !!v.charging, left: leftTxt, st, off: this._offline(), cloudOn: this._is("binary_sensor.cloud_connection", "on"), age: this._age(), ageMin: Number.isFinite(t) ? Math.round((Date.now() - t) / 60000) : null }; }
+    { const t = new Date(this._s("sensor.last_updated")).getTime(); /* one shared set of values for the Minimal / Ultra layouts (companion-design.js) */
+      this._dv = { unit: this._unit("sensor.remaining_range") || "km", bat, range, fuel, fu, total, evRgb, fuRgb, fuelPct: fuelPct === null ? null : cl(fuelPct), charging: !!v.charging, left: leftTxt, st, off: this._offline(), cloudOn: this._is("binary_sensor.cloud_connection", "on"), age: this._age(), ageMin: Number.isFinite(t) ? Math.round((Date.now() - t) / 60000) : null }; }
     /* Energy tile: markup, gauges, charge-limit tick and charging roll in source/companion-energy-tile.js; the card passes its values in. */
     const energyTile = energyTileMarkup({ bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging: v.charging, leftTxt, remaining: this._s("sensor.remaining_charge_time_h_mm"),
       chargeTarget: c.charge_target, limitOn: this._clCurrent()?.mode === "live", energyUi: c.energy_ui, energySheet: c.energy_sheet, chgRoll: c.chg_roll,
-      batteryId: this._id("sensor.battery_level"), planButton: this._planBtn(), limitButton: this._charging().limitBtn(), hass: this._hass });
+      batteryId: this._id("sensor.battery_level"), planButton: this._planBtn(), limitButton: this._charging().limitBtn(), hass: this._hass,
+      fuelLow: fuelPct === null || fuelPct < Number(c.fuel_t2), rangeUnit: this._unit("sensor.remaining_range"), fuelUnit: this._unit("sensor.fuel_range") });
+    /* The three Climate designs share the tile's tap and hold and the one power button (_onAction). */
+    const climTile = `data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="${esc(T("Climate"))}"`;
+    const climPower = `data-id="climate" ${climOk && !off ? "" : "disabled"} aria-label="${esc(climOn ? T("Climate off") : T("Climate on"))}">${ico("power")}${pendC ? ringHtml() : ""}</button>`;
+    /* Ring design: the inside temperature on the cool-to-warm scale of the windows; while the climate is on, the way to the target runs and the target has a mark */
+    const climRing = () => {
+      const part = (x) => KIT.heatPart(this._unit("sensor.inside_temperature") === "°F" ? (x - 32) / 1.8 : x);
+      const now = temp === null ? 0 : part(temp), goal = climOn && tgt !== null ? part(tgt) : null, end = temp === null || goal === null ? now : goal;
+      return KIT.segments({ n: 40, bar: [12, 24], to: Math.min(now, end), at: KIT.heat, mark: goal, run: { from: Math.min(now, end), to: Math.max(now, end), at: now < end ? KIT.heat : () => "rgb(var(--pc-climate))" } });
+    };
     const statsMarkup = `
-      ${c.climate_ui === "circle" ? `<div class="t2 tempc" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="${esc(T("Climate"))}">
+      ${c.climate_ui === "circle" ? `<div class="t2 tempc" ${climTile}>
         <div class="tt">${esc(T("Temperature"))}</div>
-        <div class="ts">${esc(T("Inside"))}<br><b>${temp === null ? "--" : this._fmtNum(temp, 0) + "°C"}</b>${tgt === null || !climOn ? "" : `<br><span class="sub">${esc(T("Target"))} ${this._fmtNum(tgt, 1)}°</span>`}</div>
+        <div class="ts">${esc(T("Inside"))}<br><b>${temp === null ? "--" : this._fmtNum(temp, 0) + esc(this._unit("sensor.inside_temperature") || "°C")}</b>${tgt === null || !climOn ? "" : `<br><span class="sub">${esc(T("Target"))} ${this._fmtNum(tgt, 1)}°</span>`}</div>
         ${this._seatInd()}
-        <button class="knob ${climOn ? "on" : ""} ${pendC ? "pending" : ""}" data-id="climate" ${climOk && !off ? "" : "disabled"} aria-label="${esc(climOn ? T("Climate off") : T("Climate on"))}">${ico("power")}${pendC ? ringHtml() : ""}</button></div>` : `<div class="t2 temp ${climOn ? "on" : ""}" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="${esc(T("Climate"))}">
+        <button class="knob ${climOn ? "on" : ""} ${pendC ? "pending" : ""}" ${climPower}</div>` : c.climate_ui === "dial" ? `<div class="t2 dial" data-on="${climOn ? 1 : 0}" ${climTile}>
         <div class="tt">${esc(T("Climate"))}</div>
-        <button class="tpw ${climOn ? "on" : ""} ${pendC ? "pending" : ""}" data-id="climate" ${climOk && !off ? "" : "disabled"} aria-label="${esc(climOn ? T("Climate off") : T("Climate on"))}">${ico("power")}${pendC ? ringHtml() : ""}</button>
-        <div class="ct"><span class="cur">${temp === null ? "--" : this._fmtNum(temp, 0) + "°"}</span><span class="lbl">${esc(T("Inside"))}</span></div>
+        <div class="dl-t"><small>${esc(T("Inside"))}</small><b>${temp === null ? "--" : this._fmtNum(temp, 0) + "°"}</b>${climOn && tgt !== null ? `<span class="dl-go"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg><i>${esc(T("Target"))}</i><span>${this._fmtNum(tgt, 1)}°</span></span>` : ""}</div>
+        ${this._seatInd()}
+        <div class="dl-r"><svg viewBox="0 0 240 240" aria-hidden="true">${climRing()}</svg><button class="dl-pw ${climOn ? "on" : ""} ${pendC ? "pending" : ""}" ${climPower}</div></div>` : `<div class="t2 temp ${climOn ? "on" : ""}" ${climTile}>
+        <div class="tt">${esc(T("Climate"))}</div>
+        <button class="tpw ${climOn ? "on" : ""} ${pendC ? "pending" : ""}" ${climPower}
+        <div class="ct"><span class="cur">${temp === null ? "--" : this._fmtNum(temp, 0) + "°"}</span><span class="lbl">${esc(T("Inside"))}</span>${this._seatInd()}</div>
         ${tgt === null ? "" : `<div class="cstep ${climOn ? "" : "idle"}"><button class="cs" data-tp="-1" ${off ? "disabled" : ""} aria-label="${esc(T("Lower temperature"))}">${ico("minus")}</button><div class="cv"><small>${esc(T("Target"))}</small><b>${this._fmtNum(tgtShown, 1)}°</b></div><button class="cs" data-tp="1" ${off ? "disabled" : ""} aria-label="${esc(T("Raise temperature"))}">${ico("plus")}</button></div>`}
       </div>`}
       ${energyTile}`;
 
-    energyTilePaint(el.stats, statsMarkup, v.charging);
+    energyTilePaint(el.stats, statsMarkup, v.charging || (c.climate_ui === "dial" && climOn)); /* a running part of either tile keeps its place in the wave */
     this._renderVehicle(v);
     this._watchChanges(v);
 
@@ -4527,12 +5334,17 @@ class DeepalS05Card extends HTMLElement {
       el.box.className = "box confirm lk";
       el.box.innerHTML = this._lockHtml();
       el.sheet.classList.add("show");
+    } else if (this._depSheet) {
+      el.box.className = "box wide ms-sheet dpbox";
+      this._departurePart().sheet(el.box);
+      el.sheet.classList.add("show");
     } else if (this._planSheet) {
       el.box.className = "box confirm lk";
       if (!this._planEl || !el.box.contains(this._planEl)) {
-        el.box.innerHTML = sheetHd("plan", T("Charge plan"), "");
+        el.box.innerHTML = KIT.art("plan", "charge") + sheetHd("plan", T("Charge plan"), T("Scheduled charging (vehicle)"));
         const d = document.createElement("div"); d.className = "cpp"; el.box.appendChild(d); this._charging().showPlan(d);
-      }
+        const more = document.createElement("div"); more.dataset.depEntry = ""; el.box.appendChild(more); /* the line "Departure": companion-departure.js */
+      } else this._charging().planFollow();
       el.sheet.classList.add("show");
     } else if (this._enSheet) {
       /* Energy sheet: the code is in energy/energy.js and loads only when it opens */
@@ -4557,21 +5369,21 @@ class DeepalS05Card extends HTMLElement {
       /* Preconditioning: the same module as Companion dashboard → Preconditioning, loaded only when it opens */
       if (!this._pcEl || !el.box.contains(this._pcEl)) {
         el.box.className = "box wide nfp nfl";
-        el.box.innerHTML = sheetHd("precond", "Preconditioning");
+        el.box.innerHTML = KIT.art("climate", "climate") + sheetHd("precond", T("Preconditioning"), T("Sent to the car only with Start"));
         if ((this._rawHass || this._hass)?.user?.is_admin) el.box.querySelector(".hd [data-close]")?.insertAdjacentHTML("beforebegin", `<button class="x" data-pcmore aria-label="${esc(T("Open preconditioning settings"))}" title="${esc(T("Open preconditioning settings"))}">${ico("sliders")}</button>`);
         const d = document.createElement("div"); d.className = "nfpanel"; d.innerHTML = loaderHtml("snow");
         el.box.appendChild(d); this._pcEl = d; this._loadPrecondition(d);
       }
       el.sheet.classList.add("show");
-    } else if (this._locSheet) {
-      el.box.className = "box wide loc";
-      this._locationPart().sheet(el.box);
+    } else if (this._tripOne || this._tripSheet) {
+      el.box.className = "box wide ms-sheet trbox";
+      this._tripsPart().sheet(el.box);
       el.sheet.classList.add("show");
     } else if (this._numSheet) {
       this._numRender(el.box);
       el.sheet.classList.add("show");
     } else if (this._stSheet) {
-      if (this._stSheet === "__maintenance") { el.box.className = "box wide ms-sheet"; maintenanceSheetPaint(el.box, this._maintenance(), { fmtNum: (n, d) => this._fmtNum(n, d), fmtLong: (iso) => haDateOnly(iso, this._hass, true) }, (html) => this._boxHtml(html)); }
+      if (this._stSheet === "__maintenance") { el.box.className = "box wide ms-sheet"; maintenanceSheetPaint(el.box, this._maintenance(), { fmtNum: (n, d) => this._fmtNum(n, d), fmtLong: (iso) => haDateOnly(iso, this._hass, true), admin: !!(this._rawHass || this._hass)?.user?.is_admin }, (html) => this._boxHtml(html)); }
       else this._stats().render(el.box, this._stSheet); /* sensor statistics: same popup style as the other sheets */
       el.sheet.classList.add("show");
     } else {
@@ -4581,7 +5393,7 @@ class DeepalS05Card extends HTMLElement {
     el.box.setAttribute("role", upper === "_confirm" ? "alertdialog" : "dialog");
     if (upper === "_confirm" && !this._confirm.expired) el.box.setAttribute("aria-describedby", "askq"); else el.box.removeAttribute("aria-describedby");
     el.vbox.inert = !!upper; /* only the top window takes focus and keys */
-    el.box.setAttribute("aria-label", this._numSheet ? T("Choose value") : this._stSheet ? T("Statistics") : this._confirm ? (CONFIRM_TEXT[this._confirm.key] || ["Confirm"])[0] : this._diagSheet ? "Diagnostics" : this._lockSheet ? "Doors" : this._enSheet ? "Energy" : this._nfSheet ? "Notifications" : this._planSheet ? "Charge plan" : this._locSheet ? T("Vehicle location") : "Deepal Companion");
+    el.box.setAttribute("aria-label", this._numSheet ? T("Choose value") : this._stSheet ? T("Statistics") : this._confirm ? (CONFIRM_TEXT[this._confirm.key] || ["Confirm"])[0] : this._diagSheet ? "Diagnostics" : this._lockSheet ? "Doors" : this._enSheet ? "Energy" : this._nfSheet ? "Notifications" : this._depSheet ? T("Departure") : this._planSheet ? "Charge plan" : this._tripOne ? T("Trip") : this._tripSheet ? T("Map and trips") : "Deepal Companion");
     this._focusSync();
   }
 
@@ -4637,8 +5449,8 @@ class DeepalS05Card extends HTMLElement {
   _refuelPart() {
     if (Object.hasOwn(this, "_refuel") && this._refuel) return this._refuel;
     return this._refuel = new CompanionRefuel({ ...this._featureDeps(), prompt: () => this._compRefuelPrompt, setPrompt: (value) => { this._compRefuelPrompt = value; },
-      preview: () => !!this._isCompanionPreview, openFuelHistory: () => {
-        this._compOpenCosts = true; this._compOpenFuel = true;
+      preview: () => !!this._isCompanionPreview, openFuelHistory: (time) => {
+        this._compOpenCosts = true; this._compOpenFuel = Number(time) || true; /* the refuelling's own time: Costs shows the period that holds it */
         const tab = this._enSheet ? this._enEl?.querySelector('[data-en-mode="costs"]') : null;
         if (tab) { tab.click(); return; } /* the sheet is already open: switch to its costs tab; the refuellings scroll into view there */
         this._enSheet = true; this._force(); } });
@@ -4795,7 +5607,7 @@ class DeepalS05Card extends HTMLElement {
       this._airTone(this._tpend ?? parseFloat((this._tgt() || {}).state));
       el.dash.querySelector(".air").style.setProperty("--sp", String(Number.isFinite(fan) ? Math.min(1.9, Math.max(0.7, 0.65 + fan * 0.16)) : 1));
       const inside = this._n("sensor.inside_temperature"), fanTxt = this._s("sensor.climate_fan_level"), pend = !!this._pending.climate;
-      el.dov.innerHTML = `<div class="dscr"><div class="dbig">${inside === null ? "--" : this._fmtNum(inside, 1)}<small>°C</small></div>
+      el.dov.innerHTML = `<div class="dscr"><div class="dbig">${inside === null ? "--" : this._fmtNum(inside, 1)}<small>${esc(this._unit("sensor.inside_temperature") || "°C")}</small></div>
         <div class="dst ${on ? "on" : ""}"><i></i>${esc(T(on ? "On" : "Off"))}</div></div>
         <button class="act dpw ${on ? "on" : ""} ${pend ? "pending" : ""}" data-id="climate" aria-label="${esc(on ? T("Climate off") : T("Climate on"))}">${ico("power")}${pend ? ringHtml() : ""}</button>${this._hass && this._hass.companionRequest ? `<button class="act dpc" data-precondition aria-label="${esc(T("Preconditioning"))}">${ico("precond")}<span>${esc(T("Preconditioning"))}</span></button>` : ""}`;
       el.vtctl.innerHTML = "";
@@ -4823,7 +5635,7 @@ function loadEnergy() {
     const bad = () => { _enP = null; res(false); };
     if (Eg() && Eg().init) return ok();
     const sc = document.createElement("script");
-    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261219-02`; sc.async = true; sc.onload = ok; sc.onerror = bad;
+    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261225-13`; sc.async = true; sc.onload = ok; sc.onerror = bad;
     document.head.appendChild(sc);
   }));
 }
@@ -4848,7 +5660,10 @@ class DeepalS05Settings extends HTMLElement {
   }
   get cfg() { return this._cfg; }
   /* readOnly: a user who cannot change the shared card profile (the backend allows config_patch to administrators only) sees the settings but never sends a change. */
-  _emit(p) { if (this.readOnly) return; this.onPatch && this.onPatch(p); }
+  _emit(p) {
+    if (this.readOnly) return;
+    if ("buttons" in p !== "buttons_hidden" in p) p = { buttons: [...this._cfg.buttons], buttons_hidden: [...this._cfg.buttons_hidden], ...p }; /* saved together: the list says which buttons it knows (OPTIONAL_BUTTONS) */
+    this.onPatch && this.onPatch(p); }
   _setTab(t) { this._tabRequest=(this._tabRequest||0)+1;this._tabLoading=false;this.tab=t;this.onTab&&this.onTab(t);this._render(); }
   async _navigateTab(t){
     if(t===this.tab&&!this._tabLoading)return;
@@ -4886,7 +5701,7 @@ class DeepalS05Settings extends HTMLElement {
     return `<div class="tabbar"><button class="tn l" data-tn="-1" aria-label="Previous tabs" hidden>${ico("chevr")}</button><div class="tabs">${T.map(([k, l, i]) => `<button data-tab="${k}" class="${this.tab === k ? "on" : ""}">${ico(i)}<span>${l}</span></button>`).join("")}</div><button class="tn r" data-tn="1" aria-label="Next tabs" hidden>${ico("chevr")}</button></div>`;
   }
   _sortKey(kind) { return {sec:'order',top:'top_buttons',info:'info_order',info_custom:'info_custom'}[kind]||'buttons'; }
-  _orderList(all, order, hidden, labelOf, kind, unused = []) {
+  _orderList(all, order, hidden, labelOf, kind, unused = [], why = "Not used by this card design") {
     let pos = 0;
     /* Sections: Status is its own tile right after the Vehicle image tile (no number, no handle, no arrows). It follows the image and is greyed out, with its switch disabled, while the image is off; its saved value is kept. */
     const sec = kind === "sec", items = sec ? order.filter((x) => x !== "status") : order;
@@ -4895,7 +5710,7 @@ class DeepalS05Settings extends HTMLElement {
     return `<div class="list cols">${items.map((id, i) => {
       const off = hidden.includes(id), un = unused.includes(id);
       pos++;
-      return `<div class="row ${off ? "off" : ""} ${un ? "unused" : ""}" data-dk="${kind}" data-id="${esc(id)}"${un ? ` title="${esc(T("Not used by this card design"))}"` : ""}><i class="grip" aria-hidden="true" title="${T("Drag to reorder")}"></i><b class="pos" aria-hidden="true">${pos}</b><span>${esc(labelOf(id))}</span>
+      return `<div class="row ${off ? "off" : ""} ${un ? "unused" : ""}" data-dk="${kind}" data-id="${esc(id)}"${un ? ` title="${esc(T(why))}"` : ""}><i class="grip" aria-hidden="true" title="${T("Drag to reorder")}"></i><b class="pos" aria-hidden="true">${pos}</b><span>${esc(labelOf(id))}</span>
         <button class="mv" data-mv="${kind}|${id}|-1" ${i === 0 ? "disabled" : ""} aria-label="Up">${ico("up")}</button>
         <button class="mv" data-mv="${kind}|${id}|1" ${i === items.length - 1 ? "disabled" : ""} aria-label="Down">${ico("down")}</button>
         <button class="swb" data-vis="${kind}|${id}" aria-label="${T("Show")} ${esc(labelOf(id))}" aria-pressed="${!off}"><i class="sw ${off ? "" : "on"}"></i></button></div>${sec && id === "hero" ? statusTile() : ""}`;
@@ -4967,22 +5782,22 @@ class DeepalS05Settings extends HTMLElement {
       ${this._orderList(TOP_BTN_IDS, c.top_buttons, c.top_buttons_hidden, (i) => TOP_BTN_LABELS[i], "top")}
       <h4>Control buttons</h4>
       <p class="hint">Order and visibility of the control buttons.</p>
-      ${this._orderList(BUTTON_IDS, c.buttons, c.buttons_hidden, (i) => BUTTON_LABELS[i], "btn")}
+      ${this._orderList(BUTTON_IDS, c.buttons, c.buttons_hidden, (i) => BUTTON_LABELS[i], "btn", c.location_on ? [] : ["location"], "Enable Map and trips")}
       <h4>Button style</h4>
       <label class="field inline">Layout ${this._sel("button_layout", c.button_layout, [["split", "Main buttons + “More”"], ["image", "Main buttons + “More” on the image"], ["imageall", "All buttons in “More” on the image"], ["swipe", "Swipe pages"], ["grid", "Rows (5 per row)"]])}</label>
       <label class="field inline">Labels ${this._sel("button_labels", c.button_labels, [["none", "No labels"], ["status", "Status only"], ["title", "Title only"], ["both", "Title + status (2 lines)"]])}</label>
       ${c.button_layout === "image" || c.button_layout === "swipe" ? this._opt(c.button_layout === "swipe" ? "Buttons per page" : "Main buttons", this._seg("button_primary", String(c.button_primary || 4), [["3", "3"], ["4", "4"], ["5", "5"]]), c.button_layout === "swipe" ? "Swipe left for the next buttons." : "The first buttons in the list go in the main row, the rest under “More”.") : ""}${c.button_layout === "split" || !c.button_layout ? `${this._opt("Main buttons", this._seg("button_primary", String(c.button_primary || 4), [["3", "3"], ["4", "4"], ["5", "5"]]), "The first buttons in the list go in the main row, the rest under “More”.")}${this._opt("The rest", this._seg("buttons_more", c.buttons_more || "collapse", [["collapse", "Hidden"], ["show", "Always visible"]]))}` : ""}
       ${this._opt("Size", this._seg("button_size", c.button_size, [["s", "Small"], ["m", "Medium"], ["l", "Large"]]))}
       ${this._infoHtml(c)}
-      <h4>Vehicle location</h4>
+      <h4>Map and trips</h4>
       <p class="hint">${esc(T("Native Home Assistant map — no API key or subscription needed."))}</p>
-      ${this._tg("location_on", !!c.location_on, esc(T("Enable Vehicle location")), esc(T("Off: nothing is added to the card. The Location section in Sections only shows or hides its place on the card; it never turns the feature on.")))}
-      ${c.location_on && (c.hidden || []).includes("location") ? `<p class="hint">${esc(T("The location section is hidden in Sections above. The feature stays on and the map stays in the Control Center."))}</p>` : ""}
+      ${this._tg("location_on", !!c.location_on, esc(T("Enable Map and trips")), esc(T("Off: nothing is added to the card. Map and trips in Sections only shows or hides its place on the card; it never turns the feature on.")))}
+      ${c.location_on && (c.hidden || []).includes("location") ? `<p class="hint">${esc(T("Map and trips is hidden in Sections above. The feature stays on, also in the Control Center."))}</p>` : ""}
       ${c.location_on ? `<label class="field">${esc(T("Location entity"))}<input type="text" ${ENTITY_FIELD_ATTRS} data-set="location_entity" data-text value="${esc(c.location_entity || "")}" placeholder="${esc(locEntity(this._hass, c) || T("Automatic"))}"></label>
       <p class="hint">${esc(T("Empty = automatic discovery of the vehicle's own tracker. A tracker that is unknown or unavailable today can still be chosen."))}</p>
-      ${this._opt(T("Display mode"), this._seg("location_mode", locMode(c), [["embed", T("Embedded")], ["expand", T("Expandable")], ["popup", T("Popup")], ["hero", T("Hero map")]]), T("Embedded: a compact ambient map. Expandable: a compact location strip. Popup: a Quick Action that opens the window. Hero map: a button in the vehicle image switches it between the vehicle and the map."))}
-      ${this._tg("location_hide", c.location_hide === true, esc(T("Hide when the location is unavailable")), esc(T("On: no empty place and no map. Off: a short note stays.")))}
-      ${locMode(c) === "popup" ? `<p class="hint">${esc(T("The Location button follows Control buttons above."))}</p>` : ""}` : ""}`;
+      ${this._opt(T("Display mode"), this._seg("location_mode", locMode(c), [["embed", T("Embedded")], ["expand", T("Expandable")], ["popup", T("Popup")], ["hero", T("Hero map")], ["trips", T("Summary")]]), T("Embedded: a compact ambient map. Expandable: a compact location strip. Popup: a Quick Action that opens the window. Hero map: a button in the vehicle image switches it between the vehicle and the map.") + " " + T("Summary: where the car is, since when, and the trips of the day, also for a car without a position."))}
+      ${locMode(c) === "trips" ? "" : this._tg("location_hide", c.location_hide === true, esc(T("Hide when the location is unavailable")), esc(T("On: no empty place and no map. Off: a short note stays.")))}
+      ${locMode(c) === "popup" ? `<p class="hint">${esc(T("The Map and trips button follows Control buttons above."))}</p>` : ""}` : ""}`;
   }
   _tiles(items) { return `<div class="tgrid">${items.map(([attr, k, l, on, ic]) => `<button class="tile ${on ? "on" : ""}" ${attr}="${esc(k)}" aria-pressed="${!!on}">${ic || ""}<span>${l}</span><i class="tk"></i></button>`).join("")}</div>`; }
   _tileWide(attr, k, l, sub, on, ic) { return `<button class="tile wide ${on ? "on" : ""}" ${attr}="${esc(k)}" aria-pressed="${!!on}">${ic || ""}<span><b>${l}</b><small>${sub}</small></span><i class="tk"></i></button>`; }
@@ -5017,7 +5832,16 @@ class DeepalS05Settings extends HTMLElement {
     return [
       ["ring", "Ring", `<span class="pt en"><em class="et">Energy</em>${lines()}<span class="pr"><svg viewBox="0 0 100 100" aria-hidden="true">${ring(44, 84, "")}${ring(31, 53, "f")}</svg><span class="pc"><b>84<small>%</small></b><span class="pf">${ico("fuel")}53<small>%</small></span></span></span></span>`],
       ["gauge", "Half gauge", `<span class="pt en g"><em class="et">Energy</em><svg class="phg" viewBox="0 0 200 106" aria-hidden="true">${hg(88, 84)}<g class="in">${hg(66, 53)}</g></svg><span class="pc"><b>84<small>%</small></b><span class="pf">${ico("fuel")}53<small>%</small></span></span><span class="pbo"><span class="ei">${ico("bolt")}<b>101</b><small>km</small></span><span class="ei">${ico("fuel")}<b>495</b><small>km</small></span></span></span>`],
-      ["liquid", "Liquid", `<span class="pt en l"><em class="et">Energy</em>${lines()}<span class="pr"><svg viewBox="0 0 100 100" aria-hidden="true"><clipPath id="pvlq"><path clip-rule="evenodd" d="${energyLiquidRing()}"/></clipPath><path class="lm-t" fill-rule="evenodd" d="${energyLiquidRing()}"/><g clip-path="url(#pvlq)"><path class="lm-w" transform="translate(0 ${energyLiquidY(68).toFixed(1)})" d="M0 0q6 -3 12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0V100H0Z"/></g><circle class="lm-f lm-ft" cx="50" cy="50" r="33.4"/><circle class="lm-f" cx="50" cy="50" r="33.4" pathLength="100" stroke-dasharray="53 100" transform="rotate(-90 50 50)"/></svg><span class="pc"><b>68<small>%</small></b></span></span></span>`]
+      ["liquid", "Liquid", `<span class="pt en l"><em class="et">Energy</em>${lines()}<span class="pr"><svg viewBox="0 0 100 100" aria-hidden="true"><clipPath id="pvlq"><path clip-rule="evenodd" d="${energyLiquidRing()}"/></clipPath><path class="lm-t" fill-rule="evenodd" d="${energyLiquidRing()}"/><g clip-path="url(#pvlq)"><path class="lm-w" transform="translate(0 ${energyLiquidY(68).toFixed(1)})" d="M0 0q6 -3 12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0V100H0Z"/></g><circle class="lm-f lm-ft" cx="50" cy="50" r="33.4"/><circle class="lm-f" cx="50" cy="50" r="33.4" pathLength="100" stroke-dasharray="53 100" transform="rotate(-90 50 50)"/></svg><span class="pc"><b>68<small>%</small></b></span></span></span>`],
+      ["rings", "Two rings", `<span class="pt en r2"><em class="et">Energy</em>${[["bolt", 84, 101, `<svg viewBox="0 0 240 240" aria-hidden="true">${KIT.segments({ n: 24, bar: [19.2, 26.4], to: 0.84 })}</svg>`], ["fuel", 53, 495, `<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle class="v" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="51 100" transform="rotate(-86 50 50)"/></svg>`]].map(([icon, pct, km, art]) => `<span class="rc"><span class="rg">${art}<b>${pct}<small>%</small></b></span><span class="ei">${ico(icon)}<b>${km}</b><small>km</small></span></span>`).join("")}</span>`]
+    ];
+  }
+  _climatePreviews() { /* mini copies of the real Climate tile */
+    const temp = (sub) => `<span class="ct"><small>Inside</small><b>20°</b>${sub ? "<em>22°</em>" : ""}</span>`, power = ico("power"), now = KIT.heatPart(20), goal = KIT.heatPart(22);
+    return [
+      ["steps", "Target with − / +", `<span class="pt en cl"><em class="et">Climate</em>${temp()}<span class="cp">${power}</span><span class="cs"><i>−</i><b>22°</b><i>+</i></span></span>`],
+      ["circle", "Large circle", `<span class="pt en cl"><em class="et">Temperature</em>${temp(true)}<span class="cp big">${power}</span></span>`],
+      ["dial", "Temperature ring", `<span class="pt en cl"><em class="et">Climate</em>${temp(true)}<span class="pr"><svg viewBox="0 0 240 240">${KIT.segments({ n: 40, bar: [12, 24], to: now, at: KIT.heat, mark: goal, run: { from: now, to: goal, at: KIT.heat } })}</svg><span class="cp on">${power}</span></span></span>`]
     ];
   }
   _stp(name, val, step, unit) { const fb = DEFAULTS[name], cur = val == null ? fb : val; return `<div class="stp"><button class="mv" data-stp="${name}|-${step}" aria-label="−">${ico("minus")}</button><input type="number" step="${step}" data-set="${name}" data-num data-default="${esc(fb ?? 0)}" value="${esc(cur)}" aria-label="${esc(name)}"><b>${unit}</b><button class="mv" data-stp="${name}|${step}" aria-label="+">${ico("plus")}</button></div>`; }
@@ -5031,7 +5855,7 @@ class DeepalS05Settings extends HTMLElement {
   _tabControls(c) {
     const conf = [["lock", "Lock"], ["unlock", "Unlock"], ["windows", "Open windows"], ["trunk", "Open trunk"], ["climate", "Climate"], ["flash", "Lights"], ["honk", "Horn"], ["find", "Locate"], ["refresh", "Refresh data"]];
     return `<h4>Climate</h4>
-      ${this._opt("Climate tile", this._seg("climate_ui", c.climate_ui === "circle" ? "circle" : "steps", [["steps", "Target with − / +"], ["circle", "Large circle"]]), "Target with − / +: shows and adjusts the target temperature. Large circle: the classic tile with a big on/off button.")}
+      ${this._opt("Climate tile", this._pick("climate_ui", c.climate_ui === "circle" || c.climate_ui === "dial" ? c.climate_ui : "steps", this._climatePreviews()), "Target with − / +: shows and adjusts the target temperature. Large circle: the classic tile with a big on/off button. Temperature ring: the inside temperature on a ring from cool to warm, with the on/off button in the middle.")}
       ${this._opt("Temperature selector", this._seg("target_style", c.target_style === "bar" ? "bar" : "wheel", [["wheel", "Wheel"], ["bar", "Bar"]]), "How to set the temperature on the Climate page: a wheel or a slider.")}
       <h4>Climate on-mode</h4>
       <label class="field">Climate on-mode<input type="text" data-set="climate_on_mode" data-text value="${esc(c.climate_on_mode || "")}" placeholder="auto"></label>
@@ -5056,7 +5880,7 @@ class DeepalS05Settings extends HTMLElement {
     const opts = [["", T("Automatic (last profile used in this browser)")], ...rows.map((r) => [r.vehicle_id + "|" + r.view_id, r.label])];
     const cur = pin.view_id ? pin.vehicle_id + "|" + pin.view_id : "";
     const mk = (attr, val, list) => `<select ${attr}${admin ? "" : " disabled"}>${list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(val) ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
-    const designs = [["", T("Use profile design")], ["mobile", T("Mobile")], ["tablet", T("Tablet")], ["energy", T("Energy")], ["minimal", T("Minimal")], ["cockpit", T("Modern Cockpit")], ["ultra", T("Ultra minimal")]];
+    const designs = [["", T("Use profile design")], ["mobile", T("Mobile")], ["tablet", T("Tablet")], ["energy", T("Energy")], ["minimal", T("Minimal")], ["ultra", T("Ultra minimal")]];
     return `<h4>${T("Card page")}</h4><p class="hint">${T("This page always uses the profile and design chosen here, whatever is chosen elsewhere.")}</p>
       <label class="field inline">${T("Card profile")} ${mk("data-card-page-view", cur, opts)}</label>
       <label class="field inline">${T("Design")} ${mk("data-card-page-design", dsg, designs)}</label>
@@ -5246,7 +6070,7 @@ class DeepalS05Settings extends HTMLElement {
       <h4>Charging effect</h4>
       <div class="field">Charging effect on the car${this._fxCards(c.charge_fx || "flow_port")}</div>
       <h4>Energy tile</h4>
-      ${this._opt("Energy tile", this._pick("energy_ui", c.energy_ui === "gauge" || c.energy_ui === "liquid" ? c.energy_ui : "ring", this._tilePreviews()), "Ring: the classic rings in the tile corner. Half gauge: battery percentage with both ranges. Liquid: a glass reservoir with moving liquid that follows the charge.")}
+      ${this._opt("Energy tile", this._pick("energy_ui", ["gauge", "liquid", "rings"].includes(c.energy_ui) ? c.energy_ui : "ring", this._tilePreviews()), "Ring: the classic rings in the tile corner. Half gauge: battery percentage with both ranges. Liquid: a glass reservoir with moving liquid that follows the charge. Two rings: one whole ring for the battery and one for petrol, each with its range.")}
       <div class="wtiles">
         ${this._tileWide("data-tgl", "plan_button", "Charge plan button on the Energy tile", "A clock button that opens the charge plan. The dot pulses while a plan is on. Shown only if the car has charge schedule entities.", c.plan_button !== false, ico("plan"))}
         ${this._tileWide("data-tgl", "energy_sheet", "“Energy” sheet on the tile", "Tap the Energy tile for battery, charging and driving history; long press opens the sensor. Off: a tap always opens the sensor.", c.energy_sheet !== false, ico("battery"))}
@@ -5525,7 +6349,7 @@ class DeepalS05Settings extends HTMLElement {
         return this._emit({ [key]: [...s] });
       }
       if (d.stp) { const [key, dl] = d.stp.split("|"), r = NUM_RANGE[key] || [0, 1e9], cur = Number(c[key] ?? DEFAULTS[key]) || 0, dir = Number(dl); let v = Math.round((cur + dir) * 100) / 100; if (key === "charge_target") { const ui = window.__DEEPAL_COMPANION_UI, policy = c.constraints?.charge_target, now = ui?.chargeTargetValue?.(cur, policy) ?? 0; v = ui?.chargeTargetStep ? ui.chargeTargetStep(now, dir, policy) : now; } return this._emit({ [key]: Math.min(r[1], Math.max(r[0], v)) }); }
-      if (d.sset) { const i = d.sset.indexOf("|"), key = d.sset.slice(0, i), value = d.sset.slice(i + 1); return this._emit({ [key]: typeof DEFAULTS[key] === "number" ? Number(value) : value }); }
+      if (d.sset) { const i = d.sset.indexOf("|"), key = d.sset.slice(0, i), value = d.sset.slice(i + 1); if (key === "location_mode" && value === "trips") return this._emit({ location_mode: value, ...tripsPlace(c.order) }); return this._emit({ [key]: typeof DEFAULTS[key] === "number" ? Number(value) : value }); }
       if (d.tgl) return this._emit({ [d.tgl]: c[d.tgl] === false });
       if (d.hs) { const x = new Set(c.hero_show || []); x.has(d.hs) ? x.delete(d.hs) : x.add(d.hs); return this._emit({ hero_show: HERO_SHOW_OPTS.map((o) => o[0]).filter((k) => x.has(k)) }); }
       if (d.conf) { const s = new Set(c.confirm); s.has(d.conf) ? s.delete(d.conf) : s.add(d.conf); return this._emit({ confirm: [...s] }); }
@@ -5981,7 +6805,7 @@ DeepalS05CardEditor.prototype._draw = function() {
   
   const cars=this._editorVehicles||[],car=cars.find(v=>v.id===this._editorOwner?.vehicle_id)||cars[0];
   this._editorPicker.innerHTML='<style>.companion-card-picker{margin-bottom:18px;padding:14px;border:1px solid var(--divider-color);border-radius:14px}.companion-card-picker label{display:block;font-size:12px;color:var(--secondary-text-color)}.companion-card-picker select{width:100%;box-sizing:border-box;margin:6px 0 12px;padding:10px;border:1px solid var(--divider-color);border-radius:9px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit}.companion-card-picker .profiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px}.companion-card-picker button{cursor:pointer;padding:12px 8px;background:var(--card-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:11px;font:inherit;font-size:12px;display:flex;flex-direction:column;align-items:center;gap:8px}.companion-card-picker button[aria-pressed=true]{border-color:var(--primary-color);background:rgba(var(--ds-ok,52,211,153),.10)}.companion-card-picker p{font-size:12px;line-height:1.5;color:var(--secondary-text-color);margin:10px 0 0}.companion-card-picker .error{color:var(--error-color)}.companion-design-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}.companion-design-fields input{width:100%;box-sizing:border-box;margin-top:6px;padding:10px;border:1px solid var(--divider-color);border-radius:9px;background:var(--card-background-color);color:var(--primary-text-color);font:inherit}.companion-card-picker button small{font-size:10px;color:var(--secondary-text-color)}</style><label>'+esc(T("Vehicle"))+'<select name="companion_vehicle" aria-label="'+esc(T("Vehicle"))+'">'+cars.map(v=>'<option value="'+esc(v.id)+'"'+(v.id===car?.id?' selected':'')+'>'+esc(v.name)+'</option>').join("")+'</select></label><label>'+esc(T("Choose a card profile"))+'</label><div class="profiles">'+(car?.views||[]).map((v,i)=>'<button type="button" data-companion-view="'+esc(v.id)+'" aria-pressed="'+String(v.id===this._editorOwner?.view_id)+'"><ha-icon icon="'+(["mdi:cellphone","mdi:tablet-dashboard","mdi:chart-line"][i]||"mdi:card-outline")+'"></ha-icon><span>'+esc(v.name)+'</span><small>'+esc(T(/tablet/i.test(v.name)?'Wide · 960 px':/energy/i.test(v.name)?'Energy first · 720 px':'Compact · 480 px'))+'</small></button>').join("")+'</div><p>'+esc(T("The preview updates as you pick a profile. All settings stay available below."))+'</p>'+(this._editorError?'<p class="error">'+esc(this._editorError)+'</p>':'');
-  if(this._editorLoaded){const design=companionDesign(this._config,this._editorViewName);this._editorPicker.insertAdjacentHTML("beforeend",'<div class="companion-design-fields"><label>'+esc(T("Design"))+'<select name="companion_design">'+["mobile","tablet","energy","minimal","cockpit","ultra"].map(kind=>'<option value="'+kind+'"'+(design.kind===kind?' selected':'')+'>'+T({mobile:"Mobile · compact · 480 px",tablet:"Tablet · landscape · 960 px",energy:"Energy · energy first · 720 px",minimal:"Minimal · compact status · 720 px",cockpit:"Modern Cockpit · image and gauges · 760 px",ultra:"Ultra minimal · one-line strip · 560 px"}[kind])+'</option>').join("")+'</select></label><label>'+esc(T("Maximum width (px)"))+'<input name="companion_width" type="number" min="280" max="1600" placeholder="'+design.width+'" value="'+(this._config.companion_width||"")+'"></label></div>');}
+  if(this._editorLoaded){const design=companionDesign(this._config,this._editorViewName);this._editorPicker.insertAdjacentHTML("beforeend",'<div class="companion-design-fields"><label>'+esc(T("Design"))+'<select name="companion_design">'+["mobile","tablet","energy","minimal","ultra"].map(kind=>'<option value="'+kind+'"'+(design.kind===kind?' selected':'')+'>'+T({mobile:"Mobile · compact · 480 px",tablet:"Tablet · landscape · 960 px",energy:"Energy · energy first · 720 px",minimal:"Minimal · compact status · 720 px",ultra:"Ultra minimal · one-line strip · 560 px"}[kind])+'</option>').join("")+'</select></label><label>'+esc(T("Maximum width (px)"))+'<input name="companion_width" type="number" min="280" max="1600" placeholder="'+design.width+'" value="'+(this._config.companion_width||"")+'"></label></div>');}
   if(this._s)this._s.style.pointerEvents=this._editorLoaded?"":"none";
 };
 
@@ -6068,7 +6892,7 @@ const settingsLayout=DeepalS05Settings.prototype._tabLayout;
 DeepalS05Settings.prototype._tabLayout=function(config){
   if(this.mode==="app")return settingsLayout.call(this,config);
   const lang=this._hass?.locale?.language||"en";
-  return '<h4>'+ico('sliders')+esc(T("Card design"))+'</h4>'+this._opt(T("Design"),this._sel("companion_design",config.companion_design||"",[["",T("Use profile design")],["mobile",T("Mobile")],["tablet",T("Tablet")],["energy",T("Energy")],["minimal",T("Minimal")],["cockpit",T("Modern Cockpit")],["ultra",T("Ultra minimal")]]))+this._opt(T("Maximum width (px)"),this._num("companion_width",config.companion_width||0,"1"),T("0 = automatic; otherwise 280–1600 px."))+settingsLayout.call(this,config);
+  return '<h4>'+ico('sliders')+esc(T("Card design"))+'</h4>'+this._opt(T("Design"),this._sel("companion_design",config.companion_design||"",[["",T("Use profile design")],["mobile",T("Mobile")],["tablet",T("Tablet")],["energy",T("Energy")],["minimal",T("Minimal")],["ultra",T("Ultra minimal")]]))+this._opt(T("Maximum width (px)"),this._num("companion_width",config.companion_width||0,"1"),T("0 = automatic; otherwise 280–1600 px."))+settingsLayout.call(this,config);
 };
 DeepalS05Settings.prototype._bind=function(){
   settingsBind.call(this);
@@ -6180,6 +7004,10 @@ window.__DEEPAL_COMPANION_UI = {
   /* the shared popup lifecycle (ui/ui-tools.js): the same spring, backdrop, drag and question dialog as the card's sheets */
   popupCss: POPUP_CSS,
   controlsCss: CONTROLS_CSS, /* one button and one tab switch for every workspace */
+  /* days, distances and the month calendar of Map and trips, for the Car logs */
+  get days() { return { css: TRIPS_CSS, text: tripText, calendar: tripCalendar, shift: tripShift, month: tripMonth, between: tripDays }; }, /* read on first use: companion-trips.js comes later in the bundle */
+  ico, /* the card's own drawings by name, as markup */
+  kit: KIT, /* rings, day dial, rows, choice bar, tiles and the picture slot (ui/design-kit.js); its stylesheet is kit.css */
   drawer: (layer, options) => UI.drawer(layer, options),
   noChain: (layer) => UI.noChain(layer),
   outsideClose: (dialog, close) => UI.outsideClose(dialog, close),
@@ -6189,7 +7017,7 @@ window.__DEEPAL_COMPANION_UI = {
   toMinutes: (hhmm) => UI.toMinutes(hhmm),
   fromMinutes: (minutes) => UI.fromMinutes(minutes),
   /* the Service Timeline shown by the card's Maintenance sheet and the Maintenance workspace (companion-info-tiles.js) */
-  maintenance: { css: () => maintenanceCss(), summary: maintenanceSummary, groups: maintenanceGroups, open: maintenanceOpen },
+  maintenance: { css: () => maintenanceCss(), summary: maintenanceSummary, empty: maintenanceEmpty, groups: maintenanceGroups, open: maintenanceOpen },
   /* Pages outside the card (dashboard, notifications) use the same translation dictionary as the card. */
   watchLanguage(root) { I18N.watch(root); },
   /* A page that writes translated text itself (not watched text) redraws it when the dictionary changes; returns the unsubscribe. */
@@ -6214,7 +7042,7 @@ window.__DEEPAL_COMPANION_UI = {
   credit: CARD_CREDIT,
   normalize: config => mergeConfig(config, {}),
   resolveId,
-  /* Vehicle location: one model and one window for every surface (the card, the Appearance Studio preview and the
+  /* Map and trips: one model and one window for every surface (the card, the Appearance Studio preview and the
      Control Center). The card bundle owns the code; a page outside the card reads it here instead of keeping a second
      copy of the zones, the mode or the map adapter. */
   location: {
@@ -6226,22 +7054,8 @@ window.__DEEPAL_COMPANION_UI = {
     action: (hass, config) => locAction(hass, config),
     actionView: (hass, config) => locActionView(hass, config),
     ago: (ms) => locAgo(ms),
-    /* The shared window in a host outside the card. `head: false` leaves the title and the close button to the host's
-       own sheet. The handle repaints the window and drops its map with it. */
-    mount(host, options = {}) {
-      if (!host) return null;
-      const part = new CompanionLocationPart({
-        el: () => (options.el ? options.el() : { box: host }),
-        config: () => (typeof options.config === "function" ? options.config() : options.config) || {},
-        hass: () => (typeof options.hass === "function" ? options.hass() : options.hass) || null,
-        vehicle: () => (typeof options.vehicle === "function" ? options.vehicle() : options.vehicle) || "",
-        preview: () => false, head: () => options.head !== false,
-        connected: () => true, dark: () => true, force: () => {}, open: () => {},
-        sheetOpen: () => true,
-      });
-      part.sheet(host);
-      return { refresh: () => part.sheet(host), destroy: () => part.destroy() };
-    },
+    /* The Map and trips window in a host outside the card that has its own title and close button. */
+    mount: (host, options) => (host ? tripsMount(host, options) : null),
   },
   /* The card's own list of states that mean "no value"; the Control Center reads the same list. */
   noValue: BAD,
@@ -6252,6 +7066,7 @@ window.__DEEPAL_COMPANION_UI = {
   dateLabel: (iso, hass, opts) => haDateLabel(iso, hass, opts),
   clock: (hhmm, hass) => haClock(hhmm, hass),
   money: (hass, value, currency, digits) => haMoney(hass, value, currency, digits),
+  currencySymbol,
   numberLocale: hass => haNumberLocale(hass),
   loadEnergy,
   notificationContext: {T, resolveId, TIRES, DIAG, OPEN_ITEMS},
@@ -6262,9 +7077,13 @@ window.__DEEPAL_COMPANION_UI = {
   startReorder, mountChartZoom, inputHint, chartTapHint,
   /* The accent and the text colour written on it (the card's own table), for pages outside the card. */
   accent(key,dark){const row=ACCENTS.find(a=>a[0]===key)||ACCENTS[0];return {rgb:row[dark?2:3],ink:row[dark?4:5]};},
+  /* Light themes: a white switch knob on a deeper track in the theme colour. Dark themes keep the shared tokens. */
+  switchTones,
   applyPalette(element,config={}){
     const colors={ok:UI.hex2rgb(config.lvl_green||DEFAULTS.lvl_green,'52,211,153'),warn:UI.hex2rgb(config.lvl_yellow||DEFAULTS.lvl_yellow,'250,204,21'),bad:UI.hex2rgb(config.lvl_red||DEFAULTS.lvl_red,'248,113,113'),info:'121,173,255'};
     for(const [key,value]of Object.entries(colors)){element.style.setProperty('--companion-'+key,value);element.style.setProperty('--ds-'+key,value);}
+    /* the panel's switches follow a green the user chose, darker so that the white knob stays clear on it */
+    if(colors.ok===UI.hex2rgb(DEFAULTS.lvl_green,'52,211,153'))element.style.removeProperty('--ds-ok-sw');else element.style.setProperty('--ds-ok-sw','color-mix(in srgb,rgb('+colors.ok+') 62%,#000)');
   },
   design: (config,name) => companionDesign(config,name),
   enhanceChoices(root,hass){
@@ -6333,6 +7152,7 @@ window.__DEEPAL_COMPANION_UI = {
       if(mode==='lights'&&(lamp.l||lamp.r))for(const sd of ['left','right'])put(`binary_sensor.front_${sd}_door`,'on'); /* the front doors open while the signals flash, so both mirrors show theirs */
       if(this.LAMP_DEMOS[mode]&&mode==='lights')for(const p of ['front','rear'])for(const sd of ['left','right'])put(`sensor.${p}_${sd}_window_opening`,demo.w,{unit_of_measurement:'%'});
       for(const [key,flag] of [['position_lamp','p'],['low_beam','b'],['high_beam','h'],['left_turn_signal','l'],['right_turn_signal','r']])put('binary_sensor.'+key,lamp[flag]?'on':'off');
+      put('binary_sensor.rear_fog_lamp','off');
       put('cover.trunk',mode==='doors'?'open':'closed',{current_position:mode==='doors'?100:0});
       if(mode==='doors')OPEN_ITEMS.filter(([key])=>/_door$/.test(key)||/\.(hood|trunk)$/.test(key)).forEach(([key])=>put(key,'on'));
     }
@@ -6437,9 +7257,11 @@ window.__DEEPAL_COMPANION_UI.updateAppSettings=panel=>panel.updatePreviewNote?.(
 /* Companion-only layouts; the retained card controls and settings remain intact. */
 const companionBellBuild=DeepalS05Card.prototype._build;
 DeepalS05Card.prototype._build=function(...args){this._dgDrawn=null;return companionBellBuild.apply(this,args);};
+/* A saved design that is no longer offered (Modern Cockpit, until 2.1.3) is shown as the profile's own layout; the saved value stays. */
+const COMPANION_DESIGNS=["mobile","tablet","energy","minimal","ultra"];
 const companionDesign = (config={},name="") => {
-  const kind=["mobile","tablet","energy","minimal","cockpit","ultra"].includes(config.companion_design)?config.companion_design:/tablet/i.test(name)?"tablet":/energy/i.test(name)?"energy":"mobile";
-  return {kind,width:Number(config.companion_width)>0?Math.min(1600,Math.max(280,Number(config.companion_width))):{mobile:480,tablet:960,energy:720,minimal:720,cockpit:760,ultra:560}[kind]};
+  const kind=COMPANION_DESIGNS.includes(config.companion_design)?config.companion_design:/tablet/i.test(name)?"tablet":/energy/i.test(name)?"energy":"mobile";
+  return {kind,width:Number(config.companion_width)>0?Math.min(1600,Math.max(280,Number(config.companion_width))):{mobile:480,tablet:960,energy:720,minimal:720,ultra:560}[kind]};
 };
 /* Refuelling strip and fuel history (companion-refuel.js); the Energy sheet adds the same text to its own styles. */
 const companionFuelCss=`
@@ -6447,14 +7269,14 @@ const companionFuelCss=`
 .fp-pump{color:var(--fuel-ok)}
 .fp-chip{flex:none;padding:3px 8px;border-radius:999px;border:1px solid rgba(var(--ds-warn,250,204,21),.35);background:rgba(var(--ds-warn,250,204,21),.1);color:var(--fuel-warn);font-size:11px;font-weight:600;white-space:nowrap}
 .fp-row{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1fr) 44px;gap:8px;align-items:stretch}
-.fp-in{display:flex;align-items:center;min-width:0;min-height:44px;box-sizing:border-box;padding:0 10px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft,rgba(127,127,127,.08))}
-.fp-in input{flex:1;min-width:0;width:100%;border:0;background:transparent;color:var(--ds-fg);font:inherit;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;outline:0;padding:0}
+.fp-in{display:flex;align-items:center;min-width:0;min-height:44px;margin:0;box-sizing:border-box;padding:0 10px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft,rgba(127,127,127,.08))}
+.fp-in input{margin:0;min-height:0;text-overflow:ellipsis;flex:1;min-width:0;width:100%;border:0;background:transparent;color:var(--ds-fg);font:inherit;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;outline:0;padding:0}
 .fp-in:focus-within{border-color:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.6)}
 .fp-in input::placeholder{color:var(--ds-fg2);font-weight:400;font-size:13px}.fp-in span{flex:none;color:var(--ds-fg2);font-size:12px;margin-left:4px}
 .fp-in.bad{border-color:rgba(var(--ds-bad,248,113,113),.6)}.fp-row.busy .fp-in{opacity:.55}
-.fp-in.when{grid-column:1/-1}.fp-in.when input{font-size:13px;font-weight:500;color-scheme:light dark}
+.fp-in.when{grid-column:1/-1}.fp-in.when input{font-size:13px;font-weight:500;color-scheme:var(--deepal-scheme,light dark)}
 .fp-ok{box-sizing:border-box;width:44px;min-height:44px;display:grid;place-items:center;padding:0;border:1px solid rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.35);border-radius:10px;background:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.14);color:var(--fuel-ok);cursor:pointer}.fp-ok .i{--is:20px;width:20px;height:20px;stroke-width:2.2}.fp-ok:disabled{opacity:.4;cursor:default}.fp-row.busy .fp-ok:disabled{opacity:1}
-.fp-foot{display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-size:11px;color:var(--ds-fg2);font-variant-numeric:tabular-nums}.fp-foot>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fp-foot b{flex:none;color:var(--fuel-ok);font-weight:600}.fp-foot .err{color:rgb(var(--ds-bad,248,113,113));white-space:normal;text-align:right}
+.fp-foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-top:8px;font-size:11px;color:var(--ds-fg2);font-variant-numeric:tabular-nums}.fp-foot>span:first-child{flex:1 1 0;min-width:0;overflow-wrap:anywhere}.fp-foot b{flex:none;color:var(--fuel-ok);font-weight:600}.fp-foot .err{color:rgb(var(--ds-bad,248,113,113));order:1;flex:1 0 100%}
 .fp-spin{width:16px;height:16px;border-radius:50%;border:2px solid rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.3);border-top-color:var(--fuel-ok);animation:fpsp .8s linear infinite}@keyframes fpsp{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){.fp-spin{animation-duration:2.4s}}
 .fp-links{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin-top:6px}.fp-links button{min-height:32px;border:0;background:transparent;color:var(--ds-fg2);padding:0;font:inherit;font-size:12px;cursor:pointer}.fp-links button.danger{color:rgb(var(--ds-bad,248,113,113))}
@@ -6470,12 +7292,14 @@ const companionFuelCss=`
 .fh-x{display:flex;flex-direction:column;gap:10px}
 .fh-row{display:grid;grid-template-columns:38px minmax(0,1fr) auto 44px;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--ds-line)}
 .fh-ic{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.12);color:var(--fuel-ok)}.fh-ic .i{--is:20px;width:20px;height:20px}
-.fh-m{min-width:0}.fh-m b{display:block;font-size:13px}.fh-m small{display:block;font-size:11px;color:var(--ds-fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.fh-m{min-width:0}.fh-m b{display:block;font-size:13px}.fh-m small{display:block;font-size:11px;line-height:1.4;color:var(--ds-fg2);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .fh-v{text-align:right;font-variant-numeric:tabular-nums}.fh-v b{display:block;font-size:14px}.fh-v small{font-size:11px;color:var(--ds-fg2)}
 .fh-mk{display:inline-block;margin-left:4px;padding:0 5px;border-radius:6px;font-size:10px;line-height:16px;border:1px solid var(--ds-line);color:var(--ds-fg2)}.fh-mk.c{border-color:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.4);color:var(--fuel-ok)}
 .fh-pend{padding:3px 8px;border-radius:999px;border:1px solid rgba(var(--ds-warn,250,204,21),.35);background:rgba(var(--ds-warn,250,204,21),.1);color:var(--fuel-warn);font-size:11px;font-weight:600;white-space:nowrap}
+/* narrow: a label instead of a price goes below the text, so the date and the description keep the width */
+@container (max-width:480px){.fh-row:has(>.fh-v>span){grid-template-columns:38px minmax(0,1fr) 44px;row-gap:4px}.fh-row:has(>.fh-v>span)>.fh-ic{grid-row:1/3}.fh-row:has(>.fh-v>span)>.fh-v{grid-area:2/2;text-align:left}.fh-row:has(>.fh-v>span)>.fh-v+*{grid-area:1/3/3/4}}
 .fh-ed{width:44px;height:44px;border:0;background:none;color:var(--ds-fg2);display:grid;place-items:center;cursor:pointer}.fh-ed .i{--is:18px;width:18px;height:18px}.fh-ed[aria-expanded=true]{color:var(--fuel-ok)}
-.fh-edit{padding:10px 0 12px;border-bottom:1px solid var(--ds-line)}
+.fh-edit{padding:10px 0 12px;border-bottom:1px solid var(--ds-line)}.dk-list>.fh-edit{padding:4px 14px 14px;border:0}.fh-fuel:has(>.dk-add){display:grid;gap:14px}.fh-fuel:has(>.dk-add)>.fh-new:empty{display:none}.fh-fuel:has(>.dk-add)>.fh-new>.fh-edit{padding:14px;border:1px solid var(--cp-off-line);border-radius:16px;background:color-mix(in srgb,var(--card-background-color) 45%,var(--cp-off-bg))}
 .fh-note{font-size:12px;line-height:1.5;color:var(--ds-fg2);margin:0}.fh-note[role=alert]{color:rgb(var(--ds-bad,248,113,113))}.fh-note button{margin-left:8px;min-height:32px;border:1px solid var(--ds-line);border-radius:8px;background:none;color:var(--ds-fg);font:inherit;font-size:12px;padding:2px 10px;cursor:pointer}
 `;
 const companionDesignCss = `
@@ -6497,22 +7321,10 @@ ha-card[data-companion-design=energy]>.foot{order:7!important}
 .companion-cost-launch .cost-icon{display:grid;place-items:center;flex:0 0 36px;height:36px;border-radius:11px;background:rgba(var(--ds-ac),.12);color:rgb(var(--ds-ac));font-size:23px;font-weight:600}.companion-cost-launch .cost-label{min-width:0;flex:1}.companion-cost-launch b{display:block;font-size:14px;font-weight:600}.companion-cost-launch small{display:block;margin-top:3px;color:var(--ds-fg2);font-size:11px}.companion-cost-launch>.i{--is:18px;color:var(--ds-fg2)}
 .charge-assignment-prompt{padding:14px;border:1px solid rgba(var(--ds-ac),.3);border-radius:var(--ds-tr,22px);background:rgba(var(--ds-ac),.06)}.charge-prompt-title{display:flex;align-items:center;gap:8px;font-size:13px}.charge-prompt-title .i{--is:20px;color:rgb(var(--ds-ac))}.charge-prompt-title>span{margin-left:auto;color:rgb(var(--ds-ac));font-weight:600}.charge-assignment-prompt p{font-size:12px;color:var(--ds-fg2);margin:8px 0 12px;line-height:1.5}.charge-prompt-profile{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:stretch}.charge-prompt-profile select{min-width:0;width:100%;padding:10px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft);color:var(--ds-fg)}.charge-assignment-prompt button{min-height:38px;padding:8px 10px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft);color:var(--ds-fg);font:inherit;font-size:12px;cursor:pointer}.charge-assignment-prompt button:disabled{opacity:.4}.charge-prompt-actions{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px}.charge-prompt-actions button{background:transparent;color:var(--ds-fg2)}.charge-prompt-profile>button{color:rgb(var(--ds-ac));border-color:rgba(var(--ds-ac),.3)}.charge-cost-live{box-sizing:border-box;min-width:0;display:flex;align-items:center;gap:10px;padding:6px 10px;border:1px solid rgba(var(--ds-ac),.3);border-radius:14px;background:rgba(var(--ds-ac),.06);grid-column:1/-1}.charging-curve-block .charge-cost-live{margin-top:8px;padding:8px 0 0;border:0;border-top:1px solid var(--ds-line);border-radius:0;background:none}.charge-cost-live>.i{--is:20px;flex:none;color:rgb(var(--ds-ac))}.cc-main{display:flex;align-items:baseline;gap:8px;min-width:0;flex:1 1 auto}.cc-amount{font-size:16px;font-weight:700;color:var(--ds-fg);white-space:nowrap}.cc-sub{font-size:12px;color:var(--ds-fg2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.charge-cost-live.pick .cc-main{flex:none}.charge-cost-live.pick .cc-sub{display:none}.charge-cost-live select{box-sizing:border-box;min-width:0;min-height:44px;padding:12px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft);color:var(--ds-fg);font:inherit;font-size:14px}.charge-cost-live deepal-companion-choice{flex:1 1 140px;min-width:0}.charge-cost-live button{box-sizing:border-box;min-height:44px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft);color:var(--ds-fg);font:inherit;cursor:pointer}.charge-cost-live .cc-icon{flex:none;width:44px;min-width:44px;padding:0;display:grid;place-items:center}.charge-cost-live .cc-icon .i{--is:20px}.charge-cost-live.tap{padding:0}.charging-curve-block .charge-cost-live.tap{padding:0}.charge-cost-live button.cc-row{position:relative;flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:10px;min-height:36px;padding:6px 10px;border:0;border-radius:14px;background:none;text-align:start;-webkit-tap-highlight-color:transparent}.charging-curve-block .charge-cost-live button.cc-row{padding:6px 0;border-radius:8px}.charge-cost-live button.cc-row::after{content:"";position:absolute;inset:-8px 0 0}.charge-cost-live button.cc-row:hover{background:rgba(var(--ds-ac),.06)}.charge-cost-live button.cc-row:active{background:rgba(var(--ds-ac),.14)}.charge-cost-live button.cc-row:focus-visible{outline:2px solid rgb(var(--ds-ac));outline-offset:1px}.cc-row>.i{--is:20px;flex:none;color:var(--ds-fg2)}.cc-row>.i:first-child{color:rgb(var(--ds-ac))}.charge-cost-live button:disabled{opacity:.4;cursor:default}.charge-cost-live [data-cc=save]{color:rgb(var(--ds-ac));border-color:rgba(var(--ds-ac),.3)}ha-card[data-companion-design=energy]>.charge-cost-live{order:6!important}.cg-cost{display:flex;min-width:0}.cg-chip{box-sizing:border-box;display:inline-flex;align-items:center;gap:8px;min-height:44px;max-width:100%;padding:0 12px;border:1px solid rgba(var(--ds-ac),.3);border-radius:12px;background:rgba(var(--ds-ac),.08);color:var(--ds-fg);font:inherit;font-size:14px}button.cg-chip{cursor:pointer}.cg-chip .i{--is:18px;color:rgb(var(--ds-ac));flex:none}.cg-chip b{font-weight:700;white-space:nowrap}.cg-chip small{font-size:12px;color:var(--ds-fg2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}@keyframes cc-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes cc-out{from{opacity:1;max-height:90px;transform:none}to{opacity:0;max-height:0;padding-top:0;padding-bottom:0;margin-top:0;border-width:0;transform:translateY(-6px)}}.charge-cost-live{animation:cc-in .24s ease-out}.charge-cost-live.leaving{overflow:hidden;pointer-events:none;animation:cc-out .3s ease-in forwards}@media (prefers-reduced-motion:reduce){.charge-cost-live,.charge-cost-live.leaving{animation-duration:.01s}}
 ha-card[data-companion-design=ultra]>.hero,ha-card[data-companion-design=ultra]>.actions,ha-card[data-companion-design=ultra]>.stats,ha-card[data-companion-design=ultra]>.info,ha-card[data-companion-design=ultra]>.diag,ha-card[data-companion-design=ultra]>.companion-cost-launch,ha-card[data-companion-design=minimal]>.hero,ha-card[data-companion-design=minimal]>.actions,ha-card[data-companion-design=minimal]>.stats,ha-card[data-companion-design=minimal]>.info,ha-card[data-companion-design=minimal]>.diag,ha-card[data-companion-design=minimal]>.companion-cost-launch{display:none!important}
-ha-card[data-companion-design=cockpit]{display:flex;flex-direction:column}
-ha-card[data-companion-design=cockpit]>.stats{display:none!important}
-ha-card[data-companion-design=cockpit] .hero .total{display:none}
-ha-card[data-companion-design=cockpit]>.hero{order:0!important}
-ha-card[data-companion-design=cockpit]>.dz{order:1}
-ha-card[data-companion-design=cockpit]>.actions{order:2!important}
-ha-card[data-companion-design=cockpit]>.info{order:3!important}
-ha-card[data-companion-design=cockpit]>.diag{order:4!important}
-ha-card[data-companion-design=cockpit]>.charge{order:5!important}
-ha-card[data-companion-design=cockpit]>.companion-cost-launch{order:6!important}
-ha-card[data-companion-design=energy]>.hero,ha-card[data-companion-design=cockpit]>.hero{width:100%;aspect-ratio:3/2!important;max-height:340px}
-ha-card[data-companion-design=energy] .hbox,ha-card[data-companion-design=cockpit] .hbox{top:0;bottom:0}
-ha-card[data-companion-design=energy] .stage img,ha-card[data-companion-design=cockpit] .stage img{object-fit:contain;object-position:50% 50%}
-ha-card[data-companion-design=energy] .cvi,ha-card[data-companion-design=cockpit] .cvi{width:100%;height:auto;--ds-cvs:1}
-ha-card[data-companion-design=cockpit]>.info{display:flex!important;flex-wrap:wrap;gap:8px;overflow:visible!important}
-ha-card[data-companion-design=cockpit]>.info .tile{min-width:0;width:auto;flex:1 1 140px}
+ha-card[data-companion-design=energy]>.hero{width:100%;aspect-ratio:3/2!important;max-height:340px}
+ha-card[data-companion-design=energy] .hbox{top:0;bottom:0}
+ha-card[data-companion-design=energy] .stage img{object-fit:contain;object-position:50% 50%}
+ha-card[data-companion-design=energy] .cvi{width:100%;height:auto;--ds-cvs:1}
 
 
 .dz{position:relative;min-width:0;color:var(--ds-fg)}
@@ -6521,7 +7333,7 @@ ha-card[data-companion-design=cockpit]>.info .tile{min-width:0;width:auto;flex:1
 .dz .big small{font-size:16px;font-weight:500;margin-left:5px;color:var(--ds-fg2);letter-spacing:0}
 .dz .cap{font-size:12px;color:var(--ds-fg2);margin-top:4px}
 .dz-rings{display:flex;gap:14px;align-items:flex-start;cursor:pointer;border-radius:16px;outline-offset:3px;flex:none}
-.dz-rings:focus-visible,.dz-gw:focus-visible{outline:2px solid rgb(var(--ds-ac))}
+.dz-rings:focus-visible{outline:2px solid rgb(var(--ds-ac))}
 .dz-ring{display:flex;flex-direction:column;align-items:center;gap:5px;min-width:68px}
 .dz-ring .rw{position:relative;width:68px;height:68px;flex:none}
 .dz-ring svg{display:block;width:100%;height:100%}
@@ -6532,9 +7344,9 @@ ha-card[data-companion-design=cockpit]>.info .tile{min-width:0;width:auto;flex:1
 .dz-ring b small{font-size:10px;font-weight:500;margin-left:1px;color:var(--ds-fg2);align-self:center;margin-top:2px}
 .dz-ring .rl{display:flex;align-items:center;gap:3px;font-size:12px;color:var(--ds-fg2);white-space:nowrap}
 .dz-ring .rl .i{--is:13px;color:rgb(var(--rg))}
-.dz-ring.chg .rv,.dz-ga.chg{animation:dzpulse 2.4s ease-in-out infinite}
+.dz-ring.chg .rv{animation:dzpulse 2.4s ease-in-out infinite}
 @keyframes dzpulse{50%{opacity:.55}}
-@media(prefers-reduced-motion:reduce){.dz-ring.chg .rv,.dz-ga.chg{animation:none}.dz-ring .rv,.dz-ga{transition:none!important}}
+@media(prefers-reduced-motion:reduce){.dz-ring.chg .rv{animation:none}.dz-ring .rv{transition:none!important}}
 .dz-lock{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:99px;font-size:13px;font-weight:500;color:rgb(var(--st-c,var(--ds-ac)));background:rgba(var(--st-c,var(--ds-ac)),.14);flex:none;white-space:nowrap}
 .dz-chip[data-ent],[data-dz-lock]{cursor:pointer}.dz-chip[data-ent]:hover{background:var(--ds-line)}.dz-chip:focus-visible,[data-dz-lock]:focus-visible{outline:2px solid rgb(var(--ds-ac));outline-offset:2px}
 .dz-chip{display:flex;align-items:center;gap:8px;min-width:0;padding:8px 12px;border-radius:12px;background:var(--ds-soft);border:1px solid var(--ds-line);font-size:13px}
@@ -6562,26 +7374,6 @@ ha-card[data-companion-design=cockpit]>.info .tile{min-width:0;width:auto;flex:1
 .dz-age.stale{color:rgb(var(--ds-warn))}
 .dz-gear{width:28px;height:28px;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:var(--ds-fg2);opacity:.6;cursor:pointer;padding:0;flex:none}
 .dz-gear:hover,.dz-gear:focus-visible{opacity:1;background:var(--ds-soft)}
-.dz-cp{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);align-items:center;align-content:space-between;gap:10px 14px;padding:14px 16px 4px}
-.dz-gw{position:relative;width:100%;max-width:280px;justify-self:center;aspect-ratio:260/150;cursor:pointer;border-radius:16px;outline-offset:3px}
-.dz-gw svg{display:block;width:100%;height:100%;overflow:visible}
-.dz-gw path{fill:none;stroke-linecap:round}
-.dz-gw .gt{stroke:var(--ds-line)}
-.dz-gw .gv{stroke:rgb(var(--rg));transition:stroke-dasharray .6s ease}
-.dz-gc{position:absolute;left:0;right:0;bottom:0;text-align:center}
-.dz-gc .big{font-size:clamp(26px,8.5cqw,38px)}
-.dz-gc .cap{margin-top:2px}
-.dz-leg{display:flex;flex-direction:column;gap:10px;min-width:0}
-.dz-leg span{display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto auto;column-gap:8px;align-items:center;color:var(--ds-fg2);font-size:12px}
-.dz-leg i{grid-row:1/3;width:4px;height:34px;border-radius:3px;background:rgb(var(--rg))}
-.dz-leg b{color:var(--ds-fg);font-weight:700;font-size:22px;line-height:1.05;font-variant-numeric:tabular-nums}
-.dz-leg em{font-style:normal;white-space:nowrap}
-.dz-cp .gs{grid-column:1/-1;display:flex;gap:8px}
-.dz-cp .gs .dz-chip{flex:1 1 0;justify-content:center;gap:6px;padding:9px 6px;font-size:13.5px;font-variant-numeric:tabular-nums}
-.dz-cp .gs .dz-chip b{margin-left:0;overflow:hidden;text-overflow:ellipsis}.dz-cp .gs .dz-chip .i{flex:none;--is:16px}
-.dz-cp .gs .dz-chip.chg .i{animation:dz-bolt 1.8s ease-in-out infinite}@keyframes dz-bolt{50%{opacity:.5}}@media(prefers-reduced-motion:reduce){.dz-cp .gs .dz-chip.chg .i{animation:none}}
-.dz-chip.chg{background:rgba(var(--ds-ac),.14);border-color:rgba(var(--ds-ac),.4);color:rgb(var(--ds-ac))}
-.dz-chip.chg .i,.dz-chip.chg .k{color:inherit}
 .dz-ul{display:flex;align-items:center;gap:12px;padding:0 18px;min-height:60px;overflow:hidden}
 .dz-ul .u-dot{width:8px;height:8px;border-radius:50%;background:rgb(var(--st-c,var(--ds-ok)));flex:none}
 .dz-ul .n{font-size:16px;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -6611,22 +7403,17 @@ ha-card[data-companion-design=cockpit]>.info .tile{min-width:0;width:auto;flex:1
 .dz-min .dz-chip:nth-child(n+4){display:none}
 .dz-min .dz-chip .k{display:none}.dz-min .dz-chip b{margin-left:0}
 .dz-min .mf{padding-top:8px;min-height:24px}
-.dz-min .dz-ring{min-width:86px}.dz-min .dz-ring .rw{width:86px;height:86px}.dz-min .dz-ring b{font-size:21px}.dz-min .dz-ring b small{font-size:11px}.dz-min .dz-ring .rl{font-size:12px}.dz-min .dz-rings{gap:10px}.dz-min .dz-rb{margin-top:9px}.dz-min .dz-rb .lg{gap:8px;font-size:11px}
+.dz-min .dz-ring{min-width:86px}.dz-min .dz-ring .rw{width:86px;height:86px}.dz-min .dz-ring b{font-size:21px}.dz-min .dz-ring b small{font-size:11px}.dz-min .dz-ring .rl{font-size:12px}.dz-min .dz-rings{gap:10px}.dz-min .dz-rb{margin-top:9px}.dz-min .dz-rb .lg{flex-wrap:wrap;gap:2px 8px;font-size:11px}
 .dz .big{font-size:40px}
+}
+@container(max-width:339px){
+.dz-ul{gap:6px;padding:0 10px}.dz-ul .n{font-size:14px;flex:1 1 auto}.dz.dz-ul .big{font-size:18px}.dz-ul .u-lock{width:28px;height:28px}.dz-ul .u-m{font-size:13px;gap:2px}
+.dz-min .mb{gap:8px}.dz-min .dz-range .big{font-size:32px}.dz-min .dz-rings{gap:6px}.dz-min .dz-ring{min-width:76px}.dz-min .dz-ring .rw{width:76px;height:76px}.dz-min .dz-ring b{font-size:18px}.dz-min .dz-chip{flex:1 1 auto;gap:4px;padding:7px 4px;font-size:12px}.dz-min .dz-chip .i{--is:14px}
 }
 @container(min-width:520px){
 ha-card[data-companion-design=energy]>.hero{aspect-ratio:auto!important;height:280px}
 ha-card[data-companion-design=energy] .stage img{object-fit:contain}
 ha-card[data-companion-design=energy] .cvi{width:auto;height:100%}
-}
-@container(min-width:620px){
-ha-card[data-companion-design=cockpit]{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:start}
-ha-card[data-companion-design=cockpit]>.hero{grid-column:1/-1;grid-row:1;aspect-ratio:auto!important;max-height:none;height:300px;min-width:0}
-ha-card[data-companion-design=cockpit] .cvi{width:auto;height:100%}
-ha-card[data-companion-design=cockpit]>.dz{grid-column:1;grid-row:2;align-self:stretch}
-ha-card[data-companion-design=cockpit]>.actions{grid-column:2;grid-row:2;align-self:start}
-ha-card[data-companion-design=cockpit]>.info{grid-column:1/-1;grid-row:3}
-ha-card[data-companion-design=cockpit]>.diag,ha-card[data-companion-design=cockpit]>.foot,ha-card[data-companion-design=cockpit]>.charge,ha-card[data-companion-design=cockpit]>.companion-cost-launch,ha-card[data-companion-design=cockpit]>.charging-curve-block{grid-column:1/-1}
 }
 @container(min-width:920px){
 ha-card[data-companion-design=tablet]{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(240px,1fr);gap:10px;align-items:start}
@@ -6637,10 +7424,9 @@ ha-card[data-companion-design=tablet]>.info{grid-column:2;grid-row:3}
 ha-card[data-companion-design=tablet]>.diag,ha-card[data-companion-design=tablet]>.foot,ha-card[data-companion-design=tablet]>.charge,ha-card[data-companion-design=tablet]>.companion-cost-launch{grid-column:1/-1}
 }
 `;
-/* Minimal and Cockpit: a small value layer painted from the card's own values (this._dv), so numbers, colours and states are the same as in every other layout. */
+/* Minimal and Ultra: a small value layer painted from the card's own values (this._dv), so numbers, colours and states are the same as in every other layout. */
 const dzRing=(pct,rgb,icon,label,kind)=>{const p=pct===null||pct===undefined?null:Math.max(0,Math.min(100,pct)),C=163.36;
   return '<div class="dz-ring '+kind+'" role="img" style="--rg:'+rgb+'" aria-label="'+esc(label+": "+(p===null?T("unavailable"):Math.round(p)+"%"))+'"><span class="rw"><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="rt" cx="32" cy="32" r="26"/><circle class="rv" cx="32" cy="32" r="26" stroke-dasharray="'+((p||0)*C/100).toFixed(1)+' '+C+'" transform="rotate(-90 32 32)"/></svg><b>'+(p===null?"--":Math.round(p)+"<small>%</small>")+'</b></span><span class="rl">'+ico(icon)+esc(label)+'</span></div>';};
-const dzChip=(icon,label,value)=>'<div class="dz-chip">'+ico(icon)+'<span class="k">'+esc(label)+'</span><b>'+esc(value)+'</b></div>';
 const dzInfo=card=>{const c=card._c,out=[];if(c.hidden.includes("info"))return out;
   for(const id of (c.info_order||[]).filter(id=>(c.info||[]).includes(id))){const it=INFO_ITEMS[id];if(!it)continue;if((id==="fuel_level"||id==="fuel_volume")&&!hasFuel(card._hass,c))continue;
     if(id==="charge_plan"){if(!card._planHas())continue;const on=card._planOn(),t0=card._planTime("charge_schedule_start"),t1=card._planTime("charge_schedule_end");out.push({plan:true,on,icon:"plan",label:T("Charge plan"),val:card._planVal(on,t0,t1,card._planFull())});continue;}
@@ -6653,13 +7439,9 @@ const dzClock='<svg class="i" viewBox="0 0 24 24" width="14" height="14" fill="n
 const dzMarkup=(card,kind,d)=>{
   const c=card._c,num=n=>n===null||n===undefined?"--":String(Math.round(n)),st=d.st,stale=d.off||(d.ageMin!==null&&d.ageMin>180&&!d.cloudOn);
   const tap=c.energy_sheet!==false?' data-ent="'+esc(card._id("sensor.battery_level"))+'" data-energy="1" role="button" tabindex="0" aria-label="'+esc(T("Energy"))+'"':"";
-  const tempOf=id=>{const n=card._n(id);return n===null?null:card._fmtNum(n,id==="sensor.cabin_humidity"?0:1)+(id==="sensor.cabin_humidity"?" %":"°C");};
-  const inside=tempOf("sensor.inside_temperature"),outside=tempOf("sensor.outside_temperature"),humid=tempOf("sensor.cabin_humidity"),hasClim=card._s("climate.cabin_climate")!==null,clim=card._climateIsOn();
-  const climChip=hasClim?dzChip(clim?"fan":"snowoff",T("Climate"),T(clim?"On":"Off")):"";
-  const lockPill='<span class="dz-lock" style="--st-c:'+st.rgb+'">'+ico(st.icon)+'<span>'+esc(T(st.text))+'</span></span>';
   if(kind==="minimal"){
     /* a small range bar under the kilometres: electric share and fuel share of the total range, sized by distance (battery fill alone for an electric-only car) */
-    const rbar=d.fu&&d.range>0&&d.fuel>0?'<div class="dz-rb"><div class="bar"><i style="--rg:'+d.evRgb+';flex:'+d.range+'"></i><i style="--rg:'+d.fuRgb+';flex:'+d.fuel+'"></i></div><div class="lg"><span style="--rg:'+d.evRgb+'"><b>'+num(d.range)+'</b> km</span><span style="--rg:'+d.fuRgb+'"><b>'+num(d.fuel)+'</b> km</span></div></div>':'<div class="dz-rb"><div class="bar"><i style="--rg:'+d.evRgb+';flex:'+Math.max(d.bat||0,2)+'"></i><i style="--rg:var(--ds-line);background:var(--ds-line);flex:'+(100-Math.max(d.bat||0,2))+'"></i></div><div class="lg"><span style="--rg:'+d.evRgb+'"><b>'+num(d.range)+'</b> km '+esc(T("Battery"))+'</span></div></div>';
+    const rbar=d.fu&&d.range>0&&d.fuel>0?'<div class="dz-rb"><div class="bar"><i style="--rg:'+d.evRgb+';flex:'+d.range+'"></i><i style="--rg:'+d.fuRgb+';flex:'+d.fuel+'"></i></div><div class="lg"><span style="--rg:'+d.evRgb+'"><b>'+num(d.range)+'</b> '+esc(d.unit)+'</span><span style="--rg:'+d.fuRgb+'"><b>'+num(d.fuel)+'</b> '+esc(d.unit)+'</span></div></div>':'<div class="dz-rb"><div class="bar"><i style="--rg:'+d.evRgb+';flex:'+Math.max(d.bat||0,2)+'"></i><i style="--rg:var(--ds-line);background:var(--ds-line);flex:'+(100-Math.max(d.bat||0,2))+'"></i></div><div class="lg"><span style="--rg:'+d.evRgb+'"><b>'+num(d.range)+'</b> '+esc(d.unit)+' '+esc(T("Battery"))+'</span></div></div>';
     const rings=dzRing(d.bat,d.evRgb,"bolt",T("Battery"),d.charging?"chg":"")+(d.fu?dzRing(d.fuelPct,d.fuRgb,"fuel",T("Fuel"),""):"");
     /* the chips are the Info section's tiles: the ones chosen in Settings → Layout → Info, in that order, with the same tap and hold actions */
     const chips=dzInfo(card).slice(0,4).map(x=>x.plan?'<div class="dz-chip" data-plan role="button" tabindex="0" style="position:relative" title="'+esc(x.label)+'" aria-label="'+esc(x.label+": "+x.val)+'">'+ico(x.icon)+'<span class="k">'+esc(x.label)+'</span><b>'+esc(x.val)+'</b>'+(x.on?'<i class="cpd" style="top:8px;right:10px"></i>':"")+'</div>':'<div class="dz-chip" data-ent="'+esc(x.ent)+'"'+(x.tap?' data-tap="'+esc(JSON.stringify(x.tap))+'"':"")+(x.hold?' data-hold="'+esc(JSON.stringify(x.hold))+'"':"")+' role="button" tabindex="0" title="'+esc(x.label)+'" aria-label="'+esc(x.label+": "+x.val)+'">'+ico(x.icon)+'<span class="k">'+esc(x.label)+'</span><b>'+esc(x.val)+'</b></div>').join("");
@@ -6667,7 +7449,7 @@ const dzMarkup=(card,kind,d)=>{
     const right=d.charging&&d.left?'<span class="sp" style="color:rgb(var(--ds-ac))">'+ico("bolt")+esc(T("{0} left",d.left))+'</span>':'<span class="sp"></span>';
     const lockTap=card._s("lock.doors")!==null?' data-dz-lock role="button" tabindex="0"':"";
     return '<div class="mh"><span class="n">'+esc(card._el.nm?.textContent||c.name||"Deepal S05")+'</span><span class="dz-lock" style="--st-c:'+st.rgb+'"'+lockTap+'>'+ico(st.icon)+'<span>'+esc(T(st.text))+'</span></span></div>'
-      +'<div class="mb"><div class="dz-range"><div class="big">'+num(d.total)+'<small>km</small></div><div class="cap">'+esc(T(d.fu?"total range":"range"))+'</div>'+rbar+'</div><div class="dz-rings"'+tap+'>'+rings+'</div></div>'
+      +'<div class="mb"><div class="dz-range"><div class="big">'+num(d.total)+'<small>'+esc(d.unit)+'</small></div><div class="cap">'+esc(T(d.fu?"total range":"range"))+'</div>'+rbar+'</div><div class="dz-rings"'+tap+'>'+rings+'</div></div>'
       +(chips?'<div class="ms">'+chips+'</div>':"")
       +'<div class="mf"><span class="dz-age'+(stale?" stale":"")+'">'+dzClock+esc(T("Last update {0}",d.age))+'</span>'+right+gear+'</div>';
   }
@@ -6677,25 +7459,14 @@ const dzMarkup=(card,kind,d)=>{
     const items=(d.charging?[]:dzInfo(card).slice(0,2)).map(x=>'<span class="u-i" '+(x.plan?'data-plan':'data-ent="'+esc(x.ent)+'"')+(x.tap?' data-tap="'+esc(JSON.stringify(x.tap))+'"':"")+(x.hold?' data-hold="'+esc(JSON.stringify(x.hold))+'"':"")+' role="button" tabindex="0" title="'+esc(x.label)+'" aria-label="'+esc(x.label+": "+x.val)+'">'+esc(x.val)+'</span>').join("");
     const chg=d.charging?'<span class="u-chg">'+ico("bolt")+(d.left?esc(T("{0} left",d.left)):esc(T("Charging now")))+'</span>':"";
     return '<span class="u-dot" style="--st-c:'+st.rgb+(stale?";opacity:.45":"")+'"></span><span class="n">'+esc(card._el.nm?.textContent||c.name||"Deepal S05")+'</span><span class="u-lock" style="--st-c:'+st.rgb+'"'+lockTap+'>'+ico(st.icon)+'</span><span class="sep s1"></span>'
-      +'<span class="big">'+num(d.total)+'<small>km</small></span><span class="sep"></span>'
+      +'<span class="big">'+num(d.total)+'<small>'+esc(d.unit)+'</small></span><span class="sep"></span>'
       +m(d.bat,d.evRgb,"bolt",T("Battery"),d.charging?"chg":"")+(d.fu?m(d.fuelPct,d.fuRgb,"fuel",T("Fuel"),""):"")
       +(items||chg?'<span class="u-x">'+chg+items+'</span>':"");
   }
-  /* cockpit: semicircular gauge, battery on the outer arc and fuel (when the car has a tank) on the inner arc */
-  const arc=(r,x0,pct,rgb,w,cls)=>{const len=Math.PI*r,p=pct===null||pct===undefined?0:Math.max(0,Math.min(100,pct));return '<path class="gt" d="M'+x0+' 130 A'+r+' '+r+' 0 0 1 '+(260-x0)+' 130" stroke-width="'+w+'"/><path class="gv '+cls+'" style="--rg:'+rgb+'" d="M'+x0+' 130 A'+r+' '+r+' 0 0 1 '+(260-x0)+' 130" stroke-width="'+w+'" stroke-dasharray="'+(p*len/100).toFixed(1)+' '+len.toFixed(1)+'"/>';};
-  const gauge='<svg viewBox="0 0 260 150" aria-hidden="true">'+arc(110,20,d.bat,d.evRgb,10,d.charging?"dz-ga chg":"dz-ga")+(d.fu?arc(88,42,d.fuelPct,d.fuRgb,8,"dz-ga"):"")+'</svg>';
-  const leg=(rgb,pct,label,km)=>'<span style="--rg:'+rgb+'"><i></i><b>'+(pct===null||pct===undefined?"--":Math.round(pct)+"%")+'</b><em>'+esc(label)+' · '+num(km)+' km</em></span>';
-  const dzTile=(icon,value,label,cls)=>'<div class="dz-chip'+(cls?' '+cls:'')+'" role="group" title="'+esc(label)+'" aria-label="'+esc(label+": "+value)+'">'+ico(icon)+'<b>'+esc(value)+'</b></div>';
-  const chgChip=d.charging?dzTile("bolt",d.left||T("Charging now"),T("Charging now")+(d.left?" · "+T("{0} left",d.left):""),"chg"):"";
-  const climTile=hasClim?dzTile(clim?"fan":"snowoff",T(clim?"On":"Off"),T("Climate")):"";
-  const out=tempOf("sensor.outside_temperature");
-  return '<div class="dz-gw"'+tap+'>'+gauge+'<div class="dz-gc"><div class="big">'+num(d.total)+'<small>km</small></div><div class="cap">'+esc(T(d.fu?"total range":"range"))+'</div></div></div>'
-    +'<div class="dz-leg">'+leg(d.evRgb,d.bat,T("Battery"),d.range)+(d.fu?leg(d.fuRgb,d.fuelPct,T("Fuel"),d.fuel):"")+'</div>'
-    +'<div class="gs">'+chgChip+(inside!==null?dzTile("seat",inside,T("Inside")):"")+climTile+(out!==null?dzTile("thermo",out,T("Outside")):"")+'</div>';
 };
 const dzPaint=(card,kind)=>{
   const host=card._el.card;let dz=host.querySelector(":scope>.dz");
-  if(kind!=="minimal"&&kind!=="cockpit"&&kind!=="ultra"){dz?.remove();return;}
+  if(kind!=="minimal"&&kind!=="ultra"){dz?.remove();return;}
   const d=card._dv;if(!d)return;
   if(!dz){
     dz=document.createElement("div");dz.className="dz";
@@ -6703,7 +7474,7 @@ const dzPaint=(card,kind)=>{
     dz.addEventListener("click",event=>{if(event.target.closest("[data-dz-gear]"))card._openDashboard();else if(event.target.closest("[data-dz-lock]")){card._lockSheet=true;card._force();}});
     host.append(dz);
   }
-  const cls="dz "+(kind==="minimal"?"dz-min":kind==="ultra"?"dz-ul":"dz-cp");if(dz.className!==cls)dz.className=cls;
+  const cls="dz "+(kind==="minimal"?"dz-min":"dz-ul");if(dz.className!==cls)dz.className=cls;
   /* card._dv is a new object on every effective base render (mapped entities, minute, language, theme, pending commands, _force),
      so the same object and kind mean the markup inputs are unchanged and the string build is skipped */
   if(dz._dv===d&&dz._kind===kind)return;dz._dv=d;dz._kind=kind;
@@ -6712,7 +7483,7 @@ const dzPaint=(card,kind)=>{
 /* Design component (see CARD_COMPONENT_ORDER in card.js). Legacy: still reads and writes card fields directly. */
 function companionDesignUpdate(){
   if(!this._c||!this._el?.card)return;
-  const design=companionDesign(this._pageDesign?{...this._c,companion_design:this._pageDesign}:this._c,this._compViewName);
+  const design=companionDesign(COMPANION_DESIGNS.includes(this._pageDesign)?{...this._c,companion_design:this._pageDesign}:this._c,this._compViewName);
   /* write only real changes: rewriting equal values queued attribute mutations and style checks on every unrelated HA update */
   const maxWidth=design.width+"px";if(this.style.maxWidth!==maxWidth)this.style.maxWidth=maxWidth;if(this._el.card.dataset.companionDesign!==design.kind)this._el.card.dataset.companionDesign=design.kind;
   if(!this.shadowRoot.querySelector("style[data-companion-design]")){
@@ -6749,7 +7520,7 @@ DeepalS05Card.prototype._key=function(event){return designKey.call(this,event);}
 function lockSheetMarkup({ state, pending, statusText, statusSub, ask: question, late }) {
   const s = state, p = pending, locked = s === "locked", unl = s === "unlocked";
   const text = p ? statusText : locked ? T("Locked") : unl ? T("Unlocked") : s ? s : T("Unavailable");
-  const rgb = p || unl ? "var(--ds-warn)" : locked ? "var(--ds-ac)" : "var(--ds-bad)";
+  const rgb = p ? "var(--ds-warn)" : unl ? "var(--ds-warnlock)" : locked ? "var(--ds-ac)" : "var(--ds-bad)";
   const sub = p ? T("Waiting for confirmation from the vehicle") : statusSub;
   const off = !!p || !(locked || unl);
   const ask = question && !p ? question : null; /* the question opens below the switch inside this window: no second popup */
@@ -6789,10 +7560,27 @@ class CompanionStats {
       if (gi && sp) { this.rgInfo = !this.rgInfo; gi.setAttribute("aria-pressed", String(this.rgInfo)); const b = sp.querySelector(".rginfo"); if (b) b.hidden = !this.rgInfo && !b.dataset.keep; return true; }
       if (gt && sp) { this.rgTemp = !this.rgTemp; gt.setAttribute("aria-expanded", String(this.rgTemp)); const b = sp.querySelector(".rgtemp"); if (b) b.hidden = !this.rgTemp; gt.querySelector(".i")?.replaceWith(Object.assign(document.createElement("span"), { innerHTML: ico(this.rgTemp ? "chevu" : "chevd") }).firstElementChild); return true; } }
     if (e.target.closest("[data-stmore]")) { this.deps.more(this.id); return true; }
-    { const rb = e.target.closest("[data-strange]"); if (rb && this.el) { this.range = rb.dataset.strange; this.el.innerHTML = loaderHtml("gauge"); this.load(this.el, this.id); return true; } }
+    { const rb = e.target.closest("[data-strange]"); if (rb && this.el) { /* the value and the periods stay in place while the new period loads */
+      this.range = rb.dataset.strange; this.el.querySelectorAll("[data-strange]").forEach((b) => b.setAttribute("aria-pressed", String(b === rb))); this.el.setAttribute("aria-busy", "true"); this.load(this.el, this.id); return true; } }
     if (e.target.closest?.(".stsvg")) { this.pick(e); return true; }
     return false;
   }
+  /* The parts every statistics window has: the value now with its moment, the level bar of a percentage, the periods and the empty chart. */
+  head(value, unit, side) {
+    const n = value == null || value === "" ? NaN : Number(value), share = unit === "%" && Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : null;
+    return `<div class="sth"><div${Number.isFinite(n) ? "" : " data-none"}><b>${esc(!Number.isFinite(n) ? "—" : this.deps.fmtNum(n, Number.isInteger(n) ? 0 : 1))}</b><span${unit === "%" ? " data-tight" : ""}>${esc(unit)}</span></div><small>${side}</small></div>${share == null ? "" : `<div class="dk-bar stlevel" aria-hidden="true"><i style="flex:${share}"${share ? "" : " hidden"}></i><i data-rest style="flex:${100 - share}"${share < 100 ? "" : " hidden"}></i></div>`}`;
+  }
+  tabs(range) { return KIT.seg({ items: [["7", T("7 days")], ["30", T("30 days")], ["365", T("12 months")]], value: range, label: T("Period"), attr: "data-strange", cls: "sttabs" }); }
+  blank(title, text) { return `<div class="stblank"><div aria-hidden="true">${[34, 52, 45, 68, 58, 74, 79].map((h) => `<i style="height:${h}%"></i>`).join("")}</div><b>${esc(title)}</b><p>${esc(text)}</p></div>`; }
+  noData() { return this.blank(T("No readings yet"), T("The chart fills in once Home Assistant has collected enough of them.")); }
+  /* Writes a finished view. The chosen period keeps the keyboard focus, because its button is written again. */
+  show(d, html) {
+    const active = d.getRootNode?.()?.activeElement, focused = d.contains(active) && active.closest?.("[data-strange]");
+    d.innerHTML = html; d.removeAttribute("aria-busy");
+    if (focused) d.querySelector("[data-strange][aria-pressed=true]")?.focus({ preventScroll: true });
+  }
+  /* The recorder's own words are English and technical: one sentence instead. */
+  fail(d, e, head) { if (this.el === d) this.show(d, `${head}${this.tabs(["30", "365"].includes(this.range) ? this.range : "7")}${this.blank(T("Could not load the statistics."), T("Choose a period to try again."))}`); }
   /* The sheet closed: answers still in flight are ignored, because they check the panel they were started for. */
   close() { this.el = null; }
   async fetch(id, period, start) {
@@ -6825,6 +7613,8 @@ class CompanionStats {
     const range = this.range, f = haFmt(this.deps.rawHass() || this.deps.hass()), day = 86400000, now = Date.now();
     const dec = Number.isInteger(Number(o?.state)) ? 0 : 1, nf = (n, x = dec) => n == null || !Number.isFinite(n) ? "—" : this.deps.fmtNum(n, x);
     const ms = new Date(); ms.setDate(1); ms.setHours(0, 0, 0, 0);
+    const at = o?.last_changed ? new Date(o.last_changed).getTime() : NaN, when = !Number.isFinite(at) ? "" : at >= f.dayStart(now) ? T("Today") + ", " + f.hm(at) : at >= f.dayStart(now, -1) ? T("Yesterday") + ", " + f.hm(at) : f.wdh(at);
+    const head = this.head(o?.state, unit, when ? `<span class="sr">${esc(T("Updated"))} </span>${esc(when)}` : "");
     try {
       const period = range === "365" ? "month" : range === "7" && kind !== "dist" ? "hour" : "day";
       const start = range === "365" ? now - 365 * day : Math.min(now - Number(range) * day, kind !== "gen" ? ms.getTime() : Infinity);
@@ -6852,7 +7642,7 @@ class CompanionStats {
         const c = chg(inRange); bars = inRange.map((r, i) => [r.start, c[i] || 0]);
         const dc = chg(daily), dd = daily.map((r, i) => [r.start, dc[i] || 0]);
         const sumSince = (t) => dd.filter(([s]) => s >= t).reduce((x, [, v]) => x + v, 0);
-        const today = new Date(); today.setHours(0, 0, 0, 0); const wk = new Date(today); wk.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+        const today = new Date(); today.setHours(0, 0, 0, 0); const wk = new Date(today); wk.setDate(today.getDate() - f.weekOffset((today.getDay() + 6) % 7));
         const month = dd.filter(([s]) => s >= ms.getTime()), best = month.reduce((b, x) => x[1] > b[1] ? x : b, [0, 0]);
         const last30 = dd.filter(([s]) => s >= now - 30 * day), tot30 = last30.reduce((x, [, v]) => x + v, 0), driven = last30.filter(([, v]) => v > 0).length;
         kv = [kvb("Today", nf(sumSince(today.getTime()), 1) + " " + unit), kvb("This week", nf(sumSince(wk.getTime()), 0) + " " + unit), kvb("This month", nf(sumSince(ms.getTime()), 0) + " " + unit),
@@ -6882,17 +7672,13 @@ class CompanionStats {
         }
       }
       const empty = kind === "dist" ? !bars.length : !pts.length;
-      const tabs = [["7", "7 days"], ["30", "30 days"], ["365", "12 months"]].map(([k, l]) => `<button class="${range === k ? "on" : ""}" data-strange="${k}" aria-pressed="${range === k}">${esc(T(l))}</button>`).join("");
-      const upd = o?.last_changed ? f.wdh(new Date(o.last_changed).getTime()) : "";
-      d.innerHTML = `<div class="sth"><div><b>${esc(nf(Number(o?.state)))}</b><span>${esc(unit)}</span></div><small>${esc(T("Updated"))} ${esc(upd)}</small></div>
-        <div class="seg sttabs">${tabs}</div>
-        <div class="stc">${empty ? `<p class="hint">${esc(T("No statistics yet. Home Assistant keeps them only for sensors with a state class."))}</p>` : this.chart(kind, bars, pts, range, unit, f)}</div>
+      if (empty) return this.show(d, head + this.tabs(range) + this.noData());
+      this.show(d, `${head}${this.tabs(range)}
+        <div class="stc">${this.chart(kind, bars, pts, range, unit, f)}</div>
         <p class="stread" aria-live="polite">${chartTapHint()}</p>
         <div class="stg">${kv.join("")}</div>
-        <p class="hint stnote">${esc(rows.length && rows[0].h ? T("No long-term statistics for this sensor. Showing the last {0} days of history.", Math.max(1, Math.round((now - rows[0].start) / day))) : T("Home Assistant keeps statistics on your own server, so they last over time."))}</p>`;
-    } catch (e) {
-      if (this.el === d) d.innerHTML = `<p class="hint">${esc(T("Could not load the statistics."))} ${esc(tError(e?.message || ""))}</p>`;
-    }
+        <p class="hint stnote">${esc(rows.length && rows[0].h ? T("No long-term statistics for this sensor. Showing the last {0} days of history.", Math.max(1, Math.round((now - rows[0].start) / day))) : T("Home Assistant keeps statistics on your own server, so they last over time."))}</p>`);
+    } catch (e) { this.fail(d, e, head); }
   }
   /* Range window: only what the card does not already show. The car's own range figure is a fixed factor of the battery level, so the real range is worked out from the kilometres driven and the battery used (Home Assistant statistics). */
   async rangeLoad(d) {
@@ -6901,8 +7687,10 @@ class CompanionStats {
     this.seen = this.deps.entity("__range")?.state; /* the range window has no sensor of its own: keep the render check from reloading it again */
     const ids = ["sensor.remaining_range", "sensor.battery_level", "sensor.fuel_level", "sensor.outside_temperature", "sensor.total_odometer"].map((k) => this.deps.entityId(k));
     try {
-      const rows = await Promise.all(ids.map((id, i) => i === 2 && !fuel ? [] : this.fetch(id, "hour", now - span * day).catch(() => [])));
+      const bad = []; /* what could not be loaded: never shown as "no readings" */
+      const rows = await Promise.all(ids.map((id, i) => i === 2 && !fuel ? [] : this.fetch(id, "hour", now - span * day).catch((e) => { bad[i] = e || new Error(""); return []; })));
       if (this.el !== d) return;
+      if (ids.every((_, i) => bad[i] || (i === 2 && !fuel))) throw bad[0];
       const val = (r) => r.mean ?? r.state ?? null, M = rows.slice(0, 4).map((l) => new Map(l.map((r) => [r.start, val(r)]).filter((x) => x[1] != null)));
       const [ev, soc, fv, tp] = M, odo = rows[4], socR = new Map(rows[1].map((r) => [r.start, r]));
       const chg = new Map(); odo.forEach((r, i) => { const c = r.change != null ? r.change : (i && r.state != null && odo[i - 1].state != null ? r.state - odo[i - 1].state : null); if (c != null && c >= 0 && c < 400) chg.set(r.start, c); });
@@ -6947,18 +7735,15 @@ class CompanionStats {
       const bv = bands.map(([l, a, b]) => { const g = sel.filter((x) => x.temp != null && x.temp >= a && x.temp < b); return { l, v: g.length && sum(g, "used") >= 5 && sum(g, "km") >= 8 ? sum(g, "km") / sum(g, "used") * 100 : null, now: Number.isFinite(curT) && curT >= a && curT < b }; });
       const mx = Math.max(1, ...bv.map((b) => b.v || 0));
       const bars = bv.filter((b) => b.v != null).length > 1 ? `<button class="rgtog" data-rgtemp aria-expanded="${!!this.rgTemp}"><span>${esc(T("Real range by outside temperature"))}</span>${ico(this.rgTemp ? "chevu" : "chevd")}</button><div class="rgtemp"${this.rgTemp ? "" : " hidden"}><div class="rgt">${bv.map((b) => `<div class="r${b.now ? " now" : ""}"><span>${esc(b.l)}</span><div class="b"><i style="width:${b.v == null ? 0 : Math.round(b.v / mx * 100)}%"></i></div><b>${b.v == null ? "—" : nf(b.v, 0)}</b></div>`).join("")}</div></div>` : "";
-      const tabs = [["7", "7 days"], ["30", "30 days"], ["365", "12 months"]].map(([k, l]) => `<button class="${range === k ? "on" : ""}" data-strange="${k}" aria-pressed="${range === k}">${esc(T(l))}</button>`).join("");
-      const note = per == null ? T("Not enough driving yet. The real range appears after a few trips that use at least 5% of the battery.") : T("Based on {0} battery-only trips ({1} km). Trips with the engine running and trips at a low battery level are left out. The car's own figure is simply the battery level times a fixed factor.", String(sel.length), nf(sel.reduce((x, y) => x + y.km, 0), 0));
-      d.innerHTML = `<div class="sth"><div><b>${esc(nf(per == null ? null : per * 100, 0))}</b><span>km</span></div><small>${esc(T("Real range on a full battery (est.)"))}</small></div>
-        <div class="seg sttabs">${tabs}</div>
-        <div class="stc">${pts.length ? (fpts.length > 1 ? `<div class="rgl"><span><i></i>${esc(T("Electric range"))}</span><span><i class="p"></i>${esc(T("Petrol tank"))} %</span></div>` : "") + this.chart("gen", [], pts, range, "km", f, fpts) : `<p class="hint">${esc(T("No statistics yet. Home Assistant keeps them only for sensors with a state class."))}</p>`}</div>
-        <p class="stread" aria-live="polite">${chartTapHint()}</p>
+      const note = per == null && (bad[1] || bad[4]) ? T("Could not load the statistics.") : per == null ? T("Not enough driving yet. The real range appears after a few trips that use at least 5% of the battery.") : T("Based on {0} battery-only trips ({1} km). Trips with the engine running and trips at a low battery level are left out. The car's own figure is simply the battery level times a fixed factor.", String(sel.length), nf(sel.reduce((x, y) => x + y.km, 0), 0));
+      this.show(d, `<div class="sth"><div${per == null ? " data-none" : ""}><b>${esc(nf(per == null ? null : per * 100, 0))}</b><span>km</span></div><small>${esc(T("Real range on a full battery (est.)"))}</small></div>
+        ${this.tabs(range)}
+        ${!pts.length ? (bad[0] ? this.blank(T("Could not load the statistics."), T("Choose a period to try again.")) : this.noData()) : `<div class="stc">${(fpts.length > 1 ? `<div class="rgl"><span><i></i>${esc(T("Electric range"))}</span><span><i class="p"></i>${esc(T("Petrol tank"))} %</span></div>` : "") + this.chart("gen", [], pts, range, "km", f, fpts)}</div>
+        <p class="stread" aria-live="polite">${chartTapHint()}</p>`}
         <div class="stg rg${kv.length}">${kv.join("")}</div>${bars}
-        <div class="rginfo"${per == null ? ' data-keep="1"' : this.rgInfo ? "" : " hidden"}><span>${esc(note)}</span>${tips.map(([l, tp]) => `<span><b>${esc(T(l))}</b> · ${esc(T(tp))}</span>`).join("")}</div>`;
-        d.closest?.(".box")?.querySelector("[data-rginfo]")?.setAttribute("aria-pressed", String(!!this.rgInfo));
-    } catch (e) {
-      if (this.el === d) d.innerHTML = `<p class="hint">${esc(T("Could not load the statistics."))} ${esc(tError(e?.message || ""))}</p>`;
-    }
+        <div class="rginfo"${per == null ? ' data-keep="1"' : this.rgInfo ? "" : " hidden"}><span>${esc(note)}</span>${tips.map(([l, tp]) => `<span><b>${esc(T(l))}</b> · ${esc(T(tp))}</span>`).join("")}</div>`);
+      d.closest?.(".box")?.querySelector("[data-rginfo]")?.setAttribute("aria-pressed", String(!!this.rgInfo));
+    } catch (e) { this.fail(d, e, ""); }
   }
   chart(kind, bars, pts, range, unit, f, extra) {
     const W = 340, H = 150, L = 34, R = 6, T0 = 10, B = 22, pw = W - L - R, ph = H - T0 - B;
@@ -6997,17 +7782,23 @@ class CompanionStats {
 }
 
 /* The one charge-plan window policy of the card UI (the backend has the same rule and is authoritative). */
-const PLAN_MIN_MINUTES = 5, PLAN_MAX_MINUTES = 1435;
+const PLAN_MIN_MINUTES = 30, PLAN_MAX_MINUTES = 1435;
 /* Charging controls for one card: the charge plan (Deepal schedule switch with start/end time and Until full) and the
    charger limit status (row, tile, Charge anyway). One instance per card. It owns the plan sheet panel, the unsaved plan draft
    and the charger-limit fetch state (every 15 s while the limit is on, every 5 minutes while it is off; one request at a time).
    The card passes its dependencies in (deps); it keeps which sheet is open (_planSheet), the shared confirm sheet (_clAsk) and
    thin adapters. The Energy tile reads clCurrent()/clDemo() and the plan button through those adapters. */
 class CompanionCharging {
-  constructor(deps) { this.deps = deps; this.planEl = null; this.draft = null; this.busy = false; this.clInfo = undefined; this.clAt = undefined; this.clBusy = false; }
+  constructor(deps) { this.deps = deps; this.planEl = null; this.draft = null; this.seen = null; this.busy = false; this.clInfo = undefined; this.clAt = undefined; this.clBusy = false; }
   /* The plan sheet opened in this box: paint it (the draft starts from the car's values). */
-  showPlan(d) { this.planEl = d; this.access = undefined; this.planAccessFetch(); this.planPaint(); }
-  closePlan() { this.planEl = null; this.draft = null; }
+  showPlan(d) { this.planEl = d; this.access = undefined; this.planAccessFetch(); this.planRead(); this.planPaint(); }
+  closePlan() { this.planEl = null; this.draft = null; this.seen = null; }
+  /* Ask the backend to read the car's plan list now, so a change made in the Deepal app or in the car shows within seconds instead of
+     with the next update (up to 5 minutes). It sends no command and does not wake the car; the new values arrive as entity states. */
+  planRead() {
+    const h = this.deps.hass(); if (!h || !h.companionRequest || this.deps.preview()) return;
+    Promise.resolve().then(() => h.companionRequest("plan_read")).catch(() => {}); /* an older backend: the next update brings it */
+  }
   /* Who may change the plan is decided by the backend (the same rule for the card and the Control Center); this only asks, so the
      controls say so. An unanswered or older backend leaves the controls on: the backend still refuses a save that is not allowed. */
   planAccessFetch() {
@@ -7017,7 +7808,7 @@ class CompanionCharging {
   }
   planDenied() { return this.access ? this.access.can_control === false : false; }
   /* The Charge anyway button in the charging block: ask the backend, then read the limit again at once. */
-  resumeNow() { Promise.resolve(this.deps.hass().companionRequest("charger_limit_resume")).catch(() => {}).finally(() => { this.clAt = 0; this.clFetch(true); }); }
+  resumeNow() { Promise.resolve(this.deps.hass().companionRequest("charger_limit_resume")).catch((err) => this.deps.failToast(err)).finally(() => { this.clAt = 0; this.clFetch(true); }); }
   /* Charge plan: the Deepal Alternative schedule entities (switch + start/end time) */
   planHas() { return !!this.deps.obj("switch.charge_schedule") && !!this.deps.obj("time.charge_schedule_start") && !!this.deps.obj("time.charge_schedule_end"); }
   planOn() { return this.deps.s("switch.charge_schedule") === "on"; }
@@ -7031,6 +7822,31 @@ class CompanionCharging {
   planEndless(q) { return !!q && !!q.full && !this.planFullHas(); }
   /* Deepal Alternative marks a plan saved in the Deepal app or on the car (S05 PHEV) as not controllable: the car rejects changing it from Home Assistant. A missing attribute (BEV, older versions) means controllable. */
   planLocked() { return (this.deps.obj("switch.charge_schedule") || {}).attributes?.controllable === false; }
+  /* The plan as the car has it now, in the form of a draft; planMark changes whenever an open window has something new to show. */
+  planCar() { return { on: this.planOn(), start: this.planTime("charge_schedule_start"), end: this.planTime("charge_schedule_end"), full: this.planFull() }; }
+  planMark() { return JSON.stringify([this.planCar(), this.planLocked(), (this.deps.obj("switch.charge_schedule") || {}).state === "unavailable"]); }
+  /* An open plan window follows the car field by field: only what the person changed stays. "seen" is what the car said last.
+     "paint": the draft took a new value of the car, or the lock changed; "save": only fields the person changed are new, so just Save
+     may differ; "": nothing new, or a time field is open now (it is looked at again when the field is left). Shared with the Control Center. */
+  planNews(q, seen, typing) {
+    const sw = this.deps.obj("switch.charge_schedule"); if (!q || !seen || !sw || sw.state === "unavailable") return "";
+    const car = this.planCar(), lock = this.planLocked(), fresh = ["on", "start", "end", "full"].filter((k) => car[k] !== seen.car[k]);
+    if ((!fresh.length && lock === seen.lock) || typing) return "";
+    const follow = fresh.filter((k) => q[k] === seen.car[k]), paint = follow.length > 0 || lock !== seen.lock;
+    for (const k of follow) q[k] = car[k];
+    seen.car = car; seen.lock = lock;
+    return paint ? "paint" : "save";
+  }
+  planSeen() { return { car: this.planCar(), lock: this.planLocked() }; }
+  planFollow() {
+    const d = this.planEl; if (!d || !this.draft) return;
+    const news = this.planNews(this.draft, this.seen, !!d.querySelector("input:focus"));
+    if (news === "paint") {
+      const at = d.querySelector(":focus"), back = at && ["data-plan-sw", "data-plan-full", "data-plan-save"].find((k) => at.hasAttribute(k));
+      this.planPaint();
+      if (back) d.querySelector(`[${back}]`)?.focus({ preventScroll: true });
+    } else if (news) this.planSyncSave();
+  }
   /* The editor is read only for a plan set in the app or car, or for a user without permission to control the plan. */
   planReadOnly() { return this.planLocked() || this.planDenied(); }
   /* A stored HH:MM plan time in the Home Assistant time format (12/24 h, language); no zone conversion. Inputs keep HH:MM. */
@@ -7063,10 +7879,28 @@ class CompanionCharging {
        exactly as the charger limit treats it. A legacy 45/77/91 stays visible because it still works. */
     const set = Number.isFinite(t) && t > 0 && t < 100, legacy = !!window.__DEEPAL_COMPANION_UI?.chargeTargetLegacy?.(t, policy);
     const live = (this.clCurrent() || {}).mode === "live";
-    const name = T("Charge target") + ": " + (set ? t + "%" + (legacy ? " · " + T("Legacy target") : "") : T("Off"));
+    const name = T("Charge target") + ": " + (set ? t + "%" + (legacy ? " · " + T("Legacy target") : "") : T("None"));
     return `<button class="cpb cpl${set ? " n" : ""}${set && live ? " on" : ""}" data-limit aria-label="${esc(name)}" title="${esc(name)}">${set ? `${ico("limit")}<b class="cpn">${t}</b>` : ico("nolimit")}</button>`;
   }
   planSub(q) { const A = this.planClock(q.start) || "—", B = this.planClock(q.end) || "—"; return q.on ? (q.full ? T("Charging from {0} until full", A) : T("Charging {0}–{1}", A, B)) : T("Off"); }
+  /* The plan on a day: a 24-hour dial with the hours it charges and how long that is. "Until full" has no end, so its hours fade out
+     after the start instead of naming one. The same dial on the card and in the Control Center. */
+  planDial(q, icon = "", note = "") {
+    const from = UI.toMinutes(q.start), full = !!q.full, to = full ? (Number.isFinite(from) ? (from + 480) % 1440 : null) : UI.toMinutes(q.end);
+    const gap = !full && Number.isFinite(from) && Number.isFinite(to) ? this.planGap(q.start, q.end) : 0, h = this.deps.hass?.();
+    const often = note || (this.planWhy(q) ? "" : T(from > to ? "every night" : "every day")); /* a window that cannot be saved repeats on no day */
+    const mid = full && Number.isFinite(from) ? { word: true, value: T("Until full"), sub: q.on ? T("From {0}", this.planClock(q.start)) : T("Off") }
+      : gap ? { ...KIT.length(gap, [T("min"), T("hour"), T("hours")]), sub: q.on ? often : T("Off") } : { value: "—", sub: T("Not set") };
+    const hours = ["00:00", "06:00", "12:00", "18:00"].map((v) => window.__DEEPAL_COMPANION_UI?.clock?.(v, h) || v);
+    const fade = (p) => `rgba(var(--dk-t),${(1 - (((p * 1440 - from) % 1440 + 1440) % 1440) / 480 * 0.85).toFixed(2)})`;
+    return KIT.dial({ from, to, hours, icon, tone: q.on ? "charge" : "neutral", off: !q.on, at: full && Number.isFinite(from) ? fade : null, ...mid, label: this.planSub(q) + (gap ? ` · ${mid.value} ${mid.unit}` : "") });
+  }
+  /* A time field changed: the dial and the written time follow, the field itself (and its focus) stays. */
+  planLive(root, q, icon, note) {
+    const dial = root.querySelector(".dk-dial"); if (dial) dial.outerHTML = this.planDial(q, icon, note);
+    const why = root.querySelector("[data-plan-why]"), text = why && this.planWhy(q); if (why && why.textContent !== text) why.innerHTML = this.planWhyBox(q);
+    root.querySelectorAll("[data-plan-t],[data-ed^=pl-]").forEach((i) => { const b = i.parentElement?.querySelector(":scope > b"); if (b && i.type === "time") b.textContent = this.planClock(i.value) || "—"; });
+  }
   /* Minutes from start to end on the car's clock, across midnight. The policy itself lives in one place:
      PLAN_MIN_MINUTES/PLAN_MAX_MINUTES here, plan_window_error() in the backend (which is authoritative). */
   planGap(a, b) { return (((UI.toMinutes(b) ?? NaN) - (UI.toMinutes(a) ?? NaN)) % 1440 + 1440) % 1440; } /* NaN for a time that is not set: never a gap of 0 */
@@ -7082,36 +7916,42 @@ class CompanionCharging {
     const gap = this.planGap(q.start, q.end);
     return gap >= PLAN_MIN_MINUTES && gap <= PLAN_MAX_MINUTES;
   }
-  async planPaint() {
+  /* Why Save is off for what the person chose ("" when it can be saved, nothing was changed, or a lock already says it). */
+  planWhy(q) { return this.planReadOnly() || this.planOk(q) || !this.planChanged(q) ? "" : this.planProblem(q); }
+  planWhyBox(q) { const text = this.planWhy(q); return text ? KIT.box(text) : ""; }
+  planPaint() {
     const d = this.planEl; if (!d) return;
-    if (this.deps.style() === undefined) { /* the time fields and labels are the preconditioning panel's own, so its stylesheet is reused */
-      d.innerHTML = loaderHtml("plan");
-      await this.deps.loadStyle();
-      if (this.planEl !== d) return;
-    }
-    const q = this.draft || (this.draft = { on: this.planOn(), start: this.planTime("charge_schedule_start"), end: this.planTime("charge_schedule_end"), full: this.planFull() });
+    if (!this.draft) { this.draft = this.planCar(); this.seen = this.planSeen(); }
+    const q = this.draft;
     const lk = this.planLocked(), denied = this.planDenied(), dis = lk || denied ? " disabled" : "", ptz = (this.deps.obj("time.charge_schedule_start") || {}).attributes?.time_zone;
-    const fld = (label, k) => `<div class="f cpc"><div class="lab"><span>${esc(T(label))}</span></div><input type="time" data-plan-t="${k}" aria-label="${esc(T(label))}" value="${esc(q[k])}"${dis}></div>`;
-    /* End: a small "Until full" pill sits on the End card; when on, the time field becomes "Until full / No cutoff" */
-    const pill = `<button type="button" class="cpfp${q.full ? " on" : ""}" data-plan-full aria-pressed="${q.full ? "true" : "false"}" aria-label="${esc(T("Charge until full"))}" title="${esc(T("No end time: the car charges until the battery is full."))}"${dis}>${esc(T("Until full"))}</button>`;
-    const endCard = `<div class="f cpc"><div class="lab"><span>${esc(T("End"))}</span>${pill}</div>${q.full ? `<div class="cpfb"><b>${ico("battery")}<em>${esc(T("Until full"))}</em></b><span>${esc(T("No cutoff"))}</span></div>` : `<input type="time" data-plan-t="end" aria-label="${esc(T("End"))}" value="${esc(q.end)}"${dis}>`}</div>`;
-    d.innerHTML = `<style>${this.deps.style()}</style>${lk ? `<p class="lkh" data-plan-locked>${esc(T("This plan was set in the Deepal app or in the car. Turn it off there first, then set it here."))}</p>` : denied ? `<p class="lkh" data-plan-denied>${esc(T("You do not have permission to change the charge plan."))}</p>` : ""}<button class="cpr${q.on ? " on" : ""}" data-plan-sw role="switch" aria-checked="${q.on}"${dis}><span>${esc(T("Scheduled charging"))}<small data-plan-sub>${esc(this.planSub(q))}</small></span><i class="sw ${q.on ? "on" : ""}"></i></button>
-      <div class="pc cpq"><div class="two">${fld("Start", "start")}${endCard}</div></div>
-      <button class="cpsave" data-plan-save${lk || denied || this.busy || !this.planOk(q) || !this.planChanged(q) ? " disabled" : ""}>${esc(T("Save plan"))}</button>${ptz ? `<p class="cptz">${esc(T("Car time zone"))} ${esc(ptz)}</p>` : ""}`;
+    const fld = (label, k, sign) => KIT.time({ icon: KIT.sign(sign), label: T(label), text: this.planClock(q[k]), value: q[k], attrs: { "data-plan-t": k }, disabled: !!dis });
+    /* Until full: no end time to set, so the End tile says that instead of a field */
+    const end = q.full ? `<div class="dk-tile cpfb"><small>${KIT.sign("stop")}${esc(T("End"))}</small><b>${esc(T("Until full"))}</b></div>` : fld("End", "end", "stop");
+    const line = (cls, attrs, icon, title, sub, subAttrs) => KIT.row({ tag: "button", icon: ico(icon), tone: "charge", title, sub, subAttrs, end: KIT.sw(), cls, attrs: { ...attrs, role: "switch", disabled: !!dis } });
+    d.innerHTML = `<div class="dk">${lk ? KIT.box(T("This plan was set in the Deepal app or in the car. Turn it off there first, then set it here."), { icon: ico("lock"), attrs: { "data-plan-locked": true } }) : denied ? KIT.box(T("You do not have permission to change the charge plan."), { icon: ico("lock"), attrs: { "data-plan-denied": true } }) : ""}
+      ${this.planDial(q, ico("bolt"))}
+      <div class="dk-two">${fld("Start", "start", "play")}${end}</div>
+      <div class="dk-why" data-plan-why role="status">${this.planWhyBox(q)}</div>
+      ${KIT.list([line("cpr", { "data-plan-sw": true, "aria-checked": String(!!q.on) }, "plan", T("Scheduled charging"), this.planSub(q), { "data-plan-sub": true }), line("cpfull", { "data-plan-full": true, "aria-checked": String(!!q.full) }, "battery", T("Until full"), T("No end time"))])}
+      <button type="button" class="dk-go cpsave" data-plan-save${lk || denied || this.busy || !this.planOk(q) || !this.planChanged(q) ? " disabled" : ""}>${esc(T("Save"))}</button>${ptz ? `<p class="cptz">${esc(T("Car time zone"))} ${esc(ptz)}</p>` : ""}</div>`;
     const fb = d.querySelector("[data-plan-full]");
     if (fb) fb.addEventListener("click", () => { this.draft.full = !this.draft.full; this.planPaint(); d.querySelector("[data-plan-full]")?.focus({ preventScroll: true }); });
-    d.querySelectorAll("[data-plan-t]").forEach((i) => i.addEventListener("input", () => { this.draft[i.dataset.planT] = i.value; this.planSyncSave(); const sub = d.querySelector("[data-plan-sub]"); if (sub) sub.textContent = this.planSub(this.draft); }));
+    d.querySelectorAll("[data-plan-t]").forEach((i) => i.addEventListener("input", () => { this.draft[i.dataset.planT] = i.value; this.planSyncSave(); const sub = d.querySelector("[data-plan-sub]"); if (sub) sub.textContent = this.planSub(this.draft); this.planLive(d, this.draft, ico("bolt")); }));
+    /* what the car sent while a time field was open is taken when the field is left; later than the tap that left it, so the tap still counts */
+    d.querySelectorAll("[data-plan-t]").forEach((i) => i.addEventListener("blur", () => setTimeout(() => { if (this.planEl === d) this.planFollow(); }, 300)));
   }
   async planAct(b) {
     const q = this.draft; if (!q || this.busy || this.planReadOnly()) return;
     if (b.hasAttribute("data-plan-sw")) { /* update the nodes in place so the scroll position and a focused time field survive */
-      q.on = !q.on; b.classList.toggle("on", q.on); b.setAttribute("aria-checked", String(q.on));
-      const sw = b.querySelector(".sw"); if (sw) sw.classList.toggle("on", q.on);
+      q.on = !q.on; b.setAttribute("aria-checked", String(q.on));
+      this.planLive(this.planEl, q, ico("bolt"));
       const sub = b.querySelector("[data-plan-sub]"); if (sub) sub.textContent = this.planSub(q);
       this.planSyncSave();
       return;
     }
-    const problem = this.planProblem(q);
+    /* the car changed a field while the person was typing (the window follows only after the field is left): never send the old value */
+    const news = this.planNews(q, this.seen, false), problem = this.planProblem(q);
+    if (news === "paint") { const d = this.planEl; this.planPaint(); d?.querySelector("[data-plan-save]")?.focus({ preventScroll: true }); return this.deps.toast(problem || T("The plan changed in the car. Check it and press Save again."), problem ? "error" : "warn"); }
     if (problem) return this.deps.toast(problem, "error");
     this.deps.closeSheet(); /* the window closes at once; a failure shows as a toast */
     try { await this.planSend(q); } catch (err) { this.deps.failToast(err); }
@@ -7127,7 +7967,7 @@ class CompanionCharging {
     if (!tm.test(q.end)) return T("Choose a start and end time.");
     const gap = this.planGap(q.start, q.end);
     if (gap === 0) return T("The end time must be different from the start time.");
-    if (gap < PLAN_MIN_MINUTES) return T("The end time must be at least 5 minutes after the start time.");
+    if (gap < PLAN_MIN_MINUTES) return T("The end time must be at least 30 minutes after the start time.");
     if (gap > PLAN_MAX_MINUTES) return T("The end time must be at most 1435 minutes (23 hours 55 minutes) after the start time.");
     return "";
   }
@@ -7137,9 +7977,10 @@ class CompanionCharging {
   async planSend(q) {
     const full = !!q.full, tm = /^\d\d:\d\d$/;
     /* The car service always needs an end time; with "until full" the switch replaces it, so the backend uses the
-       stored end or start + 8 h. The card computes that fallback only when there is no Companion backend. */
+       stored end or start + 8 h. The card computes that fallback only when there is no Companion backend.
+       A plan that is switched off keeps its own end, however short it is. */
     const old = this.planTime("charge_schedule_end"), plus8 = UI.fromMinutes((UI.toMinutes(q.start) ?? NaN) + 480);
-    const usable = (t) => { const gap = tm.test(t) ? this.planGap(q.start, t) : -1; return gap >= PLAN_MIN_MINUTES && gap <= PLAN_MAX_MINUTES; };
+    const usable = (t) => { const gap = tm.test(t) ? this.planGap(q.start, t) : -1; return gap >= (q.on ? PLAN_MIN_MINUTES : 1) && gap <= PLAN_MAX_MINUTES; };
     const fallback = usable(q.end) ? q.end : (usable(old) ? old : plus8);
     const change = this.planFullHas() && full !== this.planFull(), open = this.planEndless(q);
     const h = this.deps.hass();
@@ -7193,18 +8034,18 @@ class CompanionCharging {
     const eta = tg && tg.eta && !tg.reached ? ` · ≈${UI.clock(tg.eta, this.deps.hass())}` : "";
     const vals = { waiting: `${g}%${eta}`, stopped: T("Stopped"), paused: T("Paused"), would_stop: T("Dry run"), failed: T("Failed"), unavailable: T("Unavailable"), no_target: T(i.target_full || g >= 100 ? "Target 100%" : "No target") };
     const val = vals[i.phase]; if (val === undefined) return "";
-    return `<div class="tile" data-cl-tile="${esc(i.phase)}" role="button" tabindex="0" title="${esc(T("Charger limit"))}">${ico("bolt")}<div><div class="v">${esc(val)}${num ? `<small>${esc(num)}</small>` : ""}</div><div class="l">${esc(T("Charger limit"))}</div></div></div>`;
+    return `<div class="tile" data-cl-tile="${esc(i.phase)}" role="button" tabindex="0" title="${esc(T("Charger limit"))}">${ico("bolt")}<div><div class="v"${i.phase === "waiting" ? "" : " data-txt"}>${esc(val)}${num ? ` <small>${esc(num)}</small>` : ""}</div><div class="l" title="${esc(T("Charger limit"))}"><span>${esc(T("Charger limit"))}</span></div></div></div>`;
   }
   clResume() {
     const h = this.deps.hass();
     if (this.deps.preview() || !h || !h.companionRequest) return;
-    Promise.resolve(h.companionRequest("charger_limit_resume")).catch(() => {}).finally(() => { this.clAt = 0; this.clFetch(true); });
+    Promise.resolve(h.companionRequest("charger_limit_resume")).catch((err) => this.deps.failToast(err)).finally(() => { this.clAt = 0; this.clFetch(true); });
   }
 }
 /* The Control Center's plan editor reuses this class for the plan state and commands (no second implementation). */
 if (window.__DEEPAL_COMPANION_UI) window.__DEEPAL_COMPANION_UI.ChargingControls = CompanionCharging;
 
-/* Energy tile for one card: the battery/fuel tile in the stats row (ring or half gauge, ranges, SOC and fuel %, charge-limit tick, charging roll), its exclusive styles and the animation-keeping write of the stats row. Pure functions: the card passes
+/* Energy tile for one card: the battery/fuel tile in the stats row (ring, half gauge, liquid or two rings; ranges, SOC and fuel %, charge-limit tick, charging roll), its exclusive styles and the animation-keeping write of the stats row. Pure functions: the card passes
    its values in (energyTileMarkup) and the charger limit comes from Charging Controls as limitOn; the plan button is its markup.
    Function declarations, so the card stylesheet can include energyTileCss() although this file comes later in the bundle. */
 function energyTileCss() {
@@ -7215,7 +8056,7 @@ function energyTileCss() {
 .gauge .fu { stroke: rgb(var(--ds-fu)); transition: stroke-dasharray .8s ease; }
 .gauge .c { position:absolute; inset:0; display:grid; place-items:center; font-size:29px; font-weight:700; letter-spacing:-.03em; color: var(--ds-fg); }
 .gauge .c { display:flex; flex-direction:column; justify-content:center; align-items:center; line-height:1.05; }
-.gauge .c .gf { display:inline-flex; align-items:center; gap:2px; font-size:15px; font-weight:700; letter-spacing:-.02em; margin-top:2px; } .gauge .c .gf svg.i { width:14px; height:14px; transform:none; overflow:visible; }
+.gauge .c .gf { display:inline-flex; align-items:center; gap:2px; font-size:15px; font-weight:700; letter-spacing:-.02em; margin-top:2px; } .gauge .c .gf svg.i { width:14px; height:14px; transform:none; overflow:visible; } .t2.batt .gf > i { display:inline-flex; font-style:normal; color:rgb(var(--ds-fu)); } /* the icon carries the level colour, the number stays readable text */
 .gauge .c small { font-size:12px; font-weight:500; color: var(--ds-fg2); }
 .gauge .c .lim { margin-top:2px; font-size:10.5px; font-weight:500; letter-spacing:0; line-height:1.2; color: var(--ds-fg2); white-space:nowrap; } .gauge .c .lim b { font-weight:700; color: var(--ds-fg); opacity:.85; } /* charge limit under the fuel percentage: quiet text, the value a little stronger */
 .gauge .c.hl { padding-bottom:16px; box-sizing:border-box; } .t2.batt { position:relative; }
@@ -7223,7 +8064,7 @@ function energyTileCss() {
 .hg { position:relative; width:100%; margin-top:6px; pointer-events:none; }
 .t2 .lg.hv { flex-direction:row; justify-content:space-between; gap:6px; margin-top:6px; }
 @container (min-width: 250px) { .t2.batt[data-eui=gauge] > .lg:not(.hv) { display:flex; } .t2 .lg.hv { display:none; } .hg { position:absolute; right:-4px; bottom:6px; width:68%; margin:0; } }
-.hg svg { display:block; width:100%; overflow:visible; }
+.hg svg { display:block; width:100%; overflow:visible; } .hg line.tg { stroke:rgb(var(--ds-info)); stroke-width:3; stroke-linecap:round; } .hg line.tg.off { stroke:var(--ds-fg2); }
 .hg > svg path { fill:none; stroke-width:12; stroke-linecap:round; } .hg .tr { stroke: var(--ds-line); } .hg .ev { stroke: rgb(var(--ds-ev)); filter: drop-shadow(0 0 4px rgba(var(--ds-ev), .5)); transition: stroke-dasharray .8s ease; } .hg .fu { stroke: rgb(var(--ds-fu)); transition: stroke-dasharray .8s ease; }
 .hg .fg { stroke: rgb(var(--ds-ev)); opacity:.28; } .hg .fp { stroke: rgb(var(--ds-ev)); filter: drop-shadow(0 0 3px rgba(var(--ds-ev), .9)); animation: ds-chgflow 2.4s cubic-bezier(.45,.05,.55,.95) infinite, ds-chgfade 2.4s linear infinite; }
 .hg .c { position:absolute; left:0; right:0; bottom:0; display:flex; flex-direction:column; align-items:center; line-height:1.05; font-size:clamp(19px, 12.5cqw, 28px); font-weight:700; letter-spacing:-.03em; color: var(--ds-fg); }
@@ -7233,7 +8074,7 @@ function energyTileCss() {
 /* Edge-mounted like the Temperature tile's power button: the same size (112 px circle, box 114 px) on every tile width, a small
    part cut by the bottom edge, and 3 % past the right edge on roomy tiles, up to 14 % where the text needs the room (only the outer ring; the percentages and the petrol ring stay
    whole). It only shrinks on narrow tiles, so the left column keeps its text clear. */
-.t2.batt[data-eui=liquid]::before, .lq { --lqd:clamp(56px, max(calc(113cqw - 68px), calc(200cqw - 196px)), 114px); }
+.t2.batt[data-eui=liquid]::before, .lq { --lqd:clamp(66px, max(calc(57cqw + 5px), calc(113cqw - 68px), calc(200cqw - 196px)), 114px); }
 .t2.batt[data-eui=liquid]::before { content:""; float:right; width:0; height:calc(var(--lqd) + 17px); } /* a few px taller than a plain tile, so a long status line clears the circle; also when idle, so nothing shifts */
 .lq { position:absolute; right:clamp(calc(var(--lqd) * -.14), calc(50cqw - 96px), calc(var(--lqd) * -.035)); bottom:calc(var(--lqd) / -12); width:var(--lqd); height:var(--lqd); pointer-events:none; }
 .lq svg { display:block; width:100%; height:100%; overflow:visible; }
@@ -7247,13 +8088,33 @@ function energyTileCss() {
 .lq[data-on="1"] .lq-gh { animation:lq-d1 5.6s linear infinite reverse; }
 .lq[data-on="1"] .lq-b { animation:lq-rise var(--bd,2.4s) linear infinite; animation-delay:var(--bl,0s); }
 .lq .c { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:center; line-height:1.05; font-size:calc(var(--lqd) * .23); font-weight:700; letter-spacing:-.03em; color:var(--ds-fg); font-variant-numeric:tabular-nums; }
-.lq .c small { font-size:.43em; font-weight:600; margin-left:1px; } .lq .c .lc { font-size:clamp(10px, calc(var(--lqd) * .095), 13px); font-weight:700; letter-spacing:.01em; opacity:1; margin-bottom:1px; max-width:100%; white-space:nowrap; } .lq .c .gf { display:inline-flex; align-items:center; font-size:clamp(8.5px, calc(var(--lqd) * .115), 15px); font-weight:700; margin-top:1px; }
+.lq .c small { font-size:.5em; font-weight:600; margin-left:1px; } .lq .c .lc { font-size:clamp(10px, calc(var(--lqd) * .095), 13px); font-weight:700; letter-spacing:.01em; opacity:1; margin-bottom:1px; max-width:100%; white-space:nowrap; } .lq .c .gf { display:inline-flex; align-items:center; font-size:clamp(11px, calc(var(--lqd) * .125), 15px); font-weight:700; margin-top:1px; } .lq .c .gf small { font-size:.8em; }
 .lq .c .gf i { display:inline-flex; margin-right:2px; font-style:normal; } .lq .c .gf svg.i { width:1em; height:1em; transform:none; overflow:visible; }
 /* very narrow tiles (circle under 80 px): "Charging" is left to the status line above */
-@container (max-width: 121.9px) { .lq .c .lc { display:none; } }
+@container (max-width: 121.9px) { .lq .c .lc { display:none; } .lq .c > span:not(.gf) > small { font-size:.43em; } .lq .c .gf small { font-size:.72em; } }
 @keyframes lq-d1 { from { transform:translateX(0); } to { transform:translateX(-24px); } } @keyframes lq-d2 { from { transform:translateX(0); } to { transform:translateX(-18px); } } @keyframes lq-d3 { from { transform:translateX(0); } to { transform:translateX(-14px); } }
 @keyframes lq-rise { 0% { transform:translate(0,0); opacity:0; } 15% { opacity:1; } 70% { opacity:.85; } 100% { transform:translate(calc(var(--dx,0) * 1px), calc(var(--lh,10) * -1px)); opacity:0; } }
-@media (prefers-reduced-motion: reduce) { .hg .fp { animation:none; opacity:0; } .lq[data-on="1"] .lq-w, .lq[data-on="1"] .lq-m, .lq[data-on="1"] .lq-b, .lq[data-on="1"] .lq-gh { animation:none; } .lq .lq-wv { transition:none; } }
+/* Two rings: the battery in bars and the petrol as a smooth line, each with its range under it. Without petrol: one large ring beside its range.
+   Every size follows the tile's inner width (99 px on a 296 px card, 155 px at 390 px), so the tile keeps its height while charging. */
+.t2.batt[data-eui=rings] { --keep:100%; box-sizing:border-box; display:flex; flex-direction:column; min-height:142px; padding-bottom:10px; } ha-card[data-scheme=light] .t2.batt[data-eui=rings] { --keep:56%; }
+.t2w > .t2.batt[data-eui=rings] .tt { font-size:clamp(12px, 11.2cqw, 14.5px); line-height:17px; white-space:nowrap; } .t2.batt[data-eui=rings] .ts.chg { max-width:none; margin-top:5px; font-size:13px; line-height:17px; }
+.t2.batt[data-eui=rings] .ts.chg :is(.cw3, .cw) { height:17px; line-height:17px; } .t2.batt[data-eui=rings] .ts.chg .rl3 > b { height:17px; line-height:17px; }
+.er { --d:clamp(44px, calc(50cqw - 5px), 66px); flex:1; display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:end; justify-items:center; font-variant-numeric:tabular-nums; } .ts.chg ~ .er { --d:clamp(44px, calc(50cqw - 5px), 56px); }
+.er .ev, .er.ev { --c:rgb(var(--ds-ev)); } .er .fu { --c:var(--series-fuel); } .er[data-low="1"] .fu { --c:rgb(var(--ds-fu)); } /* petrol has its own colour (as in the charts) until it is low */
+.er-c { display:grid; justify-items:center; gap:6px; min-width:0; } .ts.chg ~ .er .er-c { gap:4px; }
+.er-g { position:relative; width:var(--d); height:var(--d); } .er-g svg { display:block; width:100%; height:100%; overflow:visible; }
+.er-g > b { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:calc(var(--d) * .28); font-weight:680; letter-spacing:-.035em; color:var(--ds-fg); } .er-g small { margin-left:1px; padding-top:.35em; font-size:.58em; font-weight:500; letter-spacing:0; color:var(--ds-fg2); }
+.er-g .dk-s.go { opacity:.3; animation:er-run 2.4s ease-in-out infinite; animation-delay:calc(var(--i) * .16s - 4.8s); } @keyframes er-run { 0%,100% { opacity:.2; } 35% { opacity:1; } }
+.er-g .dk-mark { fill:rgb(var(--ds-info)); } .er-g .off .dk-mark { fill:var(--ds-fg2); } .er-t, .er-v { fill:none; stroke:var(--ds-line); stroke-width:7; } .er-v { stroke:var(--c); stroke-linecap:round; }
+.er-n { display:inline-flex; align-items:center; gap:3px; height:16px; font-size:clamp(11.5px, 9.5cqw, 13.5px); line-height:16px; white-space:nowrap; } .er-n .i { --is:1.04em; color:color-mix(in srgb, var(--c) var(--keep), var(--ds-fg)); } .er-n b { font-weight:680; letter-spacing:-.02em; color:var(--ds-fg); } .er-n small { font-size:.84em; color:var(--ds-fg2); }
+.er.one { --d:clamp(60px, 57cqw, 88px); grid-template-columns:1fr auto; gap:6px; } .ts.chg ~ .er.one { --d:clamp(60px, 57cqw, 76px); }
+.er.one .er-n { display:grid; justify-self:start; justify-items:start; gap:2px; height:auto; font-size:clamp(18px, 16cqw, 25px); line-height:1; } .er.one .er-n .i { --is:.8em; margin-left:-2px; } .er.one .er-n small { font-size:13px; line-height:14px; }
+@container (min-width: 190px) { .er:not(.one) .er-n { font-size:14.5px; } }
+@container (max-width: 125px) { .er:not(.one) { gap:5px; } .er-n { gap:2px; } .er-n small { font-size:.8em; } }
+@container (max-width: 115px) { .er:not(.one) { margin-inline:-5px; } } /* a range of four digits keeps clear of the other one */
+/* narrow tile: the two 24 px buttons stand as far apart as the title allows, so each has a finger-sized area that does not reach the other */
+@container energy (max-width: 150px) { .t2w:has(> [data-eui=rings]) > .cpb { --cr:clamp(32px, calc(100cqw - 95px), 41px); } .t2w > .t2.batt[data-eui=rings] .tt { letter-spacing:-.03em; } .t2w:has(> [data-eui=rings]) > .cpb::before { inset:-11px -19px -11px calc(29px - var(--cr)); } .t2w:has(> [data-eui=rings]) > .cpb + .cpl { right:var(--cr); } .t2w:has(> [data-eui=rings]) > .cpb + .cpl::before { inset:-11px -1px -11px -21px; } }
+@media (prefers-reduced-motion: reduce) { .er-g .dk-s.go { animation:none; } .hg .fp { animation:none; opacity:0; } .lq[data-on="1"] .lq-w, .lq[data-on="1"] .lq-m, .lq[data-on="1"] .lq-b, .lq[data-on="1"] .lq-gh { animation:none; } .lq .lq-wv { transition:none; } }
 `;
 }
 /* Liquid style: the outer ring is the reservoir (a 100-unit circle, outer radius 49, inner radius 37). */
@@ -7272,7 +8133,7 @@ function energyLiquidY(pct) {
   return 50 - (lo + hi) / 2;
 }
 /* The tile markup. m: bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging, leftTxt, remaining (charge time left), chargeTarget,
-   limitOn, energyUi, energySheet, chgRoll, batteryId, planButton, limitButton. */
+   limitOn, energyUi, energySheet, chgRoll, batteryId, planButton, limitButton; only the two rings use fuelLow; every design writes rangeUnit and fuelUnit. */
 function energyTileMarkup(m) {
   const { bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging, leftTxt, remaining, chargeTarget, limitOn, energyUi, energySheet, chgRoll: rollOn, batteryId, planButton, limitButton } = m;
   const num = (n) => (n === null ? "--" : Math.round(n)), cl = (x) => (x === null ? 0 : Math.min(100, Math.max(0, x)));
@@ -7301,7 +8162,7 @@ function energyTileMarkup(m) {
        still to fill (none at 100 %, once the level has reached it, or without a reading; grey while the limit is off). Like the
        other waves it drifts only while charging. */
     const ghost = pct !== null && tgState && tgState.goal < 100 && pct < tgState.goal ? `<g class="lq-lm" style="transform:translateY(${f2(energyLiquidY(tgState.goal))}px)"><g class="lq-wv">${wave(24, 2.4, clOn ? "" : "off", "lq-gh")}</g></g>` : "";
-    const fuelRing = fu ? `<circle class="lq-fr" cx="50" cy="50" r="33.4"/><circle class="lq-fu" cx="50" cy="50" r="33.4" pathLength="100" stroke-dasharray="${f2(fuelPct === null ? 0 : cl(fuelPct))} 100" transform="rotate(-90 50 50)"/>` : "";
+    const fuelRing = fu ? `<circle class="lq-fr" cx="50" cy="50" r="33.4"/>${cl(fuelPct) > 0 ? `<circle class="lq-fu" cx="50" cy="50" r="33.4" pathLength="100" stroke-dasharray="${f2(cl(fuelPct))} 100" transform="rotate(-90 50 50)"/>` : ""}` : "";
     return `<div class="lq" data-on="${on ? 1 : 0}" data-y="${f2(y)}" data-ev="${f2(pct === null ? 0 : pct)}" data-fu="${f2(fu && fuelPct !== null ? cl(fuelPct) : 0)}" aria-hidden="true"><svg viewBox="0 0 100 100">
           <defs><clipPath id="__lqid"><path clip-rule="evenodd" d="${ring}"/></clipPath><clipPath id="__lqidc"><circle cx="50" cy="50" r="${fu ? 31 : 36}"/></clipPath></defs>
           <path class="lq-tr" fill-rule="evenodd" d="${ring}"/>
@@ -7310,23 +8171,41 @@ function energyTileMarkup(m) {
           <path class="lq-edge" d="${ring}"/>${fuelRing}</svg>
           <div class="c">${on ? `<span class="lc">${esc(T("Charging"))}</span>` : ""}<span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${fu ? `<span class="gf"><i style="color:rgb(${fuRgb})">${ico("fuel")}</i>${fuelPct === null ? "--" : Math.round(cl(fuelPct))}<small>%</small></span>` : ""}</div></div>`;
   })();
+  const gf = fu ? `<span class="gf"><i>${ico("fuel")}</i>${fuelPct === null ? "--" : Math.round(cl(fuelPct))}<small>%</small></span>` : "";
   const hgR = fu ? 88 : 82, hgD = (r) => `M${100 - r} 100A${r} ${r} 0 0 1 ${100 + r} 100`, hgEnd = cl(bat) * 3.6;
-  const hgArc = (r, p, cls) => `<path class="tr" d="${hgD(r)}" pathLength="360"/><path class="${cls}" d="${hgD(r)}" pathLength="360" stroke-dasharray="${f1(cl(p) * 3.6)} 360"/>`;
+  /* an empty or unknown value draws no arc: a zero-long line with round ends would leave a coloured dot */
+  const hgArc = (r, p, cls) => `<path class="tr" d="${hgD(r)}" pathLength="360"/>${cl(p) > 0 ? `<path class="${cls}" d="${hgD(r)}" pathLength="360" stroke-dasharray="${f1(cl(p) * 3.6)} 360"/>` : ""}`;
+  const hgMark = tgState && tgState.goal < 100 ? (() => { const a = Math.PI * (1 - tgState.goal / 100), at = (r) => [f1(100 + r * Math.cos(a)), f1(100 - r * Math.sin(a))], [x1, y1] = at(hgR - 4), [x2, y2] = at(hgR + 4); return `<line class="${clOn ? "tg" : "tg off"}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`; })() : ""; /* the charging target, as on the ring */
   const hgFlow = charging && bat !== null && bat < 99.5 ? `<path class="fg" d="${hgD(hgR)}" pathLength="360" stroke-dasharray="${f1(360 - hgEnd)} 360" stroke-dashoffset="-${f1(hgEnd)}"/><path class="fp" d="${hgD(hgR)}" pathLength="360" stroke-dasharray="25 360" style="--fs:-${f1(hgEnd)};--fe:-${f1(Math.max(hgEnd, 335))}"/>` : "";
-  const halfGauge = energyUi === "gauge" ? `<div class="lg"><span style="color:rgb(${evRgb})">${ico("bolt")}<b>${num(range)}</b><small>km</small></span>${fu ? `<span style="color:rgb(${fuRgb})">${ico("fuel")}<b>${num(fuel)}</b><small>km</small></span>` : ""}</div><div class="hg"><svg viewBox="0 0 200 106" aria-hidden="true">${hgArc(hgR, bat === null ? 0 : bat, "ev")}${hgFlow}${fu ? hgArc(66, fuelPct === null ? 0 : fuelPct, "fu") : ""}</svg><div class="c"><span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${fu ? `<span class="gf" style="color:rgb(${fuRgb})">${ico("fuel")}${fuelPct === null ? "--" : Math.round(cl(fuelPct))}<small>%</small></span>` : ""}</div></div><div class="lg hv"><span style="color:rgb(${evRgb})">${ico("bolt")}<b>${num(range)}</b><small>km</small></span>${fu ? `<span style="color:rgb(${fuRgb})">${ico("fuel")}<b>${num(fuel)}</b><small>km</small></span>` : ""}</div>` : "";
+  const halfGauge = energyUi === "gauge" ? `<div class="lg"><span style="color:rgb(${evRgb})">${ico("bolt")}<b>${num(range)}</b><small>${esc(m.rangeUnit || "km")}</small></span>${fu ? `<span style="color:rgb(${fuRgb})">${ico("fuel")}<b>${num(fuel)}</b><small>${esc(m.fuelUnit || "km")}</small></span>` : ""}</div><div class="hg"><svg viewBox="0 0 200 106" aria-hidden="true">${hgArc(hgR, bat === null ? 0 : bat, "ev")}${hgFlow}${hgMark}${fu ? hgArc(66, fuelPct === null ? 0 : fuelPct, "fu") : ""}</svg><div class="c"><span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${gf}</div></div><div class="lg hv"><span style="color:rgb(${evRgb})">${ico("bolt")}<b>${num(range)}</b><small>${esc(m.rangeUnit || "km")}</small></span>${fu ? `<span style="color:rgb(${fuRgb})">${ico("fuel")}<b>${num(fuel)}</b><small>${esc(m.fuelUnit || "km")}</small></span>` : ""}</div>` : "";
+  /* Two rings: a known value above zero lights at least one bar, and a running charge always has one bar on its way; nothing is drawn for 0 or unknown */
+  const shown = (n) => (n === null ? "--" : haNumber(m.hass, Math.round(n)) || String(Math.round(n)));
+  const erMarkup = (() => {
+    if (energyUi !== "rings") return "";
+    const N = 24, on = charging && bat !== null && bat < 99.5;
+    const lit = cl(bat) > 0 ? Math.min(on ? N - 1 : N, Math.max(1, Math.round((cl(bat) / 100) * N))) : 0, upTo = tgState && !tgState.reached ? tgState.goal : 100;
+    const bars = KIT.segments({ n: N, bar: [19.2, 26.4], to: lit / N, mark: tgState && tgState.goal < 100 ? tgState.goal / 100 : null, run: on ? { from: lit / N, to: Math.max(lit + 1, Math.round((upTo / 100) * N)) / N } : null });
+    const line = `<circle class="er-t" cx="50" cy="50" r="44"/>${cl(fuelPct) > 0 ? `<circle class="er-v" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="${f1(Math.max(0.1, fuelPct >= 99.5 ? 100 : cl(fuelPct) - 2))} 100" transform="rotate(-86 50 50)"/>` : ""}`; /* the round ends add the 2 % */
+    const ring = (box, art, pct, off) => `<div class="er-g"><svg${off ? ' class="off"' : ""} viewBox="${box}" aria-hidden="true">${art}</svg><b>${pct === null ? "--" : Math.round(cl(pct))}<small>%</small></b></div>`;
+    const way = (icon, n, unit) => `<span class="er-n">${ico(icon)}<b>${shown(n)}</b><small>${esc(unit || "km")}</small></span>`;
+    const ev = ring("0 0 240 240", bars, bat, !clOn), evWay = way("bolt", range, m.rangeUnit);
+    return fu ? `<div class="er" data-low="${m.fuelLow ? 1 : 0}"><div class="er-c ev">${ev}${evWay}</div><div class="er-c fu">${ring("0 0 100 100", line, fuelPct)}${way("fuel", fuel, m.fuelUnit)}</div></div>` : `<div class="er one ev">${evWay}${ev}</div>`;
+  })();
+  /* the two numbers of each ring need their name when they are read aloud */
+  const erLabel = energyUi !== "rings" ? "" : [charging ? T("Charging now") : "", `${T("Battery")} ${num(bat)}%, ${shown(range)} ${m.rangeUnit || "km"}`, fu ? `${T("Petrol")} ${num(fuelPct === null ? null : cl(fuelPct))}%, ${shown(fuel)} ${m.fuelUnit || "km"}` : ""].filter(Boolean).join(" · ");
   /* the Energy tile rolls through its lines while charging: Charging now · time left · charging target (when set) */
   const rollTarget = tgState ? (tgState.reached ? T("Target reached") : tgState.goal >= 100 ? (tgState.eta ? T("Full at {0}", UI.clock(tgState.eta, m.hass)) : T("Target") + " 100%") : (tgState.eta ? T("{0}% at ~{1}", tgState.goal, UI.clock(tgState.eta, m.hass)) : T("Target") + " " + tgState.goal + "%")) : null;
   const rollLines = [T("Charging now")].concat(rollOn !== false && leftTxt ? [T("{0} left", leftTxt)] : [], rollOn !== false && rollTarget ? [rollTarget] : []);
   const rollMarkup = (lines) => lines.length < 2 ? `<b>${esc(lines[0])}</b>` : lines.length === 2 ? `<span class="cw" style="--d:0s"><b class="cf cf1">${esc(lines[0])}</b><b class="cf cf2">${esc(lines[1])}</b></span>` : `<span class="cw3"><span class="rl3">${[...lines, lines[0]].map((x) => `<b>${esc(x)}</b>`).join("")}</span></span>`;
   const chgRoll = charging ? rollMarkup(rollLines) : "";
-  return `<div class="t2w"><div class="t2 batt"${energyUi === "gauge" || energyUi === "liquid" ? " data-eui=\"" + energyUi + "\"" : ""} data-ent="${esc(batteryId)}"${energySheet !== false ? ` data-energy="1" data-hold="${esc(JSON.stringify({ action: "more-info", entity: batteryId }))}"` : ""} role="button" tabindex="0">
+  return `<div class="t2w"><div class="t2 batt"${["gauge", "liquid", "rings"].includes(energyUi) ? ` data-eui="${energyUi}"` : ""}${erLabel ? ` aria-label="${esc(erLabel)}"` : ""} data-ent="${esc(batteryId)}"${energySheet !== false ? ` data-energy="1" data-hold="${esc(JSON.stringify({ action: "more-info", entity: batteryId }))}"` : ""} role="button" tabindex="0">
         <div class="tt">${esc(fu ? T("Energy") : T("Battery"))}</div>
         ${charging ? `<div class="ts chg">${chgRoll}${chgSub ? `<br><span class="sub">${chgSub}</span>` : ""}</div>` : ""}
-        ${energyUi === "gauge" ? halfGauge : `<div class="lg"><span style="color:rgb(${evRgb})">${ico("bolt")}<b>${num(range)}</b><small>km</small></span>${fu ? `<span style="color:rgb(${fuRgb})">${ico("fuel")}<b>${num(fuel)}</b><small>km</small></span>` : ""}</div>
+        ${energyUi === "rings" ? erMarkup : energyUi === "gauge" ? halfGauge : `<div class="lg"><span style="color:rgb(${evRgb})">${ico("bolt")}<b>${num(range)}</b><small>${esc(m.rangeUnit || "km")}</small></span>${fu ? `<span style="color:rgb(${fuRgb})">${ico("fuel")}<b>${num(fuel)}</b><small>${esc(m.fuelUnit || "km")}</small></span>` : ""}</div>
         ${energyUi === "liquid" ? lqMarkup : `<div class="gauge"><svg viewBox="0 0 100 100" aria-hidden="true">
-          <circle class="tr" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(o1 - o0)} 360" stroke-dashoffset="-${f1(o0)}"/><circle class="ev" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(oEnd - o0)} 360" stroke-dashoffset="-${f1(o0)}"/>${flow}${tgMark}
-          ${fu ? `<circle class="tr" cx="50" cy="50" r="33" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(i1 - i0)} 360" stroke-dashoffset="-${f1(i0)}"/><circle class="fu" cx="50" cy="50" r="33" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(at(i0, i1, fuelPct) - i0)} 360" stroke-dashoffset="-${f1(i0)}"/>` : ""}</svg>
-          <div class="c"><span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${fu ? `<span class="gf" style="color:rgb(${fuRgb})">${fuelPct === null ? "--" : Math.round(cl(fuelPct))}<small>%</small></span>` : ""}</div></div>`}`}</div>${planButton}${limitButton || ""}</div>`;
+          <circle class="tr" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(o1 - o0)} 360" stroke-dashoffset="-${f1(o0)}"/>${cl(bat) > 0 ? `<circle class="ev" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(oEnd - o0)} 360" stroke-dashoffset="-${f1(o0)}"/>` : ""}${flow}${tgMark}
+          ${fu ? `<circle class="tr" cx="50" cy="50" r="33" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(i1 - i0)} 360" stroke-dashoffset="-${f1(i0)}"/>${cl(fuelPct) > 0 ? `<circle class="fu" cx="50" cy="50" r="33" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(at(i0, i1, fuelPct) - i0)} 360" stroke-dashoffset="-${f1(i0)}"/>` : ""}` : ""}</svg>
+          <div class="c"><span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${gf}</div></div>`}`}</div>${planButton}${limitButton || ""}</div>`;
 }
 /* Liquid style: the level and the fuel ring glide from the previous REPORTED reading to the new one (Web Animations on the
    fresh nodes). A rewrite of the row for another reason continues a running glide at its point. Nothing is ever animated past
@@ -7356,13 +8235,14 @@ function energyTilePaint(host, markup, charging) {
     /* Reading animations makes the browser recalculate every style, so it only happens while an effect is running (charging). */
     const phases=new Map(),running=charging||host._fx;
     if(running)for(const animation of host.getAnimations({subtree:true})){
-      if(animation.animationName){const times=phases.get(animation.animationName)||[];times.push(animation.currentTime);phases.set(animation.animationName,times);}
+      if(animation.animationName&&animation.animationName!=="ds-dash"){const times=phases.get(animation.animationName)||[];times.push(animation.currentTime);phases.set(animation.animationName,times);}
     }
     host._lqid||(host._lqid="lqc"+(energyTilePaint.ids=(energyTilePaint.ids||0)+1));
     host.innerHTML=markup.replaceAll("__lqid",host._lqid);host._markup=markup;host._fx=!!charging;
     energyLiquidMove(host);
+    /* A part that is new (one more bar on its way) joins the wave at the last known point of its effect. "ds-dash", the waiting arc, starts from the clock by itself. */
     if(running)for(const animation of host.getAnimations({subtree:true})){
-      const times=phases.get(animation.animationName);if(times?.length){const time=times.shift();if(time!==null)animation.currentTime=time;}
+      const times=phases.get(animation.animationName);if(times?.length){const time=times.length>1?times.shift():times[0];if(time!==null)animation.currentTime=time;}
     }
   }
 }
@@ -7425,6 +8305,9 @@ const FUEL=window.__DEEPAL_COMPANION_FUEL={
     else if(comma>=0)s=s.replace(',','.');
     return /^\d+(\.\d+)?$/.test(s)||/^\.\d+$/.test(s)?Number(s):NaN;
   },
+  /* An amount of money: one separator before exactly three digits is a thousands sign ("15.000" and "15,000" are fifteen thousand).
+     Litres never go through here: "31.437" litres is a real quantity. */
+  parseTotal(text){const s=String(text??'').trim();return /^[1-9]\d{0,2}[.,]\d{3}$/.test(s)?Number(s.replace(/[.,]/,'')):FUEL.parse(s);},
   fmt(hass,currency){
     const lang=hass?.locale?.language||'en',cur=currency||hass?.config?.currency||'EUR',f=haFmt(hass),nums=haNumberLocale(hass);
     const money=(value,digits,code)=>{const unit=code||cur;try{return new Intl.NumberFormat(nums,{style:'currency',currency:unit,...(digits?{minimumFractionDigits:digits,maximumFractionDigits:digits}:{})}).format(value);}catch(_){return new Intl.NumberFormat(nums,{maximumFractionDigits:digits||2}).format(value)+' '+unit;}};
@@ -7432,12 +8315,13 @@ const FUEL=window.__DEEPAL_COMPANION_FUEL={
     return {lang,money,symbol,
       price:(value,code)=>Number.isFinite(value)?money(value,3,code)+'/L':'–/L',
       litres:value=>new Intl.NumberFormat(nums,{maximumFractionDigits:1,minimumFractionDigits:1}).format(value)+' L',
+      level:value=>new Intl.NumberFormat(nums,{maximumFractionDigits:1}).format(value), /* a tank reading as text; input() below is only for the fields */
       input:(value,digits=2)=>Number.isFinite(value)?new Intl.NumberFormat(lang,{maximumFractionDigits:digits,useGrouping:false}).format(value):'',
       when:t=>f.dm(t)+' · '+f.hm(t),day:t=>f.dm(t),f};
   },
   quantityNote(row,fm){
     if(row.source==='manual')return T('Entered by hand');
-    const range=Number.isFinite(row.volume_before)&&Number.isFinite(row.volume_after)?' · '+fm.input(row.volume_before,1)+' → '+fm.input(row.volume_after,1)+' L':'';
+    const range=Number.isFinite(row.volume_before)&&Number.isFinite(row.volume_after)?' · '+fm.level(row.volume_before)+' → '+fm.level(row.volume_after)+' L':'';
     return (row.litres_corrected!=null?T('Corrected'):'≈ '+(row.source==='fuel_percent'?T('from fuel level'):T('Sensor estimate')))+range; /* fuel_percent: litres from the fuel level (%) and the tank capacity */
   },
   /* The inline fields: [Litres added][Total paid][✓] and the line below them. */
@@ -7448,7 +8332,7 @@ const FUEL=window.__DEEPAL_COMPANION_FUEL={
   },
   /* Read and check the fields; update the price preview and the ✓ button. */
   read(box,fm){
-    const get=name=>box.querySelector('[data-fp='+name+']'),litres=FUEL.parse(get('litres')?.value),total=FUEL.parse(get('total')?.value);
+    const get=name=>box.querySelector('[data-fp='+name+']'),litres=FUEL.parse(get('litres')?.value),total=FUEL.parseTotal(get('total')?.value);
     const okLitres=Number.isFinite(litres)&&litres>0&&litres<=250,okTotal=Number.isFinite(total)&&total>=0&&total<=100000;
     get('litres')?.parentElement.classList.toggle('bad',litres!==null&&!okLitres);get('total')?.parentElement.classList.toggle('bad',total!==null&&!okTotal);
     const price=box.querySelector('.fp-price');if(price)price.textContent=okLitres&&okTotal?fm.price(total/litres):'–/L';
@@ -7521,7 +8405,7 @@ CompanionRefuel.prototype.click=async function(node,event){
   const action=button.dataset.fs||'save',row=(this.d.prompt()?.rows||[]).find(r=>r.id===node.dataset.id),generation=this.d.generation();
   if(action==='toggle'){const open=!node.classList.contains('open');this.open(node,open);if(open){const total=node.querySelector('[data-fp=total]');total?.focus({preventScroll:true});}return;}
   if(action==='history'){
-    this.d.openFuelHistory();return;
+    this.d.openFuelHistory(row?.t);return;
   }
   if(!row)return;
   const fm=FUEL.fmt(this.d.hass());
@@ -7565,26 +8449,32 @@ FUEL.mountHistory=async function(body,card,ctx={}){
   const fuelLine=sum.count?[sum.count+' × '+fm.litres(sum.litres||0),sum.average_price!=null?fm.price(sum.average_price,sum.currency):'',sum.mixed?T('Different currencies are not added'):''].filter(Boolean).join(' · '):'';
   const acts=(admin?'<button type="button" class="cc-button fh-plus" data-fh="add">'+ico('plus')+esc(T('Add refuelling'))+'</button>':'')+(ctx.actions||'');
   /* ctx.merge (costs tab): one "This month" list, the caller's rows ({t, html}, display only) mixed with the refuellings by date, newest first */
-  const merge=ctx.merge,items=merge?[...data.rows.map(row=>({t:row.t,html:FUEL.rowHtml(row,fm,admin).replace('<div class="fh-row"','<div class="fh-row" role="listitem"')})),...(merge.rows||[])].sort((a,b)=>b.t-a.t):null;
-  const head=merge?(items.length?'<div class="fh-hd"><b>'+esc(merge.title)+'</b>'+(merge.note?'<small>'+esc(merge.note(items.length))+'</small>':'')+'</div>':'')
+  /* ctx.plain (Fuel & Refuelling window): the shared rows of every window, no heading (the window has its own) */
+  const plain=!!ctx.plain,merge=ctx.merge,items=merge?[...data.rows.map(row=>({t:row.t,html:FUEL.rowHtml(row,fm,admin).replace('<div class="fh-row"','<div class="fh-row" role="listitem"')})),...(merge.rows||[])].sort((a,b)=>b.t-a.t):null;
+  const head=plain?'':merge?(items.length?'<div class="fh-hd"><b>'+esc(merge.title)+'</b>'+(merge.note?'<small>'+esc(merge.note(items.length))+'</small>':'')+'</div>':'')
     :'<div class="fh-hd"><b>'+esc(T('Refuellings'))+'</b>'+(fuelLine?'<small>'+esc(fuelLine)+'</small>':'')+(sum.unpriced_count?'<span class="fh-pend">'+esc(T('{0} unpriced',sum.unpriced_count))+'</span>':'')+'</div>';
   box.innerHTML='<section class="fh-fuel" aria-label="'+esc(merge?merge.title:T('Fuel history'))+'">'+head
-    +'<p class="fh-note" data-fh-status hidden></p><div class="fh-list"'+(merge?' role="list"':'')+'>'+(merge?items.map(r=>r.html).join(''):data.rows.length?data.rows.map(row=>FUEL.rowHtml(row,fm,admin)).join(''):'<p class="fh-note">'+esc(T('No refuelling in this period'))+'</p>')+'</div>'
-    +(acts?'<div class="fh-acts">'+acts+'</div>':'')+(admin?'<div class="fh-new"></div>':'')+'</section>';
+    +'<p class="fh-note" data-fh-status hidden></p>'+(plain?(data.rows.length?'<div class="fh-list dk-list">'+data.rows.map(row=>FUEL.rowPlain(row,fm,admin)).join('')+'</div>':''):'<div class="fh-list"'+(merge?' role="list"':'')+'>'+(merge?items.map(r=>r.html).join(''):data.rows.length?data.rows.map(row=>FUEL.rowHtml(row,fm,admin)).join(''):'<p class="fh-note">'+esc(T('No refuelling in this period'))+'</p>')+'</div>')
+    +(plain?(admin?KIT.add(T('Add refuelling'),{'data-fh':'add','aria-expanded':'false'}):''):acts?'<div class="fh-acts">'+acts+'</div>':'')+(admin?'<div class="fh-new"></div>':'')+'</section>';
   const style=document.createElement('style');style.textContent=companionFuelCss;box.prepend(style);
   if(ctx.host)ctx.host.replaceChildren(box);else body.prepend(box);
   if(openFuel)box.scrollIntoView?.({block:'nearest'});
   const rows=new Map(data.rows.map(r=>[r.id,r])),status=box.querySelector('[data-fh-status]');
   const say=(text,alert,undo)=>{status.hidden=!text;status.textContent=text||'';status.setAttribute('role',alert?'alert':'status');if(undo){const b=document.createElement('button');b.type='button';b.dataset.fhUndo=undo;b.textContent=T('Undo');status.append(b);}};
+  const follow=t=>{state.month=monthStart(t);ctx.follow?.(t);}; /* the shown period moves to a refuelling saved outside it */
   const reload=ctx.reload||(()=>FUEL.mountHistory(body,card,{...ctx,data:null}));
   box.addEventListener('input',e=>{const ed=e.target.closest('.fh-edit');if(ed)FUEL.read(ed,fm);});
   box.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('.fh-edit input')){e.preventDefault();e.target.closest('.fh-edit').querySelector('[data-fp=save]')?.click();}});
   box.addEventListener('click',async e=>{
-    const b=e.target.closest('button');if(!b||b.disabled)return;
+    const b=e.target.closest('button')||(admin?e.target.closest('[data-refuel]')?.querySelector('[data-fh-edit]'):null);if(!b||b.disabled)return; /* anywhere on a refuelling opens what its pencil opens */
     if(b.dataset.fhUndo){try{await FUEL.request(card,'refuel_remove',{id:b.dataset.fhUndo,action:'restore',revision:Number(b.dataset.revision)});reload();}catch(error){say(tError(error.message||String(error)),true);}return;}
-    if(b.dataset.fh==='add'){const host=box.querySelector('.fh-new');if(host.firstChild){host.replaceChildren();return;}host.innerHTML='<div class="fh-edit" data-new="1">'+FUEL.editorHtml(null,fm,{when:FUEL.localInput(Date.now(),fm.f.timeZone)})+'</div>';FUEL.read(host.firstChild,fm);host.querySelector('[data-fp=litres]').focus();return;}
-    const edit=b.closest('.fh-edit'),line=b.closest('.fh-row');
-    if(b.dataset.fhEdit){const id=b.dataset.fhEdit,open=[...box.querySelectorAll('.fh-edit[data-id]')].find(n=>n.dataset.id===id);box.querySelectorAll('.fh-edit[data-id]').forEach(n=>n.remove());box.querySelectorAll('[data-fh-edit]').forEach(n=>n.setAttribute('aria-expanded','false'));if(open)return;const row=rows.get(id),node=document.createElement('div');node.className='fh-edit';node.dataset.id=id;node.innerHTML=FUEL.editorHtml(row,fm,{when:FUEL.localInput(row.t,fm.f.timeZone)})+'<div class="fp-links">'+(row.litres_corrected!=null?'<button type="button" data-fh-act="estimate">'+esc(T('Restore estimate'))+' ('+esc(fm.litres(row.litres_estimated))+')</button>':'')+(row.source!=='manual'?'<button type="button" data-fh-act="dismiss">'+esc(T('Not a refuelling'))+'</button>':'')+'<button type="button" data-fh-act="delete">'+esc(T('Delete'))+'</button></div>';node._fpRow=row;line.after(node);b.setAttribute('aria-expanded','true');FUEL.read(node,fm);node.querySelector('[data-fp=total]').focus({preventScroll:true});return;}
+    if(b.dataset.fh==='add'){const host=box.querySelector('.fh-new');b.setAttribute('aria-expanded',String(!host.firstChild));if(host.firstChild){host.replaceChildren();return;}host.innerHTML='<div class="fh-edit" data-new="1">'+FUEL.editorHtml(null,fm,{when:FUEL.localInput(Date.now(),fm.f.timeZone)})+'</div>';FUEL.read(host.firstChild,fm);host.querySelector('[data-fp=litres]').focus();return;}
+    const edit=b.closest('.fh-edit'),line=b.closest('[data-refuel]');
+    if(b.dataset.fhEdit){const id=b.dataset.fhEdit,open=[...box.querySelectorAll('.fh-edit[data-id]')].find(n=>n.dataset.id===id);
+      /* a typed value is never dropped by a tap on a row: only the editor's own pencil closes it unsaved */
+      const typed=[...box.querySelectorAll('.fh-edit[data-id]')].find(n=>[...n.querySelectorAll('input')].some(i=>i.value!==i.defaultValue));
+      if(typed&&!(typed===open&&e.target.closest('[data-fh-edit]'))){FUEL.error(typed,T('Save or close the open editor first.'));typed.scrollIntoView?.({block:'nearest'});return;}
+      box.querySelectorAll('.fh-edit[data-id]').forEach(n=>n.remove());box.querySelectorAll('[data-fh-edit]').forEach(n=>n.setAttribute('aria-expanded','false'));if(open)return;const row=rows.get(id),node=document.createElement('div');node.className='fh-edit';node.dataset.id=id;node.innerHTML=FUEL.editorHtml(row,fm,{when:FUEL.localInput(row.t,fm.f.timeZone)})+'<div class="fp-links">'+(row.litres_corrected!=null?'<button type="button" data-fh-act="estimate">'+esc(T('Restore estimate'))+' ('+esc(fm.litres(row.litres_estimated))+')</button>':'')+(row.source!=='manual'?'<button type="button" data-fh-act="dismiss">'+esc(T('Not a refuelling'))+'</button>':'')+'<button type="button" data-fh-act="delete">'+esc(T('Delete'))+'</button></div>';node._fpRow=row;line.after(node);b.setAttribute('aria-expanded','true');FUEL.read(node,fm);node.querySelector('[data-fp=total]').focus({preventScroll:true});return;}
     if(!edit||edit._fpBusy)return;
     const row=rows.get(edit.dataset.id);
     if(b.dataset.fhAct){
@@ -7602,8 +8492,8 @@ FUEL.mountHistory=async function(body,card,ctx={}){
     try{
       if(edit.dataset.new){
         const made=await FUEL.request(card,'refuel_create',{t:values.t,litres:values.litres,total:values.total,force:edit.dataset.force==='1'});
-        if(made.overlap){FUEL.busy(edit,false);FUEL.read(edit,fm);edit.dataset.force='1';const o=made.overlap;say(T('A detected refuelling on {0} is close to this time. Complete it instead, or tap ✓ again to add a separate one.',fm.when(o.t)));const go=document.createElement('button');go.type='button';go.textContent=T('Complete it');go.addEventListener('click',async()=>{state.month=monthStart(o.t);await reload();[...body.querySelectorAll('[data-fh-edit]')].find(n=>n.dataset.fhEdit===o.id)?.click();const ed=[...body.querySelectorAll('.fh-edit[data-id]')].find(n=>n.dataset.id===o.id);if(ed){ed.querySelector('[data-fp=litres]').value=fm.input(values.litres,2);ed.querySelector('[data-fp=total]').value=fm.input(values.total,2);FUEL.read(ed,fm);}});status.append(go);return;}
-        state.month=monthStart(values.t);
+        if(made.overlap){FUEL.busy(edit,false);FUEL.read(edit,fm);edit.dataset.force='1';const o=made.overlap;say(T('A detected refuelling on {0} is close to this time. Complete it instead, or tap ✓ again to add a separate one.',fm.when(o.t)));const go=document.createElement('button');go.type='button';go.textContent=T('Complete it');go.addEventListener('click',async()=>{follow(o.t);await reload();[...body.querySelectorAll('[data-fh-edit]')].find(n=>n.dataset.fhEdit===o.id)?.click();const ed=[...body.querySelectorAll('.fh-edit[data-id]')].find(n=>n.dataset.id===o.id);if(ed){ed.querySelector('[data-fp=litres]').value=fm.input(values.litres,2);ed.querySelector('[data-fp=total]').value=fm.input(values.total,2);FUEL.read(ed,fm);}});status.append(go);return;}
+        follow(values.t);
       }else{
         await FUEL.save(card,row,values);
       }
@@ -7611,6 +8501,13 @@ FUEL.mountHistory=async function(body,card,ctx={}){
       card._loadRemote?.(); /* the card strip follows at once */
     }catch(error){FUEL.busy(edit,false);FUEL.read(edit,fm);FUEL.error(edit,T('Could not save. Try again.')+' '+tError(error.message||String(error)));}
   });
+};
+/* The same refuelling as one line of the design kit: the whole line opens the editor, and a missing price asks for it. */
+FUEL.rowPlain=function(row,fm,admin){
+  const known=row.total!=null,note=row.source==='manual'?T('Entered by hand'):row.litres_corrected!=null?T('Corrected'):'';
+  const sub=[fm.f.dm(row.t)+', '+fm.f.hm(row.t),row.price_per_litre!=null?fm.price(row.price_per_litre,row.currency):'',note].filter(Boolean).join(' · ');
+  const end=known?KIT.value(fm.money(row.total,2,row.currency),{chev:admin}):KIT.pill(admin?T('Set price'):T('Not priced'),{tone:'warn',tag:'span'});
+  return KIT.row({icon:ico('fuel'),tone:'fuel',title:(['sensor','fuel_percent'].includes(row.quantity_source)?'≈ ':'')+fm.litres(row.litres),sub,end,tag:admin?'button':'div',attrs:{'data-refuel':row.id,'data-fh-edit':admin?row.id:null,'data-unpriced':!known,'aria-expanded':admin?'false':null}});
 };
 FUEL.rowHtml=function(row,fm,admin){
   const mark=row.source==='manual'?'<span class="fh-mk">'+esc(T('manual'))+'</span>':row.litres_corrected!=null?'<span class="fh-mk c">'+esc(T('corrected'))+'</span>':'<span class="fh-mk">≈ '+esc(row.source==='fuel_percent'?T('from fuel level'):T('estimate'))+'</span>';
@@ -7632,7 +8529,7 @@ function companionCurveUpdate(){
   if(this._chargingCurve){this._chargingCurve.update();return;}
   if(!this._curveLoad){
     const token={};this._curveLoad=token;
-    import('/deepal_companion/frontend/charging-curve.js?v=2.1.3&rev=20261219-02').then(module=>{
+    import('/deepal_companion/frontend/charging-curve.js?v=2.1.4&rev=20261225-13').then(module=>{
       if(this._curveLoad!==token||!this.isConnected)return;
       this._curveLoad=null;this._chargingCurve=module.mountCurve(this);this._chargingCurve.update();
     }).catch(()=>{if(this._curveLoad===token){this._curveLoad=null;this._toast('Charging curve could not be loaded.','error');}});
@@ -7791,7 +8688,7 @@ CompanionChargeCost.prototype.paint=function(state,demo){
     node.classList.toggle('tap',tap);
     const info=ico('plug')+'<span class="cc-main"><b class="cc-amount" data-cc-amount aria-live="polite" aria-atomic="true"></b><span class="cc-sub" data-cc-sub></span></span>';
     node.innerHTML=(tap?'<button type="button" class="cc-row" data-cc="change" title="'+esc(T('Change'))+'">'+info+ico('mdi:chevron-right')+'</button>':info)
-      +(showPicker?'<select aria-label="'+esc(T('Charging location'))+'"'+(state.busy?' disabled':'')+'><option value="">'+esc(T('Choose a location'))+'</option>'+options.map(item=>'<option value="'+esc(item.id)+'">'+esc(item.label)+'</option>').join('')+'</select><button type="button" class="cc-icon" data-cc="save" aria-label="'+esc(T('Save'))+'" title="'+esc(T('Save'))+'" disabled>'+ico('check')+'</button>'+((assigned||state.editing)?'<button type="button" class="cc-icon" data-cc="cancel" aria-label="'+esc(T('Cancel'))+'" title="'+esc(T('Cancel'))+'">'+ico('close')+'</button>':'')
+      +(showPicker?'<select aria-label="'+esc(T('Charging profile'))+'"'+(state.busy?' disabled':'')+'><option value="">'+esc(T('Choose a charging profile'))+'</option>'+options.map(item=>'<option value="'+esc(item.id)+'">'+esc(item.label)+'</option>').join('')+'</select><button type="button" class="cc-icon" data-cc="save" aria-label="'+esc(T('Save'))+'" title="'+esc(T('Save'))+'" disabled>'+ico('check')+'</button>'+((assigned||state.editing)?'<button type="button" class="cc-icon" data-cc="cancel" aria-label="'+esc(T('Cancel'))+'" title="'+esc(T('Cancel'))+'">'+ico('close')+'</button>':'')
         :'');
     if(showPicker){
       const select=node.querySelector('select');select.value=keep&&[...select.options].some(item=>item.value===keep)?keep:currentId;state.choice=select.value;
@@ -7877,6 +8774,15 @@ CompanionNotificationCard.prototype.destroy=function(){clearInterval(this.timer)
    lookups (deps): hasFuel(), chargerLimitTile(), plan() -> {on, text} | null, numeric(id) -> {v, stale}, str(id), fmtNum(n, d),
    unit(id), entityId(id), entity(id). Taps and keys on the tiles (data-ent, data-plan, data-tap, data-hold) stay with the card's
    shared handlers; INFO_ITEMS stays in card.js because Statistics and the settings use it too. */
+/* The strip is one surface with a persistent scrolling track (#itrack). Each tile is a framed icon, then the value (the unit smaller)
+   over its label. Values are worded exactly as before; only their markup is split into number and unit. */
+/* text is the shown value, unit its unit when the caller has it separately; a value with no digit, or a long one, uses the smaller text size */
+function infoValue(text, unit, extra = "") {
+  const t = unit ? `${text} ${unit}` : String(text);
+  return `<div class="v"${/\d/.test(t) && t.length <= 11 ? "" : " data-txt"}${text === "--" ? " data-na" : ""}>${esc(text)}${unit ? ` <span class="u">${esc(unit)}</span>` : ""}${extra}</div>`;
+}
+/* a value that already carries its unit in a translated template ("16,605 km"): split it only when it is a number and a short unit */
+function infoSplit(v) { const m = /^(-?\d[\d.,'\u00a0\u202f]*)\s+(\S{1,5})$/.exec(String(v)); return m ? [m[1], m[2]] : [String(v), ""]; }
 function infoTilesMarkup(c, deps) {
   const tiles = [];
   for (const id of c.info_order.filter(id=>(c.info||[]).includes(id))) {
@@ -7886,28 +8792,151 @@ function infoTilesMarkup(c, deps) {
     if ((id === "fuel_level" || id === "fuel_volume") && !deps.hasFuel()) continue;
     if (id === "charge_plan") {
       const plan = deps.plan(); if (!plan) continue;
-      tiles.push(`<div class="tile" data-plan role="button" tabindex="0">${ico("plan")}<div><div class="v">${esc(plan.text)}</div><div class="l">${esc(T("Charge plan"))}</div></div>${plan.on ? '<i class="cpd"></i>' : ""}</div>`);
+      tiles.push(`<div class="tile" data-plan role="button" tabindex="0">${ico("plan")}<div>${infoValue(plan.text)}<div class="l" title="${esc(T("Charge plan"))}"><span>${esc(T("Charge plan"))}</span></div></div>${plan.on ? '<i class="cpd"></i>' : ""}</div>`);
       continue;
     }
     const { v: n } = it[3] === null ? { v: null } : deps.numeric(it[0]);
     const s = deps.str(it[0]);
     if (s === null && n === null) continue;
-    const val = it[3] === null ? (s === null ? "--" : stateText(s)) : n === null ? "--" : `${deps.fmtNum(n, it[3])} ${deps.unit(it[0])}`.trim();
-    tiles.push(`<div class="tile" data-ent="${esc(deps.entityId(it[0]))}" role="button" tabindex="0">${ico(it[2])}<div><div class="v">${esc(val)}</div><div class="l">${esc(T(it[1]))}</div></div></div>`);
+    const value = it[3] === null ? infoValue(s === null ? "--" : stateText(s)) : n === null ? infoValue("--") : infoValue(deps.fmtNum(n, it[3]), String(deps.unit(it[0]) || "").trim());
+    tiles.push(`<div class="tile" data-ent="${esc(deps.entityId(it[0]))}" role="button" tabindex="0">${ico(it[2])}<div>${value}<div class="l" title="${esc(T(it[1]))}"><span>${esc(T(it[1]))}</span></div></div></div>`);
   }
   for (const x of c.info_custom || []) {
     const o = deps.entity(x.entity), n = o ? parseFloat(o.state) : NaN;
-    const val = !o || BAD.includes(o.state) ? "--" : Number.isFinite(n) ? `${deps.fmtNum(n, 1)} ${o.attributes?.unit_of_measurement || x.unit || ""}`.trim() : stateText(o.state);
-    tiles.push(`<div class="tile" data-ent="${esc(x.entity)}" role="button" tabindex="0"${x.tap_action ? ` data-tap="${esc(JSON.stringify(x.tap_action))}"` : ""}${x.hold_action ? ` data-hold="${esc(JSON.stringify(x.hold_action))}"` : ""}>${ico(x.icon || "info")}<div><div class="v">${esc(val)}</div><div class="l">${esc(x.label || o?.attributes?.friendly_name || x.entity)}</div></div></div>`);
+    const label = x.label || o?.attributes?.friendly_name || x.entity;
+    const value = !o || BAD.includes(o.state) ? infoValue("--") : Number.isFinite(n) ? infoValue(deps.fmtNum(n, 1), String(o.attributes?.unit_of_measurement || x.unit || "").trim()) : infoValue(stateText(o.state));
+    tiles.push(`<div class="tile" data-ent="${esc(x.entity)}" role="button" tabindex="0"${x.tap_action ? ` data-tap="${esc(JSON.stringify(x.tap_action))}"` : ""}${x.hold_action ? ` data-hold="${esc(JSON.stringify(x.hold_action))}"` : ""}>${ico(x.icon || "info")}<div>${value}<div class="l" title="${esc(label)}"><span>${esc(label)}</span></div></div></div>`);
   }
   return tiles;
 }
-/* The section is hidden when it has no tiles or the user hid it. */
+/* The section is hidden when it has no tiles or the user hid it. The track keeps its scroll position: it is written only when the markup changed. */
 function infoTilesPaint(host, tiles, hidden) {
-  host.innerHTML = tiles.join("");
+  const track = host.querySelector(".itrack"), html = tiles.join("");
+  if (track && track._h !== html) {
+    const prev = track._t; track._h = html; track._t = tiles;
+    if (!(prev && prev.length === tiles.length && track.children.length === tiles.length && infoTilesPatch(host, track, prev, tiles))) { infoMarqueeReset(host); track.innerHTML = html; host._mqDirty = true; }
+  }
   host.toggleAttribute("data-off", !tiles.length || hidden);
 }
+/* A live update (same items, new values) changes only what differs: the tile's attributes, icon and value stay in the existing tile and its
+   label node is left alone, so a running label marquee, a focused tile and the scroll position are not disturbed. A tile whose label changed is
+   replaced (its marquee is measured again). Returns false when the shape differs, so the caller rewrites the whole track. */
+function infoTilesPatch(host, track, prev, tiles) {
+  const tpl = document.createElement("template");
+  for (let i = 0; i < tiles.length; i++) {
+    if (prev[i] === tiles[i]) continue;
+    tpl.innerHTML = tiles[i]; const n = tpl.content.firstElementChild, o = track.children[i], nl = n && n.querySelector(".l"), ol = o && o.querySelector(".l");
+    if (!n || !o || !nl || !ol || nl.title !== ol.title || nl.textContent !== ol.textContent || n.className !== o.className) {
+      if (!n || !o) return false;
+      o.replaceWith(n); host._mqDirty = true; continue;
+    }
+    for (const a of [...o.attributes]) if (!n.hasAttribute(a.name)) o.removeAttribute(a.name);
+    for (const a of n.attributes) if (o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value);
+    const ob = o.querySelector(":scope > div"), nb = n.querySelector(":scope > div"), ov = ob && ob.querySelector(":scope > .v"), nv = nb && nb.querySelector(":scope > .v");
+    if (!ob || !nb || !ov || !nv) { o.replaceWith(n); host._mqDirty = true; continue; }
+    if (ov.outerHTML !== nv.outerHTML) { if (ov.textContent.length !== nv.textContent.length) host._mqDirty = true; ov.replaceWith(nv); } /* a longer value may push the last item off the edge */
+    const oi = o.querySelector(":scope > svg, :scope > ha-icon, :scope > .ico"), ni = n.querySelector(":scope > svg, :scope > ha-icon, :scope > .ico");
+    if (oi && ni && oi.outerHTML !== ni.outerHTML) oi.replaceWith(ni);
+    const oc = o.querySelector(":scope > .cpd"), nc = n.querySelector(":scope > .cpd");
+    if (!!oc !== !!nc) { if (nc) o.append(nc); else oc.remove(); }
+  }
+  return true;
+}
+/* Every item is as wide as its own words (styles/info-tiles.css). When they do not all fit, the strip scrolls: data-l and data-r fade the
+   side that has more, and if an item ends exactly at the edge every item gets a few more pixels, so the next one always shows.
+   Called after every render and on resize and scroll (the card's _scUpd). The first call binds the listeners of this strip once; the
+   card's destroy disconnects the observer. */
+function infoTilesLayout(host, card) {
+  const track = host && host.querySelector(".itrack"); if (!track) return;
+  if (!host._ib) infoTilesBind(host, track, card);
+  if (!host._ibw && card.isConnected) infoTilesWatch(host, card);
+  const avail = track.clientWidth; if (!track.children.length || !avail) return;
+  if (host._mqDirty) { host._mqDirty = false; infoPeek(track, avail); infoMarqueeUpdate(host, track); } /* the names are measured at their final width */
+  const max = track.scrollWidth - avail, more = max > 2;
+  track.toggleAttribute("data-scroll", more);
+  track.toggleAttribute("data-l", more && track.scrollLeft > 2);
+  track.toggleAttribute("data-r", more && track.scrollLeft < max - 2);
+}
+function infoPeek(track, avail) {
+  /* cut means its icon or its words are, not only the empty space after them */
+  const x0 = track.children[0].offsetLeft, cut = (extra) => [...track.children].some((t) => { const l = t.offsetLeft - x0; return l < avail - 28 && l + t.offsetWidth - 14 - extra > avail + 6; });
+  track.style.setProperty("--e", "0px"); track.removeAttribute("data-tight");
+  if (track.scrollWidth > avail + 2) { track.setAttribute("data-tight", ""); if (track.scrollWidth <= avail + 2) return; track.removeAttribute("data-tight"); } /* tighter spacing only when that shows them all */
+  for (const extra of [0, 4, 8, 12, 16, 20, 24, 28]) { track.style.setProperty("--e", extra + "px"); if (track.scrollWidth <= avail + 2 || cut(extra)) return; }
+  track.style.setProperty("--e", "0px");
+}
+/* What infoTilesDestroy releases (resize and reduced motion): set up again by the first layout after the card returns to the page. */
+function infoTilesWatch(host, card) {
+  host._ibw = true;
+  if (typeof ResizeObserver === "function") { host._scRO = new ResizeObserver((list) => { const w = Math.round(list[list.length - 1].contentRect.width); if (w !== host._mqW) { host._mqW = w; host._mqDirty = true; } card._scSoon(); }); host._scRO.observe(host); }
+  if (window.matchMedia) { host._mqMedia = matchMedia("(prefers-reduced-motion: reduce)"); host._mqOnMedia = () => { host._mqDirty = true; card._scSoon(); }; host._mqMedia.addEventListener("change", host._mqOnMedia); }
+}
+function infoTilesBind(host, track, card) {
+  host._ib = true;
+  track.addEventListener("scroll", () => card._scSoon(), { passive: true });
+  const smooth = () => (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+  const to = (left) => track.scrollTo({ left: Math.max(0, Math.min(left, track.scrollWidth - track.clientWidth)), behavior: smooth() });
+  /* mouse drag: touch and trackpad scroll natively. A drag never counts as a tap: the click that follows it is swallowed. */
+  let drag = null, swallow = false, timer = 0;
+  track.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "mouse" || e.button !== 0 || !track.hasAttribute("data-scroll")) return;
+    drag = { x: e.clientX, left: track.scrollLeft, id: e.pointerId, moved: false };
+  });
+  track.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x;
+    if (!drag.moved && Math.abs(dx) > 5) { drag.moved = true; track.dataset.dragging = ""; try { track.setPointerCapture(drag.id); } catch (_) { /* the pointer is already gone */ } }
+    if (drag.moved) track.scrollLeft = drag.left - dx;
+  });
+  const end = () => {
+    if (!drag) return; const d = drag; drag = null;
+    try { track.releasePointerCapture(d.id); } catch (_) { /* already released */ }
+    delete track.dataset.dragging;
+    if (d.moved) { swallow = true; clearTimeout(timer); timer = setTimeout(() => { swallow = false; }, 80); const x0 = track.children[0] ? track.children[0].offsetLeft : 0, at = track.scrollLeft; to([...track.children].map((t) => t.offsetLeft - x0).reduce((p, x) => (Math.abs(x - at) < Math.abs(p - at) ? x : p), 0)); }
+  };
+  track.addEventListener("pointerup", end); track.addEventListener("pointercancel", end); track.addEventListener("lostpointercapture", end);
+  track.addEventListener("click", (e) => { if (swallow) { e.stopPropagation(); e.preventDefault(); swallow = false; } }, true);
+  /* keyboard: Tab reaches every item (focus scrolls it into view); the arrow keys move between neighbours */
+  track.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const items = [...track.children], i = items.indexOf(e.target.closest(".tile")), next = i < 0 ? null : items[i + (e.key === "ArrowRight" ? 1 : -1)];
+    if (next) { e.preventDefault(); next.focus(); }
+  });
+}
 
+/* Label marquee: a label wider than its line moves, everything else stays still. One Web Animation per overflowing label (transform only,
+   no layout, no timers), paused by a single IntersectionObserver while the label is off screen, clipped by the carousel or in a hidden card.
+   Measured only when the markup or the strip's width changed (host._mqDirty). Reduced motion keeps the ellipsis; the full text is always in
+   the DOM and in the title. Speed and pauses are the owner's: MQ_SPEED px/s, MQ_PAUSE ms at each end, then a smooth return. */
+const MQ_SPEED = 22, MQ_PAUSE = 2000, MQ_FADE = 14;
+function infoMarqueeReset(host) {
+  const m = host._mq; if (!m) return;
+  for (const e of m.map.values()) e.anim.cancel();
+  m.map.clear(); m.io.disconnect();
+}
+function infoMarqueeUpdate(host, track) {
+  const reduce = !!(host._mqMedia && host._mqMedia.matches), canAnimate = !reduce && typeof Element.prototype.animate === "function" && typeof IntersectionObserver === "function";
+  let m = host._mq;
+  if (m) for (const [l, e] of m.map) if (!l.isConnected) { e.anim.cancel(); m.io.unobserve(l); m.map.delete(l); }
+  for (const label of track.querySelectorAll(".l")) {
+    const span = label.firstElementChild; if (!span) continue;
+    const text = span.offsetWidth, room = label.clientWidth, over = room > 0 && text > room + 1, old = m && m.map.get(label);
+    if (!over || !canAnimate) { if (old) { old.anim.cancel(); m.io.unobserve(label); m.map.delete(label); } label.toggleAttribute("data-mq", false); continue; }
+    const dist = text - room + MQ_FADE;
+    if (old && old.dist === dist) continue;
+    if (!m) m = host._mq = { map: new Map(), io: new IntersectionObserver((list) => { for (const x of list) { const e = m.map.get(x.target); if (e) { if (x.isIntersecting) e.anim.play(); else e.anim.pause(); } } }) };
+    if (old) old.anim.cancel();
+    const travel = dist / MQ_SPEED * 1000, total = 2 * MQ_PAUSE + 2 * travel, a = MQ_PAUSE / total, b = (MQ_PAUSE + travel) / total, c = (2 * MQ_PAUSE + travel) / total;
+    const anim = span.animate([{ transform: "translateX(0)", offset: 0 }, { transform: "translateX(0)", offset: a, easing: "ease-in-out" }, { transform: "translateX(" + (-dist) + "px)", offset: b }, { transform: "translateX(" + (-dist) + "px)", offset: c, easing: "ease-in-out" }, { transform: "translateX(0)", offset: 1 }], { duration: total, iterations: Infinity });
+    anim.pause(); m.map.set(label, { anim, dist }); label.toggleAttribute("data-mq", true); m.io.observe(label);
+  }
+}
+function infoTilesDestroy(host) {
+  if (!host) return;
+  if (host._scRO) { host._scRO.disconnect(); host._scRO = null; }
+  if (host._mqMedia) { host._mqMedia.removeEventListener("change", host._mqOnMedia); host._mqMedia = null; }
+  infoMarqueeReset(host); host._mq = null; host._ibw = false; host._mqDirty = true;
+}
 /* Next Service tile and its read-only details sheet. The backend (maintenance.py) calculates every deadline; this code only words
    and places what it sends. Days and kilometres of the tile always belong to the same maintenance item. deps: fmtNum(n, d), fmtDate(iso), and for the sheet fmtLong(iso). */
 const MS_TONE = { due_soon: "warn", due: "warn", overdue: "bad" };
@@ -7933,74 +8962,87 @@ function maintenanceTile(ms, deps) {
   else { value = msDays(ms.remaining_days); if (ms.time_only && ms.due_date) sub = deps.fmtDate(ms.due_date); }
   const tone = MS_TONE[ms.status] || "", att = ms.attention > 0;
   const label = T("Next service") + (att ? " · " + T("{0} more need attention", ms.attention) : "");
-  return `<div class="tile" data-ms${tone ? ` data-tone="${tone}"` : ""} role="button" tabindex="0" aria-label="${esc(label + ": " + value + (sub ? ", " + (spoken || sub) : ""))}">${ico("wrench")}<div><div class="v">${esc(value)}${sub ? ` <span class="sub">${esc(sub)}</span>` : ""}</div><div class="l">${esc(T("Next service"))}</div></div>${att ? '<i class="cpd" aria-hidden="true"></i>' : ""}</div>`;
+  const [vn, vu] = infoSplit(value), extra = sub ? ` <span class="sub">${esc(sub)}</span>` : "";
+  return `<div class="tile" data-ms${tone ? ` data-tone="${tone}"` : ""} role="button" tabindex="0" aria-label="${esc(label + ": " + value + (sub ? ", " + (spoken || sub) : ""))}">${ico("wrench")}<div>${infoValue(vn, vu, extra)}<div class="l" title="${esc(T("Next service"))}"><span>${esc(T("Next service"))}</span></div></div>${att ? '<i class="cpd" aria-hidden="true"></i>' : ""}</div>`;
 }
 /* ── The Service Timeline: one compact summary and the service groups, the same markup and styles in the card's sheet and in
    the Control Center's Maintenance workspace (through __DEEPAL_COMPANION_UI.maintenance). The backend decides which items
    share a deadline (service_groups in maintenance.py), their order and every figure; this only words and places them.
    d: { t, num(n), date(iso), icon(name, class), itemIcon(id), chip(status) optional, pick: true when an item opens its editor }. */
 const MV_STATUS = { ...MS_STATUS, ok: "On track" };
+const mvPill = (status, d) => KIT.pill(d.t(MV_STATUS[status] || status), { tone: MS_TONE[status] || (status === "ok" ? "ok" : ""), tag: "span" });
 const mvChip = (status, d) => `<span class="mv-chip" data-tone="${MS_TONE[status] || (status === "ok" ? "ok" : "off")}">${esc(d.t(MV_STATUS[status] || status))}</span>`;
 function mvDays(n, d) { return n < 0 ? d.t(n === -1 ? "{0} day overdue" : "{0} days overdue", d.num(-n)) : d.t(n === 1 ? "{0} day remaining" : "{0} days remaining", d.num(n)); }
 function mvKm(n, d) { return n < 0 ? d.t("{0} km overdue", d.num(-n)) : d.t("{0} km remaining", d.num(n)); }
-function maintenanceSummary(ms, d) {
-  const time = msHas(ms.remaining_days) ? `<div data-meter="time"${ms.remaining_days < 0 ? ' data-tone="bad"' : ""}>${d.icon("calendar")}<span><b>${esc(mvDays(ms.remaining_days, d))}</b><small>${esc(d.date(ms.due_date))}</small></span></div>` : "";
-  const known = msHas(ms.remaining_km), far = ms.time_only ? "" : known || msHas(ms.due_km) || ms.mileage_unavailable
-    ? `<div data-meter="distance"${known && ms.remaining_km < 0 ? ' data-tone="bad"' : ""}>${d.icon("road")}<span><b>${esc(known ? mvKm(ms.remaining_km, d) : d.t("Mileage unavailable"))}</b>${msHas(ms.due_km) ? `<small>${esc(d.t("Due at {0} km", d.num(ms.due_km)))}</small>` : ""}</span></div>` : "";
-  /* the share of the interval that is used, from the backend and only when it has a real baseline; never worked out here */
-  const used = msHas(ms.progress) ? Math.round(ms.progress * 100) : null;
-  return `<section class="mv-sum" data-hero data-tone="${MS_TONE[ms.status] || ""}"><div class="mv-top"><span class="mv-eb">${esc(d.t("Next scheduled service"))}</span>${mvChip(ms.status, d)}</div><h3>${esc(d.t(ms.name))}</h3>
-    <div class="mv-meters">${time}${far}</div>${used === null ? "" : `<div class="mv-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-label="${esc(d.t("Service interval used"))}"><i style="width:${used}%"></i></div>`}
-    ${ms.attention ? `<p class="mv-attn">${d.icon("alert")}<span>${esc(d.t(ms.attention === 1 ? "{0} other item needs earlier attention: {1}" : "{0} other items need earlier attention: {1}", ms.attention, d.t(ms.attention_item || "")))}</span></p>` : ""}</section>`;
+/* One deadline as a ring: what is left of its interval. The share, the status and the figure all come from the backend; a
+   figure that is not known leaves the ring empty and is never shown as 0. */
+function mvRing(ms, d, days) {
+  const left = days ? ms.remaining_days : ms.remaining_km, used = days ? ms.days_used : ms.km_used, known = msHas(left), late = known && left < 0;
+  const tone = MS_TONE[(days ? ms.days_status : ms.km_status) || (late ? "overdue" : left === 0 ? "due" : "ok")] || (days ? "service" : "ok");
+  const at = days ? d.date(ms.due_date) : msHas(ms.due_km) ? d.t("at {0} km", d.num(ms.due_km)) : "";
+  const say = !known ? d.t("Mileage unavailable") : days ? mvDays(left, d) : mvKm(left, d);
+  const word = days && left === 0, unit = days ? (Math.abs(left) === 1 ? (late ? "day overdue" : "day left") : late ? "days overdue" : "days left") : late ? "km overdue" : "km left";
+  const ring = KIT.ring({ n: 44, size: 150, tone, off: !known, to: late ? 1 : known && msHas(used) ? Math.max(left > 0 ? 1 / 44 : 0, 1 - used) : 0, word,
+    value: !known ? "\u2014" : word ? d.t("Today") : d.num(Math.abs(left)), sub: !known ? d.t("no reading") : word ? "" : d.t(unit), label: [say, at].filter(Boolean).join(", ") });
+  return `<div data-meter="${days ? "time" : "distance"}"${late ? ' data-tone="bad"' : ""}>${ring}${at ? `<p class="dk-note" data-center aria-hidden="true">${esc(at)}</p>` : ""}</div>`;
 }
-/* `open` holds what the reader opened or closed (key -> boolean); without a choice only the nearest group with a deadline is open. */
+function maintenanceSummary(ms, d) {
+  const time = msHas(ms.remaining_days), far = !ms.time_only && (msHas(ms.remaining_km) || msHas(ms.due_km) || ms.mileage_unavailable);
+  return `<section class="dk-card mv-sum" data-hero data-tone="${MS_TONE[ms.status] || ""}" aria-label="${esc(d.t("Next scheduled service"))}"><div class="dk-hl"><div><h3>${esc(d.t(ms.name))}</h3><p class="dk-note">${esc(d.t(time && far ? "Whichever comes first" : "Next scheduled service"))}</p></div>${mvPill(ms.status, d)}</div>
+    <div class="mv-rings">${time ? mvRing(ms, d, true) : ""}${far ? mvRing(ms, d, false) : ""}</div>
+    ${ms.attention ? KIT.box(d.t(ms.attention === 1 ? "{0} other item needs earlier attention: {1}" : "{0} other items need earlier attention: {1}", ms.attention, d.t(ms.attention_item || "")), { icon: d.icon("alert") }) : ""}</section>`;
+}
+/* Nothing to count from yet: one question instead of an empty page. record / fresh / list are the ready buttons of the place that shows it. */
+function maintenanceEmpty(ms, d, { record = "", fresh = "", list = "", note = "" } = {}) {
+  const off = ms && ms.item === null; /* every item is switched off: a recorded service would not start a deadline */
+  return `<section class="mv-empty" data-hero>${KIT.ring({ n: 44, size: 150, tone: "service", icon: d.icon("wrench") })}<div><h3>${esc(d.t(off ? "No item is followed" : "When was the last service?"))}</h3><p class="dk-note" data-center>${esc(d.t(off ? "Switch on the items you want to follow in the schedule." : "The next one is worked out from there."))}</p></div>${note ? `<p class="dk-note" data-center>${esc(note)}</p>` : off ? list : record + fresh}</section>`;
+}
+/* `open` holds what the reader opened or closed (key -> boolean). Without a choice every group starts closed, on the card and on
+   the Maintenance page alike. */
 function maintenanceGroups(groups, items, d, open = new Map()) {
   const byId = new Map((items || []).map((x) => [x.id, x])), name = (id) => d.t(byId.get(id)?.name || id);
-  return `<div class="mv-groups">${groups.map((g, i) => {
+  return `<div class="mv-groups dk-list">${groups.map((g) => {
     const n = g.items.length, setup = g.key === "setup", tone = MS_TONE[g.status] || (g.status === "ok" ? "" : "off"), count = d.t(n === 1 ? "{0} item" : "{0} items", d.num(n));
     const title = setup ? d.t("Setup required") : g.time_only ? (n === 1 ? name(g.items[0]) : d.t("Time-based service")) : msHas(g.due_km) ? d.t("{0} km service", d.num(g.due_km)) : d.t("Scheduled service");
     const sub = [g.due_date ? d.date(g.due_date) : "", count].filter(Boolean).join(" · ");
     const row = (id) => { const inner = `${d.itemIcon(id)}<span>${esc(name(id))}</span>`; return d.pick ? `<button type="button" class="mv-item" data-item="${esc(id)}">${inner}${d.icon("chevron", "mv-go")}</button>` : `<div class="mv-item">${inner}</div>`; };
-    return `<details class="mv-g" data-mg="${esc(g.key)}" data-tone="${tone}"${(open.has(g.key) ? open.get(g.key) : i === 0 && !setup) ? " open" : ""}><summary><i class="mv-dot" aria-hidden="true"></i><span class="mv-gt"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${tone && !setup ? mvChip(g.status, d) : ""}${d.icon("chevron", "mv-ch")}</summary><div class="mv-items">${g.items.map(row).join("")}</div></details>`;
+    return `<details class="mv-g" data-mg="${esc(g.key)}" data-tone="${tone}"${open.get(g.key) ? " open" : ""}><summary><i class="mv-dot" aria-hidden="true"></i><span class="mv-gt"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${tone && !setup ? mvChip(g.status, d) : ""}${KIT.chev(true)}</summary><div class="mv-items">${g.items.map(row).join("")}</div></details>`;
   }).join("")}</div>`;
 }
 /* which groups are open now, read before the markup is written again */
 function maintenanceOpen(root, seen) { for (const g of root.querySelectorAll("details[data-mg]")) seen.set(g.dataset.mg, g.open); return seen; }
 function maintenanceCss() {
   const ink = (v) => `color-mix(in srgb,rgb(var(--ds-${v})) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))`;
-  return `.mv-sum,.mv-g{border:1px solid var(--cp-off-line,var(--divider-color));border-radius:var(--cp-block-r,16px);background:var(--cp-off-bg)}
-.mv-sum{display:grid;gap:10px;padding:14px;min-width:0}.mv-sum p{margin:0}
-.mv-top{display:flex;align-items:center;justify-content:space-between;gap:10px}.mv-eb{font-size:12px;font-weight:600;color:var(--ds-fg2,var(--secondary-text-color))}
-.mv-sum h3{margin:-6px 0 0;font-size:19px;line-height:1.25;font-weight:720;letter-spacing:-.01em;color:var(--ds-fg,var(--primary-text-color));overflow-wrap:anywhere}
+  return `.mv-sum{gap:16px}.mv-sum h3{margin:0;font-size:18px;line-height:1.25;font-weight:720;letter-spacing:-.01em;color:var(--primary-text-color);overflow-wrap:anywhere}.mv-sum .dk-hl .dk-note{margin-top:2px}
+.mv-rings{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:12px;width:100%;max-width:460px;margin:0 auto}.mv-rings>div{display:grid;align-content:start;gap:10px;min-width:0}
+.mv-rings .dk-ring{width:min(150px,100%)}.mv-rings .dk-mid b:is([data-len=m],[data-len=s]){font-size:16.5cqi}.mv-rings .dk-mid b[data-len=w]{font-size:15cqi}.mv-rings .dk-mid small{font-size:clamp(11.5px,8.4cqi,13.5px);line-height:1.2;color:var(--primary-text-color)}
+.mv-empty{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:6px 0 0}.mv-empty h3{margin:0;font-size:18px;line-height:1.3;font-weight:720;text-align:center;color:var(--primary-text-color);text-wrap:balance}.mv-empty .dk-note[data-center]{margin-top:5px}.mv-empty .dk-mid :is(.i,ha-icon){--is:34px;--mdc-icon-size:34px}a.dk-go{text-decoration:none}
 .mv-chip{flex:none;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:650;white-space:nowrap;color:var(--ds-fg2,var(--secondary-text-color));background:var(--cp-off-bg);box-shadow:inset 0 0 0 1px var(--cp-off-line,var(--divider-color))}
 ${["ok", "warn", "bad"].map((v) => `.mv-chip[data-tone=${v}]{color:color-mix(in srgb,${ink(v)} 78%,var(--primary-text-color,currentColor));background:rgba(var(--ds-${v}),.1);box-shadow:inset 0 0 0 1px rgba(var(--ds-${v}),.36)}`).join("")}
-.mv-meters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:10px 16px}.mv-meters>div{display:flex;align-items:flex-start;gap:10px;min-width:0}
-.mv-meters :is(.i,ha-icon){--is:20px;--mdc-icon-size:20px;flex:none;color:${"rgb(var(--pc-service))"}}.mv-meters b{display:block;font-size:15.5px;font-weight:680;font-variant-numeric:tabular-nums;color:var(--ds-fg,var(--primary-text-color));overflow-wrap:anywhere}
-.mv-meters small{display:block;margin-top:1px;font-size:12.5px;color:var(--ds-fg2,var(--secondary-text-color));font-variant-numeric:tabular-nums}.mv-meters [data-tone=bad] b{color:${ink("bad")}}
-.mv-bar{height:5px;border-radius:999px;background:color-mix(in srgb,var(--primary-text-color,currentColor) 10%,transparent);overflow:hidden}.mv-bar i{display:block;height:100%;border-radius:inherit;background:rgb(var(--ds-ok))}.mv-sum[data-tone=warn] .mv-bar i{background:rgb(var(--ds-warn))}.mv-sum[data-tone=bad] .mv-bar i{background:rgb(var(--ds-bad))}
-.mv-attn{display:flex;align-items:center;gap:8px;font-size:12.5px;color:${ink("warn")}}.mv-attn :is(.i,ha-icon){--is:17px;--mdc-icon-size:17px;flex:none}
-.mv-groups{display:grid;gap:8px;min-width:0}.mv-g{min-width:0;overflow:hidden}
-.mv-g>summary{display:flex;align-items:center;gap:11px;min-height:56px;padding:8px 12px;box-sizing:border-box;list-style:none;cursor:pointer}.mv-g>summary::-webkit-details-marker{display:none}.mv-g>summary:focus-visible{outline:2px solid var(--cp-accent);outline-offset:-2px;border-radius:inherit}
+.mv-g{min-width:0}
+.mv-g>summary{display:flex;align-items:center;gap:12px;min-height:58px;padding:9px 14px;box-sizing:border-box;list-style:none;cursor:pointer}.mv-g>summary::-webkit-details-marker{display:none}.mv-g>summary:focus-visible{outline:2px solid var(--cp-accent);outline-offset:-3px;border-radius:14px}
 .mv-dot{flex:none;width:9px;height:9px;border-radius:50%;background:rgb(var(--ds-ok))}.mv-g:is([data-mg=setup],[data-tone=off]) .mv-dot{background:var(--ds-fg2,var(--secondary-text-color))}.mv-g[data-tone=warn] .mv-dot{background:rgb(var(--ds-warn))}.mv-g[data-tone=bad] .mv-dot{background:rgb(var(--ds-bad))}
-.mv-gt{flex:1;min-width:0}.mv-gt b{display:block;font-size:14px;font-weight:650;color:var(--ds-fg,var(--primary-text-color));overflow-wrap:anywhere}.mv-gt small{display:block;margin-top:1px;font-size:12px;color:var(--ds-fg2,var(--secondary-text-color))}
-.mv-ch{--is:18px;--mdc-icon-size:18px;flex:none;color:var(--ds-fg2,var(--secondary-text-color));transition:transform .2s ease}.mv-g[open]>summary .mv-ch{transform:rotate(90deg)}@media (prefers-reduced-motion:reduce){.mv-ch{transition:none}}
-.mv-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));column-gap:22px;margin-left:16px;padding:0 12px 8px 14px;border-left:1px solid var(--cp-off-line,var(--divider-color));margin-bottom:10px}
+.mv-gt{flex:1;min-width:0}.mv-gt b{display:block;font-size:14px;font-weight:650;color:var(--ds-fg,var(--primary-text-color));overflow-wrap:anywhere}.mv-gt small{display:block;margin-top:2px;font-size:12px;color:var(--ds-fg2,var(--secondary-text-color))}
+.mv-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));column-gap:22px;margin:0 14px 12px 18px;padding:0 0 0 16px;border-left:1px solid var(--cp-off-line,var(--divider-color))}
 .mv-item{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:4px 0;border:0;background:none;color:var(--ds-fg,var(--primary-text-color));font:inherit;font-size:13.5px;text-align:left}.mv-item>span{flex:1;min-width:0;overflow-wrap:anywhere}.mv-item :is(.i,ha-icon){--is:17px;--mdc-icon-size:17px;flex:none;color:var(--ds-fg2,var(--secondary-text-color))}
 button.mv-item{min-height:44px;cursor:pointer}button.mv-item:focus-visible{outline:2px solid var(--cp-accent);outline-offset:-2px;border-radius:8px}`;
 }
 /* The card's read-only sheet. `write` is the card's box writer; what the reader opened stays open through a data update and
    starts fresh each time the sheet opens. */
-const MV_ICONS = { calendar: "plan", road: "road", alert: "alert", chevron: "chevr" };
+const MV_ICONS = { alert: "alert", chevron: "chevr", wrench: "wrench" };
 const MV_ITEM_ICONS = [[/oil/, "drop"], [/filter/, "fan"], [/spark|hv_|battery|electrical/, "bolt"], [/thermostat|coolant/, "thermo"], [/fuel|carbon/, "fuel"], [/brake|handbrake/, "brake"], [/tyre|wheel/, "tire"], [/steering/, "steering"], [/ac_|condenser|climate/, "snow"], [/engine/, "engine"], [/drivetrain/, "car"]];
 function maintenanceSheetPaint(box, ms, deps, write) {
   const live = box._html && box._first && box.firstElementChild === box._first && box.querySelector(".mv-groups");
   const seen = live ? maintenanceOpen(box, new Map()) : new Map();
   const d = { t: T, num: (n) => deps.fmtNum(n, 0), date: deps.fmtLong, icon: (n, c) => ico(MV_ICONS[n], c), itemIcon: (id) => ico((MV_ITEM_ICONS.find(([re]) => re.test(id)) || [0, "wrench"])[1]) };
-  const ready = ms && ms.item && ms.status !== "setup_required";
-  const body = !ms || !ms.item ? `<p class="mshint">${esc(T("Setup required"))}</p>`
-    : (ready ? maintenanceSummary(ms, d) : `<p class="mshint">${esc(T("Enter the vehicle history in Setup so the deadlines can be calculated."))}</p>`)
-      + (ms.groups ? (ms.groups.length ? `<h4>${esc(T("Service timeline"))}</h4>${maintenanceGroups(ms.groups, ms.items, d, seen)}` : "") : `<p class="mshint">${esc(T("Restart Home Assistant to load the updated Companion backend."))}</p>`);
-  write(`${sheetHd("wrench", T("Maintenance"), "")}<div class="msbody">${body}<a class="msopen" href="/deepal-companion#maintenance">${esc(T("Open Maintenance page"))}</a></div>`);
+  /* the card only reads: every button is a link to the place in the Control Center that does it */
+  const go = (kind, text, quiet) => `<a class="dk-go"${quiet ? " data-quiet" : ""} href="/deepal-companion#${kind}"><span>${esc(T(text))}</span></a>`;
+  const off = !ms || ms.status === "disabled", ready = !off && ms.item && ms.status !== "setup_required", open = go("maintenance", "Open Maintenance page", true);
+  const groups = !off && ms.groups && ms.groups.some((g) => g.key !== "setup") ? KIT.label(T("Service timeline")) + maintenanceGroups(ms.groups, ms.items, d, seen) : "";
+  const body = off ? KIT.note(T(ms ? "Maintenance is disabled" : "Loading\u2026")) + open
+    : ready ? maintenanceSummary(ms, d) + groups + (ms.groups ? "" : KIT.note(T("Restart Home Assistant to load the updated Companion backend."))) + open
+      : maintenanceEmpty(ms, d, { record: go("control-center/record", "Record Service"), fresh: go("control-center/maintenance-new", "It is new, none has been done", true), list: open, note: deps.admin === false ? T("Only an administrator can change maintenance.") : "" }) + groups;
+  write(`${sheetHd("wrench", T("Maintenance"), "")}<div class="msbody dk">${body}</div>`);
 }
 
 /* Climate. Stateless presentation (airflow graphic and its colour, the climate sheet frame, the interior seat layer, the
@@ -8053,6 +9095,8 @@ function climateAirSvgBuild() {
   return `<svg class="air" viewBox="0 0 510 285" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>${defs}</defs>${body}</svg>`;
 }
 function climateAirSvg() { return CLIMATE_AIR_SVG || (CLIMATE_AIR_SVG = climateAirSvgBuild()); }
+/* the colour limits are degrees C; a Fahrenheit home shows and sends degrees F */
+function climateCelsius(v, unit) { return /F/i.test(unit || "") ? (v - 32) / 1.8 : v; }
 // air colour by target temperature: < air_t1 blue, up to air_t2 yellow, above orange
 function climateAirTone(svg, cfg, v) {
   if (!svg || !Number.isFinite(v)) return;
@@ -8066,9 +9110,10 @@ function climateSheetMarkup(c) {
   return `<div class="dash" id="dash"><img class="b" alt="">${climateAirSvg()}<div class="dov" id="dov"></div></div>
     <div id="vtctl"></div>
     <div class="pk ${c.target_style === "bar" ? "bar" : ""}" id="pk"><div class="pt">Target</div>
-      <div class="pbar"><div class="pbv"><span id="pkv">--</span><small>°C</small></div><div class="ptr"><input type="range" id="pkr" min="0" max="0" step="1" aria-label="Target"></div><div class="ptk" id="pktk"></div></div>
+      <div class="pbar"><div class="pbv"><span id="pkv">--</span><small id="pku">°C</small></div><div class="ptr"><input type="range" id="pkr" min="0" max="0" step="1" aria-label="Target"></div><div class="ptk" id="pktk"></div></div>
       <div class="pw"><div class="pp" id="pkp"></div><div class="pf l"></div><div class="pf r"></div><div class="pc"></div></div></div>
-    <div class="pqx" id="pqx" hidden><span class="pqi" aria-hidden="true">${ico("precond")}</span><div class="pqs" data-pq-body></div></div>`;
+    <div class="pqx" id="pqx" hidden><span class="pqi" aria-hidden="true">${ico("precond")}</span><div class="pqs" data-pq-body></div></div>
+    <div data-dep-entry></div>`;
 }
 function climateSeatsMarkup(layerBase) {
   const B = `${layerBase}interior/`;
@@ -8126,7 +9171,12 @@ class CompanionClimate {
     if (!a || a.temperature == null) return null;
     return { state: String(a.temperature), attributes: { min: a.min_temp, max: a.max_temp, step: a.target_temp_step } };
   }
-  setTarget(v) { return this.d.hass().callService("climate", "set_temperature", { entity_id: this.d.entityId("climate.cabin_climate"), temperature: v }); }
+  /* While the climate is off, a new target also turns it on (the confirm sheet says so). The mode asks for that: since Deepal
+     Alternative 1.10.0 a temperature alone is only stored. */
+  setTarget(v) {
+    const on = !this.d.isOn() && (this.d.obj("climate.cabin_climate")?.attributes?.hvac_modes || []).includes("heat_cool");
+    return this.d.hass().callService("climate", "set_temperature", { entity_id: this.d.entityId("climate.cabin_climate"), temperature: v, ...(on ? { hvac_mode: "heat_cool" } : {}) });
+  }
   async applyTemp(v) {
     this.tpend = v; clearTimeout(this.tTimer2);
     this.tTimer2 = setTimeout(() => { this.tpend = undefined; this.d.force(); }, 6000);
@@ -8191,12 +9241,13 @@ class CompanionClimate {
     });
   }
   wheelSetup(o) {
-    const el = this.d.el(), a = o.attributes || {}, min = Number(a.min ?? 16), max = Number(a.max ?? 32), step = Number(a.step || 0.5), key = `${min}|${max}|${step}`;
+    const el = this.d.el(), a = o.attributes || {}, min = Number(a.min ?? 16), max = Number(a.max ?? 32), step = Number(a.step || 0.5), key = `${min}|${max}|${step}|${haNumberLocale(this.d.hass())}`; /* a changed number format writes the wheel again */
     if (this.pkKey === key) return;
+    el.pk.querySelector("#pku").textContent = this.d.hass()?.config?.unit_system?.temperature || "°C";
     const dec = (String(step).split(".")[1] || "").length, vals = [];
     for (let x = min; x <= max + step / 100; x += step) vals.push(Number(x.toFixed(dec)));
     this.pk = { vals, dec }; this.pkKey = key; this.pkIdx = -1;
-    el.pkp.innerHTML = vals.map((x, i) => `<div class="pn" data-i="${i}"><span>${x.toFixed(dec)}</span></div>`).join("");
+    el.pkp.innerHTML = vals.map((x, i) => `<div class="pn" data-i="${i}"><span>${esc(haNumber(this.d.hass(), x, dec, dec))}</span></div>`).join("");
     this.pkItems = [...el.pkp.children]; this.wheelFrame();
     el.pkr.max = String(vals.length - 1);
     const ticks = [0, 0.25, 0.5, 0.75, 1].map((q) => vals[Math.round(q * (vals.length - 1))]);
@@ -8206,9 +9257,10 @@ class CompanionClimate {
     const el = this.d.el(), { vals, dec } = this.pk;
     this.pkItems.forEach((n, k) => { n.classList.toggle("act2", k === i); n.classList.toggle("near", Math.abs(k - i) === 1); });
     this.d.airTone(vals[i]);
-    el.pkv.textContent = vals[i].toFixed(dec); el.pkr.value = String(i);
+    el.pkv.textContent = haNumber(this.d.hass(), vals[i], dec, dec); el.pkr.value = String(i);
     el.pkr.style.setProperty("--pf", `${(i / Math.max(1, vals.length - 1)) * 100}%`);
-    el.pk.classList.toggle("cold", vals[i] <= 20); el.pk.classList.toggle("hot", vals[i] >= 26);
+    const at = climateCelsius(vals[i], this.d.hass()?.config?.unit_system?.temperature);
+    el.pk.classList.toggle("cold", at <= 20); el.pk.classList.toggle("hot", at >= 26);
   }
   wheelScroll(i, smooth) {
     this.pkProg = true; this.d.el().pkp.scrollTo({ left: i * 92, behavior: smooth ? "smooth" : "auto" });
@@ -8258,14 +9310,14 @@ class CompanionClimate {
     else return this.quickGo();
     this.quickSync(this.d.el().vclim);
   }
-  /* One-line quick preconditioning: temperature (Cool / Comfort / Hot), duration, Start (Stop while a Companion session runs) */
+  /* One-line quick preconditioning: temperature (Cool / Comfort / Warm), duration, Start (Stop while a Companion session runs) */
   quickSync(root) {
     const q = root.querySelector("#pqx"); if (!q) return;
     const h = this.d.hass(), ok = !!(h && h.companionRequest); q.hidden = !ok; if (!ok) return;
     const t = this.pqT, d = this.pqD, info = this.pcInfo || {}, busy = !!this.pqBusy || !!info.starting, run = !!info.running && !busy;
     const left = run && info.hasEnd && this.pcRem && this.pcRem.rem != null ? Math.max(0, this.pcRem.rem - (Date.now() - this.pcRem.at) / 1000) : null;
     const mmss = left == null ? "" : String(Math.floor(left / 60)).padStart(2, "0") + ":" + String(Math.floor(left % 60)).padStart(2, "0");
-    const nm = { 18: "Cool", 21: "Comfort", 24: "Hot" }, name = t ? T(nm[t] || "") + " " + t + "°" : "";
+    const nm = { 18: "Cool", 21: "Comfort", 24: "Warm" }, name = t ? T(nm[t] || "") + " " + t + "°" : "";
     let html;
     if (busy) html = `<span class="pqm"><span class="sp"></span>${esc(T("Starting"))}…</span>`;
     else if (info.stopping) html = `<span class="pqm"><span class="sp"></span>${esc(T("Stopping"))}…</span>`;
@@ -8295,7 +9347,7 @@ class CompanionClimate {
 }
 
 /* Vehicle Visualization — pure presentation geometry and window animation math (Part 8C).
-   Stateless: no card access, no DOM except the reveal gate's own box and images, no commands, no requests.
+   Stateless: no card access, no DOM except the box it is given (reveal gate, lamp beat), no commands, no requests.
    The card keeps layer lists (_isoLayers/_topLayers), image loading and retry (_lazyOn/_watchLayerImage), hero routing (_heroCv), mirroring,
    lights and the render signature; it owns the window state (_winS) and the frame handle (_winRaf) and calls these helpers.
    Approved geometry: never change these numbers, the clip formula or the glide rules to ease a refactor (AGENTS.md, vehicle asset freeze). */
@@ -8314,6 +9366,14 @@ function vehicleWinClip(pts, f, p, sd, part) {
   const pc = (x, y) => `${(x / 7.5).toFixed(2)}% ${(y / 5).toFixed(2)}%`, n = pts.length;
   const cut = pts.map(([x, t]) => pc(x - s, Math.min(500, t + d))), top = pts.map(([x]) => pc(x, 0));
   return part === "open" ? `polygon(${[...top, pc(pts[n - 1][0], 500), pc(pts[n - 1][0] - s, 500), ...cut.slice().reverse()].join(",")})` : `polygon(${[...cut, pc(pts[n - 1][0] - s, 500), pc(pts[0][0] - s, 500)].join(",")})`;
+}
+/* Top view (750x750, car facing up): the roof-side edge of the left windows. A window that is open by a share shows its red from this
+   edge outwards, up to WIN_TOP_TRAVEL units; the right side is the same line mirrored. Fully open is the whole layer, without a clip. */
+const WIN_TOP = { front: [[272, 292], [274, 300], [279, 320], [286, 350], [290, 380], [293, 428]], rear: [[293, 430], [293, 540]] }, WIN_TOP_TRAVEL = 21;
+function vehicleWinTopClip(p, sd, f) {
+  if (f >= 1) return "";
+  const at = ([x, y], dx) => `${((sd === "left" ? x + dx : 749 - x - dx) / 7.5).toFixed(2)}% ${(y / 7.5).toFixed(2)}%`, pts = WIN_TOP[p];
+  return `polygon(${[...pts.map((q) => at(q, -WIN_TOP_TRAVEL * f)), ...pts.slice().reverse().map((q) => at(q, 3))].join(",")})`;
 }
 /* Queue a new sensor value for one window ({cur, raw, q}). A new value in the direction it is already going just moves the goal further; a value the other way waits until the move in progress is finished.
    Returns true when the card should run a frame (false with reduced motion: the glass jumps). */
@@ -8352,6 +9412,70 @@ function vehicleCvGate(box, imgs) {
   const check = () => { if (done()) reveal(); };
   need.forEach((im) => im.addEventListener("load", check));
   timer = setTimeout(reveal, 6000);
+}
+/* Lamps drawn in code around the pictures. Every element with data-l stands for one lamp state and is shown by the class "on"
+   (vehicleLampSync), so nothing is drawn again when a lamp changes. Colours: --lamp-* in card-vehicle.css. No blur filters: soft
+   edges are gradients and layered strokes, which phones draw once. */
+const lampGrad = (id, cls, stops, at = "") => `<radialGradient id="${id}"${at}>${stops.map(([o, a]) => `<stop class="${cls}" offset="${o}" stop-opacity="${a}"/>`).join("")}</radialGradient>`;
+/* a beam on the floor: a circle seen in perspective with its light source on the edge, so it leaves the lamp and fades out on every side. m = the circle's matrix, a = brightness */
+const lampBeam = (id, m, a, f = -.7) => lampGrad(id, "lw", [[0, a], [.2, a * .72], [.42, a * .4], [.64, a * .16], [.84, a * .04], [1, 0]].map(([o, v]) => [o, +v.toFixed(3)]), ` gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" fx="${f}" fy="0" gradientTransform="matrix(${m})"`);
+const lampGlow = (cx, cy, rx, ry, id, o = 1) => `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="url(#${id})"${o < 1 ? ` opacity="${o}"` : ""}/>`;
+const lampLine = (d, cls, w) => [[w + 9, .09], [w + 5.5, .15], [w + 2.6, .3], [w, 1]].map(([s, o]) => `<path class="${cls}" d="${d}" stroke-width="${s}" stroke-opacity="${o}"/>`).join("");
+const lampSvg = (h, html) => `<svg class="lmp" viewBox="0 0 750 ${h}" aria-hidden="true">${html}</svg>`;
+const lampG = (l, html, cls = "") => `<g data-l="${l}"${cls ? ` class="${cls}"` : ""}>${html}</g>`;
+/* Which of them are lit. pos/low/high/fog/left/right = the lamps that report "on"; an open tailgate or front door carries its lamps with it. */
+function vehicleLampTokens({ pos, low, high, fog, left, right, trunk, doorL, doorR, rearL }) {
+  const beam = low || high, tail = pos || beam, s = new Set(), put = (on, ...k) => { if (on) for (const x of k) s.add(x); };
+  put(beam, "beam"); put(high, "high"); put(pos && !beam, "pos"); put(tail, "tail", trunk ? "bar-open" : "bar"); put(fog, "fog"); put(fog && !trunk, "fog-lamp");
+  put(tail && !trunk && !rearL, "corner"); /* the near tail lamp of the 3/4 view: it leaves with the tailgate and lies behind an open rear door */
+  put(tail && !left, "white-left"); put(tail && !right, "white-right"); /* the white line gives way to the signal on its side */
+  put(left, "left", doorL ? "mirror-left-open" : "mirror-left"); put(right, "right", doorR ? "mirror-right-open" : "mirror-right");
+  return s;
+}
+function vehicleLampSync(box, lit) { for (const g of box.querySelectorAll(".lmp [data-l]")) g.classList.toggle("on", lit.has(g.dataset.l)); }
+/* Top view (750x750, car facing up): "back" = light on the floor behind the car's pictures, "front" = the lamps themselves over them. The right side is the left one mirrored. */
+function vehicleTopLamps(part) {
+  const other = (html) => `<g transform="translate(749 0) scale(-1 1)">${html}</g>`, both = (html) => html + other(html), sides = (l, html, cls) => lampG(l.replace("*", "left"), html, cls) + lampG(l.replace("*", "right"), other(html), cls);
+  if (part === "back") return lampSvg(750, `<defs>${lampGrad("lmt-r", "lr", [[0, .85], [.45, .3], [1, 0]])}${lampGrad("lmt-a", "la", [[0, .9], [.45, .34], [1, 0]])}${lampGrad("lmt-w", "lw", [[0, .6], [1, 0]])}${lampBeam("lmt-b", "-4 -128 72 0 280 8", .8, -.84)}${lampBeam("lmt-h", "-5 -190 84 0 279 -44", .8, -.84)}</defs>`
+    + lampG("tail", lampGlow(374.5, 690, 130, 34, "lmt-r", .8)) + lampG("fog", lampGlow(374.5, 692, 130, 50, "lmt-r", .5) + lampGlow(300, 700, 70, 56, "lmt-r"))
+    + lampG("pos", both(lampGlow(276, 104, 46, 34, "lmt-w")))
+    + lampG("beam", both('<rect x="60" y="-150" width="400" height="330" fill="url(#lmt-b)"/>')) + lampG("high", both('<rect x="60" y="-260" width="400" height="440" fill="url(#lmt-h)"/>'))
+    + sides("*", lampGlow(246, 128, 44, 52, "lmt-a") + lampGlow(256, 668, 46, 46, "lmt-a"), "sg"));
+  const front = "M306 102 Q284 115 270 129 Q262 138 261.5 152", corner = "M265 651 Q273 662 288 669.5";
+  return lampSvg(750, lampG("bar", lampLine("M265 651 Q273 662 290 670.5 Q322 680.5 374.5 681.5 Q427 680.5 459 670.5 Q476 662 484 651", "lr", 3)) + lampG("bar-open", both(lampLine(corner, "lr", 3)) + lampLine("M295 671.5 Q335 674 374.5 674 Q414 674 454 671.5", "lr", 3))
+    + lampG("fog-lamp", lampLine("M288 675 Q302 680 320 682.5", "lr", 5)) + sides("white-*", lampLine(front, "lw", 3))
+    + sides("*", lampLine(front, "la", 3.6) + lampLine(corner, "la", 4), "sg") + sides("mirror-*", lampLine("M236.5 315 Q239.5 305 250 299.5", "la", 3), "sg") + sides("mirror-*-open", lampLine("M211.5 270.5 Q222 265.5 231.5 271.5", "la", 3), "sg"));
+}
+/* 3/4 view (750x500): light on the floor in front of the car and a little red behind it ("back", behind the car's pictures, so never on
+   the bodywork) and the edge of the tail lamp ("front"). The matrices are floor circles seen by the picture's own camera. */
+function vehicleIsoLamps(part) {
+  if (part === "front") return lampSvg(500, lampG("corner", lampLine("M650.8 179 Q653 190 653.2 201", "lr", 1.6)));
+  const floor = (id) => `<rect x="-600" y="300" width="1040" height="300" fill="url(#${id})"/>`, pool = (m, id, o) => `<circle r="1" transform="matrix(${m})" fill="url(#${id})" opacity="${o}"/>`;
+  return lampSvg(500, `<defs>${lampGrad("lmi-r", "lr", [[0, .7], [.4, .24], [1, 0]])}${lampGrad("lmi-p", "lw", [[0, .3], [.45, .12], [1, 0]])}${lampBeam("lmi-n", "-225 49 150 34 62 432", 1)}${lampBeam("lmi-f", "-222 41 128 29 -92 402", 1)}${lampBeam("lmi-hn", "-372 80 176 42 -40 456", 1)}${lampBeam("lmi-hf", "-362 66 150 36 -184 421", 1)}</defs>`
+    + lampG("tail", pool("-52 10 93 11 660 292", "lmi-r", .55)) + lampG("corner", lampGlow(655, 190, 24, 20, "lmi-r", .7))
+    + lampG("pos", pool("-82 16 122 24 107 398", "lmi-p", 1))
+    + lampG("beam", floor("lmi-n") + floor("lmi-f")) + lampG("high", floor("lmi-hn") + floor("lmi-hf")));
+}
+/* The welcome light of the 3/4 view, played once by the class "hello" (card-vehicle.css); mask = the style that cuts the headlight line out. */
+function vehicleHello(part, mask) {
+  if (part === "back") return `<svg class="hlo" viewBox="0 0 750 500" aria-hidden="true"><defs>${lampGrad("lmh-p", "lw", [[0, .95], [.5, .4], [1, 0]])}${lampGrad("lmh-r", "lr", [[0, .7], [.4, .24], [1, 0]])}</defs><g transform="translate(506 378) rotate(-12)"><g class="hp">${lampGlow(0, 0, 170, 30, "lmh-p")}</g></g><g class="hl">${lampGlow(655, 190, 28, 22, "lmh-r")}${lampGlow(190, 368, 140, 22, "lmh-p", .5)}</g></svg>`;
+  return `<div class="hlo hw" style="${mask}"></div><svg class="hlo" viewBox="0 0 750 500" aria-hidden="true"><g class="hl">${lampLine("M129 224.8 L125.9 236.3", "lw", 1.8)}</g></svg>`;
+}
+/* The same welcome from above: the light on the floor at both front doors, the headlights and a little red behind. */
+function vehicleTopHello(part) {
+  const both = (html) => `${html}<g transform="translate(749 0) scale(-1 1)">${html}</g>`;
+  if (part === "back") return `<svg class="hlo" viewBox="0 0 750 750" aria-hidden="true"><defs>${lampGrad("lmq-p", "lw", [[0, .95], [.5, .4], [1, 0]])}${lampGrad("lmq-r", "lr", [[0, .7], [.4, .24], [1, 0]])}</defs>${both(`<g transform="translate(222 372)"><g class="hp">${lampGlow(0, 0, 62, 104, "lmq-p")}</g></g>`)}<g class="hl">${both(lampGlow(276, 104, 60, 46, "lmq-p", .7))}${lampGlow(374.5, 690, 130, 34, "lmq-r")}</g></svg>`;
+  return `<svg class="hlo" viewBox="0 0 750 750" aria-hidden="true"><g class="hl">${both(lampLine("M306 102 Q284 115 270 129 Q262 138 261.5 152", "lw", 3))}</g></svg>`;
+}
+/* Every lamp that blinks shares one start time: a lamp that joins later (hazards, a mirror behind an open door) blinks with the others.
+   False while the card is paused (off screen, or a window is open): a paused animation must not be started from here. */
+function vehicleSigBeat(box) {
+  const an = [...box.querySelectorAll(".trn g.on, .amb.on, .lmp .sg.on")].flatMap((e) => (e.getAnimations ? e.getAnimations() : [])).filter((a) => a.animationName === "ds-trn");
+  if (an.some((a) => a.playState === "paused")) return false;
+  if (an.length < 2) return true;
+  const t = an.map((a) => a.startTime).filter((x) => x != null), s = t.length ? Math.min(...t) : document.timeline.currentTime;
+  for (const a of an) if (a.startTime !== s) a.startTime = s;
+  return true;
 }
 
 /* ───────────────────────── Vehicle location on the card ─────────────────────────
@@ -8561,53 +9685,11 @@ function locCarElement() {
   return el;
 }
 
-/* The shared window's own rules. It is one window in three hosts (the card, the Control Center and anything
- * else that mounts it), so its styles travel with the markup instead of depending on the host's stylesheet. */
-/* Map first: one continuous surface with a floating header and a floating line of information. The map keeps its own
- * controls and attribution; the gradients and the text sit outside it, in the curve's own surface colours, so they
- * follow the light and the dark theme and never block a map gesture. */
-const LOCATION_WINDOW_CSS = `
-.locw{position:relative;flex:1 1 auto;width:100%;height:min(70vh,540px);min-height:280px;overflow:hidden;border-radius:var(--ds-tr,18px);background:var(--ds-soft,rgba(127,127,127,.08));isolation:isolate}
-/* With its own header the map starts below the header band, so the native zoom control never sits under our title; a
-   host that brings its own header (the Control Center sheet) gets the whole box. */
-.locw-map{position:absolute;inset:0}
-.locw.with-hd .locw-map{top:56px}
-.locw-map > *{display:block;width:100%;height:100%}
-.locw-map .loc-map{position:absolute;inset:0;height:auto;border-radius:0;background:transparent}
-/* One map surface: the engine fills the box, and the fallback card is stripped of its frame with Home Assistant's
-   own card variables (no shadow DOM is touched). */
-.locw-map .loc-map > ha-map{display:block;width:100%;height:100%;border:0;background:transparent}
-.locw-map .loc-map > hui-map-card,.locw-map .loc-map > ha-map-card{--ha-card-border-width:0;--ha-card-border-radius:0;--ha-card-border-color:transparent;--ha-card-box-shadow:none;--ha-card-background:transparent}
-.locw-empty{display:grid;place-items:center;height:100%;padding:16px;color:var(--ds-fg2,var(--secondary-text-color));font-size:13px;text-align:center}
-.locw-hd{position:absolute;top:0;left:0;right:0;height:56px;z-index:3;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 14px;background:var(--card-background-color);pointer-events:none}
-.locw-hd > *{pointer-events:auto}
-.locw-ttl{display:flex;flex-direction:column;gap:1px;min-width:0;color:var(--primary-text-color)}
-.locw-ttl small{font-size:10px;letter-spacing:.16em;text-transform:uppercase;font-weight:800;color:var(--ds-fg2,var(--secondary-text-color));overflow-wrap:anywhere}
-.locw-ttl span{font-size:16px;font-weight:700;line-height:1.2}
-.locw-tools{display:flex;align-items:center;gap:8px}
-.locw-x{display:grid;place-items:center;flex:none;width:34px;height:34px;padding:0;border:1px solid var(--ds-line,var(--divider-color));border-radius:50%;background:color-mix(in srgb,var(--card-background-color) 82%,transparent);color:inherit;cursor:pointer}
-.locw-x ha-icon{--mdc-icon-size:18px;width:18px;height:18px}
-.locw-x:focus-visible,.locw .loc-center:focus-visible{outline:2px solid rgb(var(--ds-info,121,173,255));outline-offset:2px}
-.locw-ft{position:absolute;left:0;right:0;bottom:0;z-index:2;display:grid;gap:2px;padding:34px 16px 12px;background:linear-gradient(to top,color-mix(in srgb,var(--card-background-color) 94%,transparent) 0%,color-mix(in srgb,var(--card-background-color) 78%,transparent) 56%,transparent 100%);color:var(--primary-text-color)}
-.locw-k{font-size:10px;letter-spacing:.16em;text-transform:uppercase;font-weight:800;color:rgb(var(--ds-info,121,173,255))}
-.locw-k:empty,.locw-s:empty,.locw-m:empty{display:none}
-.locw-ft b{font-size:clamp(20px,6vw,27px);font-weight:750;line-height:1.1;overflow-wrap:anywhere}
-.locw-s{font-size:13px;color:var(--ds-fg2,var(--secondary-text-color))}
-.locw-m{font-size:12px;color:var(--ds-fg2,var(--secondary-text-color))}
-.loc-center{display:flex;align-items:center;justify-content:center;gap:6px;justify-self:start;min-height:36px;margin-top:8px;padding:0 12px;border:1px solid var(--ds-line,var(--divider-color));border-radius:999px;background:color-mix(in srgb,var(--card-background-color) 72%,transparent);color:inherit;font:inherit;font-size:12.5px;cursor:pointer}
-.loc-center ha-icon{--mdc-icon-size:17px;width:17px;height:17px}
-.loc-nomap{display:grid;place-items:center;margin:0;min-height:120px;padding:12px;border-radius:14px;background:var(--ds-soft,rgba(127,127,127,.08));color:var(--ds-fg2,var(--secondary-text-color));font-size:13px;text-align:center}
-.loc-map-demo{display:grid;place-items:center;background:repeating-linear-gradient(45deg,var(--ds-soft,rgba(127,127,127,.08)),var(--ds-soft,rgba(127,127,127,.08)) 10px,transparent 10px,transparent 20px)}
-.loc-map-tag{display:inline-flex;align-items:center;min-height:28px;padding:0 10px;border:1px dashed var(--ds-line,var(--divider-color));border-radius:999px;background:var(--card-background-color);color:var(--ds-fg2,var(--secondary-text-color));font-size:11.5px;font-weight:600}
-@media (min-width:640px){.locw{height:min(66vh,620px)}}
-@media (prefers-reduced-motion: reduce){.locw *{transition:none !important;animation:none !important}}
-`;
-
 /* The shared part of every surface. State: the section node, the expanded choice, the open maps and the
  * generation of each host (a map that arrives after its host closed is thrown away). */
 class CompanionLocationPart {
   constructor(deps) {
-    this.d = deps; this.node = null; this.expanded = false; this.shape = ""; this.sheetShape = ""; this.last = null; this.maps = new Map();
+    this.d = deps; this.node = null; this.expanded = false; this.shape = ""; this.last = null; this.maps = new Map();
     this.tokens = new WeakMap(); this.onClick = (event) => this.tap(event); this.car = null;
   }
   /* ── direction: kept in memory only, never stored ── */
@@ -8634,12 +9716,14 @@ class CompanionLocationPart {
   }
   /* Place, turn and mark the car on one map. Nothing is written when nothing changed. */
   paintCar(record) {
-    const map = record.el, m = record.m;
+    const map = record.el, m = record.m, view = record.view;
+    if (view) this.paintView(record);
     if (!map || !m || !("editableLocations" in map)) return;
     const at = m.mapped ? m.coord : m.home;
+    if (view && !(view.car && m.mapped)) { this.placeMarks(record); return; }
     if (!at) return;
     const url = carMarkerUrl(this.d.config()?.car_color), heading = (m.mapped && this.car && this.car.entity === m.entity && this.car.track && this.car.track.heading) || 0;
-    const sig = [at.lat, at.lon, heading, m.mapped, m.accuracy, url].join("|");
+    const sig = [at.lat, at.lon, heading, m.mapped, m.accuracy, url, view ? view.sig : ""].join("|");
     if (record.sig === sig) return;
     const first = !record.car;
     if (first) { record.car = locCarElement(); record.angle = heading; }
@@ -8654,8 +9738,36 @@ class CompanionLocationPart {
     const entry = { id: "deepal-car", location: [at.lat, at.lon], element: record.car, elementSize: LOCATION_CAR_SIZE };
     if (m.mapped && m.accuracy > 0) entry.radius = m.accuracy;
     if (first) map.entities = [];
-    map.editableLocations = [entry];
+    map.editableLocations = view ? [...view.marks, entry] : [entry];
   }
+  /* ── lines of saved trips (companion-trips.js) ──
+   * view = { sig, fit, car, paths, marks, bounds }: `paths` is the engine's own property, `marks` are fixed elements like the
+   * car. `fit` names what the map shows: the map is fitted when it changes and the user's zoom and pan stay otherwise. */
+  paintView(record) {
+    const map = record.el, view = record.view;
+    if (!map || record.viewSig === view.sig) return;
+    record.viewSig = view.sig;
+    if ("paths" in map) map.paths = view.paths;
+    if (record.fitted !== view.fit) { record.fitted = view.fit; this.fit(record); }
+  }
+  placeMarks(record) {
+    if (record.sig === "marks|" + record.view.sig) return;
+    record.sig = "marks|" + record.view.sig;
+    record.el.entities = [];
+    record.el.editableLocations = [...record.view.marks];
+  }
+  /* Current engines keep a fit that comes before they are ready; an older one (it has no editableLocations) forgets it, so it is
+   * asked again for a few seconds. */
+  fit(record, tries = 0) {
+    clearTimeout(record.fitTimer);
+    const map = record.el, view = record.view, m = record.m;
+    const points = view && view.bounds.length ? view.bounds : m && m.mapped ? [[m.coord.lat, m.coord.lon]] : [];
+    if (!map || !points.length || typeof map.fitBounds !== "function") return;
+    try { map.fitBounds(points, { zoom: LOCATION_ZOOM, pad: 0.15 }); } catch (_) { /* a fit must never block the card */ }
+    if (!("editableLocations" in map) && !map.leafletMap && tries < 20) record.fitTimer = setTimeout(() => this.fit(record, tries + 1), 250);
+  }
+  /* The centre button of a map that is already drawn: back to the car or to the lines, without building a new map. */
+  center(host) { const have = this.maps.get(host); if (have && have.el) this.fit(have); }
   /* Cost nothing while the feature is off: no node, no map, no listener. */
   update() {
     const c = this.d.config(), hass = this.d.hass(), el = this.d.el();
@@ -8667,7 +9779,7 @@ class CompanionLocationPart {
     const mode = locMode(c), hidden = (c.hidden || []).includes("location");
     if (mode === "hero") { this.hero(el, m, c, hidden); this.prune(el); return; }
     this.heroOff(el);
-    const show = !!m.configured && mode !== "popup" && !hidden && (m.status === "ok" || !m.hide);
+    const show = !!m.configured && mode !== "popup" && mode !== "trips" && !hidden && (m.status === "ok" || !m.hide);
     if (!show) { if (this.node) { this.node.remove(); this.node = null; this.shape = ""; } this.prune(el); return; }
     const node = this.ensure(el);
     if (!node) return;
@@ -8713,7 +9825,7 @@ class CompanionLocationPart {
     /* The vehicle identity is part of the map header: the hero title leaves this corner to the native zoom control,
      * so the name and the configured identifier carry the identity here, in both views. */
     const id = this.d.identity ? this.d.identity() : null;
-    const kicker = id && id.name ? id.name + (id.plate ? " · " + id.plate : "") : T("Vehicle location");
+    const kicker = id && id.name ? id.name + (id.plate ? " · " + id.plate : "") : T("Map and trips");
     this.text(hm, "[data-loc-kicker]", kicker);
     this.text(hm, "[data-loc-name]", v.text);
     this.mountHost(host, m);
@@ -8742,7 +9854,7 @@ class CompanionLocationPart {
     if (host) this.drop(host);
   }
   /* One map host, one rule: the synthetic preview shows a labelled placeholder, a real card gets the native map. */
-  mountHost(host, m) {
+  mountHost(host, m, view) {
     if (!host) return;
     if (this.d.preview()) {
       this.drop(host);
@@ -8751,23 +9863,7 @@ class CompanionLocationPart {
     }
     host.classList.remove("loc-map-demo");
     if (host.querySelector(".loc-map-tag")) host.innerHTML = "";
-    if (this.want(m)) this.mount(host, m); else this.drop(host);
-  }
-  /* The shared window: same model, same map, same wording as the section, in any host. A host that brings its own
-   * header and close button (the Control Center sheet) asks for `head: false`. */
-  sheet(box) {
-    const c = this.d.config(), hass = this.d.hass();
-    if (!box || !c || !hass) return;
-    const el = this.d.el();
-    if (el) this.bind(el);
-    const m = locRead(hass, c), v = locView(m), head = this.d.head() !== false;
-    this.track(m);
-    const shape = `${m.status}|${m.mapped ? "map" : m.home ? "home" : "note"}|${m.lastKnown ? "last" : "now"}|${head ? "head" : "bare"}|${this.gear() ? "gear" : "nogear"}|${this.d.preview() ? "demo" : "real"}`;
-    if (shape !== this.sheetShape) { this.sheetShape = shape; box.innerHTML = this.sheetMarkup(m, v, head); }
-    this.paintSheet(box, m, v);
-    const host = box.querySelector("[data-loc-map]");
-    if (host && this.want(m)) this.mount(host, m); else if (host) this.drop(host);
-    if (el) this.prune(el);
+    if (view || this.want(m)) this.mount(host, m, view); else this.drop(host);
   }
   /* ── markup ── */
   /* The map host, or the note that stands in for it. The Appearance Studio shows a labelled placeholder: a
@@ -8789,30 +9885,11 @@ class CompanionLocationPart {
     if (mode === "embed") {
       const map = canMap ? this.mapMarkup(demo, !m.mapped) : "";
       return `<div class="locamb">${map}<div class="locamb-g" aria-hidden="true"></div>
-        <button class="locamb-b" data-loc-open type="button" aria-label="${esc(T("Open map"))}"><span class="locamb-k">${esc(T("Vehicle location"))}</span>${head}<small class="locamb-c" data-loc-cap hidden></small></button></div>`;
+        <button class="locamb-b" data-loc-open type="button" aria-label="${esc(T("Open map"))}"><span class="locamb-k">${esc(T("Map and trips"))}</span>${head}<small class="locamb-c" data-loc-cap hidden></small></button></div>`;
     }
     const body = canMap ? this.mapMarkup(demo, !m.mapped) : `<p class="loc-note">${esc(T("Map unavailable"))}</p>`;
     return `<div class="loc-strip-w"><button class="loc-strip" data-loc-toggle type="button" aria-expanded="${this.expanded}" aria-label="${esc(T("Show the map"))}">${head}<i class="loc-chev" aria-hidden="true"></i></button>${this.expanded ? `<div class="loc-body">${body}<small class="loc-cap" data-loc-cap hidden></small><button class="loc-go wide" data-loc-open type="button" aria-label="${esc(T("Open map"))}">${ico("pin")}<span>${esc(T("Open map"))}</span></button></div>` : ""}</div>`;
   }
-  /* The shared window: the map is the whole surface, one compact header floats on top and one line of information
-   * floats at the bottom. No second header, no zone row, no nested frame, no empty space below the map. */
-  sheetMarkup(m, v, head) {
-    const vehicle = this.d.vehicle(), demo = this.d.preview(), ok = m.status === "ok";
-    const map = m.mapped || m.home ? this.mapMarkup(demo, !m.mapped) : `<div class="locw-empty">${esc(T("Map unavailable"))}</div>`;
-    return `<style>${LOCATION_WINDOW_CSS}</style><div class="locw${ok ? " live" : ""}${head ? " with-hd" : ""}">
-      <div class="locw-map">${map}</div>
-      ${head ? `<div class="locw-hd"><div class="locw-ttl">${vehicle ? `<small>${esc(vehicle)}</small>` : ""}<span>${esc(T("Vehicle location"))}</span></div><span class="locw-tools">${this.gear() ? `<button class="locw-x" type="button" data-loc-settings aria-label="${esc(T("Location settings"))}" title="${esc(T("Location settings"))}">${ico("sliders")}</button>` : ""}<button class="locw-x" type="button" data-close aria-label="${esc(T("Close"))}">${ico("close")}</button></span></div>` : ""}
-      <div class="locw-ft">
-        <small class="locw-k" data-loc-kicker>${ok ? esc(T("GPS available")) : ""}</small>
-        <b data-loc-name>${esc(v.text)}</b>
-        <small class="locw-s" data-loc-sub>${ok ? "" : esc(v.sub)}</small>
-        <small class="locw-m" data-loc-meta></small>
-        ${ok && m.mapped && !demo ? `<button class="loc-center" type="button" data-loc-center>${ico("pin")}<span>${esc(T("Center vehicle"))}</span></button>` : ""}
-      </div></div>`;
-  }
-  /* The settings gear of the window: only where the host can open the one canonical editor (Appearance Studio, Layout, Vehicle
-   * location) and the user may change it. Never in the preview. */
-  gear() { return !this.d.preview() && !!(this.d.canSettings && this.d.canSettings()); }
   /* ── painting: text only, so the native map keeps its zoom and pan ── */
   paint(node, m, v) {
     const icon = node.querySelector("[data-loc-ic]");
@@ -8833,22 +9910,6 @@ class CompanionLocationPart {
     node.classList.toggle("live", m.status === "ok");
     node.classList.toggle("muted", m.status !== "ok");
   }
-  paintSheet(box, m, v) {
-    const ok = m.status === "ok";
-    const host = box.querySelector("[data-loc-map]"), failed = !!host && host.dataset.map === "failed";
-    this.text(box, "[data-loc-kicker]", ok ? T("GPS available") : "");
-    this.text(box, "[data-loc-name]", v.text);
-    this.text(box, "[data-loc-sub]", ok || failed ? "" : v.sub);
-    /* One line, and it says what its time measures: a GPS fix time or the tracker's own update. A reading without a
-     * vehicle position shows neither, only what the map itself shows. */
-    let meta = "";
-    if (ok) {
-      const when = m.observed || m.updated, age = when ? Date.now() - Date.parse(when) : NaN;
-      if (Number.isFinite(age) && age >= 0) meta = (m.observed ? T("Last GPS fix") : T("Last tracker update")) + " · " + locAgo(age);
-      if (m.accuracy !== null) meta = (meta ? meta + " · " : "") + `±${Math.round(m.accuracy)} ${m.accuracyUnit}`;
-    } else if (m.home && !failed) meta = T("Map shows your home zone");
-    this.text(box, "[data-loc-meta]", meta);
-  }
   text(root, selector, value) {
     const node = root.querySelector(selector);
     if (node && node.textContent !== String(value || "")) node.textContent = String(value || "");
@@ -8856,10 +9917,6 @@ class CompanionLocationPart {
   /* ── nodes and maps ── */
   bind(el) {
     if (el.card && !el.card._locBound) { el.card._locBound = true; el.card.addEventListener("click", this.onClick, true); }
-    if (el.box && !el.box._locBound) { el.box._locBound = true; el.box.addEventListener("click", (event) => {
-      if (event.target.closest("[data-loc-center]")) this.remount(event.target.closest(".locw")?.querySelector("[data-loc-map]"));
-      if (event.target.closest("[data-loc-settings]")) { event.stopPropagation(); this.d.openSettings(); }
-    }); }
   }
   tap(event) {
     const target = event.target;
@@ -8879,12 +9936,13 @@ class CompanionLocationPart {
   want(m) { return m.mapped ? m.entity : m.home ? "zone.home" : ""; }
   /* One map per host, created once and kept while its tracker stays the same. A creation that finishes after the
    * host was closed, emptied or asked for another map is thrown away (the host generation says so). */
-  mount(host, m) {
-    const key = this.want(m);
+  mount(host, m, view) {
+    /* a map of trips stays the same map when the car's position comes or goes */
+    const key = view ? m.entity || "zone.home" : this.want(m);
     if (!key) return this.drop(host);
     const have = this.maps.get(host);
     if (have && have.key === key) {
-      have.m = m;
+      have.m = m; have.view = view;
       /* Same tracker, same map: only the connection and the theme are passed on, so the zoom, pan and marker stay. */
       if (have.el) {
         const hass = this.d.hass();
@@ -8903,7 +9961,7 @@ class CompanionLocationPart {
     /* Any other record (another tracker, or a map still being created for the previous one) is thrown away here:
      * drop() bumps the generation, so a creation that finishes later is discarded instead of landing in the box. */
     this.drop(host);
-    const record = { el: null, key, m, car: null, sig: "", angle: 0, pending: true, timer: 0, retry: 0, fails: 0, at: 0 };
+    const record = { el: null, key, m, view, car: null, sig: "", angle: 0, pending: true, timer: 0, retry: 0, fails: 0, at: 0 };
     this.maps.set(host, record);
     this.start(host, record);
   }
@@ -8992,12 +10050,13 @@ class CompanionLocationPart {
     this.tokens.set(host, (this.tokens.get(host) || 0) + 1);
     if (have && have.timer) clearTimeout(have.timer);
     if (have && have.retry) clearTimeout(have.retry);
+    if (have && have.fitTimer) clearTimeout(have.fitTimer);
     delete host.dataset.map;
     host.querySelector(".loc-nomap")?.remove();
     host.removeAttribute("data-nomap");
     if (!have) return;
     /* Empty the entity list first: the engine releases its marker, accuracy circle and tile listeners with it. */
-    try { if (have.el) { if ("entities" in have.el) have.el.entities = []; if ("nodes" in have.el) have.el.nodes = []; if ("editableLocations" in have.el) have.el.editableLocations = []; if ("hass" in have.el) have.el.hass = undefined; have.el.remove(); } } catch (_) { /* a removed map must never block the card */ }
+    try { if (have.el) { if ("entities" in have.el) have.el.entities = []; if ("nodes" in have.el) have.el.nodes = []; if ("editableLocations" in have.el) have.el.editableLocations = []; if (have.view && "paths" in have.el) have.el.paths = []; if ("hass" in have.el) have.el.hass = undefined; have.el.remove(); } } catch (_) { /* a removed map must never block the card */ }
     host.querySelector(".loc-native")?.remove();
     host.removeAttribute("data-nomap");
   }
@@ -9014,7 +10073,7 @@ class CompanionLocationPart {
     for (const host of [...this.maps.keys()]) this.drop(host);
     this.maps.clear();
     if (this.node) { this.node.remove(); this.node = null; }
-    this.shape = ""; this.sheetShape = ""; this.expanded = false; this.car = null;
+    this.shape = ""; this.expanded = false; this.car = null;
   }
 }
 
@@ -9029,8 +10088,8 @@ DeepalS05Card.prototype._locationPart = function () {
     dark: () => this._hass?.themes?.darkMode !== false, vehicle: () => this._devName() || this._c?.name || "", force: () => this._force(),
     /* The identity the hero already shows: the configured name and the plate, read from the hero itself. */
     identity: () => { const el = this._el; return el && el.nm ? { name: (el.nm.textContent || "").trim(), plate: el.plate ? (el.plate.textContent || "").trim() : "" } : null; },
-    open: () => { if (!locRead(this._hass, this._c).configured) return; this._locSheet = true; this._force(); },
-    sheetOpen: () => !!this._locSheet,
+    open: () => { if (!locRead(this._hass, this._c).configured) return; if (this._isCompanionPreview) return; this._tripTab = "now"; this._tripSheet = true; this._force(); },
+    sheetOpen: () => false,
     /* The window's settings gear: the dashboard opens at Control Center -> Vehicle location settings (Appearance Studio, Layout).
        Administrators only, and only while the card shows its own Settings button, exactly like that button. */
     canSettings: () => !!(this._rawHass || this._hass)?.user?.is_admin && this._c?.show_customize !== false,
@@ -9038,6 +10097,1228 @@ DeepalS05Card.prototype._locationPart = function () {
   }));
 };
 registerCardComponent({ id: "location", update: (card) => card._locationPart().update(), destroy: (card) => { card._location?.destroy(); card._location = null; } });
+
+/* ───────────────────────── Map and trips ─────────────────────────
+ * The strip on the card (location_mode "trips"), the window "Now / Trips" and the window of one trip.
+ * The backend works the trips out (trips.py); here they are only asked for, shown and formatted. The maps are the ones of
+ * companion-location.js, so there is no second map code. Nothing here sends a command to the car.
+ * Requests: the strip asks for one summary (trips_today). It is asked again when the odometer, the power status, the day or the
+ * backend's revision changes, never by a timer of its own. Days, lines and the position switch are read only while the window is open.
+ * Privacy: positions live in memory while the window is open. They are never in a text, a title, a log line, an error or
+ * storage; the only address that carries one is the directions link, made at the moment it is tapped. */
+const TRIP_TONES = ["--series-free", "--series-drive", "--series-unpriced", "--series-fuel"];
+const TRIP_SOON_MS = 15000, TRIP_AGAIN_MS = 60000, TRIP_RUN_MS = 120000, TRIP_SETTLE_MS = 180000; /* the backend reuses a result for 15 s; the last metres reach the archive a little later than the card */
+const TRIP_MAX_DAYS = 366, TRIP_STEP_DAYS = 30; /* the backend answers at most one year; a long list grows by this many days */
+const TRIP_LINE_POINTS = 500; /* enough for a phone; the line keeps its first and last point */
+const TRIP_DRAWING = '<svg viewBox="0 0 92 64" aria-hidden="true"><path class="rail" d="M12 52h68M12 12h68"/><path class="run" d="M18 46C36 46 32 32 46 32S58 18 74 18"/><circle class="stop" cx="18" cy="46" r="5"/><circle class="end" cx="74" cy="18" r="6"/></svg>';
+
+const TRIP_EVENTS = ["click", "change", "keydown"];
+
+/* Choosing the strip puts it under the vehicle image, unless the user has already given the location section a place of its own. */
+function tripsPlace(order) {
+  const list = Array.isArray(order) ? [...order] : [], at = list.indexOf("location");
+  if (at < 1 || list[at - 1] !== "stats" || !list.includes("status")) return {};
+  list.splice(at, 1); list.splice(list.indexOf("status") + 1, 0, "location");
+  return { order: list };
+}
+
+/* ── texts: pure functions of what the backend said ──
+ * Every text here is translated once, by T. data-ha-name keeps the card's text watcher out, which would translate the name of a
+ * zone ("Home") or a word of a translation again. */
+const tripKnown = (v) => typeof v === "number" && Number.isFinite(v);
+/* The card counts in the unit of the car's own odometer; without one, in the unit of Home Assistant. */
+function tripUnits(hass, unit) {
+  const miles = unit ? /^mi/i.test(unit) : hass?.config?.unit_system?.length === "mi";
+  return miles ? { d: "mi", v: "mph", per: "100 mi", k: 0.621371192 } : { d: "km", v: "km/h", per: "100 km", k: 1 };
+}
+/* whole calendar days between two days, and the day n days after one */
+const tripDays = (from, to) => Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 864e5);
+const tripShift = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+/* the first day of the month n months after the one of this day */
+const tripMonth = (iso, n = 0) => new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1 + n, 1)).toISOString().slice(0, 10);
+const tripLower = (text) => (text ? text.charAt(0).toLowerCase() + text.slice(1) : "");
+function tripText(hass, unit) {
+  const F = haFmt(hass), U = tripUnits(hass, unit), dash = "—";
+  /* a calendar day has no time zone: its weekday is read at noon UTC, through the same shared formatter */
+  const Fday = haFmt({ ...hass, locale: { ...(hass?.locale || {}), time_zone: "UTC" } }), noon = (iso) => Date.parse(iso + "T12:00:00Z");
+  const x = {
+    F, U,
+    dist(km) { if (!tripKnown(km)) return dash; const v = km * U.k; return F.num(v, v < 100 ? 1 : 0, 0) + "\u00a0" + U.d; },
+    speed: (kmh) => (tripKnown(kmh) ? F.num(kmh * U.k, 0) + " " + T(U.v) : dash),
+    use: (per100, name) => (tripKnown(per100) ? "≈ " + F.num(per100 / U.k, 1) + " " + name + "/" + U.per : dash),
+    span(seconds) {
+      if (!tripKnown(seconds) || seconds < 0) return dash;
+      const min = Math.max(1, Math.round(seconds / 60));
+      if (min < 60) return T(min === 1 ? "{0} minute" : "{0} minutes", min);
+      if (min >= 1440) { const d = Math.floor(min / 1440); return T(d === 1 ? "{0} day" : "{0} days", F.num(d)); }
+      const h = Math.floor(min / 60), m = min % 60;
+      if (!m) return T(h === 1 ? "{0} hour" : "{0} hours", h);
+      return T(h === 1 ? (m === 1 ? "{0} hour and {1} minute" : "{0} hour and {1} minutes") : m === 1 ? "{0} hours and {1} minute" : "{0} hours and {1} minutes", h, m);
+    },
+    /* the same, short enough for a tile: "31 minutes", "1:12 hours" */
+    tile(seconds) {
+      if (!tripKnown(seconds) || seconds < 0) return dash;
+      const min = Math.max(1, Math.round(seconds / 60));
+      return min < 60 ? x.span(seconds) : T(min === 60 ? "{0} hour" : "{0} hours", KIT.length(min, ["", "", ""]).value);
+    },
+    /* "8:05 to 8:36". A time the car did not report itself is marked: the start was before it, the end is about it. */
+    when(trip) {
+      const at = (t) => F.hm(t * 1000), from = trip.start_exact === false ? T("Before {0}", at(trip.start)) : at(trip.start);
+      if (trip.running || !tripKnown(trip.end)) return T("{0}, on the way", from);
+      const to = trip.end_exact === false ? T("about {0}", at(trip.end)) : at(trip.end);
+      return T(F.dm(trip.start * 1000) !== F.dm(trip.end * 1000) ? "{0} to {1} the next day" : "{0} to {1}", from, to);
+    },
+    since: (trip) => T(trip.start_exact === false ? "Since before {0}" : "Since {0}", F.hm(trip.start * 1000)),
+    levels(trip) {
+      const a = trip.battery_start, b = trip.battery_end, n = (v) => (tripKnown(v) ? F.num(v, 0) : dash);
+      return !tripKnown(a) && !tripKnown(b) ? "" : n(a) === n(b) ? n(a) : n(a) + " → " + n(b);
+    },
+    line(trip) {
+      const level = x.levels(trip);
+      return [x.dist(trip.km), level ? T("battery {0}%", level) : "", trip.fuel_used > 0 ? T("{0} L petrol", F.num(trip.fuel_used, 1)) : "", trip.gap ? T("partly recorded") : ""].filter(Boolean).join(", ");
+    },
+    count: (n, km) => (n ? T(n === 1 ? "{0} trip" : "{0} trips", F.num(n)) + ", " + x.dist(km) : T("No trips")),
+    today: () => F.dayIso(Date.now()),
+    dayOf: (trip) => F.dayIso(trip.start * 1000),
+    day(iso) {
+      const now = x.today(), back = tripDays(iso, now);
+      return back === 0 ? T("Today") : back === 1 ? T("Yesterday") : F.dateLabel(iso, { weekday: "short", year: iso.slice(0, 4) !== now.slice(0, 4) });
+    },
+    /* the first day of this day's week, as chosen in Home Assistant (also in the Energy window and the Control Center) */
+    week: (iso) => tripShift(iso, -F.weekOffset((new Date(noon(iso)).getUTCDay() + 6) % 7)),
+    month: (iso) => Fday.monthYear(noon(iso)),
+    span2: (from, to) => { const year = from.slice(0, 4) !== to.slice(0, 4) || to.slice(0, 4) !== x.today().slice(0, 4); return F.dateLabel(from, { year }) + " – " + F.dateLabel(to, { year }); },
+    weekday: (iso, long) => (long ? Fday.weekdayLong(noon(iso)) : Fday.weekdayShort(noon(iso))),
+  };
+  return x;
+}
+/* One month to choose days from, for Map and trips (from and to) and Car logs (one day). It is the window's own and not a native
+   date field, because an iPhone or iPad turns that into a full-screen calendar when the window repaints, and it takes one day only. */
+function tripCalendar(x, { month: first, at, from, to = from, today, min = "", hint = "", bad = false, end = "" }) {
+  const row = x.week(first), lead = tripDays(row, first), here = Array.from({ length: tripDays(first, tripMonth(first, 1)) }, (_, i) => tripShift(first, i)), off = (iso) => iso > today || iso < min;
+  const stop = here.includes(at) && !off(at) ? at : here.includes(from) ? from : here.find((iso) => !off(iso)); /* one stop for the Tab key; the arrow keys do the rest */
+  const cells = here.map((iso, i) => {
+    const edge = iso === from || iso === to;
+    return `<button type="button" data-tr="pick" data-v="${iso}"${i || !lead ? "" : ` style="grid-column:${lead + 1}"`} aria-pressed="${iso >= from && iso <= to}"${edge ? " data-edge" : ""}${iso === today ? ' aria-current="date"' : ""} tabindex="${iso === stop ? 0 : -1}" aria-label="${esc(x.F.dateLabel(iso, { weekday: "long", month: "long", year: true }))}"${off(iso) ? " disabled" : ""}><span>${esc(x.F.num(i + 1, 0))}</span></button>`;
+  }).join("");
+  return `<div class="dk-card tr-month" role="group" aria-label="${esc(T("Choose dates"))}">`
+    + KIT.period({ title: x.month(first), labels: { prev: T("Previous month"), next: T("Next month") }, prev: { "data-tr": "month", "data-v": "-1", disabled: !!min && first <= min }, next: { "data-tr": "month", "data-v": "1", disabled: tripMonth(first, 1) > today } })
+    + (hint ? `<p class="tr-hint" role="status"${bad ? " data-bad" : ""}>${esc(T(hint))}</p>` : "")
+    + `<div class="tr-grid">${Array.from({ length: 7 }, (_, i) => `<small aria-hidden="true">${esc(x.weekday(tripShift(row, i)))}</small>`).join("")}${cells}</div>${end}</div>`;
+}
+/* The backend's points for the map: usable pairs only, thinned evenly, with the last one kept. */
+function tripPoints(line) {
+  const all = (Array.isArray(line) ? line : []).map((p) => { const at = locCoord(p[1], p[2]); return at && { at: [at.lat, at.lon], t: p[0] * 1000 }; }).filter(Boolean);
+  const step = Math.ceil(all.length / TRIP_LINE_POINTS);
+  return step > 1 ? all.filter((_, i) => i % step === 0 || i === all.length - 1) : all;
+}
+/* Directions open the maps app of the device: Apple's on an iPhone, iPad or Mac, Google's address elsewhere (an Android phone
+   opens it in the app that handles it). */
+function tripDirections(coord, agent) {
+  return /iPhone|iPad|iPod|Macintosh/.test(agent || "") ? `https://maps.apple.com/?daddr=${coord.lat},${coord.lon}&dirflg=d` : `https://www.google.com/maps/dir/?api=1&destination=${coord.lat},${coord.lon}`;
+}
+
+class CompanionTrips {
+  constructor(deps) {
+    this.d = deps; this.node = null; this.win = null; this.box = null; this.gen = 0; this.key = ""; this.forget();
+    this.map = new CompanionLocationPart({ el: () => null, config: deps.config, hass: deps.hass, preview: deps.preview, dark: deps.dark, force: () => this.paint() });
+    this.onBox = (event) => (event.type === "keydown" ? this.keys(event) : this.act(event));
+  }
+  /* A choice in the card's location settings; nobody's card gets it by itself. */
+  on() { const c = this.d.config(); return this.d.strip !== false && !!c && !!c.location_on && locMode(c) === "trips" && !(c.hidden || []).includes("location"); }
+  /* The control button "Trips": the distance of today. It needs no position and no display mode, only the Companion backend. */
+  offered() { return this.d.preview() || this.d.ready(); }
+  shown() { const c = this.d.config(); return this.d.strip !== false && !!c && (c.buttons || []).includes("trips") && !(c.buttons_hidden || []).includes("trips"); }
+  button() {
+    const t = this.d.preview() ? this.demo() : this.today, x = t?.trips ? this.x() : null;
+    return { icon: "trip", sub: t ? (!t.available ? "unavailable" : x ? x.dist(t.km) : T("No trips")) : this.error ? "unavailable" : "--", tripsheet: true, disabled: !this.offered() };
+  }
+  place() { return locRead(this.d.hass(), this.d.config()); }
+  x() { return tripText(this.d.hass(), this.d.unit()); }
+  placeName(m) { return m.status === "ok" && m.zone ? m.zone.name : T("Parked"); }
+
+  /* ── life cycle: update runs after every render of the card ── */
+  update() {
+    if (!this.d.config() || !this.d.hass() || !this.d.el() || !this.d.connected()) { this.destroy(); return; }
+    if (!this.d.isOpen()) this.closed(); else if (!this.win) this.sheet(this.d.el().box);
+    if (this.on() || this.win || this.shown()) this.sync();
+    if (this.on()) this.strip(); else this.dropStrip();
+  }
+  dropStrip() {
+    if (!this.node) return;
+    const host = this.node.querySelector("[data-loc-map]"); if (host) this.map.drop(host);
+    this.node.remove(); this.node = null; this.thumbAt = "";
+  }
+  /* The window closed: its answers that are still on the way are thrown away, and the positions with them. */
+  closed() { if (!this.win) return; this.win.gone = true; this.dropMap(); this.win = null; this.view = null; }
+  forget() { this.gen++; this.busy = false; this.today = null; this.error = ""; this.at = 0; this.due = false; this.until = 0; }
+  destroy() {
+    this.closed(); this.dropStrip(); this.forget(); this.key = ""; this.map.destroy();
+    if (this.box) { for (const type of TRIP_EVENTS) this.box.removeEventListener(type, this.onBox); this.box = null; }
+  }
+
+  /* ── the summary ── */
+  sync() {
+    if (this.d.preview() || !this.d.ready()) return;
+    const now = Date.now(), owner = this.d.vehicleId();
+    if (owner !== this.owner) { this.owner = owner; this.forget(); this.key = ""; }
+    const key = [this.d.revision(), this.d.state("sensor.total_odometer"), this.d.state("sensor.power_status"), haDayIso(now, this.d.hass())].join("|");
+    if (key !== this.key) { this.key = key; this.due = true; this.until = now + TRIP_SETTLE_MS; }
+    if (this.busy) return;
+    const since = now - this.at;
+    if (!this.at || (this.due && since >= TRIP_SOON_MS) || ((now < this.until || this.error) && since >= TRIP_AGAIN_MS) || (this.today?.running && since >= TRIP_RUN_MS)) this.load();
+  }
+  async load() {
+    const gen = this.gen; this.busy = true; this.due = false; this.at = Date.now();
+    try { const answer = await this.d.request("trips_today", {}); if (gen !== this.gen) return; this.today = answer; this.error = ""; }
+    catch (error) { if (gen !== this.gen) return; this.error = this.say(error); }
+    this.busy = false; this.paint();
+    const face = JSON.stringify(this.button()); if (face !== this.face) { this.face = face; if (this.shown()) this.d.force(); }
+    if (this.win) { if (!(this.win.pick?.to < this.x().today())) this.loadList(true); if (this.win.id) this.loadTrip(true); }
+  }
+  /* An answer in words. An older backend does not know these operations yet: that is a restart, not a failure. */
+  say(error) {
+    const text = String(error?.message || "");
+    return /unknown companion operation/i.test(text) ? T("Restart Home Assistant to load the updated Companion backend, then try again.") : tError(text) || T("Trips could not be loaded.");
+  }
+
+  /* ── the strip ── */
+  strip() {
+    const el = this.d.el(), c = this.d.config(), m = this.place(), demo = this.d.preview();
+    if (!this.node) {
+      this.node = document.createElement("section"); this.node.className = "locsec"; this.node.dataset.trips = "";
+      this.node.innerHTML = `<div class="trstrip"><span class="tr-thumb" aria-hidden="true" inert></span><span class="tr-tx" data-ha-name><b data-a></b><small data-b></small><small data-c></small></span>${KIT.chev()}<button type="button" class="tr-hit" data-tr-open></button></div>`;
+      this.node.querySelector("[data-tr-open]").addEventListener("click", (event) => { event.stopPropagation(); if (!this.d.preview()) this.d.open(); });
+    }
+    if (this.node.parentNode !== el.card) { const foot = el.card.querySelector(":scope>.foot"); if (foot) foot.before(this.node); else el.card.append(this.node); }
+    const order = String(Math.max(0, (c.order || []).indexOf("location"))); if (this.node.style.order !== order) this.node.style.order = order;
+    const lines = this.stripText(m, demo ? this.demo() : this.today);
+    ["a", "b", "c"].forEach((key, i) => this.map.text(this.node, `[data-${key}]`, lines[i]));
+    const hit = this.node.querySelector(".tr-hit"), label = [T("Map and trips"), ...lines].filter(Boolean).join(", ");
+    if (hit.getAttribute("aria-label") !== label) hit.setAttribute("aria-label", label);
+    /* the picture: the real map, small, when the car reports a place; otherwise a drawing that is clearly not a map */
+    const box = this.node.querySelector(".tr-thumb"), kind = m.mapped && !demo ? "map" : "drawing";
+    if (box.dataset.kind !== kind) {
+      const old = box.querySelector("[data-loc-map]"); if (old) this.map.drop(old);
+      box.dataset.kind = kind; this.thumbAt = ""; box.innerHTML = kind === "map" ? '<div class="loc-map" data-loc-map></div>' : TRIP_DRAWING;
+    }
+    if (kind === "map") {
+      const host = box.querySelector("[data-loc-map]"), at = m.coord.lat + "," + m.coord.lon;
+      this.map.mount(host, m);
+      if (this.thumbAt !== at) { this.thumbAt = at; this.map.center(host); }
+    }
+  }
+  stripText(m, t) {
+    const x = this.x();
+    if (!t) return [this.placeName(m), this.error ? T("Trips could not be loaded.") : T("Loading…"), ""];
+    if (!t.available) return [this.placeName(m), T("No trips from this car"), ""];
+    const today = t.trips ? T(t.trips === 1 ? "Today {0} trip, {1}" : "Today {0} trips, {1}", x.F.num(t.trips), x.dist(t.km)) : T("No trips today");
+    if (t.running && t.last) return [T("On the road"), x.since(t.last), today];
+    return [this.placeName(m), this.parked(t, "Here for {0}", "Here for about {0}"), today];
+  }
+  /* The car stands since its last trip ended; without a trip there is nothing to count from. */
+  parked(t, exact, about) {
+    const last = t?.last;
+    return last && tripKnown(last.end) ? T(last.end_exact === false ? about : exact, this.x().span(Math.max(0, Date.now() / 1000 - last.end))) : "";
+  }
+  demo() { const now = Date.now() / 1000; return { available: true, trips: 3, km: 41.2, running: false, last: { start: now - 9200, end: now - 7800, end_exact: true, start_exact: true } }; }
+
+  /* ── the window ── */
+  sheet(box) {
+    if (!this.d.connected()) return; /* a detached card asks nothing; update() opens the window again when it is back */
+    if (this.box !== box) { this.box = box; for (const type of TRIP_EVENTS) box.addEventListener(type, this.onBox); }
+    if (!this.win) {
+      this.win = { tab: this.d.tab() || (this.place().mapped ? "now" : "trips"), day: this.x().today(), sel: "", pick: null, cal: null, more: 1, list: null, error: "", pos: null, id: null, trip: null, tripError: "", lines: new Map(), full: false, seq: 0, tripSeq: 0, reading: 0, shape: "" };
+      this.loadList(false); this.loadPositions();
+    }
+    const w = this.win, id = this.d.trip();
+    const from = id ? "" : w.id; /* back from a trip: the keyboard returns to its row */
+    if (id !== w.id) { w.id = id; w.trip = id ? this.row(id) : null; w.tripError = ""; w.full = false; if (id) this.loadTrip(false); }
+    this.paintSheet();
+    if (from) requestAnimationFrame(() => { if (this.win === w && !w.id) this.box?.querySelector(`[data-tr=trip][data-id=${JSON.stringify(from)}]`)?.focus({ preventScroll: true }); });
+  }
+  row(id) { return (this.win.list?.rows || []).find((r) => r.id === id) || (this.today?.last?.id === id ? this.today.last : null); }
+  /* A map belongs to a car that shows its place, or that has saved lines. Every other car gets the week without a map. */
+  mapped(m) { const w = this.win; return m.mapped || !!(w.pos && (w.pos.reports || w.pos.saved)) || !!this.today?.last?.has_line || !!w.list?.rows.some((r) => r.has_line); }
+  /* Now and Trips: for a car with a map, and for everyone who turned Map and trips on. The Trips button also works without it. */
+  tabs(m) { return m.configured || this.mapped(m); }
+  range() {
+    const x = this.x(), w = this.win;
+    if (w.pick) { const at = Date.now(), now = x.today(); return { days: true, key: "days " + w.pick.from + " " + w.pick.to, start: x.F.dayStart(at, tripDays(now, w.pick.from)) / 1000, end: x.F.dayStart(at, tripDays(now, w.pick.to) + 1) / 1000 }; }
+    const week = !this.mapped(this.place()), first = week ? x.week(w.day) : w.day, back = tripDays(x.today(), first), now = Date.now();
+    return { week, key: (week ? "week " : "day ") + first, start: x.F.dayStart(now, back) / 1000, end: x.F.dayStart(now, back + (week ? 7 : 1)) / 1000 };
+  }
+  async loadList(quiet) {
+    const w = this.win, r = this.range(), seq = ++w.seq;
+    w.span = r.key; if (!quiet) { w.list = null; w.error = ""; this.paint(); }
+    try {
+      const list = await this.d.request("trips_list", { start_time: r.start, end_time: r.end });
+      if (w.gone || seq !== w.seq) return;
+      w.list = list; w.error = "";
+    } catch (error) { if (w.gone || seq !== w.seq) return; if (!quiet || !w.list) { w.list = null; w.error = this.say(error); } }
+    this.paint(); this.loadLines();
+  }
+  /* The lines of the day that is shown, one after the other; a trip that is still running is read again. */
+  async loadLines() {
+    const w = this.win, seq = w.seq;
+    if (!w.list || w.tab !== "trips" || w.reading === seq || this.range().week || w.pick) return;
+    w.reading = seq;
+    for (const r of w.list.rows) {
+      if (!r.has_line || (w.lines.has(r.id) && !r.running)) continue;
+      let line = null;
+      try { line = tripPoints((await this.d.request("trips_get", { id: r.id })).line); } catch (_) { /* the row stays without its line */ }
+      if (w.gone) return;
+      if (line || !w.lines.has(r.id)) w.lines.set(r.id, line || []);
+      if (seq !== w.seq) return;
+      this.paint();
+    }
+    w.reading = 0;
+  }
+  async loadTrip(quiet) {
+    const w = this.win, id = w.id, seq = ++w.tripSeq;
+    if (!quiet) w.tripError = "";
+    try {
+      const answer = await this.d.request("trips_get", { id });
+      if (w.gone || seq !== w.tripSeq || id !== w.id) return;
+      w.trip = answer.trip; w.hasFuel = answer.has_fuel; w.lines.set(id, tripPoints(answer.line)); w.tripError = "";
+    } catch (error) { if (w.gone || seq !== w.tripSeq || id !== w.id) return; if (!quiet) w.tripError = this.say(error); }
+    this.paint();
+  }
+  async loadPositions() {
+    const w = this.win;
+    try { const pos = await this.d.request("trips_positions_get", {}); if (w.gone) return; w.pos = pos; } catch (_) { return; } /* no switch then; the trips say what is wrong */
+    if (w.span !== this.range().key) this.loadList(false); else this.paint(); /* the car turned out to have saved lines: the day replaces the week */
+  }
+
+  /* ── painting ── */
+  paint() { if (!this.d.connected()) return; if (this.on()) this.strip(); if (this.win && this.box && this.d.isOpen()) this.paintSheet(); }
+  dropMap() { const host = this.box?.querySelector("[data-s=map] [data-loc-map]"); if (host) this.map.drop(host); }
+  paintSheet() {
+    const box = this.box, w = this.win, m = this.place(), x = this.x(), mapped = this.mapped(m), body = box.querySelector("[data-tr-body]");
+    const tabs = this.tabs(m), shape = w.id ? "one" : tabs && w.tab === "now" ? "now" : mapped ? "trips" : "week", seen = body ? w.shape : "";
+    if (seen !== shape) {
+      if (body && seen && seen !== "one") w.scroll = { shape: seen, top: body.scrollTop };
+      this.dropMap(); this.view = null; w.shape = shape;
+      /* a host with its own header (the Control Center) gets the title there */
+      const head = this.d.head ? "" : w.id ? sheetHd("trip", T("Trip"), " ") : sheetHd(tabs ? "pin" : "trip", T(tabs ? "Map and trips" : "Trips"), this.d.vehicle());
+      box.innerHTML = `${this.d.head ? `<style>${TRIP_HOST_CSS}</style>` : head}<div class="msbody dk" data-tr-body data-ha-name><div data-s="top"></div><div data-s="map"></div><div data-s="rows"></div></div>`;
+    }
+    const part = shape === "one" ? this.oneParts(m, x) : shape === "now" ? this.nowParts(m, x) : this.dayParts(m, x, shape === "week");
+    if (w.id) { const sub = w.trip ? x.day(x.dayOf(w.trip)) + ", " + tripLower(x.when(w.trip)) : ""; if (this.d.head) this.d.head(sub); else this.map.text(box, ".hd .ver", sub); }
+    this.put("top", (tabs && !w.id ? KIT.seg({ items: [["now", T("Now")], ["trips", T("Trips")]], value: w.tab, tabs: true, label: T("Map and trips"), extra: { "data-tr": "tab" } }) : "") + (part.top || ""));
+    this.put("rows", part.rows);
+    this.paintMap(m, part.map);
+    if (seen !== shape && w.scroll?.shape === shape) box.querySelector("[data-tr-body]").scrollTop = w.scroll.top;
+  }
+  /* Only what changed is written, and the control that had the focus gets it back. */
+  put(name, html) {
+    const slot = this.box.querySelector(`[data-s=${name}]`); if (slot._html === html) return;
+    const active = this.box.getRootNode().activeElement;
+    const keep = active && slot.contains(active) ? ["tr", "v", "id"].map((k) => (active.dataset[k] === undefined ? "" : `[data-${k}=${JSON.stringify(active.dataset[k])}]`)).join("") : "";
+    slot._html = html; slot.innerHTML = html;
+    if (keep) (slot.querySelector(keep) || slot.querySelector("[data-tr=cal]"))?.focus({ preventScroll: true }); /* the calendar closed: back to its button */
+  }
+  /* part: null = no map, "wait" = a line is on its way, { view } = lines, {} = the car */
+  paintMap(m, part) {
+    const slot = this.box.querySelector("[data-s=map]"), big = this.win.full;
+    if (!part) { if (slot.firstChild) { this.dropMap(); slot.innerHTML = ""; } return; }
+    if (!slot.firstChild) slot.innerHTML = `<div class="tr-map"><div class="loc-map" data-loc-map></div><div class="tr-fab"><button type="button" data-tr="center" aria-label="${esc(T("Center the map"))}" title="${esc(T("Center the map"))}">${ico("pin")}</button><button type="button" data-tr="full"></button></div></div>`;
+    const frame = slot.firstChild, host = frame.querySelector("[data-loc-map]"), full = frame.querySelector("[data-tr=full]"), label = T(big ? "Smaller map" : "Larger map");
+    frame.toggleAttribute("data-full", big);
+    if (full.title !== label) { full.title = label; full.setAttribute("aria-label", label); full.innerHTML = ico(big ? "close" : "expand"); }
+    if (part === "wait") { this.map.note(host, T("Loading…")); return; }
+    this.map.track(m);
+    this.map.mountHost(host, m, part.view && this.lines(part.view, host));
+  }
+  /* What the map draws for some trips. lines: [{ trip, tone, points }]; car: the car stands on it; ends: a mark where the last trip ended. */
+  lines({ lines, car, ends }, host) {
+    const x = this.x(), tones = lines.map((l) => this.tone(host, l.tone)), names = lines.map((l) => x.when(l.trip));
+    const sig = JSON.stringify([lines.map((l, i) => [l.trip.id, l.points.length, l.points.at(-1).t, tones[i], names[i]]), !!car, !!ends]);
+    if (this.view?.sig === sig) return this.view;
+    const paper = this.tone(host, "--card-background-color"), mark = (id, at, edge, fill) => {
+      const element = document.createElement("div");
+      element.style.cssText = `box-sizing:border-box;width:18px;height:18px;border-radius:50%;pointer-events:none;border:4px solid ${edge};background:${fill}`;
+      return { id, location: at, element, elementSize: [18, 18] };
+    };
+    const end = lines.length - 1, marks = [mark("deepal-start", lines[0].points[0].at, tones[0], paper)];
+    if (ends) marks.push(mark("deepal-end", lines[end].points.at(-1).at, paper, tones[end]));
+    return (this.view = { sig, fit: lines.map((l) => l.trip.id).join("|"), car: !!car, marks, bounds: lines.flatMap((l) => l.points.map((p) => p.at)),
+      paths: lines.map((l, i) => ({ points: l.points.map((p) => ({ point: p.at, timestamp: new Date(p.t) })), color: tones[i], name: names[i] })) });
+  }
+  /* A map engine needs a finished colour, not a token. */
+  tone(host, name) { const probe = document.createElement("i"); probe.style.color = `var(${name})`; host.append(probe); const colour = getComputedStyle(probe).color; probe.remove(); return colour; }
+  middle(text) { return KIT.note(text, { "data-center": true }); }
+  fault(text) { return KIT.box(text, { icon: ico("alert"), attrs: { role: "status" } }) + KIT.go(T("Try again"), { quiet: true, attrs: { "data-tr": "retry" } }); }
+  wait() { return `<div class="tr-wait">${loaderHtml("trip")}</div>`; }
+  openRow(trip, x, tone) { return `<button type="button" class="dk-row" data-tr="trip" data-id="${esc(trip.id)}"><span class="tr-ln" style="--t:var(${tone})" aria-hidden="true"></span><span class="dk-x">${esc(x.when(trip))}<small>${esc(x.line(trip))}</small></span>${KIT.chev()}</button>`; }
+
+  nowParts(m, x) {
+    const t = this.today, last = t?.last, rows = [], zone = m.status === "ok" && m.zone, moving = !!t?.running && !!last;
+    const parked = zone ? this.parked(t, "Parked here for {0}", "Parked here for about {0}") : this.parked(t, "Here for {0}", "Here for about {0}");
+    rows.push(moving ? KIT.row({ icon: ico("trip"), tone: "ok", title: T("On the road"), sub: x.since(last) })
+      : KIT.row({ icon: ico(zone ? locIcon(m.zone.icon, "pin") : "pin"), tone: "ok", title: this.placeName(m), sub: parked || (t || this.error || !this.d.ready() ? "" : T("Loading…")) }));
+    if (m.mapped) rows.push(KIT.row({ icon: ico("nav"), tone: "info", title: T("Directions to the car"), sub: T("Opens your maps app"), tag: "button", end: KIT.chev(), attrs: { "data-tr": "nav" } }));
+    if (last) {
+      const day = x.dayOf(last) === x.today() ? "" : x.day(x.dayOf(last)), text = moving ? x.line(last) : tripKnown(last.duration) ? T("{0} in {1}", x.dist(last.km), x.span(last.duration)) : x.dist(last.km);
+      rows.push(KIT.row({ icon: ico("trip"), title: T(moving ? "This trip" : "Last trip"), sub: [day, text].filter(Boolean).join(", "), tag: "button", end: KIT.chev(), attrs: { "data-tr": "trip", "data-id": last.id } }));
+    }
+    if (this.d.canSettings?.()) rows.push(KIT.row({ icon: ico("sliders"), title: T("Map and trips settings"), tag: "button", end: KIT.chev(), attrs: { "data-tr": "settings" } }));
+    const fix = m.mapped ? locFix(m) : T(m.home ? "Map shows your home zone" : m.status === "none" ? "Choose a location entity" : "Location not available"), note = fix ? this.middle(fix) : "";
+    return { map: m.mapped || m.home ? {} : null, rows: note + KIT.list(rows) + (this.error ? this.fault(this.error) : t && !t.available ? this.middle(T("The car does not report its kilometres, so there are no trips.")) : "") };
+  }
+
+  dayParts(m, x, week) {
+    const w = this.win, list = w.list, today = x.today(), pick = w.pick, first = week ? x.week(w.day) : w.day, back = pick ? tripDays(pick.to, today) : week ? tripDays(first, x.week(today)) / 7 : tripDays(first, today);
+    const title = pick ? x.span2(pick.from, pick.to) : !week ? x.day(first) : back === 0 ? T("This week") : back === 1 ? T("Last week") : x.F.dateLabel(first) + " – " + x.F.dateLabel(tripShift(first, 6));
+    const labels = { ...(pick ? { prev: T("Previous period"), next: T("Next period") } : week ? { prev: T("Previous week"), next: T("Next week") } : { prev: T("Previous day"), next: T("Next day") }), calendar: T("Choose dates") };
+    const top = KIT.period({ title, sub: list && list.available ? x.count(list.totals.trips, list.totals.km) : "", labels, prev: { "data-tr": "step", "data-v": "-1" }, next: { "data-tr": "step", "data-v": "1", disabled: back <= 0 },
+      calendar: { "data-tr": "cal", "aria-expanded": String(!!w.cal) }, icon: ico("cal") }) + (w.cal ? this.calendar(x, today) : "");
+    const settings = this.settings(week);
+    if (w.error) return { top, map: null, rows: this.fault(w.error) + settings };
+    if (!list) return { top, map: null, rows: this.wait() };
+    if (!list.available) return { map: null, rows: this.middle(T("The car does not report its kilometres, so there are no trips.")) };
+    if (pick) return { top, map: null, rows: this.days(x, list) + settings };
+    if (week) return { top, map: null, rows: this.week(x, list, first, today) + settings };
+    const tone = (i) => TRIP_TONES[i % TRIP_TONES.length], waiting = list.rows.some((r) => r.has_line && !w.lines.has(r.id));
+    const drawn = list.rows.map((trip, i) => ({ trip, tone: tone(i), points: w.lines.get(trip.id) || [] })).filter((l) => l.trip.has_line && l.points.length > 1);
+    const car = first === today && m.mapped, map = drawn.length ? { view: { lines: drawn, car, ends: !car } } : waiting ? "wait" : null;
+    const rows = list.rows.length ? KIT.list(list.rows.map((trip, i) => this.openRow(trip, x, tone(i)))) + (map ? "" : this.middle(T("No line was saved for these trips."))) : this.middle(T("No trips on this day"));
+    return { top, map, rows: rows + settings };
+  }
+  /* The chosen dates: the newest day first, each with its trips. */
+  days(x, list) {
+    const by = new Map(); for (const trip of list.rows) { const iso = x.dayOf(trip); if (!by.has(iso)) by.set(iso, []); by.get(iso).push(trip); }
+    const all = [...by.keys()].sort().reverse(), show = all.slice(0, this.win.more * TRIP_STEP_DAYS);
+    if (!all.length) return this.middle(T("No trips in this period"));
+    return show.map((iso) => KIT.label(x.day(iso), KIT.value(x.dist(list.day_totals?.[iso]?.km))) + KIT.list(by.get(iso).map((trip) => this.openRow(trip, x, "--cp-accent")))).join("")
+      + (all.length > show.length ? KIT.go(T("Show more"), { quiet: true, attrs: { "data-tr": "more" } }) : "");
+  }
+  calendar(x, today) {
+    const w = this.win, cal = w.cal, from = cal.from || w.pick?.from || w.sel || w.day, quick = (id, text) => `<button type="button" class="dk-go" data-quiet data-tr="quick" data-v="${id}"><span>${esc(T(text))}</span></button>`;
+    return tripCalendar(x, { month: cal.month, at: cal.at, from, to: cal.from || w.pick?.to || from, today, bad: cal.bad,
+      hint: cal.bad ? "Choose a period of up to 366 days" : cal.from ? "Choose the last day. For one day, choose it again." : "Choose the first day", end: `<div class="tr-quick">${quick("today", "Today")}${quick("d30", "Last 30 days")}</div>` });
+  }
+  /* A bar for each day and the trips of the chosen day. */
+  week(x, list, first, today) {
+    const w = this.win, days = Array.from({ length: 7 }, (_, i) => tripShift(first, i)), of = (iso) => list.day_totals?.[iso] || { trips: 0, km: 0 };
+    const top = Math.max(1, ...days.map((iso) => of(iso).km)), driven = days.filter((iso) => of(iso).trips);
+    const sel = days.includes(w.sel) ? w.sel : driven.at(-1) || (days.includes(today) ? today : days[6]);
+    const bars = days.map((iso) => {
+      const d = of(iso), v = d.km * x.U.k;
+      return `<button type="button" data-tr="day" data-v="${iso}" aria-pressed="${iso === sel}" aria-label="${esc(x.weekday(iso, true) + ", " + x.count(d.trips, d.km))}"${iso > today ? " disabled" : ""}><span>${d.trips ? esc(v < 1 ? "<1" : x.F.num(v, 0)) : ""}</span><i style="height:${d.trips ? Math.max(6, Math.round(d.km / top * 66)) : 3}px"></i><span>${esc(x.weekday(iso))}</span></button>`;
+    }).join("");
+    const rows = list.rows.filter((trip) => x.dayOf(trip) === sel);
+    return `<div class="dk-card"><div class="tr-bars" role="group" aria-label="${esc(T("Distance per day"))}">${bars}</div></div>` + KIT.label(x.weekday(sel, true), rows.length ? KIT.value(x.dist(of(sel).km)) : "")
+      + (rows.length ? KIT.list(rows.map((trip) => this.openRow(trip, x, "--cp-accent"))) : this.middle(T("No trips on this day")))
+      + this.middle(T("Without a position only time, distance and use are kept. A line on the map needs a position."));
+  }
+
+  /* The one switch. Only an administrator sees it, and only for a car whose own integration can report a place. */
+  settings(week) {
+    const p = this.win.pos;
+    if (!p || !p.can_edit || !this.d.admin()) return "";
+    if (!p.supported && !p.saved) return week ? "" : this.middle(T("This car does not report its position, so no line can be saved."));
+    const rows = [], name = T("Save trip lines");
+    if (p.supported) rows.push(KIT.row({ icon: ico("trip"), tone: "ok", title: name, sub: T("Saves where the car drives for {0} days, only in this Home Assistant.", this.x().F.num(p.retention_days)) + (p.reports ? "" : " " + T("The car gives no position right now.")), end: KIT.toggle(name, p.on, { attrs: { "data-tr": "save" } }) }));
+    if (p.saved) rows.push(KIT.row({ icon: ico("trash"), tone: "bad", title: T("Delete saved lines"), tag: "button", end: KIT.chev(), attrs: { "data-tr": "erase" } }));
+    return KIT.list(rows);
+  }
+
+  oneParts(m, x) {
+    const w = this.win, t = w.trip;
+    if (w.tripError) return { map: null, rows: this.fault(w.tripError) };
+    if (!t) return { map: null, rows: this.wait() };
+    const points = w.lines.get(w.id), at = Math.max(0, (w.list?.rows || []).findIndex((r) => r.id === t.id)), tone = TRIP_TONES[this.mapped(m) ? at % TRIP_TONES.length : 0], car = !!t.running && m.mapped;
+    const map = points?.length > 1 ? { view: { lines: [{ trip: t, tone, points }], car, ends: !car } } : t.has_line && !points ? "wait" : null;
+    const level = x.levels(t), strong = (text) => KIT.value(text, { strong: true }), notes = [];
+    const rows = [KIT.row({ icon: ico("battery"), tone: "ok", title: T("Battery"), end: strong(level ? level + "%" : "—") })];
+    if (w.hasFuel ?? this.today?.has_fuel) rows.push(KIT.row({ icon: ico("fuel"), tone: "warn", title: T("Petrol"), end: strong(!tripKnown(t.fuel_used) ? "—" : t.fuel_used > 0 ? x.F.num(t.fuel_used, 1) + " L" : T("None used")) }));
+    for (const [value, unit] of [[t.kwh_per_100km, "kWh"], [t.l_per_100km, "L"]]) if (tripKnown(value)) rows.push(KIT.row({ icon: ico("pulse"), tone: "info", title: T("Average use"), sub: T("Estimate"), end: strong(x.use(value, unit)) }));
+    if (t.gap) notes.push(T("A part of this trip was not recorded."));
+    if (!t.running && !tripKnown(t.duration)) notes.push(T("The exact times are not known, so there is no duration."));
+    return { map, rows: `<div class="tr-three">${KIT.tile({ label: T("Distance"), text: x.dist(t.km) })}${KIT.tile({ label: T("Duration"), text: x.tile(t.duration) })}${KIT.tile({ label: T("Average speed"), text: x.speed(t.avg_speed_kmh) })}</div>` + KIT.list(rows) + (notes.length ? this.middle(notes.join(" ")) : "") };
+  }
+
+  /* ── touches ── */
+  act(event) {
+    const w = this.win, hit = event.target.closest?.("[data-tr]"); if (!w || !hit || !this.d.isOpen()) return;
+    const kind = hit.dataset.tr;
+    if ((event.type === "change") !== (kind === "save")) return;
+    if (kind === "tab") { if (w.tab !== hit.dataset.v) { w.tab = hit.dataset.v; w.full = false; this.paint(); this.loadLines(); } }
+    else if (kind === "step" && w.pick) this.move(Number(hit.dataset.v));
+    else if (kind === "step") this.go(tripShift(w.day, Number(hit.dataset.v) * (this.mapped(this.place()) ? 1 : 7)), "");
+    else if (kind === "cal") { w.cal = w.cal ? null : { month: tripMonth(w.pick?.to || w.sel || w.day), from: "" }; this.paint(); }
+    else if (kind === "month") { w.cal.month = tripMonth(w.cal.month, Number(hit.dataset.v)); this.paint(); }
+    else if (kind === "pick") this.pick(hit.dataset.v);
+    else if (kind === "quick") { const now = this.x().today(); if (hit.dataset.v === "today") { w.cal = null; this.go(now, now); } else this.choose(tripShift(now, -29), now); }
+    else if (kind === "more") { w.more++; this.paint(); }
+    else if (kind === "settings") this.d.openSettings();
+    else if (kind === "day") { w.sel = hit.dataset.v; this.paint(); }
+    else if (kind === "trip") this.d.openTrip(hit.dataset.id);
+    else if (kind === "center") this.map.center(this.box.querySelector("[data-s=map] [data-loc-map]"));
+    else if (kind === "full") { w.full = !w.full; this.paint(); }
+    else if (kind === "retry") this.retry(w);
+    else if (kind === "nav") this.directions();
+    else if (kind === "save") this.change("trips_positions_set", { on: hit.checked });
+    else if (kind === "erase") this.erase(w);
+  }
+  /* The first day, then the last one; the same day twice is that day alone. */
+  pick(iso) {
+    const cal = this.win.cal, [from, to] = [cal.from || iso, iso].sort(); cal.at = iso; cal.bad = false;
+    if (!cal.from) { cal.from = iso; this.paint(); }
+    else if (tripDays(from, to) >= TRIP_MAX_DAYS) { cal.bad = true; this.paint(); }
+    else this.choose(from, to);
+  }
+  choose(from, to) {
+    const w = this.win; w.cal = null;
+    if (from === to) { this.go(from, from); return; }
+    w.pick = { from, to }; w.more = 1; w.full = false; w.day = to; w.sel = ""; this.loadList(false);
+  }
+  /* The arrows move chosen dates by their own length, never past today. */
+  move(way) {
+    const { from, to } = this.win.pick, today = this.x().today(), size = tripDays(from, to) + 1, end = tripShift(to, way * size), last = end > today ? today : end;
+    this.choose(tripShift(last, 1 - size), last);
+  }
+  /* The arrow keys walk through the calendar, also into the next month. */
+  keys(event) {
+    const w = this.win, by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key], cell = event.target.closest?.("[data-tr=pick]");
+    if (!w?.cal || !by || !cell) return;
+    event.preventDefault(); const next = tripShift(cell.dataset.v, by); if (next > this.x().today()) return;
+    w.cal.at = next; w.cal.month = tripMonth(next); this.paint(); this.box.querySelector(`[data-tr=pick][data-v="${next}"]`)?.focus({ preventScroll: true });
+  }
+  retry(w) {
+    if (!w.pos) this.loadPositions();
+    if (w.id) { this.loadTrip(false); this.paint(); return; }
+    this.error = ""; this.loadList(false);
+    if (!this.busy) this.load();
+  }
+  go(day, sel) {
+    const w = this.win, today = this.x().today(), next = day > today ? today : day, before = w.span;
+    w.pick = null; w.day = next; w.sel = sel > today ? today : sel;
+    if (this.range().key === before && w.list) this.paint(); else this.loadList(false);
+  }
+  directions() {
+    const m = this.place(); if (!m.mapped) return;
+    const link = document.createElement("a"); link.href = tripDirections(m.coord, navigator.userAgent); link.target = "_blank"; link.rel = "noopener noreferrer"; link.click();
+  }
+  async erase(w) {
+    const yes = await UI.confirmDialog(this.box, T("Delete saved lines?"), T("All saved lines of this car are deleted. The trips themselves stay."), T("Delete"), this.d.config());
+    if (yes && !w.gone) this.change("trips_positions_delete", {});
+  }
+  /* The switch and the rows show what the backend confirmed, also after a failure. */
+  async change(op, data) {
+    const w = this.win; if (w.saving) return; w.saving = true;
+    try { const pos = await this.d.request(op, data); if (!w.gone) { w.pos = pos; if (!pos.saved) w.lines.clear(); } }
+    catch (error) { this.d.toast(this.say(error), "error"); }
+    w.saving = false; if (w.gone) return;
+    const slot = this.box.querySelector("[data-s=rows]"); if (slot) slot._html = null; /* a refused change left the switch in the wrong state */
+    if (op === "trips_positions_delete") { this.load(); } else this.paint();
+  }
+}
+
+/* The card's adapter: one part per card, created on first use. */
+DeepalS05Card.prototype._tripsPart = function () {
+  return this._trips || (this._trips = new CompanionTrips({
+    el: () => this._el, config: () => this._c, hass: () => this._hass, connected: () => this.isConnected, preview: () => !!this._isCompanionPreview,
+    dark: () => this._hass?.themes?.darkMode !== false, vehicle: () => this._devName() || (this._el?.nm?.textContent || "").trim(), admin: () => !!(this._rawHass || this._hass)?.user?.is_admin,
+    ready: () => !!this._companion?.vehicle_id, vehicleId: () => this._companion?.vehicle_id || "", revision: () => this._compSeenRevision,
+    state: (key) => this._obj(key)?.state, unit: () => this._unit("sensor.total_odometer"),
+    request: (op, data) => companionRequest(this._rawHass, this._companion, op, data), toast: (text, kind) => this._toast(text, kind),
+    isOpen: () => !!this._tripSheet, open: () => { this._tripTab = ""; this._tripSheet = true; this._force(); }, tab: () => this._tripTab || "", force: () => this._force(),
+    canSettings: () => this._locationPart().d.canSettings(), openSettings: () => this._locationPart().d.openSettings(),
+    trip: () => this._tripOne || null, openTrip: (id) => { this._tripOne = id; this._force(); },
+  }));
+};
+/* The same window in a host with its own header (the Control Center). `head` is told the title of an open trip and how to go back. */
+function tripsMount(host, options) {
+  let one = null, said = null;
+  const read = (key) => { const hass = options.hass(), id = resolveId(hass, options.config(), key); return hass?.states?.[id]; };
+  const show = (id) => { one = id; if (!id) { said = null; options.head(null); } part.sheet(host); };
+  /* the title is written only when it changes, so its buttons keep the focus */
+  const head = (sub) => { if (sub !== said) { said = sub; options.head({ title: T("Trip"), subtitle: sub, icon: "mdi:map-marker-path", back: () => show(null) }); } };
+  const part = new CompanionTrips({
+    strip: false, el: () => ({ box: host }), config: options.config, hass: options.hass, connected: () => true, preview: () => false,
+    dark: () => options.hass()?.themes?.darkMode !== false, vehicle: options.vehicle, admin: () => !!options.hass()?.user?.is_admin,
+    ready: () => true, vehicleId: options.vehicleId, revision: () => 0, state: (key) => read(key)?.state, unit: () => read("sensor.total_odometer")?.attributes?.unit_of_measurement,
+    request: options.request, toast: options.toast, isOpen: () => true, open: () => {}, tab: () => (options.config()?.location_on ? "now" : "trips"), force: () => {},
+    trip: () => one, openTrip: show, head,
+  });
+  part.sheet(host); part.sync();
+  return { refresh: () => { part.sheet(host); part.sync(); }, destroy: () => part.destroy() };
+}
+registerCardComponent({ id: "trips", update: (card) => { if (card._trips || (card._c?.location_on && locMode(card._c) === "trips")) card._tripsPart().update(); }, destroy: (card) => { card._trips?.destroy(); card._trips = null; } });
+
+/* ───────────────────────── Departure, one time ─────────────────────────
+ * The window "I leave at 7:30": the car charged and the cabin ready at that time, once. The backend (departure.py) works out
+ * every time, level and plan, sends the commands and puts the normal charge plan back; here its answers are only asked for,
+ * shown and formatted.
+ * Commands: only a press on Prepare, Cancel, Put my normal plan back or Keep the car's plan sends one request, straight away,
+ * as Save in the charge plan and Start in Preconditioning do. Opening, changing, closing, reconnecting and rendering send
+ * nothing to the car; a lost answer is never sent again, the state is read instead.
+ * Requests: departure_preview shortly after a change and once a minute while the window plans; departure_get every 15 s while
+ * the window is open, else when the backend reports a change or, while something shows the departure, once a minute.
+ * Times: everything here is the clock of Home Assistant's own time zone, because the time that is chosen and the car's plan are
+ * wall time there. When the user's profile shows another zone, one line says so. */
+const DEP_WAIT_MS = 350, DEP_SOON_MS = 1500, DEP_BEAT_MS = 5000, DEP_LIVE_MS = 15000, DEP_CALM_MS = 60000, DEP_RARE_MS = 300000;
+const DEP_RESULT_S = 6 * 3600; /* how long the result of a finished departure stays above a new one */
+const DEP_FIRST = "07:30", DEP_STEP = 5;
+/* These stay as they are whatever time is chosen, so the part is switched off and the rest can still be prepared. */
+const DEP_FIXED = ["no_plan", "plan_entities", "permission", "plan_locked", "no_climate", "no_seat_heating", "needs_cabin"];
+const DEP_DENIED = { charge: "You do not have permission to change the charge plan.", cabin: "You do not have permission to control this vehicle's climate", seat: "You do not have permission to control the seats or steering wheel of this vehicle" };
+/* The backend's codes in words. A code that is not here gets a general sentence, never its own name. */
+const DEP_REASON = {
+  too_soon: "This is too soon. Choose a time at least 5 minutes from now.", nothing_to_do: "There is nothing to prepare for this departure.",
+  time_changed: "This time is on another day by now. Check the day and press again.", stale: "Something changed in the meantime. The page is up to date again: check it and press again.",
+  busy: "Another command is still running. Try again in a moment.", store_newer: "This departure was saved by a newer Companion version. Update Companion to use it.",
+  not_active: "This departure is already over.", nothing_to_restore: "There is no plan left to put back.",
+  restore_first: "Your normal plan is not back since the last departure. Decide about it first.", plan_pending: "The car has not answered the last plan yet. Wait a few minutes.",
+  no_plan: "This vehicle has no charge plan.", plan_entities: "Home Assistant does not have all parts of this car's charge plan.",
+  plan_locked: "This plan was set in the Deepal app or in the car. Turn it off there first, then set it here.",
+  plan_unavailable: "The car's charge plan is not available right now.", plan_unclear: "Your present charge plan cannot be read completely, so it is not replaced.",
+  usual_not_restorable: "Your present charge plan could not be put back later, so it is not replaced.", clock_change: "The clocks change at that time, so the car cannot get this plan.",
+  no_climate: "The climate of this car is not available.", no_seat_heating: "This car has no seat heating to control.", needs_cabin: "It starts together with the cabin. Switch on the cabin first.",
+};
+const DEP_CABIN_REASON = {
+  already_on: "The climate was already on, so it was left alone.", already_active: "The climate was already on, so it was left alone.", start_in_progress: "The climate was already starting.", stop_in_progress: "The climate was just being switched off.",
+  battery_low: "The battery was too low.", stopped_by_person: "You switched the climate off.", permission: DEP_DENIED.cabin, too_late: "The time to start it had passed.",
+  interrupted: "Home Assistant restarted in the meantime.", start_failed: "The car did not start the climate.", not_confirmed: "The car did not confirm the start.",
+};
+const DEP_RESTORE_REASON = {
+  changed_by_person: "You changed the plan yourself, so yours stays.", kept: "The car's plan stays, as you chose.",
+  gave_up: "The car did not accept it.", differs: "The car has another plan now.", unreadable: "The car's plan cannot be read.",
+};
+const DEP_WARNING = {
+  level_old: "The battery level is from an earlier reading.", target_limited: "A limit of the car or the charger stops it at {0}%.",
+  stops_by_time: "The end of the plan stops it, so the level can be a little off.", target_not_kept: "Nothing stops it before you leave, so it can go above {0}%.",
+  battery_low: "The battery is low, so the cabin may not start.", clock_change: "The clocks change before this departure.", time_moved: "The clocks go forward that night, so this time becomes {0}.",
+};
+const DEP_ELSEWHERE = ["not_plugged", "plug_unknown", "level_unknown", "short"]; /* these have a line or a box of their own */
+const DEP_RESULT = {
+  done: "The departure at {0} was prepared", failed: "The departure at {0} could not be prepared", cancelled: "The departure at {0} was cancelled",
+  expired: "Home Assistant was off at the departure at {0}",
+};
+/* A sentence that ends with "7:30 a.m." keeps one full stop. */
+const depStop = (text) => String(text || "").replace(/\.\.(?=\s|$)/g, ".");
+
+class CompanionDeparture {
+  constructor(deps) {
+    this.d = deps; this.win = null; this.box = null; this.gen = 0; this.forget();
+    this.onBox = (event) => this.act(event); this.onEntry = (event) => { if (event.target.closest("[data-dp=open]")) this.d.open(); };
+  }
+  forget() { this.gen++; this.state = null; this.known = null; this.error = ""; this.at = 0; this.due = false; this.reading = false; this.turn = 0; this.face = ""; }
+  destroy() { this.closed(); this.gen++; this.reading = false; this.at = 0; if (this.box) { this.listen(false); this.box = null; } }
+  listen(on) { for (const type of ["click", "input", "change"]) this.box[on ? "addEventListener" : "removeEventListener"](type, this.onBox); }
+
+  /* ── life cycle: update runs after every render of the card ── */
+  update() {
+    if (!this.d.config() || !this.d.hass() || !this.d.el() || !this.d.connected()) { this.destroy(); return; }
+    const owner = this.d.vehicleId(); if (owner !== this.owner) { this.owner = owner; this.closed(); this.forget(); }
+    if (!this.d.isOpen()) this.closed(); else if (!this.win) this.sheet(this.d.el().box);
+    if (this.win || this.d.shown()) this.sync();
+    this.entries();
+  }
+  closed() {
+    const w = this.win; if (!w) return;
+    w.gone = true; this.win = null; clearTimeout(w.wait); clearInterval(w.beat); w.unhold?.();
+  }
+
+  /* ── what the backend says ── */
+  sync() {
+    if (this.d.preview() || !this.d.ready() || document.hidden) return;
+    const now = Date.now(), rev = this.d.revision(), since = now - this.at;
+    if (rev !== this.rev) { this.rev = rev; this.due = true; }
+    if (this.reading) return;
+    const every = this.win ? DEP_LIVE_MS : this.known === false ? DEP_RARE_MS : DEP_CALM_MS;
+    if (!this.at || since >= every || (this.due && since >= DEP_SOON_MS)) this.load();
+  }
+  async load() {
+    const gen = this.gen, turn = this.turn; this.reading = true; this.due = false; this.at = Date.now();
+    let answer = null, error = null;
+    try { answer = await this.d.request("departure_get", {}); } catch (e) { error = e; }
+    if (gen !== this.gen) return;
+    this.reading = false;
+    if (turn !== this.turn) return; /* a command was answered meanwhile: that answer is newer */
+    if (error) { this.error = this.say(error); if (this.older(error)) this.known = false; }
+    else { this.error = ""; this.known = true; this.take(answer); }
+    this.show();
+  }
+  take(answer) {
+    this.state = answer;
+    const w = this.win; if (w && !this.planned() && w.view && w.view.revision !== answer.revision) this.preview();
+  }
+  older(error) { return /unknown companion operation/i.test(String(error?.message || "")); }
+  /* An answer in words. An older backend does not know these operations yet: that is a restart, not a failure. */
+  say(error) {
+    if (this.older(error)) return T("Restart Home Assistant to load the updated Companion backend, then try again.");
+    return tError(String(error?.message || "")) || T("The request could not be completed");
+  }
+  reason(code, part = "") { return T((code === "permission" && DEP_DENIED[part]) || DEP_REASON[code] || "This is not possible right now."); }
+
+  /* ── formatting: Home Assistant's own zone, see the top ── */
+  F() { const h = this.d.hass(); return haFmt({ ...h, locale: { ...(h.locale || {}), time_zone: "server" } }); }
+  hm(seconds) { return this.F().hm(seconds * 1000); }
+  num(value) { return this.F().num(value, 0); }
+  degrees(value) { return this.F().num(value, 1) + " °C"; } /* the unit the car and every cabin control here use */
+  /* 0 today, 1 tomorrow, 2 another day */
+  day(date, now) { const F = this.F(); return date === F.dayIso(now * 1000) ? 0 : date === F.dayIso(now * 1000, 1) ? 1 : 2; }
+  moment(s) {
+    const F = this.F(), date = F.dayIso(s.departure * 1000), n = this.day(date, Date.now() / 1000), time = F.clock(s.time);
+    return n > 1 ? F.dateLabel(date) + ", " + time : n ? T("Tomorrow at {0}", time) : T("Today at {0}", time);
+  }
+  plan(p) { const F = this.F(); return !p ? "" : !p.enabled ? T("switched off") : p.until_full ? T("{0} until full", F.clock(p.start)) : T("{0} to {1}", F.clock(p.start), F.clock(p.end)); }
+  /* a length of time in words, in whole five minutes from one hour on: it is an estimate */
+  span(minutes) { return tripText(this.d.hass()).span((minutes >= 60 ? Math.round(minutes / 5) * 5 : minutes) * 60); }
+
+  /* ── the ways in: a line in the charge plan and climate windows, a control button ── */
+  active() { return !!this.state?.active; }
+  offered() { return this.known === true || this.d.preview(); }
+  button() { const on = this.active(); return { icon: "timer", on, tone: on ? "ok" : "", sub: on ? this.F().clock(this.state.time) : "off", disabled: !this.offered(), depsheet: true }; }
+  entries() {
+    const html = this.known !== true ? "" : KIT.list([KIT.row({ icon: ico("timer"), tone: this.active() ? "ok" : "neutral", title: T("Departure"), sub: this.active() ? this.moment(this.state) : T("Charged and ready when you leave"), tag: "button", end: KIT.chev(), attrs: { "data-dp": "open" } })], { "data-ha-name": true });
+    for (const host of this.d.hosts()) if ((host._html || "") !== html) { host._html = html; host.innerHTML = html; host.onclick = this.onEntry; }
+  }
+  /* After an answer: the window, the lines, and the card itself only when its button changes. */
+  show() {
+    if (!this.d.connected()) return;
+    this.entries(); this.paint();
+    const face = [this.known, this.active(), this.active() && this.state.time].join(); if (face !== this.face) { this.face = face; this.d.force(); }
+  }
+
+  /* ── the window ── */
+  sheet(box) {
+    if (!this.d.connected()) return; /* a detached card asks nothing; update() opens the window again when it is back */
+    if (this.box !== box) { if (this.box) this.listen(false); this.box = box; this.listen(true); }
+    if (!this.win) {
+      const w = this.win = { on: { charge: true, cabin: true, seat: false }, off: {}, time: "", day: "", seq: 0, dirty: true, view: null, viewAt: 0, sent: null, error: "", note: "", busy: "", open: "", edit: false, again: 0 };
+      w.beat = setInterval(() => this.tick(), DEP_BEAT_MS);
+      this.d.controls().then((m) => { if (!w.gone) { w.ctl = m; w.unhold = m.bindHold(box); this.paint(); } }).catch(() => {}); /* without it a press is still one step */
+      if (!this.reading) this.load();
+    }
+    this.paint();
+  }
+  tick() {
+    const w = this.win; if (!w || document.hidden || !this.d.connected()) return;
+    this.sync();
+    if (w.time && !this.planned() && !w.busy && Date.now() - w.viewAt >= (w.error ? DEP_LIVE_MS : DEP_CALM_MS)) this.preview(); /* the figures follow the clock */
+  }
+  /* The window shows the prepared departure, unless its time is being changed. */
+  planned() { return this.active() && !this.win?.edit; }
+
+  /* ── planning ── */
+  begin(again) {
+    const w = this.win, s = this.state;
+    w.time = s?.time || DEP_FIRST; w.day = "";
+    if (again) {
+      const c = s.charge, b = s.cabin;
+      w.on = { charge: c.on, cabin: b.on, seat: !!b.seat };
+      w.target = c.on && c.target && UI.chargeTargetValid(c.target, this.policy()) ? c.target : undefined;
+      w.temperature = (b.on && b.temperature) || undefined; w.level = b.seat || undefined;
+    }
+    this.ask(0);
+  }
+  policy() { return this.d.config().constraints?.charge_target; }
+  wanted(w) {
+    const on = (part) => !!w.on[part] && !w.off[part], more = (key, value) => (value === undefined ? {} : { [key]: value });
+    return { time: w.time, charge: { on: on("charge"), ...more("target", w.target) }, cabin: { on: on("cabin"), ...more("temperature", w.temperature) }, seat: { on: on("seat"), ...more("level", w.level) } };
+  }
+  ask(delay = DEP_WAIT_MS) {
+    const w = this.win; w.dirty = true; w.seq++; w.again = 0; clearTimeout(w.wait);
+    if (delay) w.wait = setTimeout(() => this.preview(), delay); else this.preview();
+    this.paint();
+  }
+  async preview() {
+    const w = this.win; if (!w || !w.time) return;
+    clearTimeout(w.wait); const seq = ++w.seq, sent = this.wanted(w); w.viewAt = Date.now();
+    let view = null, error = null;
+    try { view = await this.d.request("departure_preview", sent); } catch (e) { error = e; }
+    if (w.gone || seq !== w.seq) return;
+    if (error) { w.error = this.say(error); w.dirty = true; this.paint(); return; }
+    w.error = ""; w.view = view; w.sent = sent; w.dirty = false;
+    let changed = false;
+    for (const part of ["charge", "cabin", "seat"]) {
+      const off = !view[part].available && DEP_FIXED.includes(view[part].reason);
+      if (off !== !!w.off[part]) { w.off[part] = off; changed ||= w.on[part]; }
+    }
+    if (changed && w.again++ < 3) { w.dirty = true; this.preview(); }
+    this.paint();
+  }
+
+  /* ── commands: one press, one request ── */
+  async send(op, data) {
+    const w = this.win; if (!w || w.busy) return;
+    w.busy = op; w.note = ""; w.seq++; clearTimeout(w.wait); this.turn++; this.paint();
+    const gen = this.gen; let answer = null, error = null;
+    try { answer = await this.d.request(op, data); } catch (e) { error = e; }
+    if (gen !== this.gen) return;
+    this.turn++; w.busy = "";
+    if (error) w.note = this.say(error);
+    else {
+      const { accepted, reason, view, ...state } = answer;
+      this.state = state; this.known = true; this.error = ""; this.at = Date.now();
+      if (accepted) w.edit = false; else w.note = this.reason(reason);
+    }
+    if (w.gone) { if (w.note) this.d.toast(w.note, "error"); this.show(); return; }
+    if (error) this.load(); /* what was really done is read, never sent again */
+    if (!this.planned()) { if (w.time) this.ask(0); else this.begin(false); }
+    this.show();
+    this.box?.querySelector(w.note ? "[data-s=say]" : "[data-dp-head]")?.focus({ preventScroll: true });
+  }
+
+  /* ── painting ── */
+  paint() {
+    const w = this.win, box = this.box, s = this.state; if (!w || !box || !this.d.isOpen() || !this.d.connected()) return;
+    if (!w.time && s && !this.active()) { this.begin(false); return; }
+    const shape = !s ? (this.error ? "error" : "wait") : this.planned() ? "set" : "plan";
+    if (w.shape !== shape || !box.querySelector("[data-dp-body]")) {
+      w.shape = shape;
+      const slot = (names) => names.map((name) => `<div data-s="${name}"></div>`).join("");
+      const time = `<div class="dp-time">${KIT.pm("minus", T("Earlier"), { "data-dp": "time", "data-v": "-1", "data-hold": true })}<label class="dk-clock"><small></small><b aria-hidden="true"></b><input type="time" data-dp="clock"></label>${KIT.pm("plus", T("Later"), { "data-dp": "time", "data-v": "1", "data-hold": true })}</div>`;
+      const parts = { wait: `<div class="tr-wait">${loaderHtml("timer")}</div>`, error: slot(["say"]), set: '<div class="dk-clock"><small></small><b></b></div>' + slot(["say", "rows", "go"]),
+        plan: slot(["last"]) + time + slot(["say", "line"]) + `<div class="dk-list" data-dp-parts>${slot(["charge", "charge-set", "cable", "cabin", "cabin-set", "seat", "seat-set"])}</div>` + slot(["go"]) };
+      box.innerHTML = KIT.art("departure", "charge", shape === "set" ? 300 : 330) + sheetHd("timer", T("Departure"), " ") + `<div class="msbody dk" data-dp-body data-ha-name>${parts[shape]}</div>`;
+      const head = box.querySelector(".hd h3"); head.tabIndex = -1; head.setAttribute("data-dp-head", "");
+      const live = box.querySelector("[data-s=say]"); if (live) { live.setAttribute("role", "status"); live.tabIndex = -1; }
+    }
+    this.text(".hd .ver", shape === "set" ? this.moment(s) : T("Say when you leave"));
+    if (shape === "error") this.put("say", this.fault(this.error));
+    else if (shape === "set") this.paintSet(w, s);
+    else if (shape === "plan") this.paintPlan(w, s);
+  }
+  text(selector, value) { const node = this.box.querySelector(selector); if (node && node.textContent !== value) node.textContent = value; }
+  html(selector, value) { const node = this.box.querySelector(selector); if (node && node._html !== value) { node._html = value; node.innerHTML = value; } }
+  /* Only what changed is written, and the control that had the focus gets it back. */
+  put(name, html) {
+    const slot = this.box.querySelector(`[data-s=${name}]`); if (!slot || (slot._html || "") === html) return;
+    const active = this.box.getRootNode().activeElement, keep = active?.dataset?.dp && slot.contains(active) ? `[data-dp=${JSON.stringify(active.dataset.dp)}]` + (active.dataset.v === undefined ? "" : `[data-v=${JSON.stringify(active.dataset.v)}]`) : "";
+    slot._html = html; slot.innerHTML = html;
+    if (keep) slot.querySelector(keep)?.focus({ preventScroll: true });
+  }
+  alert(text, tone = "warn") { return KIT.box(depStop(text), { icon: ico(tone === "info" ? "info" : "alert"), tone }); }
+  fault(text) { return this.alert(text) + KIT.go(T("Try again"), { quiet: true, attrs: { "data-dp": "retry" } }); }
+  late(target, clock, level) { return tripKnown(level) ? T("There is not enough time for {0}%. At {1} it will be about {2}%.", this.num(target), clock, this.num(level)) : T("There is not enough time for {0}%.", this.num(target)); }
+  /* The profile shows another time zone than Home Assistant's own: say which one is meant here. */
+  zone(seconds) { const h = this.d.hass(); return seconds && haFmt(h).hm(seconds * 1000) !== this.hm(seconds) ? KIT.note(T("Times are in the time zone of Home Assistant, {0}.", h.config.time_zone), { "data-center": true }) : ""; }
+
+  paintPlan(w, s) {
+    const F = this.F(), v = w.view;
+    if (w.error) w.day = "";
+    else if (v && !w.dirty) { const n = this.day(v.date, v.now); w.day = n === 0 ? T("Today I leave at") : n === 1 ? T("Tomorrow I leave at") : ""; }
+    this.text(".dp-time small", w.day || T("I leave at")); this.html(".dp-time b", KIT.clock(F.clock(w.time)));
+    const input = this.box.querySelector(".dp-time input"), label = T("Departure time");
+    if (input.value !== w.time && this.box.getRootNode().activeElement !== input) input.value = w.time;
+    if (input.getAttribute("aria-label") !== label) input.setAttribute("aria-label", label);
+    this.box.querySelector("[data-dp-body]").toggleAttribute("data-soon", w.dirty);
+    this.put("last", this.result(s, w));
+    const say = [w.note && this.alert(w.note), w.error ? this.fault(w.error) : this.error && this.alert(this.error)];
+    if (v && !w.error) {
+      const inPart = ["charge", "cabin", "seat"].some((part) => v[part].on && !v[part].available);
+      if (!v.ok && (!inPart || ["too_soon", "store_newer"].includes(v.reason))) say.push(this.alert(this.reason(v.reason)));
+      if (v.charge.on && v.charge.available && v.warnings.includes("short")) say.push(this.alert(this.late(v.charge.target, F.clock(v.time), v.charge.level_at_departure)));
+      for (const code of v.warnings) {
+        if (code === "clock_change" || code === "time_moved") say.push(this.alert(T(DEP_WARNING[code], F.clock(v.time)), "info"));
+        else if (!DEP_WARNING[code] && !DEP_ELSEWHERE.includes(code)) say.push(this.alert(T("Something about this departure is uncertain. Check the car before you leave."), "info"));
+      }
+    }
+    this.put("say", say.filter(Boolean).join(""));
+    this.put("line", v ? this.line(v) : "");
+    this.box.querySelector("[data-dp-parts]").hidden = !v;
+    if (v) this.paintParts(w, v);
+    const busy = w.busy === "departure_prepare";
+    this.put("go", (v || w.error ? "" : `<div class="tr-wait">${loaderHtml("timer")}</div>`) + KIT.go(busy ? T("Sending…") : T("Prepare it"), { icon: KIT.sign("check"), cls: w.dirty && !w.error && v?.ok ? "dp-soon" : "", attrs: { "data-dp": "prepare", disabled: !!w.busy || w.dirty || !v?.ok } })
+      + (w.edit ? KIT.go(T("Leave it as it is"), { quiet: true, attrs: { "data-dp": "back", disabled: !!w.busy } }) : "") + KIT.note(T("Nothing is sent to the car before you press it."), { "data-center": true }) + this.zone(v?.departure));
+  }
+  /* The backend's times on one line: when it charges, when that is ready, when the cabin starts. Only the places are worked out here. */
+  line(v) {
+    const c = v.charge, b = v.cabin, cabin = b.on && b.available;
+    if (!c.on || !c.available || !c.start || c.short) return "";
+    const from = cabin ? Math.min(c.start, b.start) : c.start, place = (t) => 4 + Math.min(1, Math.max(0, (t - from) / Math.max(60, v.departure - from))) * 92;
+    const points = [[c.start, this.hm(c.start), T("Charging")]];
+    if (c.ready) points.push([c.ready, this.hm(c.ready), this.num(c.target) + "%"]);
+    points.push(cabin ? [b.start, this.hm(b.start), T("Cabin")] : [v.departure, this.F().clock(v.time), T("Departure")]);
+    points.sort((x, y) => x[0] - y[0]);
+    /* the texts stand under their moment, moved apart as far as they need to stay readable */
+    const at = points.map(([t]) => place(t)), gap = 31, last = at.length - 1;
+    at.forEach((x, i) => { at[i] = Math.max(12, x, i ? at[i - 1] + gap : 0); });
+    for (let i = last; i >= 0; i--) at[i] = Math.min(at[i], i === last ? 88 : at[i + 1] - gap);
+    const bar = (a, z, tone) => `<i data-dk="${tone}" style="left:${a.toFixed(1)}%;width:${Math.max(3, z - a).toFixed(1)}%"></i>`;
+    return `<div class="dk-card dp-line" role="img" aria-label="${esc(points.map(([, time, name]) => name + " " + time).join(", "))}"><div class="dp-bar"${c.ready ? "" : " data-open"}>${bar(place(c.start), place(c.ready || v.departure), "ok")}${cabin ? bar(place(b.start), place(v.departure), "info") : ""}</div><div class="dp-lab" aria-hidden="true">${points.map(([, time, name], i) => `<span style="left:${at[i].toFixed(1)}%"><b>${esc(time)}</b>${esc(name)}</span>`).join("")}</div></div>`;
+  }
+  /* One part: what happens and why, and its switch; a tap on the text opens its own setting. */
+  part(name, { icon, tone, title, lines, set }) {
+    const w = this.win, open = !!set && w.open === name, text = esc(title) + lines.filter(Boolean).map((line) => `<small>${esc(line)}</small>`).join("");
+    this.put(name, `<div class="dk-row">${KIT.icon(ico(icon), tone)}${set ? `<button type="button" class="dk-x dp-x" data-dp="open-${name}" aria-expanded="${open}">${text}</button><span class="dp-more" aria-hidden="true">${KIT.chev(true)}</span>` : `<span class="dk-x">${text}</span>`}${KIT.toggle(title, w.on[name] && !w.off[name], { disabled: !!w.off[name] || !!w.busy, attrs: { "data-dp": "on", "data-v": name } })}</div>`);
+    return open;
+  }
+  /* minus, value, plus: the buttons stay the same elements while the value changes, so they can be held down */
+  stepper(name, open, { text, label, less, more, low, high, notes = [] }) {
+    this.put(name + "-set", open ? `<div class="dk-fold"><div class="dk-exact" role="group" aria-label="${esc(label)}">${KIT.pm("minus", less, { "data-dp": name + "-step", "data-v": "-1", "data-hold": true })}<b aria-live="polite"></b>${KIT.pm("plus", more, { "data-dp": name + "-step", "data-v": "1", "data-hold": true })}</div><div data-dp-notes></div></div>` : "");
+    if (!open) return;
+    const host = `[data-s=${name}-set] `, [minus, plus] = this.box.querySelectorAll(host + ".dk-pm");
+    this.text(host + "b", text); this.html(host + "[data-dp-notes]", notes.filter(Boolean).map((note) => KIT.note(depStop(note))).join(""));
+    minus.disabled = low; plus.disabled = high;
+  }
+  paintParts(w, v) {
+    const c = v.charge, b = v.cabin, seat = v.seat, warned = (codes) => codes.filter((code) => v.warnings.includes(code)).map((code) => T(DEP_WARNING[code], this.num(c.target)));
+    /* charging */
+    const on = w.on.charge && !w.off.charge, goal = w.target ?? c.target_asked, short = on && c.available && c.short, there = c.why === "already_there", asked = w.dirty && w.target !== undefined && w.target !== c.target_asked;
+    const open = this.part("charge", { icon: "plug", tone: !c.available ? "neutral" : short ? "warn" : "ok", title: short ? T("Charging as far as it gets") : T("Charging to {0}%", this.num(asked ? goal : c.target)), lines: this.chargeLines(c, on, short, b.available, warned), set: !w.off.charge });
+    const usual = this.plan(c.usual_plan), e = c.estimate, p = UI.chargeTargetPolicy(this.policy()), notes = !c.available || there ? [] : [
+      c.action === "temporary" && c.plan ? T("The car gets this plan: {0}.", this.plan(c.plan)) + " " + T("Your normal plan ({0}) returns at {1}.", usual, this.hm(c.restore_at)) : c.why === "usual_plan_fits" ? T("Your normal plan ({0}) already fits, so nothing is sent for it.", usual) : c.why === "no_plan_needed" ? T("No plan is needed: the car charges as soon as it is plugged in.") : "",
+      { limit: T("The charger limit stops it at {0}%.", this.num(c.target)), car: T("The car's own limit stops it at {0}%.", this.num(c.target)), full: T("It charges until the battery is full.") }[c.stop_by],
+      e?.margin_minutes > 0 ? T("The time includes a reserve of {0}.", this.span(e.margin_minutes)) : ""];
+    this.stepper("charge", open, { text: this.num(goal) + "%", label: T("Charge target"), less: T("Lower target"), more: T("Higher target"), low: goal <= p.min, high: goal >= UI.chargeTargetTop(p), notes });
+    /* the cable: a line only when it needs somebody */
+    const cable = on && c.available && !there;
+    this.put("cable", cable && v.warnings.includes("not_plugged") ? KIT.row({ icon: ico("plug"), tone: "bad", title: T("The cable is not plugged in"), sub: T("Plug it in, or it cannot charge") })
+      : cable && v.warnings.includes("plug_unknown") ? KIT.row({ icon: ico("plug"), tone: "warn", title: T("Is the cable plugged in?"), sub: T("The car does not say. Check it yourself.") }) : "");
+    /* the cabin */
+    const temp = w.temperature ?? b.temperature, ctl = w.ctl;
+    const cabinOpen = this.part("cabin", { icon: "fan", tone: b.available ? "info" : "neutral", title: T("Cabin at {0}", this.degrees(temp)), set: !w.off.cabin && !!ctl,
+      lines: b.available ? [T("Starts at {0}, {1} before you leave", this.hm(b.start), this.span(b.minutes)), ...(w.on.cabin ? warned(["battery_low"]) : [])] : [this.reason(b.reason, "cabin")] });
+    this.stepper("cabin", cabinOpen, { text: this.degrees(temp), label: T("Cabin temperature"), less: T("Cooler"), more: T("Warmer"), low: !!ctl && temp <= ctl.TEMP_MIN, high: !!ctl && temp >= ctl.TEMP_MAX });
+    /* the driver's seat, only for a car that has it */
+    if (seat.reason === "no_seat_heating") { this.put("seat", ""); this.put("seat-set", ""); return; }
+    const top = seat.max_level || 3, level = Math.min(w.level ?? seat.level ?? 1, top);
+    const seatOpen = this.part("seat", { icon: "seatheat", tone: seat.available ? "heat" : "neutral", title: T("Driver seat"), set: !w.off.seat, lines: [seat.available ? T("Heating {0}", this.num(level)) : this.reason(seat.reason, "seat")] });
+    this.put("seat-set", seatOpen ? `<div class="dk-fold">${KIT.seg({ label: T("Driver seat heating"), value: level, items: Array.from({ length: top }, (_, i) => [i + 1, this.num(i + 1)]), extra: { "data-dp": "level" } })}</div>` : "");
+  }
+  /* What the charge will do, how long it takes, and what that figure comes from. */
+  chargeLines(c, on, short, cabin, warned) {
+    const e = c.estimate, timed = tripKnown(e?.minutes);
+    if (!c.available && c.reason) return [this.reason(c.reason, "charge"), on && cabin && T("Switch charging off to prepare only the cabin.")];
+    if (c.why === "already_there") return [T("The battery is already at {0}%.", this.num(c.level))];
+    const what = short ? (c.start_reason === "usual" ? T("Starts at {0}, up to about {1}%", this.hm(c.start), this.num(c.level_at_departure)) : T("Starts right away, up to about {0}%", this.num(c.level_at_departure)))
+      : !tripKnown(c.level) ? T("The battery level is not known, so there is no estimate.")
+      : timed ? T("Now {0}%, needs about {1}", this.num(c.level), this.span(e.minutes)) : T("Now {0}%. There is no earlier charge to estimate the time from.", this.num(c.level));
+    const from = !timed ? "" : e.basis === "history" ? (e.charges === 1 ? T("Estimated from your last charge") : T("Estimated from your last {0} charges", this.num(e.charges)))
+      : e.basis === "power" ? T("Estimated from the charger's power, {0} kW", this.F().num(e.power_kw, 1)) : T("Estimated for a household socket, no earlier charge is known");
+    return [what, from, ...(on ? warned(["level_old", "target_limited", "stops_by_time", "target_not_kept"]) : [])];
+  }
+
+  /* ── prepared ── */
+  step(tone, title, sub) {
+    const mark = tone === "ok" ? KIT.sign("check") : ico(tone === "wait" ? "plan" : "alert");
+    return `<div class="dk-row"><span class="dp-st" data-dk="${tone === "wait" ? "neutral" : tone}" aria-hidden="true">${mark}</span><span class="dk-x">${esc(title)}${sub ? `<small>${esc(depStop(sub))}</small>` : ""}</span></div>`;
+  }
+  chargeStep(c) {
+    const plan = this.plan(c.plan), sent = T("The charge plan was sent");
+    switch (c.plan_status) {
+      case "planned": case "sending": return this.step("wait", T("The charge plan is being sent"), plan);
+      case "sent": return c.reason === "unconfirmed" ? this.step("warn", sent, T("{0}, the car has not confirmed it", plan)) : this.step("wait", sent, T("{0}, waiting for the car to confirm", plan));
+      case "confirmed": return this.step("ok", sent, T("{0}, the car confirmed it", plan));
+      case "usual": return this.step("ok", T("Your normal plan fits"), T("Nothing had to be sent for it"));
+      case "failed": return this.step("bad", T("The charge plan was not sent"), c.reason === "interrupted" ? T("Home Assistant restarted in the meantime.") : T("The car did not accept it."));
+      case "yours": return this.step("ok", T("Your own charge plan stays"), T("You changed it, so charging is left to your plan"));
+      default: return c.progress === "charged" ? "" : this.step("ok", T("No charge plan is needed"), T("The car charges as soon as it is plugged in"));
+    }
+  }
+  cableStep(c, live) {
+    if (!c.on || ["off", "yours"].includes(c.progress)) return "";
+    const level = tripKnown(live.level) ? this.num(live.level) + "%" : "", join = (text) => [level, text].filter(Boolean).join(", ");
+    if (c.progress === "charged") return this.step("ok", T("The battery is ready"), join(c.reached_at ? T("since {0}", this.hm(c.reached_at)) : ""));
+    if (live.charging) return this.step("ok", T("The car is charging"), join(c.ready ? T("ready at about {0}", this.hm(c.ready)) : ""));
+    if (live.plugged === false) return this.step("bad", T("The cable is not plugged in"), T("Plug it in, or it cannot charge"));
+    if (live.plugged !== true) return this.step("warn", T("Is the cable plugged in?"), T("The car does not say. Check it yourself."));
+    return this.step("ok", T("The cable is plugged in"), join(c.start > this.state.now ? T("waits for {0}", this.hm(c.start)) : T("not charging yet")));
+  }
+  cabinStep(b) {
+    if (!b.on) return "";
+    const seat = b.seat ? T("driver seat {0}", this.num(b.seat)) : "", why = b.reason ? T(DEP_CABIN_REASON[b.reason] || "The reason is not known.") : "";
+    const [tone, text] = { planned: ["wait", T("Starts at {0}", this.hm(b.start))], starting: ["wait", T("Starting now")], on: ["ok", T("The climate is on")], skipped: ["warn", T("It was not started.")], stopped: ["warn", T("It was stopped.")], failed: ["bad", T("It could not be started.")], missed: ["bad", T("It was not started.")], cancelled: ["warn", T("It was cancelled.")] }[b.status] || ["warn", T("Its state is not known.")];
+    return this.step(tone, T("Cabin at {0}", this.degrees(b.temperature)), why ? text + " " + why : [text, ["planned", "starting", "on"].includes(b.status) && seat].filter(Boolean).join(", "));
+  }
+  /* What happens to the normal plan, in one sentence; "" when there is nothing to say. */
+  back(r) {
+    const plan = this.plan(r.plan), why = r.reason ? T(DEP_RESTORE_REASON[r.reason] || "The reason is not known.") : "";
+    switch (r.status) {
+      case "none": return "";
+      case "armed": return T("Your normal plan returns, {0}", plan);
+      case "pending": return T("Your normal plan goes back soon, {0}", plan);
+      case "sending": case "sent": return T("Your normal plan is being put back, {0}", plan);
+      case "done": return T("Your normal plan is back.");
+      case "skipped": return why || T("The car's plan stays.");
+      case "failed": return [T("Your normal plan was not put back, {0}.", plan), why].filter(Boolean).join(" ");
+      default: return T("Check the charge plan of the car.");
+    }
+  }
+  paintSet(w, s) {
+    const c = s.charge, b = s.cabin, r = s.restore, clock = this.F().clock(s.time), busy = !!w.busy;
+    const wrong = !!s.problem || c.plan_status === "failed" || c.reason === "unconfirmed" || r.status === "failed" || ["failed", "missed", "skipped", "stopped"].includes(b.status) || (c.progress === "waiting" && s.live.plugged === false);
+    this.text(".dk-clock small", wrong ? T("Departure at") : T("All set for")); this.html(".dk-clock b", KIT.clock(clock));
+    this.put("say", [w.note && this.alert(w.note), this.error && this.alert(this.error), s.problem && this.alert(this.reason(s.problem)), c.on && c.short && !["charged", "yours", "off"].includes(c.progress) && this.alert(this.late(c.target, clock, c.level_at_departure))].filter(Boolean).join(""));
+    const back = this.back(r), rows = [c.on && this.chargeStep(c), this.cableStep(c, s.live), this.cabinStep(b), back && this.step(r.status === "failed" ? "bad" : "wait", T("After the departure"), back)];
+    this.put("rows", KIT.list(rows.filter(Boolean)));
+    this.put("go", (r.can_restore ? this.decide(busy) : "") + KIT.go(T("Change the time"), { quiet: true, attrs: { "data-dp": "edit", disabled: busy || !!s.problem } })
+      + KIT.go(w.busy === "departure_cancel" ? T("Sending…") : T("Cancel the departure"), { quiet: true, attrs: { "data-dp": "cancel", disabled: busy || !!s.problem } }) + this.zone(s.departure));
+  }
+  decide(busy) { return KIT.go(T("Put my normal plan back"), { quiet: true, attrs: { "data-dp": "restore", disabled: busy } }) + KIT.go(T("Keep the car's plan"), { quiet: true, attrs: { "data-dp": "keep", disabled: busy } }); }
+  /* The last departure in one line, while its plan is not settled and for some hours after it. */
+  result(s, w) {
+    if (s.active || !s.ended) return "";
+    const r = s.restore, open = ["pending", "sending", "sent", "failed"].includes(r.status);
+    if (!open && (s.status === "cancelled" || s.now - s.ended > DEP_RESULT_S)) return "";
+    const tone = r.status === "failed" || s.status === "failed" ? "bad" : s.status === "done" ? "ok" : "warn";
+    return KIT.list([this.step(tone, T(DEP_RESULT[s.status] || "The departure at {0} is over", this.F().clock(s.time)), this.back(r))]) + (r.can_restore ? this.decide(!!w.busy) : "");
+  }
+
+  /* ── touches ── */
+  act(event) {
+    const w = this.win, hit = event.target.closest?.("[data-dp]"); if (!w || !hit || !this.d.isOpen()) return;
+    const kind = hit.dataset.dp, dir = Number(hit.dataset.v), v = w.view, s = this.state;
+    if (event.type !== ({ clock: "input", on: "change" }[kind] || "click") || w.busy) return;
+    if (kind === "clock") { if (/^\d\d:\d\d$/.test(hit.value) && hit.value !== w.time) { w.time = hit.value; w.note = ""; this.ask(); } }
+    else if (kind === "on") { w.on[hit.dataset.v] = hit.checked; w.note = ""; this.ask(); }
+    else if (kind === "time") { const now = UI.toMinutes(w.time), next = dir > 0 ? Math.floor(now / DEP_STEP) + 1 : Math.ceil(now / DEP_STEP) - 1; w.time = UI.fromMinutes((next * DEP_STEP + 1440) % 1440); w.note = ""; this.ask(); }
+    else if (kind.startsWith("open-")) { const part = kind.slice(5); w.open = w.open === part ? "" : part; this.paint(); }
+    else if (kind === "charge-step") { const p = this.policy(); w.target = Math.max(UI.chargeTargetPolicy(p).min, UI.chargeTargetStep(w.target ?? v.charge.target_asked, dir, p)); this.ask(); }
+    else if (kind === "cabin-step") { w.temperature = w.ctl.climateStep("temperature", w.temperature ?? v.cabin.temperature, dir * w.ctl.TEMP_STEP); this.ask(); }
+    else if (kind === "level") { w.level = dir; this.ask(); }
+    else if (kind === "retry") { this.error = ""; w.error = ""; this.load(); if (w.time) this.ask(0); else this.paint(); }
+    else if (kind === "edit") { w.edit = true; w.note = ""; w.view = null; this.begin(true); }
+    else if (kind === "back") { w.edit = false; w.note = ""; w.seq++; clearTimeout(w.wait); this.paint(); }
+    else if (kind === "prepare") { if (v?.ok && !w.dirty) this.send("departure_prepare", { ...w.sent, revision: v.revision, departure: v.departure }); }
+    else if (kind === "cancel") this.send("departure_cancel", { revision: s.revision });
+    else if (kind === "restore") this.send("departure_restore", { revision: s.revision });
+    else if (kind === "keep") this.send("departure_restore", { revision: s.revision, keep: true });
+  }
+}
+
+/* The card's adapter: one part per card, created on first use. */
+DeepalS05Card.prototype._departurePart = function () {
+  return this._departure || (this._departure = new CompanionDeparture({
+    el: () => this._el, config: () => this._c, hass: () => this._hass, connected: () => this.isConnected, preview: () => !!this._isCompanionPreview,
+    ready: () => !!this._companion?.vehicle_id && !!this._rawHass, vehicleId: () => this._companion?.vehicle_id || "", revision: () => this._compSeenRevision,
+    request: (op, data) => companionRequest(this._rawHass, this._companion, op, data), toast: (text, kind) => this._toast(text, kind), force: () => this._force(), controls: () => this._climateControls(),
+    isOpen: () => !!this._depSheet, open: () => { this._depSheet = true; this._force(); }, hosts: () => this.shadowRoot.querySelectorAll("[data-dep-entry]"),
+    shown: () => this._planSheet || this._view === "climate" || !(this._c.buttons_hidden || []).includes("departure"),
+  }));
+};
+registerCardComponent({ id: "departure", update: (card) => { if (card._c) card._departurePart().update(); }, destroy: (card) => card._departure?.destroy() });
+
+/* Xmas mode: a temporary holiday look of the 3/4 Car View (1 December - 7 January). A small button on the image turns it on and off and the choice stays on
+   this device. It draws snow and lights only: it reads the lock and the doors like the scene does, and never sends a command.
+   All positions are in the picture's own pixels (1320x1503, three for each point of a 440 px wide card); the car's frame in them is XMAS_CAR. */
+const XMAS_W = 1320, XMAS_H = 1503, XMAS_CAR = { x: -66.06, y: 588.87, w: 1425.6, h: 950.4 };
+const XMAS_LAMP_BOX = [0, 600, 1320, 480], XMAS_CAR_BOX = [130, 790, 1100, 480], XMAS_STAR = [1232, 682];
+/* the lamps of the picture: x, y, 1 = on the building (calmer), then the colour that shows the lamp switched off */
+const XMAS_SCENE = [[1169,951,0,109,89,62],[1294,951,0,109,89,62],[1224,885,0,43,31,17],[1239,885,0,43,31,17],[1220,802,0,89,67,43],[1243,802,0,89,67,43],[1228,983,0,90,65,42],[1152,1000,0,103,84,62],[1311,1000,0,103,84,62],[1221,854,0,100,89,81],[1242,854,0,100,89,81],[1158,920,0,94,77,62],[1305,920,0,94,77,62],[1181,957,0,79,61,36],[1282,957,0,79,61,36],[1214,782,0,94,76,53],[1249,782,0,94,76,53],[1172,885,0,89,72,55],[1291,885,0,89,72,55],[1172,1001,0,79,59,39],[1291,1001,0,79,59,39],[1205,979,0,98,77,59],[1258,979,0,98,77,59],[1195,830,0,103,87,72],[1268,830,0,103,87,72],[1179,854,0,86,69,56],[1284,854,0,86,69,56],[1205,938,0,54,41,25],[1258,938,0,54,41,25],[1197,1046,0,80,67,58],[1265,1046,0,83,68,58],[1225,931,0,63,47,29],[1238,931,0,63,47,29],[1159,964,0,76,58,37],[1304,964,0,76,58,37],[1222,915,0,64,47,30],[1241,915,0,64,47,30],[1146,844,0,76,63,53],[1317,844,0,73,61,50],[1278,1046,0,71,62,56],[1184,1047,0,74,64,59],[61,791,1,85,69,53],[162,892,1,84,73,62],[110,844,1,84,75,65],[79,807,1,69,54,41],[1068,873,1,104,82,77],[252,822,1,93,82,72],[80,792,1,79,64,54],[93,804,1,90,70,56],[19,808,1,67,53,40],[228,935,1,90,76,66],[59,885,1,92,69,47],[12,883,1,120,91,63],[45,955,1,106,79,53],[73,885,1,111,83,55],[1092,892,1,96,83,75],[35,941,1,94,72,46],[29,872,1,115,89,61],[16,958,1,64,40,16],[48,874,1,107,83,60],[239,825,1,88,78,68],[139,948,1,85,61,45],[450,858,1,88,83,80],[25,928,1,78,59,32],[9,864,1,85,65,47],[34,807,1,69,56,46],[39,885,1,101,77,54],[232,891,1,100,82,72],[98,937,1,117,85,55],[11,937,1,83,64,44],[50,899,1,105,77,54],[44,980,0,91,66,34],[45,955,0,107,80,54],[37,963,0,76,51,24],[35,941,0,93,70,44],[16,958,0,64,40,17],[25,928,0,78,59,32],[15,946,0,85,58,32],[33,978,0,79,59,35],[54,1003,0,70,49,27],[10,1005,0,61,43,22],[21,1013,0,80,58,36],[50,899,0,106,78,55],[55,985,0,96,67,44]];
+const XMAS_WREATH = [[280,1188,78,58,29],[278,1160,88,72,40],[213,1167,68,59,31],[253,1198,86,69,35],[305,1096,84,32,26],[272,1109,86,71,36],[206,1109,69,57,31],[281,1116,81,71,40],[197,1125,80,70,45],[292,1158,81,55,33],[235,1192,79,54,45],[278,1129,72,48,32],[203,1150,74,47,33],[266,1184,77,42,25]];
+/* the cable on the car, from the left headlamp over the wing and the roof line to the tail */
+const XMAS_CABLE = [[103,713],[150,729],[205,737],[262,734],[312,725],[352,716],[392,701],[440,687],[474,672],[491,646],[508,613],[526,587],[549,568],[585,558],[628,555],[668,560],[698,572],[722,590],[745,602],[772,615]];
+const XMAS_COLOURS = { w: [255,196,104], r: [255,52,44], g: [52,226,104], b: [72,142,255] };
+const XMAS_KEY = "deepal-companion-xmas";
+const XMAS_FRAME = 33; /* about 30 pictures a second */
+/* 1 December to 7 January, in the day of Home Assistant (YYYY-MM-DD) */
+const xmasSeason = (day) => { const d = String(day || "").slice(5); return d >= "12-01" || (d !== "" && d <= "01-07"); };
+const xmasClamp = (v) => Math.min(1, Math.max(0, v)), xmasEase = (v) => { v = xmasClamp(v); return v * v * (3 - 2 * v); };
+const xmasRandom = (s) => () => ((s = Math.imul(s ^ s >>> 15, 1 | s) + 0x6D2B79F5 | 0, ((s ^ s >>> 14) >>> 0) / 4294967296));
+/* four programs, like a real light controller. Every lamp fades in about a second: at most one flash in two seconds, far below three a second. */
+const XMAS_TURN = Math.PI * 2, XMAS_LENGTH = [13, 8, 10, 9];
+const XMAS_PROGRAMS = [
+  (b, t) => .06 + .94 * xmasEase((.5 + .5 * Math.sin(t * b.v * XMAS_TURN + b.p)) * 1.9 - .25),
+  (b, t) => .05 + .95 * xmasEase(.5 + (b.i % 2 ? 1 : -1) * Math.sin(t * XMAS_TURN * .32) * 1.1),
+  (b, t) => .08 + .92 * Math.pow(.5 + .5 * Math.cos(b.i * .62 - t * 3), 1.6),
+  (b, t) => { const n = ["r", "g", "w", "b"].indexOf(b.c), s = ((t * .42 - n / 4) % 1 + 1) % 1; return .1 + .9 * xmasEase(1.5 - Math.abs(s - .5) * 5); },
+];
+function xmasLight(b, t) {
+  let u = t % XMAS_LENGTH.reduce((a, c) => a + c, 0), i = 0;
+  while (u > XMAS_LENGTH[i]) u -= XMAS_LENGTH[i++];
+  const a = XMAS_PROGRAMS[i](b, t), m = xmasClamp((u - XMAS_LENGTH[i] + 1.6) / 1.6);
+  return m ? a + (XMAS_PROGRAMS[(i + 1) % 4](b, t) - a) * xmasEase(m) : a;
+}
+/* the bulbs hang from the cable at equal distances */
+function xmasString() {
+  const wire = [], bulbs = [], rnd = xmasRandom(9), order = ["r", "w", "g", "w", "b", "w"]; let left = 6;
+  for (let i = 0; i < XMAS_CABLE.length - 1; i++) {
+    const [ax, ay] = XMAS_CABLE[i], [bx, by] = XMAS_CABLE[i + 1], L = Math.hypot(bx - ax, by - ay);
+    for (let d = 0; d < L; d++) {
+      const t = d / L, x = (ax + (bx - ax) * t) * 1.5, y = (ay + (by - ay) * t + Math.sin(Math.PI * t) * L * .075) * 1.5;
+      wire.push([x, y]);
+      if (--left < 0) { left = 14.5; const n = bulbs.length; bulbs.push({ x, y, c: order[n % 6], a: (rnd() - .5) * .9, p: rnd() * XMAS_TURN, v: .2 + rnd() * .22, i: n, s: .5 + rnd() * .06 }); }
+    }
+  }
+  return { wire, bulbs };
+}
+const xmasCanvas = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
+/* pictures of one lamp, one glow and three kinds of flakes, painted once and shared by every card */
+let xmasSprites = null;
+function xmasArt() {
+  if (xmasSprites) return xmasSprites;
+  const spot = (n, stops) => { const c = xmasCanvas(n, n), g = c.getContext("2d"), q = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2); for (const [o, s] of stops) q.addColorStop(o, s); g.fillStyle = q; g.fillRect(0, 0, n, n); return c; };
+  const glow = {}, glass = {};
+  for (const [k, c] of Object.entries(XMAS_COLOURS)) {
+    glow[k] = spot(128, [[0, `rgba(${c},.95)`], [.07, `rgba(${c},.62)`], [.2, `rgba(${c},.24)`], [.5, `rgba(${c},.06)`], [1, `rgba(${c},0)`]]);
+    glass[k] = [0, 1].map((on) => {
+      const g = xmasCanvas(36, 48), q = g.getContext("2d"); q.translate(18, 8); q.fillStyle = "rgb(13,23,18)"; q.fillRect(-4.5, -5, 9, 8);
+      const f = q.createRadialGradient(-2, 14, 1, 0, 16, 17);
+      if (on) { f.addColorStop(0, "rgb(255,254,246)"); f.addColorStop(.4, `rgb(${c.map((v) => Math.min(255, v + 70))})`); f.addColorStop(1, `rgb(${c})`); }
+      else { f.addColorStop(0, `rgb(${c.map((v) => v * .62 + 30 | 0)})`); f.addColorStop(1, `rgb(${c.map((v) => v * .34 | 0)})`); }
+      q.fillStyle = f; q.beginPath(); q.moveTo(-4.5, 2); q.bezierCurveTo(-11, 10, -9, 22, 0, 32); q.bezierCurveTo(9, 22, 11, 10, 4.5, 2); q.fill();
+      if (!on) { q.fillStyle = "rgba(255,255,255,.4)"; q.beginPath(); q.ellipse(-3.5, 11, 1.5, 4, .3, 0, XMAS_TURN); q.fill(); }
+      return g;
+    });
+  }
+  const flakes = [spot(48, [[0, "rgba(255,255,255,1)"], [.4, "rgba(246,249,255,.75)"], [1, "rgba(236,243,255,0)"]]), spot(96, [[0, "rgba(255,255,255,.62)"], [.55, "rgba(244,248,255,.42)"], [.82, "rgba(240,246,255,.2)"], [1, "rgba(236,243,255,0)"]])];
+  { const c = xmasCanvas(48, 48), g = c.getContext("2d"), r = xmasRandom(12); for (let i = 0; i < 9; i++) { const a = r() * XMAS_TURN, d = r() * 11, s = 9 + r() * 9; g.globalAlpha = .55; g.drawImage(flakes[0], 24 + Math.cos(a) * d - s, 24 + Math.sin(a) * d - s, s * 2, s * 2); } flakes.push(c); }
+  return (xmasSprites = { glow, glass, flakes, soft: spot(64, [[0, "rgba(0,0,0,1)"], [.55, "rgba(0,0,0,.9)"], [1, "rgba(0,0,0,0)"]]) });
+}
+/* flakes at three depths: count, seed, smallest, largest, speed, strength, sprite, how much the wind moves them. Sizes are points of a 440 px wide card. */
+const XMAS_FAR = [[120, 3, .7, 1.5, 27, .6, 0, .35], [60, 5, 1.2, 2.4, 44, .75, 0, .6]], XMAS_NEAR = [[62, 8, 1.7, 3.6, 66, .92, 2, 1], [9, 31, 7, 13, 112, .34, 1, 1.9]];
+const xmasFlakes = (sets) => sets.flatMap(([n, seed, lo, hi, v, a, sprite, wind]) => { const r = xmasRandom(seed); return Array.from({ length: n }, () => { const z = r(); return { x: r(), y: r(), s: lo + (hi - lo) * z * z, v: v * (.75 + r() * .5), a: a * (.55 + r() * .45), w: 5 + r() * 16, p: r() * XMAS_TURN, q: .35 + r() * .8, sprite, wind }; }); });
+
+class CompanionXmas {
+  constructor(card) {
+    this.card = card; this.images = null; this.ready = false; this.failed = false; this.raf = 0; this.timer = 0; this.last = 0; this.gen = 0;
+    this.since = -99; /* seconds since it was switched on; a page that opens with the mode on shows the finished picture at once */
+    this.on = lsRead(XMAS_KEY) === true; this.shown = false;
+    this.string = xmasString(); this.far = xmasFlakes(XMAS_FAR); this.near = xmasFlakes(XMAS_NEAR);
+    this.lamps = XMAS_SCENE.map(([x, y, g, ...off], i) => ({ x, y, g, off, p: (i * 2.399) % XMAS_TURN, v: .16 + (i * 37 % 17) / 60, q: (i * 13 % 10) / 10 }));
+    this.wreath = XMAS_WREATH.map(([x, y, ...off], i) => ({ x, y, g: 0, off, p: (i * 2.4) % XMAS_TURN, v: .2 + (i % 5) * .05, q: 1 }));
+  }
+  /* The button is there in the season, on the 3/4 view of the car: not on photos, the top view, the charging scene or the map. */
+  offered() {
+    const c = this.card, el = c._el, v = el?.hero.dataset;
+    return !!v && v.style === "carview" && !c._heroMap && c._heroView() !== "top" && !el.hero.classList.contains("chgscene") && xmasSeason(haDayIso(Date.now(), c._hass));
+  }
+  active() { return this.on && this.ready && this.offered(); }
+  still() { return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches; }
+  /* the winter picture replaces the time-of-day photo only when every file is there, so a slow or missing file never leaves an empty scene */
+  load() {
+    if (this.images || this.failed) return;
+    const base = this.card._layerBase() + "xmas/", gen = ++this.gen;
+    const get = (n) => { const i = new Image(); i.decoding = "async"; i.src = layerAsset(`${base}${n}.webp`); return i.decode().then(() => i); };
+    this.images = {};
+    Promise.all(["scene", "snow", "wreath"].map(get)).then(([scene, snow, wreath]) => {
+      if (gen !== this.gen) return;
+      this.images = { scene, snow, wreath }; this.ready = true;
+      if (this.card.isConnected) this.update();
+    }).catch(() => { if (gen !== this.gen) return; this.images = null; this.failed = true; if (this.card.isConnected) this.update(); });
+  }
+  toggle() {
+    this.on = !this.on; this.failed = false; lsWrite(XMAS_KEY, this.on ? true : null);
+    this.since = this.on && !this.still() ? 0 : -99; this.drawnCar = "";
+    this.update();
+  }
+  sky() { return `<img class="xms" src="${esc(this.images.scene.src)}" alt="" draggable="false"><canvas class="xml" width="880" height="320"></canvas>${skyRing("night")}<canvas class="xmf"></canvas>`; }
+  button(offered) {
+    const el = this.card._el; let b = el.hero.querySelector(":scope>.xmb");
+    if (!offered) { b?.remove(); return; }
+    if (!b) {
+      b = document.createElement("button"); b.type = "button"; b.className = "xmb";
+      b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path class="t" d="M12 3.2 16.4 9h-2.1l3.9 5h-2.4l4 5.2H4.2l4-5.2H5.8l3.9-5H7.6zM10.8 19.2h2.4V22h-2.4z"/><path class="o" d="m12 .9.9 1.7 1.9.3-1.4 1.3.4 1.9-1.8-.9-1.8.9.4-1.9L9.2 2.9l1.9-.3z"/><circle class="o r" cx="10.2" cy="11.6" r="1.15"/><circle class="o" cx="13.6" cy="13.5" r="1.15"/><circle class="o" cx="8.9" cy="16.9" r="1.15"/><circle class="o r" cx="14.8" cy="17.2" r="1.15"/></svg>`;
+      b.addEventListener("click", (e) => { e.stopPropagation(); this.toggle(); });
+      el.hero.append(b);
+    }
+    const label = T("Xmas mode"), pressed = String(this.on);
+    if (b.getAttribute("aria-label") !== label) { b.setAttribute("aria-label", label); b.title = label; }
+    if (b.getAttribute("aria-pressed") !== pressed) b.setAttribute("aria-pressed", pressed);
+    /* open doors show their own icons in this corner, and "More" stands next to the gear: then the button moves one row up */
+    b.classList.toggle("solo", !!el.foot.hidden);
+    b.classList.toggle("up", (!el.tells.hidden && !!el.tells.childElementCount) || !!el.hero.querySelector(":scope>.himore"));
+  }
+  update() {
+    const c = this.card, el = c._el; if (!el || !c._c || !c.isConnected) return;
+    const offered = this.offered(); this.button(offered);
+    if (offered && this.on) this.load();
+    const active = this.active();
+    if (active !== this.shown) { this.shown = active; c._skySet(el.hero.dataset.style === "carview" && !el.hero.classList.contains("chgscene")); }
+    if (!active) { this.clear(); return; }
+    /* on the car: the car's layers are rebuilt when its colour or wheels change, so this layer is put back after them */
+    if (!this.deco || this.deco.parentNode !== el.cva) {
+      this.deco?.remove(); this.deco = document.createElement("div"); this.deco.className = "xmc"; this.deco.setAttribute("aria-hidden", "true");
+      this.deco.innerHTML = `<canvas width="1100" height="480"></canvas><canvas width="1100" height="480"></canvas>`; this.drawnCar = "";
+      el.cva.append(this.deco);
+    }
+    if (!this.front || this.front.parentNode !== el.hero) { this.front?.remove(); this.front = document.createElement("canvas"); this.front.className = "xmf xmn"; this.front.setAttribute("aria-hidden", "true"); el.bayover.after(this.front); }
+    /* a cable and snow drawn on closed doors would float in the air when one is open */
+    const open = ["front_left_door", "front_right_door", "rear_left_door", "rear_right_door", "hood", "trunk"].some((k) => c._is("binary_sensor." + k, "on"));
+    this.deco.classList.toggle("open", open);
+    this.kick();
+  }
+  clear() { cancelAnimationFrame(this.raf); clearTimeout(this.timer); this.raf = 0; this.timer = 0; this.last = 0; this.deco?.remove(); this.deco = null; this.front?.remove(); this.front = null; }
+  destroy() { this.clear(); if (this.images && !this.ready) { this.gen++; this.images = null; } }
+  kick() { if (!this.raf && !this.timer) this.raf = requestAnimationFrame((t) => this.frame(t)); }
+  frame(ms) {
+    this.raf = 0;
+    const c = this.card; if (!c.isConnected || !this.deco) return;
+    if (document.hidden || c._el.card.classList.contains("off")) { this.last = 0; this.timer = setTimeout(() => { this.timer = 0; this.kick(); }, 800); return; } /* nothing to see: no drawing */
+    if (ms - this.last >= XMAS_FRAME - 4) {
+      const still = this.still(), dt = this.last ? Math.min(.1, (ms - this.last) / 1000) : 0; this.last = ms;
+      if (this.since >= 0) { this.since += dt; if (this.since > 7) this.since = -99; }
+      this.paint(still ? 6 : ms / 1000 + 20, still, this.since < 0 ? 99 : this.since);
+      if (still) return; /* reduced motion: one still picture, drawn again with the next update */
+    }
+    this.kick();
+  }
+  paint(t, still, s) {
+    const el = this.card._el, lamps = el.sky.querySelector(".xml"), back = el.sky.querySelector(".xmf"); if (!lamps || !back) return;
+    const w = el.hero.clientWidth, h = el.hero.clientHeight; if (!w || !h) return;
+    this.paintScene(lamps.getContext("2d"), t, still);
+    this.paintCar(s); this.paintBulbs(t, still, s);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.paintSnow(back, this.far, t, w, h, dpr); this.paintSnow(this.front, this.near, t, w, h, dpr);
+  }
+  photoLamps(x, list, t, still, k0) {
+    const glow = xmasArt().glow.w;
+    for (const b of list) {
+      const k = still ? .9 : b.g ? .5 + .5 * Math.sin(t * b.v * XMAS_TURN * .7 + b.p) : b.q < .25 ? .92 : XMAS_PROGRAMS[0](b, t), R = b.g ? 7 : 8, a = (1 - k) * k0 * .92; b.k = k * k0;
+      if (a > .03) { x.globalAlpha = a; x.fillStyle = b.fill || (b.fill = this.offFill(x, b, R)); x.beginPath(); x.arc(b.x, b.y, R, 0, XMAS_TURN); x.fill(); }
+    }
+    x.globalCompositeOperation = "lighter";
+    for (const b of list) { const R = b.g ? 15 : 21; x.globalAlpha = b.k * .62; x.drawImage(glow, b.x - R, b.y - R, R * 2, R * 2); }
+    x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+  }
+  offFill(x, b, R) { const g = x.createRadialGradient(b.x, b.y, 0, b.x, b.y, R), c = b.off.join(","); g.addColorStop(0, `rgba(${c},1)`); g.addColorStop(.55, `rgba(${c},.85)`); g.addColorStop(1, `rgba(${c},0)`); return g; }
+  paintScene(x, t, still) {
+    const [bx, by, bw, bh] = XMAS_LAMP_BOX, k = 880 / bw, glow = xmasArt().glow.w;
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, 880, 320); x.setTransform(k, 0, 0, k, -bx * k, -by * k);
+    this.photoLamps(x, this.lamps, t, still, 1);
+    const [sx, sy] = XMAS_STAR, a = still ? .9 : .72 + .28 * Math.sin(t * 1.15); x.globalCompositeOperation = "lighter";
+    x.globalAlpha = a * .85; x.drawImage(glow, sx - 70, sy - 70, 140, 140); x.globalAlpha = a * .5; x.drawImage(glow, sx - 4, sy - 62, 8, 124); x.drawImage(glow, sx - 62, sy - 4, 124, 8);
+    x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+  }
+  /* snow, wreath and cable: drawn while they arrive, then left alone */
+  paintCar(s) {
+    const key = s > 6 ? "done" : String(s); if (this.drawnCar === key) return; this.drawnCar = key;
+    const x = this.deco.firstChild.getContext("2d"), [bx, by, bw, bh] = XMAS_CAR_BOX, p = xmasEase((s - .4) / 5);
+    x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.clearRect(0, 0, bw, bh);
+    if (p >= 1) x.drawImage(this.images.snow, 0, 0);
+    else if (p > 0) { /* the snow gathers in patches that grow together */
+      const r = xmasRandom(5), soft = xmasArt().soft;
+      for (let i = 0; i < 260; i++) { const px = r() * bw, py = r() * bh, at = r() * .7, R = 125 * xmasEase((p - at) / .3); if (R > 1) x.drawImage(soft, px - R, py - R * .6, R * 2, R * 1.2); }
+      x.globalCompositeOperation = "source-in"; x.drawImage(this.images.snow, 0, 0); x.globalCompositeOperation = "source-over";
+    }
+    x.setTransform(1, 0, 0, 1, -bx, -by);
+    x.globalAlpha = xmasEase(s - 1); x.drawImage(this.images.wreath, 170, 1060); x.globalAlpha = 1;
+    const wire = this.string.wire, m = Math.floor(wire.length * xmasEase((s - .8) / 1.6)); if (m < 2) return;
+    for (const [w, col, dy] of [[4.2, "rgba(0,0,0,.4)", 2.4], [2.3, "rgb(16,40,28)", 0], [.8, "rgba(150,190,165,.42)", -.7]]) {
+      x.lineWidth = w; x.strokeStyle = col; x.lineCap = x.lineJoin = "round"; x.beginPath();
+      for (let i = 0; i < m; i += 3) i ? x.lineTo(wire[i][0], wire[i][1] + dy) : x.moveTo(wire[i][0], wire[i][1] + dy);
+      x.stroke();
+    }
+  }
+  paintBulbs(t, still, s) {
+    const x = this.deco.lastChild.getContext("2d"), [bx, by, bw, bh] = XMAS_CAR_BOX, art = xmasArt(), bulbs = this.string.bulbs;
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, bw, bh); x.setTransform(1, 0, 0, 1, -bx, -by);
+    this.photoLamps(x, this.wreath, t, still, xmasEase(s - 1.4));
+    for (const b of bulbs) { b.k = (still ? 1 : xmasLight(b, t)) * xmasClamp((s - 1.6 - b.i * .045) / .35); b.there = xmasClamp((s - .8 - b.i * .03) / .2); }
+    x.globalCompositeOperation = "lighter"; for (const b of bulbs) if (b.k > .02) { x.globalAlpha = b.k * .4; x.drawImage(art.glow[b.c], b.x - 60, b.y - 38, 120, 106); }
+    x.globalCompositeOperation = "source-over";
+    for (const b of bulbs) { if (!b.there) continue; const h = 48 * b.s, w = 36 * b.s, c = Math.cos(b.a), q = Math.sin(b.a); x.setTransform(c, q, -q, c, b.x - bx, b.y - by); x.globalAlpha = b.there; x.drawImage(art.glass[b.c][0], -w / 2, -2, w, h); x.globalAlpha = b.there * b.k; x.drawImage(art.glass[b.c][1], -w / 2, -2, w, h); }
+    x.setTransform(1, 0, 0, 1, -bx, -by); x.globalCompositeOperation = "lighter"; for (const b of bulbs) if (b.k > .02) { x.globalAlpha = b.k; x.drawImage(art.glow[b.c], b.x - 31, b.y - 24, 62, 62); }
+    x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+  }
+  /* the wind comes in slow gusts; near flakes move more than far ones */
+  paintSnow(canvas, flakes, t, w, h, dpr) {
+    const cw = Math.round(w * dpr), ch = Math.round(h * dpr); if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+    const x = canvas.getContext("2d"), art = xmasArt().flakes, u = Math.max(.8, Math.min(1.5, w / 440)), wind = -9 * t + 34 * Math.sin(t * .21) + 17 * Math.sin(t * .53 + 1) + 7 * Math.sin(t * 1.13 + 2), pw = w + 40, ph = h + 40;
+    x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
+    for (const f of flakes) { const S = f.s * u * 2, y = (f.y * ph + f.v * t) % ph - 20, X = ((f.x * pw + wind * f.wind + Math.sin(t * f.q + f.p) * f.w) % pw + pw) % pw - 20; x.globalAlpha = f.a; x.drawImage(art[f.sprite], X - S, y - S, S * 2, S * 2); }
+    x.globalAlpha = 1;
+  }
+}
+DeepalS05Card.prototype._xmasPart = function () { return this._xmas || (this._xmas = new CompanionXmas(this)); };
+registerCardComponent({ id: "xmas", update: (card) => { if (card._c && card._el) card._xmasPart().update(); }, mount: (card) => { if (card._built && card._c && card._el) card._xmasPart().update(); }, destroy: (card) => card._xmas?.destroy() });
 
 customElements.define(SETTINGS_TAG, DeepalS05Settings);
 customElements.define(EDITOR_TAG, DeepalS05CardEditor);

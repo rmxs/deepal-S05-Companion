@@ -40,7 +40,7 @@ Each dashboard card selects a profile. You can use a compact mobile profile and 
 4. Under **On the image**, choose the name, plate, range, cloud connection and update details to show.
 5. Arrange the top-right buttons and main control buttons.
 6. Choose the control button layout, labels, size and main-row count.
-7. Choose the information tiles you want below the main card content.
+7. Choose the information tiles you want below the main card content. They form one strip: the icon in a small frame, the value with a smaller unit next to it, and the name under the value. You can add as many as you like, your own devices too. When they do not all fit, the next one shows at the edge and that side fades: swipe, drag with the mouse, use a trackpad or the arrow keys to move along the strip. A name that is too long glides slowly sideways (it stays still if your device asks for reduced motion), and tapping or holding an item works as before.
 8. Drag the Info rows, or use their up/down buttons, to set their order.
 9. Use the same controls to arrange your custom information tiles.
 
@@ -53,7 +53,7 @@ The charging text on the vehicle image is configured separately in **Card & appe
 1. Select **Preview state → Live** to see current vehicle data.
 2. Try **Parked**, **Plugged in**, **AC charging**, **DC charging**, **Charge complete**, **Alerts**, **Doors & boots open** or **Climate on** to check those appearances.
 3. Enable **Allow clicks** to interact with the preview.
-4. Use the view button on the image to switch between top and 3/4 views.
+4. Use the view button on the image to switch between top and 3/4 views. In the top view a parked car stands in a parking bay, and while the car is on it stands on a road: a day or a night road, following the sun. The lights the car reports are drawn on it: position lamps, headlights, tail lights, turn signals and the rear fog lamp. While the car is plugged in, the top view shows a wall charger and cable. The card does not switch views by itself. The background setting applies to the 3/4 view.
 5. Return to **Live** when finished.
 
 Simulated states use the same card display with example vehicle readings. Demo commands stay in the preview. With **Live** and **Allow clicks** selected, controls can send commands to your vehicle.
@@ -69,7 +69,7 @@ Simulated states use the same card display with example vehicle readings. Demo c
 1. Open **Card & appearance → Appearance**.
 2. Choose **Photos** or **Car View**, and select the default view.
 3. Adjust image zoom, aspect ratio and space around the car.
-4. Choose a plain background, an automatic day/night background, or a fixed time of day. Morning and afternoon show a deeper blue sky that suits the dark theme, the evening shows a dusk sky, and the night keeps the moon and stars.
+4. Choose a plain background, an automatic day/night background, or a fixed time of day. The four times of day are pictures of a modern glass building. The circle under the car lights up in your theme colour when the car is locked and orange when it is unlocked.
 5. Set margins and on-screen messages.
 6. Set the airflow colours, the battery and fuel level colours and the colour of each live notification state in **Card & appearance → Advanced → Look → Colours**.
 7. In **Appearance**, pick a **Theme colour** from nine colours. In Car View, **Neon city** is a background that changes between day, afternoon and night.
@@ -153,12 +153,12 @@ On the real card, the reminder needs a finished charge that added at least the m
 
 **Ignore one-off battery jumps above (%)** (default 20) protects the recorded charge: a single battery reading far above the charge so far is ignored until the next reading confirms it. A real fast jump is counted as soon as one more reading agrees.
 
-**Charge target.** Set the **Charge target** (the limit button on the Energy tile, or **Settings → Charge target**) to **Off**, or a goal from **50 to 100 %** (steps of 5 up to 95, then 1 % steps). **100 %** means full: it is a valid goal, but the charger is not stopped early. A target stored by an earlier version (for example 45 or 77 %) keeps its limit and is shown as a legacy target until you choose a value from 50 to 100 %. While charging, the Energy tile shows the goal with an estimated time, for example “80 % at ~22:21”; at 100 % it shows “Full at” that time. The card itself cannot stop charging; the Charger limit can, when you connect your own charger there. For Feyree (Tuya Local) wallboxes, set **Charger type** to **Feyree (Tuya Local)** above the Stop control; Companion then finds the Start/Stop charging command and the power and status sensors itself. For a Tuya cloud integration EV charger, keep **Charger type** on **Auto (switch or lock)** (not yet tested on hardware): its on/off switch is the stop control, and the status, power (kW) and session energy sensors are used. To receive a phone alert when the target is reached, enable the charging notification and use it together with this setting in the **Alert Center**.
+**Charge target.** Set the **Charge target** (the limit button on the Energy tile, or **Settings → Charge target**) to **None**, or a goal from **50 to 100 %** (steps of 5 up to 95, then 1 % steps). **100 %** means full: it is a valid goal, but the charger is not stopped early. A target stored by an earlier version (for example 45 or 77 %) keeps its limit and is shown as a legacy target until you choose a value from 50 to 100 %. While charging, the Energy tile shows the goal with an estimated time, for example “80 % at ~22:21”; at 100 % it shows “Full at” that time. The card itself cannot stop charging; the Charger limit can, when you connect your own charger there. For Feyree (Tuya Local) wallboxes, set **Charger type** to **Feyree (Tuya Local)** above the Stop control; Companion then finds the Start/Stop charging command and the power and status sensors itself. For a Tuya cloud integration EV charger, keep **Charger type** on **Auto (switch or lock)** (not yet tested on hardware): its on/off switch is the stop control, and the status, power (kW) and session energy sensors are used. To receive a phone alert when the target is reached, enable the charging notification and use it together with this setting in the **Alert Center**.
 
 ## 9. Browse sessions and charts
 
 1. Open **Charging Sessions** (**All sessions** on the Overview).
-2. Choose **All locations**, **Not set**, or an individual location.
+2. Choose **All charging profiles**, **Not set**, or an individual charging profile.
 3. Choose newest/oldest first or highest/lowest cost.
 4. Select **Grid** or **Table**.
 5. Use **Load more** to fetch the next six sessions.
@@ -169,9 +169,9 @@ Under the header, four figures follow the chart period: **Energy from charger**,
 
 Filtering and sorting apply to the saved archive, including sessions that have not been loaded on screen. The grid shows three cards per row on wide screens, two on medium screens and one on phones.
 
-The card’s **Energy** view also includes weekly/monthly history, daily distance and estimated consumption, charges and cost assignments. Enable **Card & appearance → Charging → “Energy” sheet on the tile**, then tap the Energy tile to open it.
+The card’s **Energy** window also shows today at a glance, the history by week, month or your own dates, daily distance and estimated consumption, charges and cost assignments. Enable **Card & appearance → Charging → “Energy” sheet on the tile**, then tap the Energy tile to open it.
 
-The **Costs** tab shows one month at a time: the month’s total split into Electricity and Fuel, a cost-per-day chart, and the month’s refuellings below it. The **Per day** table lists each day’s distance, charging (kWh with the day’s cost), battery use and, on plug-in hybrids, fuel. Charging shows **Free** only for a charge from a profile marked free, and **Not priced** when no price is set. A tariff with a price of 0 shows 0. When some charges in the period are unpriced, the total shows a partial figure with **{n} not priced** instead of a false 0 or **Free**. On plug-in hybrids, the fuel column shows L/100 km for a day only when the fuel volume really dropped while driving; some cars’ fuel sensors do not update that often, and on those days the column shows only the refuel tag. Below the table, **≈ x L/100 km (average)** shows the litres bought after the first refuelling divided by the kilometres driven up to the last one, over the last 365 days. It needs at least two refuellings and 50 km, and includes electric kilometres. Tap a column header to sort by it, tap **Day** to switch newest and oldest first, and use the button under the table to switch battery use between kWh and kWh/100 km.
+The **Costs** tab shows the chosen period: the total split into Electricity and Fuel, an expense chart, and the charges and refuellings below it. The **Per day** table in **History** lists each day’s distance, charging (kWh with the day’s cost), battery use and, on plug-in hybrids, fuel. Charging shows **Free** only for a charge from a profile marked free, and **Not priced** when no price is set. A tariff with a price of 0 shows 0. When some charges in the period are unpriced, the total shows a partial figure with **{n} not priced** instead of a false 0 or **Free**. On plug-in hybrids with fuel-range history, each day’s petrol use is estimated from the vehicle range and the fuel readings, and the line shows **≈** in front of the litres. An estimate that is still open is marked **Awaiting fuel reading**, and earlier estimates are adjusted automatically when a new fuel measurement arrives. Fuel that cannot be assigned to a day is shown as **Unallocated fuel** under the table, and a note says when some estimates are incomplete. Without fuel-range history, the table keeps the quantity-based daily figures (a day shows petrol use only when the fuel volume really dropped while driving). A day under 5 km shows its total kWh instead of kWh/100 km. The **How it is calculated** note explains the estimate. Below the table, **≈ x L/100 km (average)** shows the petrol used in the period you are viewing divided by all its kilometres, electric ones included. It appears when the period has more than 50 km. Tap a column header to sort by it, tap **Day** to switch newest and oldest first, and use the button under the table to switch battery use between kWh and kWh/100 km.
 
 Prices come only from the integration. A charge without a price shows **Not priced**, never 0.
 
@@ -191,7 +191,7 @@ If it was not a refuelling, tap **Not a refuelling**, then tap again to confirm.
 
 ### Fuel history and manual entries
 
-Open the **Costs** tab in the Energy sheet and use the month switcher at the top to move between months. The refuellings of the month are listed below the chart. Administrators can edit litres, total paid or time, restore the sensor estimate, or delete a refuelling (**Undo** is offered after a delete). **Add refuelling** records one by hand and offers to complete a nearby detected refuelling instead.
+Open the **Costs** tab in the Energy window and choose **Week**, **Month** or **Custom** at the top. The refuellings of the period are listed below the chart; tap one to open its editor. Administrators can edit litres, total paid or time, restore the sensor estimate, or delete a refuelling (**Undo** is offered after a delete). **Add refuelling** records one by hand and offers to complete a nearby detected refuelling instead.
 
 The average price is the total paid divided by the litres that have a price. Refuellings without a price stay unpriced and do not affect it. Refuellings also appear in Charging Sessions and in Car logs.
 
@@ -200,7 +200,7 @@ Detected refuellings are estimates. The first time detection is set up, the last
 ## 10. Open a charging curve
 
 1. In **Charging Sessions**, select the curve icon next to **Edit charge**.
-2. In the card’s **Energy → Charges** list, choose **Curve** beside a charge.
+2. In the card’s **Energy → History → Charging sessions** list, choose **Curve** beside a charge.
 3. Tap, drag or hover along the graph to inspect a recorded reading.
 4. With a keyboard, focus the graph and use the arrow keys, Home or End.
 5. Check **Low** and **High** for the charging-current range.
@@ -244,7 +244,7 @@ Saved sessions, prices and charging readings remain in Companion’s archive aft
 
 1. Open **Settings → Alert Center**.
 2. Select your phones under **Delivery**.
-3. Choose a preset and review the alerts.
+3. Under **Rules**, choose **Basic**, **Recommended** or **All**, then open a category to review its alerts.
 4. Send a test and confirm it reaches the phone.
 5. Configure quiet hours and save.
 6. Follow the [notification guide](NOTIFICATIONS.md) to customise individual alerts and enable Live notifications.
@@ -252,7 +252,7 @@ Saved sessions, prices and charging readings remain in Companion’s archive aft
 
 ## 13. Warm or cool the car before you leave
 
-Quick start: in the climate pop-up, use the slim line: pick **Cool**, **Comfort** or **Hot**, then **5**, **10** or **15** minutes, then **Start**. While it runs the line shows the countdown and **Stop**. The seat heating and ventilation buttons are in the Seats view.
+Quick start: in the climate pop-up, use the slim line: pick **Cool**, **Comfort** or **Warm**, then **5**, **10** or **15** minutes, then **Start**. While it runs the line shows the countdown and **Stop**. The seat heating and ventilation buttons are in the Seats view.
 
 For more options:
 
@@ -267,19 +267,42 @@ The car allows remote climate for 15 minutes and only while it is parked and swi
 ## 14. Set the charging schedule (Charge plan)
 
 1. Tap the clock button on the **Energy** tile, or the **Charge plan** tile if you added it to the Information row.
-2. Turn on **Scheduled charging**, then choose the **Start** and **End** times. The window must be at least 5 minutes and at most 23 hours 55 minutes. Switching the plan off never needs a valid window.
+2. Turn on **Scheduled charging**, then choose the **Start** and **End** times. The window must be at least 30 minutes and at most 23 hours 55 minutes. Switching the plan off never needs a valid window.
 3. To charge without a cut-off, press **Until full** next to End (S05 PHEV and S05 EV alike). The field then reads **Until full / No cutoff**. On the S05 EV the plan is saved with only a start time, as in the car and the Deepal app, and the car charges from the start time until it is done.
 4. Press **Save plan**. The tile shows the plan and **Health** checks that the car agrees.
 
+On the S05 only one plan stays active. Once the car confirms the plan you saved, Companion deletes older plans that are still on. Plans that are off stay, and nothing is deleted after a change in the Deepal app or in the car.
+
 The window opens only when the car has the schedule entities from Deepal Alternative. A plan set in the Deepal app or on the car (S05 PHEV) cannot be changed here: turn it off there first.
+
+### Prepare one departure
+
+Open **Departure** from the line at the end of the **Charge plan** or **Climate** window. You can also add a **Departure** control button in **Card & appearance**.
+
+1. Choose the time you leave, with − and + or by tapping the time. It can be up to 24 hours ahead.
+2. Switch on what you want: charging, the cabin and the driver's seat heating. Tap a line to change its target, temperature or level. The seat is heated together with the cabin.
+3. Read what will happen: when charging starts, when it is ready and when the cabin starts. If there is not enough time, the window says how far it will get.
+4. Press **Prepare it**. Nothing is sent to the car before that.
+
+The car has only one charge plan, so Companion sends a temporary one and puts your normal plan back 5 minutes after the departure, or at once when you press **Cancel the departure**. If you change the plan yourself in the meantime, yours stays. If the normal plan cannot be put back, you get a message with its times, and the window offers **Put my normal plan back**. If the car still has the temporary plan on behind your normal one, Companion sends your normal plan once more, which removes it, and tells you if that did not help.
+
+Keep Home Assistant running until the normal plan is back: while it is off, the temporary plan stays in the car and repeats every day. Cancel a prepared departure before you remove or disable Companion. A departure can be prepared by everyone who may control the charge plan and the climate of the car.
 
 ## 15. Read the car logs
 
-Open **Car logs** from the recent car activity on the Overview, or search for it in **Settings** (the search also finds every single setting; see [Searching the settings](SETTINGS.md#searching-the-settings)). Events are listed in plain language, newest first, grouped by day: **Security** (locks, doors, windows, left unlocked), **Charging** (cable and every charge) and **Others** (warnings, key fob battery, tyre alarms, preconditioning). Tap a tile to filter the list. Companion loads the newest 30 entries; **Show older** loads the next 30. Confirmed refuellings appear here too. The page only reads what Companion has recorded; nothing is sent to the car.
+Open **Car logs** from the recent car activity on the Overview, or search for it in **Settings** (the search also finds every single setting; see [Searching the settings](SETTINGS.md#searching-the-settings)). The page opens at today and shows the day from left to right.
+
+- **The line on top** says how the car is now: secured or not, what is open, and the battery.
+- **The board** has one row for each part of the car: Unlocked, Doors, Windows, Trunk, Driving, Charging and Warnings. Hood, Climate and Refuelling appear on days when they have something. A bar shows from when to when; the number at the right is how often. A thin mark is a single moment, or a change whose other half the car did not report.
+- **Tap or slide** to a time. The card below says what happened there: which doors, how many times, the distance of a drive or the energy of a charge. With a keyboard, the arrow keys go from event to event.
+- **Every change with its time** opens the exact list, to the second.
+- **Another day:** use the arrows beside the date, or the calendar. The log keeps 30 days.
+
+The Driving row needs a car that reports its trips. The page only reads what Companion has recorded; nothing is sent to the car.
 
 ## 16. Open a statistics window
 
-Tap a number tile on the card, such as **Odometer**, **Fuel**, **Inside** or **Humidity**. Choose **7 days**, **30 days** or **12 months** for the chart. The figures below show distance (today, this week, this month), fuel used and the last refuel, or the average, lowest and highest value. Sensors without long-term statistics show up to 30 days.
+Tap a number tile on the card, such as **Odometer**, **Fuel**, **Inside** or **Humidity**. Choose **7 days**, **30 days** or **12 months** for the chart. The figures below show distance (today, this week, this month), fuel used and the last refuel, or the average, lowest and highest value. Touch the chart to read one point. Sensors without long-term statistics show up to 30 days.
 
 ## 17. See your real range
 
@@ -299,24 +322,33 @@ The notifications button on the card shows a red number for alerts you have not 
 
 ## 19. Read the Energy and Costs window
 
-The battery tile opens one window with two tabs, **Energy** and **Costs**. They use the same header, tab bar and cards as the Control Center.
+The battery tile opens one window with three tabs: **Today**, **History** and **Costs**.
 
-**Energy** reads from top to bottom:
+**Today** answers the everyday questions:
 
-1. The car: its state, **Battery**, **Petrol** (plug-in hybrids only) and **Range**, then the last charge with its times, levels and the energy added.
-2. **Energy history**: choose **Weekly**, **Monthly** or **Custom**. The three figures (distance, energy added to the battery, charging sessions) and the charging cost follow your choice.
-3. **Battery & Petrol History**: the series switches, the Auto or 0–100 % axis, Lowest, Highest and Latest, and the zoom hint.
-4. **Daily activity**, **Charging sessions** and **How it is calculated** stay folded until you open them.
+1. The car now: **Battery**, **Petrol** (plug-in hybrids only), the ranges and the last charge. While charging, the finish time comes first. **≈ N days of your usual driving** compares the electric range with the distance you normally drive on the days you drive; it appears once there is enough history.
+2. **Without a price**: charges and refuellings that still need a price. Administrators can tap one of their charging profiles to price a charge, or **Enter cost** for a receipt. The card disappears when everything is priced.
+3. **This month**: the total, its electricity and fuel parts and, when every item is priced, the cost per kilometre.
+4. **Last 7 days**: the distance of each day, with a dot on days that used petrol.
 
-**Custom dates.** Press **Custom** (the calendar icon), then choose **From** and **To**. Both days count, so the same day twice is one day. Future dates are refused. **From** and **To** sit in one row with the check button (**Apply**) and the cross button (**Cancel**); the day count and the year are under them. Apply stays off until the range is valid. Cancel keeps the period you already had. Companion asks for new data only when you press **Apply**; editing the dates changes nothing by itself. The chosen period is saved to your Home Assistant account for this car, so it comes back when you open the window again. An old saved range that is no longer valid falls back to Weekly.
+**History** reads from top to bottom:
+
+1. The period: **Week** and **Month** are calendar weeks and months, with arrows for earlier ones. **Custom** opens your own dates and has a **Last 30 days** button. History and Costs share this choice.
+2. The figures of the period: distance, average consumption, energy added and, on plug-in hybrids, petrol used.
+3. **Per day** and **Charging sessions**.
+4. **Battery and petrol level** (the chart) and **How it is calculated**, folded until you open them. The chart has the series switches, the Auto or 0–100 % axis, and Lowest, Highest and Latest.
+
+**Moving around zoomed charts.** Battery & Petrol History, the live and saved charging curves and the Costs daily chart use the same navigation. On a touchscreen, pinch with two fingers to zoom, drag horizontally with one finger to move, and drag vertically to scroll the page or popup; a tap still shows the reading. With a mouse, hover or click to inspect, drag with the left button while zoomed, Ctrl + scroll (⌘ + scroll on a Mac) to zoom around the pointer, and scroll normally for the surrounding popup. On a trackpad, a horizontal swipe moves a zoomed chart. With a chart focused, Shift + Left/Right Arrow pans it by a tenth of the visible span; plain arrow keys keep their existing point inspection. The Reset zoom button restores the full period.
+
+**Custom dates.** Press **Custom** (the calendar icon), then choose **From** and **To**. Both days count, so the same day twice is one day. Future dates are refused. **From** and **To** sit in one row with the check button (**Apply**) and the cross button (**Cancel**); the day count and the year are under them. Apply stays off until the range is valid. Cancel keeps the period you already had. Companion asks for new data only when you press **Apply**; editing the dates changes nothing by itself. The chosen period is saved to your Home Assistant account for this car, so it comes back when you open the window again. An old saved range that is no longer valid falls back to Week.
 
 The range uses your Home Assistant time zone and whole calendar days. A range that crosses a clock change, a month, a year or 29 February still covers exactly the days you picked. It can cover at most one year.
 
-**The same calendar in four more places.** **Energy Insights** on the Control Center's Overview offers **This month**, **30 days** and **Custom**; the Control Center's Energy history sheet offers **Week**, **Month**, **Last 30 days** and **Custom**; the period statistics of the All sessions page offers **Weekly**, **Monthly** and **Custom**; and the **Costs** tab of this window offers **Monthly** and **Custom**. Each one opens the same calendar and shows the applied range with an Edit button. Every figure of that place follows the chosen days: the totals, the charts, the session list and the comparison with the previous period. Each place remembers its own choice. **Explore** in Energy Insights opens the Energy sheet on the range you chose there; closing the sheet brings the Overview's own range back.
+**The same calendar in more places.** **Energy Insights** on the Control Center's Overview, the Control Center's Energy window and the card's Energy window offer **Week**, **Month** and **Custom**, with **Last 30 days** inside **Custom**. The period statistics of the All sessions page offer **Weekly**, **Monthly** and **Custom**. Each one opens the same calendar and shows the applied range with an Edit button. Every figure of that place follows the chosen days: the totals, the charts, the session list and the comparison with the previous period. Each place remembers its own choice. **Explore** in Energy Insights opens the Energy sheet on the range you chose there; closing the sheet brings the Overview's own range back.
 
-**Costs** shows one month, or your own dates: the month arrows (or **Custom** and its Edit button), the total with the distance and the cost per kilometre, the electricity and fuel split, the expense chart and the **Transactions** list. Every figure follows the chosen days, including the refuelling list. The columns of the chart follow the length of the period: hours of a day for one or two days, days for up to two weeks, weeks for up to about four months, and months for a longer range. Tap a week in the chart to read it, tap the pencil on a refuelling to edit it, and use **Add refuelling** on a plug-in hybrid. When every recorded charge is free and there is no other money in the period, the chart is replaced by a small summary of the sessions, the energy and the cost. **Charging profiles & tariffs** opens the same editor as the Energy tab, and closing it brings you back to the Costs tab with the same period and place.
+**Costs** shows the chosen period: the total with the distance and the cost per kilometre, the electricity and fuel split, the expense chart and the **Transactions** list. Every figure follows the chosen days, including the refuelling list. The columns of the chart follow the length of the period: hours of a day for one or two days, days for up to two weeks, weeks for up to about four months, and months for a longer range. Tap a column to read it, tap a charge or a refuelling to edit it, and use **Add refuelling** on a plug-in hybrid. When every recorded charge is free and there is no other money in the period, the chart is replaced by a small summary of the sessions, the energy and the cost. **Charging profiles & tariffs** opens the locations and prices in the same place.
 
-On a wide screen the chart sits on the left and the folded sections on the right. The tab bar stays in place while the content scrolls.
+On a wide screen the cards sit side by side. The tab bar stays in place while the content scrolls.
 
 ### Understand the energy and cost figures
 
@@ -334,7 +366,7 @@ Open **Settings → Card & appearance**. The window has one row of tabs and a **
 
 | Tab | What it holds |
 |---|---|
-| **Layout** | Sections, their order and their switches, what is shown on the image, the top-right buttons, information tiles and **Vehicle location** |
+| **Layout** | Sections, their order and their switches, what is shown on the image, the top-right buttons, information tiles and **Map and trips** |
 | **Appearance** | Style, car image or Car View, background, zoom, spacing and messages |
 | **Controls** | The control buttons, their order, size, labels and action confirmations |
 | **Charging** | Charging on the card, the Energy tile and refuelling on plug-in hybrids |
@@ -345,28 +377,33 @@ The **Card profile** selector at the top chooses which profile you are editing. 
 
 ## 21. See the car on the map
 
-**Where:** **Card & appearance → Layout → Vehicle location**, and then on the card itself in the display mode you choose.
+**Where:** **Card & appearance → Layout → Map and trips**, and then on the card itself in the display mode you choose.
 
 **What it does:** shows the car on Home Assistant's own map, using one `device_tracker`. Home, Work and your own zones come from Home Assistant. There is no address lookup and no outside service.
 
-**How to use it:** turn on **Enable Vehicle location**, leave **Location entity** empty to let Companion find the vehicle's own tracker (or choose a tracker yourself), then pick a display mode:
+**How to use it:** turn on **Enable Map and trips**, leave **Location entity** empty to let Companion find the vehicle's own tracker (or choose a tracker yourself), then pick a display mode:
 
 - **Embedded** — a compact map inside the card.
 - **Expandable** — a location strip that opens the map.
 - **Popup** — one read-only button that opens the location window.
 - **Hero map** — a button on the vehicle image that switches it between the car and the map.
+- **Trips** — a strip with the place, how long the car is there, and today's trips and kilometres. It opens **Map and trips**. It also works for a car without a position.
 
-**Prerequisites:** a tracker that reports GPS coordinates, and the zones you want to see. Phone and person trackers are never chosen automatically.
+**Map and trips:** **Now** shows the car, directions to it in your phone's maps app, and the last trip. **Trips** shows one day at a time; use the arrows, or tap the date for the calendar and choose a first and a last day (up to 366 days; choose the same day twice for one day). The optional **Trips** control button opens the trips directly, also when Map and trips is off; switch it on in **Card & appearance → Layout → Control buttons**. Tap a trip for its distance, duration, average speed, battery and petrol. A car that does not report its position shows a week with a bar for each day instead of a map. A dash means the car did not report the value. "Before" and "about" mark times that are not exact.
 
-**Limits:** the map is read-only and sends nothing to the car. The car is a small top view that points where it was heading. With no usable reading it is shown at Home with a red exclamation mark (turn **Hide when the location is unavailable** on to hide the map instead). There is no street address, and street-level accuracy depends on the tracker. Full detail: [Vehicle location](VEHICLE_LOCATION.md).
+**Lines on the map:** an administrator can turn on **Save trip lines** under the list of trips. Companion then keeps where the car drives for 90 days, only in this Home Assistant. **Delete saved lines** removes them all; the trips stay. The switch appears only for a car that has its own position entity.
+
+**Prerequisites:** a tracker that reports GPS coordinates, and the zones you want to see. **Trips** needs only the odometer. Phone and person trackers are never chosen automatically.
+
+**Limits:** the map is read-only and sends nothing to the car. The car is a small top view that points where it was heading. With no usable reading it is shown at Home with a red exclamation mark (turn **Hide when the location is unavailable** on to hide the map instead). There is no street address, and street-level accuracy depends on the tracker. Full detail: [Map and trips](VEHICLE_LOCATION.md).
 
 ## 22. Charge target, Charger limit and Charge plan
 
 These three are different controls. Use the one that answers your question:
 
-1. **Charge target** — *how full do I want the battery?* Open **Quick access → Charge target** in Settings, or the Charge target control on the card. Choose **Off**, or 50–100 % (steps of 5 up to 95, then 1 % steps). **100 %** means full. A stored 45 or 77 % from an older version keeps working and is labelled as a legacy target until you save a new value.
-2. **Charger limit** — *should Companion stop my charger at that level?* Open **Settings → Charger setup → Charger limit**. Pick your charger and its switch, start with **Dry run** to watch what it would do, then turn the real control on. It acts only when the car is plugged in and charging and the battery has stayed at or above the target for about 45 seconds.
-3. **Charge plan** — *when may the car charge?* Open the **Charge plan** tile, the Energy tile or **Quick access → Charge plan**. Set a start time and an end time (5 to 1435 minutes later), or **Until full** on the plug-in hybrid and on the S05 EV with a start-only plan. Until full needs only a start time and no end time. A plan saved in the app can always be switched off.
+1. **Charge target** — *how full do I want the battery?* Open **Quick access → Charge target** in Settings, or the Charge target control on the card. Choose **None**, or 50–100 % (steps of 5 up to 95, then 1 % steps). **100 %** means full. A stored 45 or 77 % from an older version keeps working and is labelled as a legacy target until you save a new value.
+2. **Charger limit** — *should Companion stop my charger at that level?* Open **Settings → Charger setup → Charger limit**. Follow the three steps: pick your charger, check how charging stops, then start with **Dry run** to watch what it would do, then turn the real control on. It acts only when the car is plugged in and charging and the battery has stayed at or above the target for about 45 seconds.
+3. **Charge plan** — *when may the car charge?* Open the **Charge plan** tile, the Energy tile or **Quick access → Charge plan**. Set a start time and an end time (30 to 1435 minutes later), or **Until full** on the plug-in hybrid and on the S05 EV with a start-only plan. Until full needs only a start time and no end time. A plan saved in the app can always be switched off.
 
 All three need Home Assistant administrator rights to change, and everyone can read the result. The settings reference lists every option and default: [Settings reference](SETTINGS.md).
 
@@ -375,7 +412,7 @@ All three need Home Assistant administrator rights to change, and everyone can r
 Maintenance reminds you when services are due. It is an aid and does not replace the manufacturer's official service requirements or your workshop's advice.
 
 1. **Set it up once.** Open **Settings → Maintenance setup** (administrators) and enter the purchase or delivery date and the mileage at delivery, then either **New vehicle, no previous service** or the date and mileage of your last service. Choose the **Drive** (two-wheel or four-wheel) in the vehicle settings, because the front gear oil applies only to four-wheel drive. On a plug-in hybrid you can also choose **Driving conditions**.
-2. **Read it.** The Overview's Maintenance widget and the card's Maintenance window show the **Next service**, its status, the **remaining days** and **remaining kilometres**, and when each is due. Below it the **Service timeline** groups items that fall due together; the nearest group is open.
+2. **Read it.** The Overview's Maintenance widget and the card's Maintenance window show the **Next service**, its status, one ring for the **remaining days** and one for the **remaining kilometres**, and when each is due. Below it the **Service timeline** groups items that fall due together. Every group starts closed, on the Maintenance page and in the card's window; a tap opens it.
 3. **Record a service.** Choose **Record Service**, tick the items that were done, enter the date and mileage (for a past service, the mileage of that day) and, if you like, a cost and notes. Recorded services restart the deadlines of the items they cover. You can edit or delete a record later.
 4. **Adjust intervals.** The schedule comes from the official Deepal S05 manual and applies to the electric car and the plug-in hybrid; petrol-engine items appear only on a plug-in hybrid. You can switch items off or on and set your own **Custom mileage interval (km)** or **Custom time interval (months)**.
 5. **Reminders.** Companion tells you when an item becomes due soon, on the phones you choose in the maintenance **Reminders**. If none is chosen, the phones of your enabled notifications are used.

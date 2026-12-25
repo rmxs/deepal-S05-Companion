@@ -26,10 +26,27 @@ class CompanionStats {
       if (gi && sp) { this.rgInfo = !this.rgInfo; gi.setAttribute("aria-pressed", String(this.rgInfo)); const b = sp.querySelector(".rginfo"); if (b) b.hidden = !this.rgInfo && !b.dataset.keep; return true; }
       if (gt && sp) { this.rgTemp = !this.rgTemp; gt.setAttribute("aria-expanded", String(this.rgTemp)); const b = sp.querySelector(".rgtemp"); if (b) b.hidden = !this.rgTemp; gt.querySelector(".i")?.replaceWith(Object.assign(document.createElement("span"), { innerHTML: ico(this.rgTemp ? "chevu" : "chevd") }).firstElementChild); return true; } }
     if (e.target.closest("[data-stmore]")) { this.deps.more(this.id); return true; }
-    { const rb = e.target.closest("[data-strange]"); if (rb && this.el) { this.range = rb.dataset.strange; this.el.innerHTML = loaderHtml("gauge"); this.load(this.el, this.id); return true; } }
+    { const rb = e.target.closest("[data-strange]"); if (rb && this.el) { /* the value and the periods stay in place while the new period loads */
+      this.range = rb.dataset.strange; this.el.querySelectorAll("[data-strange]").forEach((b) => b.setAttribute("aria-pressed", String(b === rb))); this.el.setAttribute("aria-busy", "true"); this.load(this.el, this.id); return true; } }
     if (e.target.closest?.(".stsvg")) { this.pick(e); return true; }
     return false;
   }
+  /* The parts every statistics window has: the value now with its moment, the level bar of a percentage, the periods and the empty chart. */
+  head(value, unit, side) {
+    const n = value == null || value === "" ? NaN : Number(value), share = unit === "%" && Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : null;
+    return `<div class="sth"><div${Number.isFinite(n) ? "" : " data-none"}><b>${esc(!Number.isFinite(n) ? "—" : this.deps.fmtNum(n, Number.isInteger(n) ? 0 : 1))}</b><span${unit === "%" ? " data-tight" : ""}>${esc(unit)}</span></div><small>${side}</small></div>${share == null ? "" : `<div class="dk-bar stlevel" aria-hidden="true"><i style="flex:${share}"${share ? "" : " hidden"}></i><i data-rest style="flex:${100 - share}"${share < 100 ? "" : " hidden"}></i></div>`}`;
+  }
+  tabs(range) { return KIT.seg({ items: [["7", T("7 days")], ["30", T("30 days")], ["365", T("12 months")]], value: range, label: T("Period"), attr: "data-strange", cls: "sttabs" }); }
+  blank(title, text) { return `<div class="stblank"><div aria-hidden="true">${[34, 52, 45, 68, 58, 74, 79].map((h) => `<i style="height:${h}%"></i>`).join("")}</div><b>${esc(title)}</b><p>${esc(text)}</p></div>`; }
+  noData() { return this.blank(T("No readings yet"), T("The chart fills in once Home Assistant has collected enough of them.")); }
+  /* Writes a finished view. The chosen period keeps the keyboard focus, because its button is written again. */
+  show(d, html) {
+    const active = d.getRootNode?.()?.activeElement, focused = d.contains(active) && active.closest?.("[data-strange]");
+    d.innerHTML = html; d.removeAttribute("aria-busy");
+    if (focused) d.querySelector("[data-strange][aria-pressed=true]")?.focus({ preventScroll: true });
+  }
+  /* The recorder's own words are English and technical: one sentence instead. */
+  fail(d, e, head) { if (this.el === d) this.show(d, `${head}${this.tabs(["30", "365"].includes(this.range) ? this.range : "7")}${this.blank(T("Could not load the statistics."), T("Choose a period to try again."))}`); }
   /* The sheet closed: answers still in flight are ignored, because they check the panel they were started for. */
   close() { this.el = null; }
   async fetch(id, period, start) {
@@ -62,6 +79,8 @@ class CompanionStats {
     const range = this.range, f = haFmt(this.deps.rawHass() || this.deps.hass()), day = 86400000, now = Date.now();
     const dec = Number.isInteger(Number(o?.state)) ? 0 : 1, nf = (n, x = dec) => n == null || !Number.isFinite(n) ? "—" : this.deps.fmtNum(n, x);
     const ms = new Date(); ms.setDate(1); ms.setHours(0, 0, 0, 0);
+    const at = o?.last_changed ? new Date(o.last_changed).getTime() : NaN, when = !Number.isFinite(at) ? "" : at >= f.dayStart(now) ? T("Today") + ", " + f.hm(at) : at >= f.dayStart(now, -1) ? T("Yesterday") + ", " + f.hm(at) : f.wdh(at);
+    const head = this.head(o?.state, unit, when ? `<span class="sr">${esc(T("Updated"))} </span>${esc(when)}` : "");
     try {
       const period = range === "365" ? "month" : range === "7" && kind !== "dist" ? "hour" : "day";
       const start = range === "365" ? now - 365 * day : Math.min(now - Number(range) * day, kind !== "gen" ? ms.getTime() : Infinity);
@@ -89,7 +108,7 @@ class CompanionStats {
         const c = chg(inRange); bars = inRange.map((r, i) => [r.start, c[i] || 0]);
         const dc = chg(daily), dd = daily.map((r, i) => [r.start, dc[i] || 0]);
         const sumSince = (t) => dd.filter(([s]) => s >= t).reduce((x, [, v]) => x + v, 0);
-        const today = new Date(); today.setHours(0, 0, 0, 0); const wk = new Date(today); wk.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+        const today = new Date(); today.setHours(0, 0, 0, 0); const wk = new Date(today); wk.setDate(today.getDate() - f.weekOffset((today.getDay() + 6) % 7));
         const month = dd.filter(([s]) => s >= ms.getTime()), best = month.reduce((b, x) => x[1] > b[1] ? x : b, [0, 0]);
         const last30 = dd.filter(([s]) => s >= now - 30 * day), tot30 = last30.reduce((x, [, v]) => x + v, 0), driven = last30.filter(([, v]) => v > 0).length;
         kv = [kvb("Today", nf(sumSince(today.getTime()), 1) + " " + unit), kvb("This week", nf(sumSince(wk.getTime()), 0) + " " + unit), kvb("This month", nf(sumSince(ms.getTime()), 0) + " " + unit),
@@ -119,17 +138,13 @@ class CompanionStats {
         }
       }
       const empty = kind === "dist" ? !bars.length : !pts.length;
-      const tabs = [["7", "7 days"], ["30", "30 days"], ["365", "12 months"]].map(([k, l]) => `<button class="${range === k ? "on" : ""}" data-strange="${k}" aria-pressed="${range === k}">${esc(T(l))}</button>`).join("");
-      const upd = o?.last_changed ? f.wdh(new Date(o.last_changed).getTime()) : "";
-      d.innerHTML = `<div class="sth"><div><b>${esc(nf(Number(o?.state)))}</b><span>${esc(unit)}</span></div><small>${esc(T("Updated"))} ${esc(upd)}</small></div>
-        <div class="seg sttabs">${tabs}</div>
-        <div class="stc">${empty ? `<p class="hint">${esc(T("No statistics yet. Home Assistant keeps them only for sensors with a state class."))}</p>` : this.chart(kind, bars, pts, range, unit, f)}</div>
+      if (empty) return this.show(d, head + this.tabs(range) + this.noData());
+      this.show(d, `${head}${this.tabs(range)}
+        <div class="stc">${this.chart(kind, bars, pts, range, unit, f)}</div>
         <p class="stread" aria-live="polite">${chartTapHint()}</p>
         <div class="stg">${kv.join("")}</div>
-        <p class="hint stnote">${esc(rows.length && rows[0].h ? T("No long-term statistics for this sensor. Showing the last {0} days of history.", Math.max(1, Math.round((now - rows[0].start) / day))) : T("Home Assistant keeps statistics on your own server, so they last over time."))}</p>`;
-    } catch (e) {
-      if (this.el === d) d.innerHTML = `<p class="hint">${esc(T("Could not load the statistics."))} ${esc(tError(e?.message || ""))}</p>`;
-    }
+        <p class="hint stnote">${esc(rows.length && rows[0].h ? T("No long-term statistics for this sensor. Showing the last {0} days of history.", Math.max(1, Math.round((now - rows[0].start) / day))) : T("Home Assistant keeps statistics on your own server, so they last over time."))}</p>`);
+    } catch (e) { this.fail(d, e, head); }
   }
   /* Range window: only what the card does not already show. The car's own range figure is a fixed factor of the battery level, so the real range is worked out from the kilometres driven and the battery used (Home Assistant statistics). */
   async rangeLoad(d) {
@@ -138,8 +153,10 @@ class CompanionStats {
     this.seen = this.deps.entity("__range")?.state; /* the range window has no sensor of its own: keep the render check from reloading it again */
     const ids = ["sensor.remaining_range", "sensor.battery_level", "sensor.fuel_level", "sensor.outside_temperature", "sensor.total_odometer"].map((k) => this.deps.entityId(k));
     try {
-      const rows = await Promise.all(ids.map((id, i) => i === 2 && !fuel ? [] : this.fetch(id, "hour", now - span * day).catch(() => [])));
+      const bad = []; /* what could not be loaded: never shown as "no readings" */
+      const rows = await Promise.all(ids.map((id, i) => i === 2 && !fuel ? [] : this.fetch(id, "hour", now - span * day).catch((e) => { bad[i] = e || new Error(""); return []; })));
       if (this.el !== d) return;
+      if (ids.every((_, i) => bad[i] || (i === 2 && !fuel))) throw bad[0];
       const val = (r) => r.mean ?? r.state ?? null, M = rows.slice(0, 4).map((l) => new Map(l.map((r) => [r.start, val(r)]).filter((x) => x[1] != null)));
       const [ev, soc, fv, tp] = M, odo = rows[4], socR = new Map(rows[1].map((r) => [r.start, r]));
       const chg = new Map(); odo.forEach((r, i) => { const c = r.change != null ? r.change : (i && r.state != null && odo[i - 1].state != null ? r.state - odo[i - 1].state : null); if (c != null && c >= 0 && c < 400) chg.set(r.start, c); });
@@ -184,18 +201,15 @@ class CompanionStats {
       const bv = bands.map(([l, a, b]) => { const g = sel.filter((x) => x.temp != null && x.temp >= a && x.temp < b); return { l, v: g.length && sum(g, "used") >= 5 && sum(g, "km") >= 8 ? sum(g, "km") / sum(g, "used") * 100 : null, now: Number.isFinite(curT) && curT >= a && curT < b }; });
       const mx = Math.max(1, ...bv.map((b) => b.v || 0));
       const bars = bv.filter((b) => b.v != null).length > 1 ? `<button class="rgtog" data-rgtemp aria-expanded="${!!this.rgTemp}"><span>${esc(T("Real range by outside temperature"))}</span>${ico(this.rgTemp ? "chevu" : "chevd")}</button><div class="rgtemp"${this.rgTemp ? "" : " hidden"}><div class="rgt">${bv.map((b) => `<div class="r${b.now ? " now" : ""}"><span>${esc(b.l)}</span><div class="b"><i style="width:${b.v == null ? 0 : Math.round(b.v / mx * 100)}%"></i></div><b>${b.v == null ? "—" : nf(b.v, 0)}</b></div>`).join("")}</div></div>` : "";
-      const tabs = [["7", "7 days"], ["30", "30 days"], ["365", "12 months"]].map(([k, l]) => `<button class="${range === k ? "on" : ""}" data-strange="${k}" aria-pressed="${range === k}">${esc(T(l))}</button>`).join("");
-      const note = per == null ? T("Not enough driving yet. The real range appears after a few trips that use at least 5% of the battery.") : T("Based on {0} battery-only trips ({1} km). Trips with the engine running and trips at a low battery level are left out. The car's own figure is simply the battery level times a fixed factor.", String(sel.length), nf(sel.reduce((x, y) => x + y.km, 0), 0));
-      d.innerHTML = `<div class="sth"><div><b>${esc(nf(per == null ? null : per * 100, 0))}</b><span>km</span></div><small>${esc(T("Real range on a full battery (est.)"))}</small></div>
-        <div class="seg sttabs">${tabs}</div>
-        <div class="stc">${pts.length ? (fpts.length > 1 ? `<div class="rgl"><span><i></i>${esc(T("Electric range"))}</span><span><i class="p"></i>${esc(T("Petrol tank"))} %</span></div>` : "") + this.chart("gen", [], pts, range, "km", f, fpts) : `<p class="hint">${esc(T("No statistics yet. Home Assistant keeps them only for sensors with a state class."))}</p>`}</div>
-        <p class="stread" aria-live="polite">${chartTapHint()}</p>
+      const note = per == null && (bad[1] || bad[4]) ? T("Could not load the statistics.") : per == null ? T("Not enough driving yet. The real range appears after a few trips that use at least 5% of the battery.") : T("Based on {0} battery-only trips ({1} km). Trips with the engine running and trips at a low battery level are left out. The car's own figure is simply the battery level times a fixed factor.", String(sel.length), nf(sel.reduce((x, y) => x + y.km, 0), 0));
+      this.show(d, `<div class="sth"><div${per == null ? " data-none" : ""}><b>${esc(nf(per == null ? null : per * 100, 0))}</b><span>km</span></div><small>${esc(T("Real range on a full battery (est.)"))}</small></div>
+        ${this.tabs(range)}
+        ${!pts.length ? (bad[0] ? this.blank(T("Could not load the statistics."), T("Choose a period to try again.")) : this.noData()) : `<div class="stc">${(fpts.length > 1 ? `<div class="rgl"><span><i></i>${esc(T("Electric range"))}</span><span><i class="p"></i>${esc(T("Petrol tank"))} %</span></div>` : "") + this.chart("gen", [], pts, range, "km", f, fpts)}</div>
+        <p class="stread" aria-live="polite">${chartTapHint()}</p>`}
         <div class="stg rg${kv.length}">${kv.join("")}</div>${bars}
-        <div class="rginfo"${per == null ? ' data-keep="1"' : this.rgInfo ? "" : " hidden"}><span>${esc(note)}</span>${tips.map(([l, tp]) => `<span><b>${esc(T(l))}</b> · ${esc(T(tp))}</span>`).join("")}</div>`;
-        d.closest?.(".box")?.querySelector("[data-rginfo]")?.setAttribute("aria-pressed", String(!!this.rgInfo));
-    } catch (e) {
-      if (this.el === d) d.innerHTML = `<p class="hint">${esc(T("Could not load the statistics."))} ${esc(tError(e?.message || ""))}</p>`;
-    }
+        <div class="rginfo"${per == null ? ' data-keep="1"' : this.rgInfo ? "" : " hidden"}><span>${esc(note)}</span>${tips.map(([l, tp]) => `<span><b>${esc(T(l))}</b> · ${esc(T(tp))}</span>`).join("")}</div>`);
+      d.closest?.(".box")?.querySelector("[data-rginfo]")?.setAttribute("aria-pressed", String(!!this.rgInfo));
+    } catch (e) { this.fail(d, e, ""); }
   }
   chart(kind, bars, pts, range, unit, f, extra) {
     const W = 340, H = 150, L = 34, R = 6, T0 = 10, B = 22, pw = W - L - R, ph = H - T0 - B;

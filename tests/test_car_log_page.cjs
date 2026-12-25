@@ -1,4 +1,5 @@
-/* Car logs page: tiles filter, grouped sessions, warnings box, push reload and cleanup. Everything is mocked. */
+/* Car logs page: the board of one day (lanes, moments, choosing by tap, slide and key), its days and calendar, push reload and cleanup.
+   Everything is mocked and the clock stands still: Thursday 24 December 2026, 20:00 UTC. */
 const fs=require("fs"),path=require("path"),http=require("http");
 const repo=path.resolve(__dirname,".."),outDir=process.argv[2]||null;
 const {chromium}=require(path.join(repo,"node_modules/playwright-core"));
@@ -8,110 +9,114 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
  if(rel!==null){const f=path.resolve(base,rel);if(f.startsWith(base)&&fs.existsSync(f)){r.setHeader("Content-Type",mime[path.extname(f)]||"application/octet-stream");r.end(fs.readFileSync(f));return}r.writeHead(404);r.end();return}
  r.setHeader("Content-Type","text/html; charset=utf-8");r.end('<html><body style="margin:0;background:#17191c;color:#eee;font:14px Arial;--card-background-color:#232528;--primary-background-color:#17191c;--primary-text-color:#eee;--secondary-text-color:#aaa;--divider-color:#444;--secondary-background-color:#2c2e32"><div id="stage"></div></body></html>')});
 
+const NOW=Date.UTC(2026,11,24,20)/1000,at=(h,m=0,s=0,d=24)=>Date.UTC(2026,11,d,h,m,s)/1000;
 (async()=>{await new Promise(r=>server.listen(0,"127.0.0.1",r));
- const browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:390,height:800}});const errs=[];page.on("pageerror",e=>errs.push(e.message));
+ let fails=0;const ok=(n,c,more="")=>{console.log(c?"ok  ":"FAIL",n,c?"":more);if(!c)fails++},eq=(a,b,n)=>ok(n,JSON.stringify(a)===JSON.stringify(b),"\n   got  "+JSON.stringify(a)+"\n   want "+JSON.stringify(b));
+ /* ── the model alone ── */
+ const url="data:text/javascript;base64,"+fs.readFileSync(path.join(base,"companion-car-log.js")).toString("base64"),{carLogBoard,carLogAt}=await import(url);
+ const row=(id,time,kind,title,extra={})=>({id,time,cat:"security",kind,title,sev:"info",icon:"mdi:car-door",origin:"direct",...extra});
+ const day={start:at(0),end:at(24),now:NOW},closedCar={locked:true,doors_total:4,doors_open:0,windows_total:4,windows_open:0,trunk_open:false,hood_open:false,battery:38,range:150,range_unit:"km",charging:false};
+ const VISIT=[row("u",at(17,29,18),"unlocked","Doors unlocked"),row("a",at(17,29,20),"door_open","Front right door opened"),row("b",at(17,29,40),"door_closed","Front right door closed"),row("c",at(17,29,50),"trunk_open","Trunk opened"),row("d",at(17,31),"door_open","Front right door opened"),row("e",at(17,36),"door_closed","Front right door closed"),row("f",at(17,37),"trunk_closed","Trunk closed"),row("l",at(17,47),"locked","Doors locked")];
+ const lane=(b,id)=>b.lanes.find(l=>l.id===id),spans=(b,id)=>(lane(b,id)?.spans||[]).map(s=>[s.a,s.b]);
+ let b=carLogBoard({rows:VISIT,status:closedCar,trips:[],...day});
+ eq(b.moments.map(m=>[m.kind,m.a,m.b,m.rows.length]),[["visit",at(17,29,18),at(17,47),8]],"eight changes are one visit to the car");
+ eq([spans(b,"lock"),spans(b,"door"),spans(b,"trunk")],[[[at(17,29,18),at(17,47)]],[[at(17,29,20),at(17,29,40)],[at(17,31),at(17,36)]],[[at(17,29,50),at(17,37)]]],"each part is drawn from its opening to its closing");
+ eq(b.lanes.map(l=>l.id+l.count),["lock1","door2","window0","trunk1","trip0","charge0","warn0"],"a row for every part, also when nothing happened; hood, climate and petrol only when they have something");
+ b=carLogBoard({rows:[row("l",at(7),"locked","Doors locked")],carry:[row("x",at(22,0,0,23),"unlocked","Doors unlocked")],status:closedCar,...day});
+ eq([spans(b,"lock"),lane(b,"lock").count,lane(b,"trip")],[[[at(0),at(7)]],0,undefined],"open since the evening before: drawn from midnight, not counted again; no driving row without trips");
+ b=carLogBoard({rows:[row("w",at(19),"window_open","Rear left window opened")],status:{...closedCar,windows_open:1},...day});eq([spans(b,"window"),b.moments[0].going],[[[at(19),NOW]],true],"still open: until now, never into the future");
+ b=carLogBoard({rows:[row("w",at(9),"window_open","Rear left window opened")],status:closedCar,...day});eq([spans(b,"window"),b.moments[0].going],[[[at(9),at(9)]],false],"a closing the car never reported: no length is invented");
+ b=carLogBoard({rows:[row("w",at(9,0,0,23),"window_open","Rear left window opened")],status:closedCar,start:at(0,0,0,23),end:at(0),now:NOW});eq(spans(b,"window"),[[at(9,0,0,23),at(0)]],"on an earlier day an open part lasts to the end of that day");
+ b=carLogBoard({rows:[row("l",at(9),"locked","Doors locked")],status:closedCar,...day});eq([spans(b,"lock"),lane(b,"lock").count],[[[at(9),at(9)]],0],"a closing without an opening is a mark");
+ const charge=(kind,time,detail)=>row(kind,time,kind,kind==="charging_end"?"Charging ended":"Charging started",{cat:"charging",session:"c1",detail});
+ b=carLogBoard({rows:[charge("charging_end",at(3),{start_level:20,level:80,minutes:300})],carry:[charge("charging_start",at(22,0,0,23),{level:20})],status:closedCar,...day});eq([spans(b,"charge"),lane(b,"charge").count],[[[at(0),at(3)]],1],"a charge over midnight");
+ b=carLogBoard({rows:[charge("charging_start",at(19),{level:20})],status:{...closedCar,charging:true},...day});eq([spans(b,"charge"),b.moments[0].going],[[[at(19),NOW]],true],"a charge that runs");
+ b=carLogBoard({rows:[row("k",at(12),"left_unlocked","Left unlocked",{sev:"important"}),row("p",at(13),"problem","Tyre pressure warning",{cat:"others",sev:"important"}),row("q",at(14),"problem","Tyre pressure warning cleared",{cat:"others"}),row("r",at(15),"refuel","Refuelled",{cat:"others"}),row("s",at(16),"precondition","Preconditioning on",{cat:"others",session:"p1"}),row("t",at(16,10),"precondition","Preconditioning stopped",{cat:"others",session:"p1"})],status:closedCar,...day});
+ eq([lane(b,"warn").count,lane(b,"fuel").count,spans(b,"climate"),b.moments.length],[2,1,[[at(16),at(16,10)]],5],"warnings count, their end does not; petrol and climate get their rows; nothing is lost");
+ b=carLogBoard({rows:VISIT,status:closedCar,trips:[{id:"1",start:at(16,48),end:at(17,19),km:18.4},{id:"0",start:at(23,50,0,23),end:at(0,10),km:9},{id:"9",start:at(20,0,0,23),end:at(21,0,0,23),km:5}],...day});
+ eq([spans(b,"trip"),b.moments.map(m=>m.kind)],[[[at(0),at(0,10)],[at(16,48),at(17,19)]],["trip","trip","visit"]],"drives of the day, one of them over midnight; the one of the evening before is not here");
+ eq([carLogAt(b,at(17)).kind,carLogAt(b,at(17,30)).kind,carLogAt(b,at(5)).a,carLogAt(b,at(17,30),"trip").a,carLogAt(b,at(9),"window").kind,carLogAt({moments:[]},1)],["trip","visit",at(0),at(16,48),"trip",null],"a tap finds what was there, else the nearest; a tapped row answers for itself");
+
+ /* ── the page ── */
+ const browser=await chromium.launch({headless:true}),page=await browser.newPage({viewport:{width:390,height:900},hasTouch:true});const errs=[];page.on("pageerror",e=>errs.push(e.message));
+ await page.clock.setFixedTime(NOW*1000);
  await page.goto("http://127.0.0.1:"+server.address().port);await page.addScriptTag({url:"/deepal_companion/frontend/companion-card.js"});
- await page.evaluate(async()=>{
-  const now=Math.floor(Date.now()/1000);window.calls=[];window.requests=[];
-  const r=(id,ago,cat,kind,title,extra={})=>({id,time:now-ago,cat,kind,title,sev:"info",icon:"mdi:information-outline",origin:"direct",...extra});
-  window.baseRows=[
-   r("1",60,"security","locked","Doors locked",{session:"sg-1",icon:"mdi:lock-outline",poll:300}),
-   r("2",70,"security","window_closed","Front left window closed",{session:"sg-1"}),
-   r("3",80,"security","door_closed","Front left door closed",{session:"sg-1"}),
-   r("4",90,"security","door_closed","Front right door closed",{session:"sg-1"}),
-   r("5",300,"charging","charging_end","Charging ended",{session:"c1",icon:"mdi:ev-station",detail:{start_level:40,level:82,minutes:105,kwh:18.4}}),
-   r("6",6300,"charging","charging_start","Charging started",{session:"c1",detail:{level:40}}),
-   r("7",400,"security","left_unlocked","Left unlocked",{sev:"important",origin:"derived",detail:{since:now-2200}}),
-   r("8",500,"others","problem","Tyre pressure warning",{sev:"important",late:true}),
-   r("9",86400*2+60,"security","unlocked","Doors unlocked",{icon:"mdi:lock-open-variant-outline"}),
-   r("10",86400*2+120,"others","precondition_x","Key battery low",{sev:"critical"})];
-  window.view={ready:true,retention_days:30,now,since:now-86400*5,active:[{key:"w_tpms",title:"Tyre pressure warning",sev:"important",since:now-600,origin:"direct"}],rows:window.baseRows};
-  window.carStatus={locked:true,doors_total:4,doors_open:0,windows_total:4,windows_open:0,trunk_open:false,hood_open:false,battery:82,range:340,range_unit:"km",charging:false};
-  const panel={selected:{vehicle_id:"v1"},_hass:{locale:{language:"en"},config:{time_zone:"UTC"},connection:{async subscribeMessage(cb,msg){window.push=cb;window.subMsg=msg;return()=>{window.unsubbed=true}}}},
+ /* the settings page's own stylesheet, so that colours and drawings are the real ones */
+ await page.addStyleTag({content:fs.readFileSync(path.join(base,"companion-panel.css"),"utf8").replace(/:host\(([^)]*)\)/g,":root$1").replace(/:host/g,":root")});
+ await page.evaluate(async({VISIT,status,NOW,Y})=>{
+  window.calls=[];window.requests=[];window.carStatus=status;window.trips={available:true,rows:[{id:"1",start:Y+60480,end:Y+62340,km:18.4,battery_start:44,battery_end:38}]};
+  const r=(id,time,cat,kind,title,extra={})=>({id,time,cat,kind,title,sev:"info",icon:"mdi:information-outline",origin:"direct",...extra});
+  window.baseRows=[...VISIT,r("c1",Y+33000,"charging","charging_start","Charging started",{session:"c",detail:{level:42}}),r("c2",Y+45000,"charging","charging_end","Charging ended",{session:"c",detail:{start_level:42,level:80,minutes:200,kwh:18.4}}),
+   r("y1",Y-40000,"security","unlocked","Doors unlocked"),r("y2",Y-39000,"security","locked","Doors locked"),r("o",Y-86400*5+40000,"others","problem","Tyre pressure warning",{sev:"important",late:true})];
+  window.view={ready:true,retention_days:30,now:NOW,since:NOW-86400*30,active:[{key:"w_tpms",title:"Tyre pressure warning",sev:"important",since:NOW-600,origin:"direct"}],rows:window.baseRows};window.old=false;
+  const panel={selected:{vehicle_id:"v1"},_hass:{locale:{language:"en",time_format:"24",date_format:"DMY"},config:{time_zone:"UTC",currency:"EUR"},connection:{async subscribeMessage(cb,msg){window.push=cb;window.subMsg=msg;return()=>{window.unsubbed=true}}}},
    t:(key,...args)=>String(key).replace(/\{(\d+)\}/g,(_,i)=>args[i]),
-   async request(op,params){window.calls.push(op);window.params=params;if(op!=="car_log_get")throw Error("Unexpected "+op);window.requests.push(structuredClone(params));
-    const v=structuredClone(window.view);let rows=v.rows.filter(x=>!params.cat||x.cat===params.cat);if(params.before)rows=rows.filter(x=>x.time<params.before);
-    const limit=params.limit||30;v.rows=rows.slice(0,limit);v.more=rows.length>limit;v.next_before=v.more?v.rows[v.rows.length-1].time:null;v.counts={security:3,charging:1,others:2};v.status=structuredClone(window.carStatus);v.summary={security:{locked:true,since:v.now-60},charging:{count:4,kwh:31.5}};return v}};
-  const {mountCarLog}=await import("/deepal_companion/frontend/companion-car-log.js");
-  window.panel=panel;window.handle=await mountCarLog(panel,document.getElementById("stage"));
- });
- await page.waitForTimeout(300);
- const q=f=>page.evaluate(f);let fails=0;const ok=(n,c)=>{console.log(c?"ok  ":"FAIL",n);if(!c)fails++};
- ok("subscribes to the car log push",await q(()=>window.subMsg&&window.subMsg.type==="deepal_companion/subscribe_car_log"));
- ok("status card: secured, locked, windows, battery with range",await q(()=>{const s=document.querySelector(".carlog-status").textContent;return s.includes("Current status")&&s.includes("Secured")&&s.includes("Locked")&&s.includes("All doors closed")&&s.includes("4/4 windows closed")&&s.includes("82%")&&s.includes("~340 km")}));
- ok("four tiles: All pressed, counts from the server",await q(()=>[...document.querySelectorAll(".carlog-tile")].map(b=>b.querySelector("span").textContent+b.querySelector("small").textContent+b.getAttribute("aria-pressed")).join()==="All6true,Security3false,Charging1false,Others2false"));
- ok("three range chips, 7 days pressed by default and asked of the server",await q(()=>[...document.querySelectorAll(".carlog-range .seg button")].map(b=>b.textContent+":"+b.getAttribute("aria-pressed")).join()==="Today:false,7 days:true,30 days:false"&&window.requests[0].range==="7"));
- ok("tile tooltip says the count is for the selected range",await q(()=>document.querySelector(".carlog-tile:nth-child(2)").title==="3 events in this range"));
- ok("range row: grouped and retention labels sit together inside the range row, no overflow",await q(()=>{const m=document.querySelector(".carlog-meta-row");if(!m)return false;const r=m.getBoundingClientRect(),c=document.querySelector(".carlog-range").getBoundingClientRect();return m.querySelectorAll(".carlog-meta").length===2&&m.textContent.includes("Grouped events")&&m.textContent.includes("Kept for 30 days")&&r.right<=c.right+1&&r.right<=window.innerWidth}));
- ok("active warning box is shown",await q(()=>document.querySelector(".carlog-alert strong")?.textContent==="Tyre pressure warning"));
- ok("the parking burst is one summary card",await q(()=>{const c=[...document.querySelectorAll("button.tl-card")].find(b=>b.textContent.includes("Parked & secured"));return !!c&&c.textContent.includes("4 changes")&&c.textContent.includes("Doors closed: 2")&&c.textContent.includes("Windows closed: 1")&&c.textContent.includes("Doors locked")}));
- ok("charge is one summary card with energy and duration",await q(()=>{const c=[...document.querySelectorAll("button.tl-card")].find(b=>b.textContent.includes("Charging ended at 82%"));return !!c&&c.textContent.includes("+18.4 kWh")&&c.textContent.includes("40% → 82%")&&c.textContent.includes("1 h 45 min")}));
- ok("derived and late notes, polled marker",await q(()=>document.body.textContent.includes("Worked out by Companion")&&document.body.textContent.includes("Noticed after the connection returned")&&document.body.textContent.includes("≈ ")));
- ok("timeline nodes are tinted by group",await q(()=>{const n=[...document.querySelectorAll(".tl-node")].map(x=>x.style.getPropertyValue("--tone"));return n.includes("var(--ds-info)")&&n.includes("var(--ds-ok)")&&n.includes("var(--ds-warn)")}));
- ok("steps are hidden while closed",await q(()=>[...document.querySelectorAll(".tl-steps")].every(u=>getComputedStyle(u).display==="none")));
- ok("routine events are listed in their day, with no dropdown",await q(()=>!document.querySelector(".carlog-normal-btn")&&!document.querySelector(".carlog-normal-list")&&document.querySelectorAll(".carlog-dg .tl-list>.tl-item.info").length>0));
- ok("one compact header per day: Today first with its date and event count, older days with the full date",await q(()=>{const h=[...document.querySelectorAll(".carlog-day")];return h.length===2&&/^Today · \S+, /.test(h[0].querySelector("span").textContent)&&h[0].querySelector("small").textContent==="4 events"&&h[1].querySelector("small").textContent==="2 events"&&!/Today|Yesterday/.test(h[1].textContent)&&h[0].classList.contains("today")}));
- ok("grouped entries reconcile day headers with the All tile",await q(()=>{const heads=[...document.querySelectorAll(".carlog-day small")].map(n=>n.textContent);const all=Number(document.querySelector(".carlog-tile small").textContent);return heads.join()==="4 events,2 events"&&all===6&&heads.reduce((n,x)=>n+Number(x.split(" ")[0]),0)===all}));
- ok("the newest day is open, older days are collapsed",await q(()=>{const h=[...document.querySelectorAll(".carlog-day")],b=[...document.querySelectorAll(".carlog-dgb")];return h[0].getAttribute("aria-expanded")==="true"&&h[1].getAttribute("aria-expanded")==="false"&&getComputedStyle(b[0]).visibility==="visible"&&getComputedStyle(b[1]).visibility==="hidden"&&b[1].inert&&h[1].getAttribute("aria-controls")===b[1].id}));
- ok("warnings stay marked inside a day",await q(()=>!!document.querySelector(".carlog-dg:nth-of-type(2) .tl-item.critical")&&!!document.querySelector(".tl-item.important")));
- await q(()=>{window.c0=window.calls.length;});
- await page.focus(".carlog-dg:nth-of-type(2) .carlog-day");await page.keyboard.press("Enter");
- ok("Enter opens an older day locally, with no request",await q(()=>document.querySelectorAll(".carlog-day")[1].getAttribute("aria-expanded")==="true"&&!document.querySelectorAll(".carlog-dgb")[1].inert&&window.calls.length===window.c0));
- await q(()=>window.push({}));await page.waitForTimeout(500);
- ok("a refresh keeps the days the user opened",await q(()=>[...document.querySelectorAll(".carlog-day")].map(h=>h.getAttribute("aria-expanded")).join()==="true,true"));
- await page.click(".carlog-dg:nth-of-type(2) .carlog-day");
- ok("a tap collapses it again",await q(()=>document.querySelectorAll(".carlog-day")[1].getAttribute("aria-expanded")==="false"&&window.calls.length===window.c0+1));
- ok("compact timeline: small nodes, time beside the title",await q(()=>{const n=document.querySelector(".tl-node").getBoundingClientRect(),top=document.querySelector("article.tl-card .tl-top");return n.width<=30&&top.querySelector("strong")&&top.querySelector("time")}));
- await page.click("button.tl-card");
- ok("opening shows the steps with seconds",await q(()=>{const c=document.querySelector("button.tl-card");const u=c.querySelector(".tl-steps");return c.getAttribute("aria-expanded")==="true"&&getComputedStyle(u).display!=="none"&&u.querySelectorAll("li").length>=2&&/\b\d{1,2}:\d\d:\d\d(?:\s?[AP]M)?\b/.test(u.textContent)}));
- ok("no horizontal overflow on mobile",await q(()=>document.documentElement.scrollWidth<=window.innerWidth));
- await page.click(".carlog-tile:nth-child(3)");await page.waitForTimeout(400);
- ok("charging filter asks the server and shows a note with the summary",await q(()=>window.params.cat==="charging"&&document.querySelector(".carlog-note").textContent.includes("4 charges · 31.5 kWh")&&document.querySelector(".carlog-tile[aria-pressed=true] span").textContent==="Charging"));
- ok("counts follow the filter and empty days are hidden",await q(()=>{const h=[...document.querySelectorAll(".carlog-day")];return h.length===1&&h[0].querySelector("small").textContent==="1 event"}));
- await page.click(".carlog-tile:nth-child(2)");await page.waitForTimeout(400);
- ok("security note shows the lock state",await q(()=>document.querySelector(".carlog-note").textContent.includes("Doors locked now")));
- await page.click(".carlog-tile:nth-child(1)");await page.waitForTimeout(400);
- ok("All clears the filter",await q(()=>!window.params.cat&&document.querySelector(".carlog-tile[aria-pressed=true] span").textContent==="All"));
- await page.click(".carlog-range .seg button:nth-child(3)");await page.waitForTimeout(400);
- ok("range chip asks the server",await q(()=>window.params.range==="30"&&document.querySelector(".carlog-range .seg button[aria-pressed=true]").textContent==="30 days"));
- ok("30 days ends at the retention limit",await q(()=>document.querySelector(".carlog-end")?.dataset.state==="retention"&&document.querySelector(".carlog-end").textContent.includes("kept for 30 days")));
- await page.click(".carlog-range .seg button:nth-child(2)");await page.waitForTimeout(400);
- await q(()=>{window.view.rows=Array.from({length:130},(_,i)=>({id:"p"+i,time:window.view.now-1000-i*10,cat:"others",kind:"x",title:"Row "+i,sev:"info",icon:"mdi:information-outline",origin:"direct"}));});
- await q(()=>{window.rb=window.requests.length;});
- await page.click(".carlog-tile:nth-child(1)");await page.waitForTimeout(900);
- await q(()=>{window.titles=()=>[...document.querySelectorAll("article.tl-card strong")].map(x=>x.textContent);});
- ok("the whole period loads by itself: a page of 100, then the next page with the cursor",await q(()=>{const r=window.requests.slice(window.rb);return r.length===2&&r[0].limit===100&&r[0].before===undefined&&r[1].limit===100&&r[1].before>0}));
- ok("every row of the period is shown once, with no Show older, and the list says it is complete",await q(()=>window.titles().length===130&&new Set(window.titles()).size===130&&!document.querySelector(".carlog-more")&&document.querySelector(".carlog-end")?.dataset.state==="complete"));
- /* a dense day: more than 200 events on one day all arrive and are counted in that one day header */
- await q(()=>{window.view.rows=Array.from({length:260},(_,i)=>({id:"d"+i,time:window.view.now-60-i*5,cat:"others",kind:"x",title:"Dense "+i,sev:"info",icon:"mdi:information-outline",origin:"direct"}));window.rb=window.requests.length;});
- await page.click(".carlog-range .seg button:nth-child(1)");await page.waitForTimeout(400);await page.click(".carlog-range .seg button:nth-child(2)");await page.waitForTimeout(1200);
- ok("a day with 260 events is complete (three pages) and its header counts 260",await q(()=>window.titles().length===260&&document.querySelector(".carlog-day small").textContent==="260 events"&&document.querySelector(".carlog-end").dataset.state==="complete"));
- /* the automatic loading is bounded: 100 + 20 pages of 100, then Show older continues by hand */
- await q(()=>{window.view.rows=Array.from({length:2300},(_,i)=>({id:"b"+i,time:window.view.now-60-i*30,cat:"others",kind:"x",title:"B "+i,sev:"info",icon:"mdi:information-outline",origin:"direct"}));window.rb=window.requests.length;});
- await page.click(".carlog-range .seg button:nth-child(1)");await page.waitForTimeout(400);await page.click(".carlog-range .seg button:nth-child(2)");
- await page.waitForFunction(()=>document.querySelector(".carlog-end")?.dataset.state==="partial",null,{timeout:20000});
- ok("automatic loading stops at its bound, says the list is partial and offers Show older",await q(()=>window.titles().length===2100&&!!document.querySelector(".carlog-more")&&document.querySelector(".carlog-end").textContent.includes("2100")));
- ok("older days stay collapsed by default",await q(()=>[...document.querySelectorAll(".carlog-day")].slice(1).every(h=>h.getAttribute("aria-expanded")==="false")));
- await page.click(".carlog-more");await page.waitForFunction(()=>!document.querySelector(".carlog-more"),null,{timeout:20000});
- ok("Show older loads the rest",await q(()=>window.titles().length===2300&&new Set(window.titles()).size===2300));
- await q(()=>window.push({}));await page.waitForTimeout(500);
- ok("a refresh asks only for the newest page and keeps the older rows already shown",await q(()=>window.requests.at(-1).before===undefined&&window.requests.at(-1).limit===100&&window.titles().length===2300));
- await q(()=>{window.view.rows=window.baseRows;window.push({});});await page.waitForTimeout(600);
- const n0=await q(()=>window.calls.length);
- await q(()=>window.push({vehicle_id:"other"}));await page.waitForTimeout(500);
- ok("a push for another vehicle is ignored",await q(()=>window.calls.length)===n0);
- await q(()=>{window.carStatus.locked=false;window.carStatus.windows_open=1;for(let i=0;i<5;i++)window.push({vehicle_id:"v1"})});await page.waitForTimeout(800);
- ok("a burst of pushes is merged into one reload",(await q(()=>window.calls.length))-n0===1);
- ok("status card follows the live state",await q(()=>{const s=document.querySelector(".carlog-status").textContent;return s.includes("Not secured")&&s.includes("Unlocked")&&s.includes("3/4 windows closed")}));
- ok("the open card stays open after a reload",await q(()=>document.querySelector("button.tl-card").getAttribute("aria-expanded")==="true"));
- await q(()=>{window.view.rows=[...window.baseRows,{id:"11",time:window.view.now-30,cat:"others",kind:"refuel",title:"Refuelled",sev:"info",icon:"mdi:gas-station",origin:"direct",detail:{litres:20,total:31.5,currency:"XX1"}}];window.push({});});await page.waitForTimeout(600);
- ok("an amount in a currency the browser does not know still names its code",await q(()=>document.body.textContent.includes("31.50 XX1")));
- await q(async()=>{const s=document.createElement("div");s.id="stage2";document.body.append(s);const {mountCarLog}=await import("/deepal_companion/frontend/companion-car-log.js");const push=window.push;window.handle2=await mountCarLog(window.panel,s);window.push2=window.push;window.push=push;});await page.waitForTimeout(400);
- ok("two mounted car logs never share an element id",await q(()=>{const ids=[...document.querySelectorAll("[id]")].map(n=>n.id).filter(id=>id.startsWith("carlog"));return ids.length>=2&&new Set(ids).size===ids.length&&[...document.querySelectorAll(".carlog-day")].every(h=>document.getElementById(h.getAttribute("aria-controls"))?.closest(".carlog-dg")===h.closest(".carlog-dg"))}));
- await q(()=>{window.handle2.destroy();document.getElementById("stage2").remove();window.unsubbed=false;}); /* the first view keeps its own subscription */
- await q(()=>{window.view.rows=[];window.view.active=[];window.push({});});await page.waitForTimeout(600);
- ok("empty state and no warning box",await q(()=>!!document.querySelector(".cp-empty")&&!document.querySelector(".carlog-alert")));
- await q(()=>window.handle.destroy());
- ok("destroy stops listening and removes the page",await q(()=>window.unsubbed===true&&!document.querySelector(".carlog")));
- ok("no page errors",errs.length===0);if(errs.length)console.log(errs);
- await browser.close();server.close();process.exit(fails?1:0)})();
+   async request(op,params){window.calls.push(op);if(window.broken)throw Error("No answer");if(op==="trips_list"){window.tripsAsked=params;return structuredClone(window.trips)}if(op!=="car_log_get")throw Error("Unexpected "+op);window.requests.push(structuredClone(params));if(window.hold)await window.hold;
+    const v=structuredClone(window.view),inDay=x=>window.old||(x.time>=params.start&&x.time<params.end);let rows=v.rows.filter(inDay).sort((a,b)=>b.time-a.time);if(params.before)rows=rows.filter(x=>x.time<params.before);
+    v.rows=rows.slice(0,params.limit);v.more=rows.length>params.limit;v.next_before=v.more?v.rows.at(-1).time:null;if(!window.old)v.carry=[];v.status=structuredClone(window.carStatus);return v}};
+  const {mountCarLog}=await import("/deepal_companion/frontend/companion-car-log.js");window.panel=panel;window.mount=mountCarLog;window.handle=await mountCarLog(panel,document.getElementById("stage"));
+  window.txt=s=>document.querySelector(s)?.innerText.replace(/\s+/g," ").trim()??null;window.$=s=>document.querySelector(s);window.$$=s=>[...document.querySelectorAll(s)];
+ },{VISIT,status:closedCar,NOW,Y:at(0)});
+ const q=(f,a)=>page.evaluate(f,a),wait=()=>page.waitForTimeout(60),tap=async s=>{await page.click(s);await wait();},has=(s,...w)=>q(([s,w])=>w.filter(x=>!(window.txt(s)||"").includes(x)),[s,w]);
+ ok("subscribes to the car log push",await q(()=>window.subMsg?.type==="deepal_companion/subscribe_car_log"));
+ eq(await q(()=>[requests.length,requests[0].start,requests[0].end,requests[0].limit]),[1,at(0),at(24),100],"asks for today, from midnight to midnight");
+ eq(await has(".carlog-status","Secured now","locked, all closed, 38%"),[],"one line says how the car is now");
+ eq(await q(()=>txt(".carlog-alert strong")),"Tyre pressure warning","a warning that lasts is shown");
+ eq(await q(()=>[txt(".carlog-top .dk-period b"),txt(".carlog-top .dk-period small"),$("[data-tr=step][data-v='1']").disabled]),["Today","Thursday, 24 December",true],"the page opens at today and cannot go past it");
+ eq(await q(()=>$$(".cb-n").map((n,i)=>n.textContent+" "+$$(".cb-c")[i].textContent)),["Unlocked 1×","Doors 2×","Windows 0","Trunk 1×","Driving 1×","Charging 1×","Warnings 0"],"the rows with their counts");
+ ok("the windows row shows a car window, not the window of a house",await q(()=>$$(".cb-i")[2].innerHTML.includes(__DEEPAL_COMPANION_UI.ico("windowclosed").match(/ d="[^"]+"/)[0])&&!document.querySelector("[icon^='mdi:window']")));
+ eq(await q(()=>$$(".cb-axis small").map(n=>n.textContent)),["00","06","12","18","24"],"the hours below follow the Home Assistant time format");
+ eq(await q(()=>[txt(".cb-h b"),txt(".cb-h small"),$$(".cb-facts li").map(n=>n.innerText.replace(/\s+/g," ").trim())]),["17:29 to 17:47","18 minutes",["Unlocked, then locked 17:29 – 17:47","Front right door, 2 times 17:29 – 17:36","Trunk 17:29 – 17:37"]],"the latest moment is open: what, how often and when");
+ ok("every bar and drawing has its colour",await q(()=>$$(".cb-track>b").length===6&&$$(".cb-track>b").every(b=>!["rgba(0, 0, 0, 0)","transparent"].includes(getComputedStyle(b).backgroundColor))&&$$(".carlog svg").every(s=>getComputedStyle(s).fill==="none")),await q(()=>JSON.stringify([$$(".cb-track>b").map(b=>getComputedStyle(b).backgroundColor),$$(".carlog svg").map(s=>getComputedStyle(s).fill)])));
+ ok("every row has a visible track with quarter lines",await q(()=>$$(".cb-track").every(n=>{const c=getComputedStyle(n);return c.backgroundImage.includes("gradient")&&c.backgroundColor!=="rgba(0, 0, 0, 0)"})));
+ if(process.env.CAR_LOG_SHOT)await page.screenshot({path:process.env.CAR_LOG_SHOT});
+ const box=async()=>q(()=>{const r=$(".cb-touch").getBoundingClientRect();return {x:r.left,y:r.top,w:r.width,h:r.height}});let g=await box();const X=h=>g.x+g.w*h/24;
+ await page.mouse.click(X(11),g.y+g.h*5.5/7);await wait();eq([await q(()=>txt(".cb-h b")),await has(".cb-facts","Charging ended at 80%","+18.4 kWh","42% → 80%","3 h 20 min")],["09:10 to 12:30",[]],"a tap on the board opens the charge with its energy");
+ await page.mouse.move(X(11),g.y+20);await page.mouse.down();await page.mouse.move(X(17),g.y+20,{steps:6});await page.mouse.up();await wait();eq([await q(()=>txt(".cb-h b")),await has(".cb-facts","18.4 km","44 → 38%")],["16:48 to 17:19",[]],"sliding to 17:00 opens the drive");
+ ok("a slide sideways chooses, up and down scrolls the page",await q(()=>getComputedStyle($(".cb-touch")).touchAction==="pan-y"));
+ await page.focus(".cb-touch");await page.keyboard.press("Home");eq(await q(()=>[$(".cb-touch").getAttribute("aria-valuetext"),$(".cb-touch").getAttribute("aria-valuemax")]),["Charging, 09:10 to 12:30","3"],"the arrow keys and Home and End work, and a screen reader hears the moment");
+ await page.keyboard.press("ArrowRight");await page.keyboard.press("ArrowRight");eq(await q(()=>[$(".cb-touch").getAttribute("aria-valuenow"),$(".cb-touch").getAttribute("aria-valuemax")]),["3","3"],"to the last moment and no further");
+ /* on a small screen the page is scrolled down: the board stays under the finger when the next moment has fewer lines */
+ const small=page.viewportSize();await page.setViewportSize({width:320,height:420});
+ const jumps=await q(async()=>{const s=document.scrollingElement,tops=[],see=()=>tops.push(Math.round($(".cb-grid").getBoundingClientRect().top)),press=key=>{$(".cb-touch").dispatchEvent(new KeyboardEvent("keydown",{key,bubbles:true,cancelable:true}));see();};
+  $("[data-tr=all]").click();s.scrollTop=s.scrollHeight;const scrolled=s.scrollTop>0;see();$("[data-tr=all]").click();see();press("ArrowLeft");press("ArrowLeft");press("ArrowRight");press("ArrowRight");s.scrollTop=0;return [scrolled,new Set(tops).size,tops.length];});
+ eq(jumps,[true,1,6],"the board does not move between moments");await page.setViewportSize(small);
+ /* the approved picture: the calendar before the right arrow, lines between the rows, one solid marker, no arrows in the card, a link row, nothing below */
+ eq(await q(()=>{const x=s=>$(s).getBoundingClientRect(),st=s=>getComputedStyle($(s)),cur=x(".cb-cur"),tk=x(".cb-track");return [x("[data-tr=cal]").right<x("[data-tr=step][data-v='1']").left,$$(".cb-rule").length,cur.width,st(".cb-cur").borderTopWidth,cur.left>tk.left&&cur.right<tk.right,$$(".cb-card .dk-rb").length,st(".cb-all").borderTopWidth+" "+st(".cb-all").borderLeftWidth,st(".cb-all").color!==st(".cb-h").color,!!$(".cb-all .dk-chev"),$(".carlog-end").textContent];}),[true,6,2,"0px",true,0,"1px 0px",true,true,""],"the board looks like the approved design");
+ await tap("[data-tr=all]");eq(await q(()=>[$("[data-tr=all]").getAttribute("aria-expanded"),$$(".tl-steps li").length,$$(".tl-steps time")[0].textContent,$$(".tl-steps time").at(-1).textContent]),["true",8,"17:47:00","17:29:18"],"every change with its time, to the second");
+ const n=await q(()=>calls.length);await q(()=>push({vehicle_id:"other"}));await page.waitForTimeout(400);eq(await q(()=>calls.length),n,"a push for another vehicle is ignored");
+ await q(()=>{for(let i=0;i<5;i++)push({vehicle_id:"v1"})});await page.waitForTimeout(500);eq(await q(()=>[calls.length,$$(".tl-steps li").length]),[n+1,8],"a burst of pushes is one request, and what was open stays open");
+ await q(()=>{carStatus={...carStatus,locked:false,windows_open:1};push({})});await page.waitForTimeout(500);eq(await has(".carlog-status","Not secured now","unlocked, 1 window open"),[],"the line on top follows the car");
+ /* days */
+ await tap("[data-tr=step][data-v='-1']");await wait();eq(await q(()=>[txt(".carlog-top .dk-period b"),requests.at(-1).start,txt(".cb-h b")]),["Yesterday",at(0,0,0,23),"12:53 to 13:10"],"a day back");
+ await tap("[data-tr=step][data-v='-1']");await wait();ok("a day without events says so",(await q(()=>txt(".carlog-pick"))).includes("Nothing happened on this day."));
+ await tap("[data-tr=cal]");eq(await q(()=>[$$("[data-tr=pick]").length,$$("[data-tr=pick]:not(:disabled)").length,$$("input").length,txt(".tr-month .dk-period b")]),[31,24,0,"December 2026"],"the calendar opens in the page, without a native date field and without the days to come");
+ await tap("[data-tr=month][data-v='-1']");eq(await q(()=>[$$("[data-tr=pick]:not(:disabled)")[0].dataset.v,$("[data-tr=month][data-v='-1']").disabled]),["2026-11-25",true],"it ends where the log ends");
+ await tap("[data-tr=month][data-v='1']");await page.focus("[data-v='2026-12-20']");await page.keyboard.press("ArrowLeft");await page.keyboard.press("Enter");await wait();eq([await q(()=>[!!$(".tr-month"),requests.at(-1).start]),await has(".carlog-pick","Tyre pressure warning","Noticed after the connection returned")],[[false,at(0,0,0,19)],[]],"arrow keys and Enter choose a day; one tap is enough and closes it");
+ /* a late answer of another day, many events, an older server, trips that fail */
+ await q(()=>{window.hold=new Promise(r=>window.free=r)});await page.click("[data-tr=step][data-v='1']");await page.click("[data-tr=step][data-v='1']");ok("while a day loads the board of another day is not shown",await q(()=>!$(".cb-grid")&&txt(".carlog-pick")==="Loading…"));
+ await q(()=>{const f=free;window.hold=null;f()});await page.waitForTimeout(200);eq(await q(()=>requests.at(-1).start),at(0,0,0,21),"the last chosen day wins over a late answer");
+ await tap("[data-tr=cal]");await tap("[data-v='2026-12-24'][data-tr=pick]");
+ await q(Y=>{view.rows=Array.from({length:260},(_,i)=>({id:"p"+i,time:Y+3600+i*60,cat:"others",kind:"problem",title:"Row "+i,sev:"important",origin:"direct"}));requests.length=0;push({})},at(0));await page.waitForTimeout(700);
+ eq(await q(()=>[requests.length,requests[1].before>0,$$(".cb-c").at(-1).textContent]),[3,true,"260×"],"a day with 260 events arrives whole, in three pages");
+ await q(()=>{window.old=true;view.rows=baseRows;requests.length=0;push({})});await page.waitForTimeout(600);eq(await q(()=>$$(".cb-c").map(n=>n.textContent)),["1×","2×","0","1×","1×","1×","0"],"a server from before this version sends more days: only this one is drawn");await q(()=>{window.old=false});
+ await q(()=>{window.trips={available:false,rows:[]};});await tap("[data-tr=step][data-v='-1']");await tap("[data-tr=step][data-v='1']");await wait();ok("without trips there is no driving row",await q(()=>!$$(".cb-n").some(x=>x.textContent==="Driving")));
+ await q(()=>{window.broken=true});await tap("[data-tr=step][data-v='-1']");await wait();ok("an error is said in words, with Try again",await q(()=>txt(".carlog-pick").includes("Try again")&&!$(".cb-grid")));await q(()=>{window.broken=false});await tap("[data-tr=retry]");await wait();ok("and Try again works",await q(()=>!!$(".cb-grid")));
+ /* the formats of Home Assistant, and an unknown currency */
+ await q(Y=>{handle.destroy();panel._hass={...panel._hass,locale:{language:"en",time_format:"12",date_format:"MDY",number_format:"decimal_comma"}};view.rows=[...baseRows,{id:"11",time:Y+70000,cat:"others",kind:"refuel",title:"Refuelled",sev:"info",origin:"direct",detail:{litres:20.5,total:31.5,currency:"XX1"}}];},at(0));await q(async()=>{window.handle=await mount(panel,$("#stage"))});await wait();
+ eq([await q(()=>$$(".cb-axis small").length),await has(".cb-card","7:26","PM","31,50 XX1","20,5 L")],[3,[]],"12-hour clock, fewer hour marks, decimal comma, and an unknown currency keeps its code");
+ /* fits every width and language, every target is large enough */
+ const langs=["de","el","es","it"];for(const l of langs)await page.addScriptTag({url:"/deepal_companion/frontend/lang/"+l+".js"});
+ for(const l of ["en",...langs])for(const w of [320,390,1000]){
+  await page.setViewportSize({width:w,height:900});await q(l=>{handle.destroy();panel._hass={...panel._hass,locale:{language:l,time_format:"24",date_format:"DMY"}};const d=window.__DEEPAL_COMPANION_LANGS?.[l]?.dict||{};panel.t=(k,...a)=>String(d[k]??k).replace(/\{(\d+)\}/g,(_,i)=>a[i]);carStatus={...carStatus,locked:true,windows_open:0};view.rows=baseRows;trips={available:true,rows:[{id:"1",start:view.now-11520,end:view.now-9660,km:18.4}]}},l);await q(async()=>{window.handle=await mount(panel,$("#stage"))});await wait();await tap("[data-tr=all]");await tap("[data-tr=cal]");
+  const bad=await q(()=>[document.documentElement.scrollWidth>innerWidth?"page":"",...$$(".cb-n").filter(n=>n.scrollWidth>n.clientWidth+1||n.getBoundingClientRect().height>47.5).map(n=>"name "+n.textContent),$(".cb-track").getBoundingClientRect().width<110?"track "+$(".cb-track").getBoundingClientRect().width:"",...$$(".carlog button").filter(b=>{const r=b.getBoundingClientRect();return r.height<43.5||(r.width<43.5&&!b.matches("[data-tr=pick]"))}).map(b=>"small "+b.dataset.tr),...$$(".carlog *").filter(n=>/uppercase|capitalize/.test(getComputedStyle(n).textTransform)).map(n=>"capitals "+n.className)].filter(Boolean));
+  eq(bad,[],l+" at "+w+": nothing sticks out, names on one line, large targets");
+  if(outDir&&w===390){await tap("[data-tr=cal]");await tap("[data-tr=all]");await page.screenshot({path:path.join(outDir,"carlog-"+l+".png"),fullPage:true});}
+ }
+ /* two pages, empty, destroyed */
+ await q(async()=>{const s=document.createElement("div");s.id="stage2";document.body.append(s);window.handle2=await mount(panel,s)});ok("two mounted car logs share no element id",await q(()=>{const ids=$$(".carlog [id]").map(n=>n.id);return new Set(ids).size===ids.length}));await q(()=>{handle2.destroy();$("#stage2").remove();window.unsubbed=false});
+ await q(()=>{view.ready=false});await q(async()=>{handle.destroy();window.handle=await mount(panel,$("#stage"))});ok("a log that does not run says what to do",await q(()=>!!$(".cp-empty")&&!$(".cb-grid")));
+ await q(()=>{window.unsubbed=false;handle.destroy()});ok("destroy stops listening and removes the page",await q(()=>window.unsubbed===true&&!document.querySelector(".carlog")));
+ ok("nothing but reading",await q(()=>[...new Set(calls)].sort().join()==="car_log_get,trips_list"));
+ ok("no page errors",errs.length===0,errs.join());
+ await browser.close();server.close();console.log(fails?fails+" failed":"PASS: car logs board");process.exit(fails?1:0)})();

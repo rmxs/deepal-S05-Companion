@@ -5,14 +5,14 @@
  * Every place reads and writes the same backend settings (precondition_get / precondition_set), so a toggle changed
  * in one place is what the others show. Commands go only to the backend controller: no retries or timers here
  * decide anything about the vehicle. */
-import { climateControls, comfortControls, liveClimate, intelligentMark, CLIMATE_CSS, SPARK_CSS } from "./precondition-controls.js?v=2.1.3&rev=20261219-02";
+import { WHEEL, temperatureRing, temperatureChoice, durationChoice, paintClimate, climateStep, bindHold, comfortControls, comfortSummary, intelligentMark, CLIMATE_CSS, SPARK_CSS } from "./precondition-controls.js?v=2.1.4&rev=20261225-13";
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 /* The card popup's own seat and steering wheel icons (source/card.js, ICONS), so both places look the same. */
 const COMFORT_ICONS={
   seatheat:'<path class="k" fill-rule="evenodd" d="M4.6 5.2C4.1 3.3 5.2 1.7 7 1.7c1.7 0 2.8 1.3 2.5 2.9l1.7 7.1c1.2.5 2 .6 3 .6h4.4c1.6 0 2.9 1.2 2.9 2.8 0 1.4-1.1 2.5-2.5 2.5H9.7c-1.2 0-2.2-.8-2.5-1.9zM5.74 5.53L8.04 13.93C8.3 14.45 9.1 14.73 10.2 14.73L18.5 14.73L18.5 15.68L10.2 15.68C9.5 15.68 9.1 14.8 8.96 13.68L6.66 5.28Z"/><path class="k" d="M7.6 19.3h12.4a.9.9 0 0 1 0 1.8H7.6a.9.9 0 0 1 0-1.8z"/><g fill="none" style="stroke:var(--w,#ff6a4d)" stroke-width="1.5" stroke-linecap="round"><path d="M12.6 10.2c-1.3-1.3 1.3-2.5 0-3.8s1.3-2.5 0-3.8"/><path d="M15.4 10.2c-1.3-1.3 1.3-2.5 0-3.8s1.3-2.5 0-3.8"/><path d="M18.2 10.2c-1.3-1.3 1.3-2.5 0-3.8s1.3-2.5 0-3.8"/></g>',
   seatvent:'<path class="k" fill-rule="evenodd" d="M4.6 5.2C4.1 3.3 5.2 1.7 7 1.7c1.7 0 2.8 1.3 2.5 2.9l1.7 7.1c1.2.5 2 .6 3 .6h4.4c1.6 0 2.9 1.2 2.9 2.8 0 1.4-1.1 2.5-2.5 2.5H9.7c-1.2 0-2.2-.8-2.5-1.9zM5.74 5.53L8.04 13.93C8.3 14.45 9.1 14.73 10.2 14.73L18.5 14.73L18.5 15.68L10.2 15.68C9.5 15.68 9.1 14.8 8.96 13.68L6.66 5.28Z"/><path class="k" d="M7.6 19.3h12.4a.9.9 0 0 1 0 1.8H7.6a.9.9 0 0 1 0-1.8z"/><g fill="none" style="stroke:var(--w,#38bdf8)" stroke-width="1.5" stroke-linecap="round"><path d="M12.4 10.4c0-2.6 1.6-3.4 1.6-5.4"/><path d="M15.6 10.4c0-3.6 1.6-4.6 1.6-7.4"/><path d="M18.8 10.4c0-2.6 1.4-3.4 1.4-5.4"/></g>',
-  steering:'<circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="1.9"/><path d="M3.9 12h6.2M13.9 12h6.2M12 14v6.2"/>',
+  steering:WHEEL,
 };
 const cico=n=>'<svg class="ci" viewBox="0 0 24 24" aria-hidden="true">'+(COMFORT_ICONS[n]||'')+'</svg>';
 /* Shared with the Control Center schedule editor, so both places draw the same seats and wheel and step levels alike. */
@@ -36,10 +36,6 @@ export function preconditionStatus(snapshot){
 }
 const REASONS={battery_low:'Battery is at or below the protection level.',battery_stale:'Battery level is not current.',battery_unavailable:'Battery level is unavailable.',start_in_progress:'A start is already in progress.',already_on:'Climate is already on, so nothing was changed.',already_active:'A preconditioning session is already running.',stop_in_progress:'A stop is in progress.',busy:'Another session was running.',duration:'Planned duration reached.',battery:'Stopped by battery protection.',manual:'Stopped by you.',schedule:'Stopped by the schedule.',recovery:'Recovered after a Home Assistant restart.'};
 const STYLE=`
-.pc.q section.q-man{border:0;padding:0;background:none;gap:12px}
-.pc.q .q-man .q-tag{display:block;margin-top:2px;font-size:11.5px;font-weight:500;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}
-.pc.q .q-why{margin:0;font-size:12.5px;line-height:1.45;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}
-.pc.q .q-why.bad{color:color-mix(in srgb,rgb(var(--ds-bad,248,113,113)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}.pc.q .q-why.warn{color:rgb(var(--ds-warn,250,204,21))}
 .pc{display:grid;gap:12px;color:var(--ds-fg,var(--primary-text-color));font-size:13px;min-width:0}
 .pc section{display:grid;gap:10px;box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-block-r);padding:var(--cp-block-p);background:var(--cp-block-bg);min-width:0}
 .pc h4{margin:0;font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px}.pc h4 ha-icon{--mdc-icon-size:18px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}
@@ -52,8 +48,9 @@ const STYLE=`
 .pc .row{display:flex;align-items:center;gap:10px;justify-content:space-between;min-height:40px;flex-wrap:wrap}.pc .row>span{flex:1;min-width:140px}.pc .row>span.chip{flex:none;min-width:0}
 .pc label.f{display:grid;gap:4px;font-size:12px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)));min-width:0}
 .pc input:not([type=checkbox]):not([type=range]):not([type=hidden]),.pc select{min-height:40px;box-sizing:border-box;width:100%;padding:0 10px;border-radius:10px;border:1px solid var(--ds-line,var(--divider-color));background:var(--ds-card,var(--card-background-color));color:inherit;font:inherit}
-.pc button{min-height:40px;padding:0 14px;border-radius:var(--ctl-r,12px);border:1px solid var(--ds-line,var(--divider-color));background:var(--ds-card,transparent);color:inherit;font:inherit;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
-.pc button:disabled{opacity:.5;cursor:default}.pc button ha-icon{--mdc-icon-size:18px}
+/* The windows built from the shared design kit (.dk, dk-*) bring their own buttons. */
+.pc button:where(:not(.dk *,[class*="dk-"])){min-height:40px;padding:0 14px;border-radius:var(--ctl-r,12px);border:1px solid var(--ds-line,var(--divider-color));background:var(--ds-card,transparent);color:inherit;font:inherit;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.pc button:where(:not(.dk *,[class*="dk-"])):disabled{opacity:.5;cursor:default}.pc button:where(:not(.dk *,[class*="dk-"])) ha-icon{--mdc-icon-size:18px}
 /* Segmented choices (repeat, mode) keep the Settings .seg button size and look, not the generic .pc button above. */
 .pc .seg>button{min-height:0;padding:7px 6px;border:0;border-radius:11px;background:transparent;font-size:12.5px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)));line-height:inherit}
 .pc button.go{background:var(--cp-accent);border-color:transparent;color:var(--cp-ink,rgb(var(--ds-ac-ink,16,21,18)))}.pc button.stop{background:rgba(var(--ds-bad,248,113,113),.14);color:color-mix(in srgb,rgb(var(--ds-bad,248,113,113)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));border-color:rgba(var(--ds-bad,248,113,113),.35)}
@@ -137,61 +134,27 @@ const STYLE=`
 .pc .stp button{height:44px;min-height:44px;border:0;border-radius:0;padding:0;font-size:20px;background:transparent}.pc .stp output{text-align:center;font-weight:600;font-size:14px}
 .pc .summary{display:grid;gap:8px;padding:14px 16px;border-radius:16px;background:rgba(var(--ds-info,121,173,255),.08);border:1px solid rgba(var(--ds-info,121,173,255),.25)}
 .pc .summary h4 ha-icon{color:color-mix(in srgb,rgb(var(--ds-info,121,173,255)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}.pc .summary ul{margin:0;padding-left:18px;display:grid;gap:6px;line-height:1.5}.pc .summary li{font-size:13px}
-.pc.q{gap:10px}
-.pc.q section{gap:12px}
-.pc.q .q-top{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--ds-line,var(--divider-color))}
-.pc.q .q-rep{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)));position:relative}
-.pc.q .q-icon{min-height:28px;width:28px;padding:0;border-radius:50%;border:0;background:transparent;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}.pc.q .q-icon ha-icon{--mdc-icon-size:16px}
-.pc.q .q-icon.spin ha-icon{animation:pcspin .8s linear infinite}@keyframes pcspin{to{transform:rotate(360deg)}}
-.pc.q .q-tip{position:absolute;right:0;top:32px;z-index:3;width:min(250px,70vw);padding:10px 12px;border-radius:14px;background:var(--ds-card,var(--card-background-color));border:1px solid var(--ds-line,var(--divider-color));box-shadow:0 10px 30px #0006;font-size:12px;line-height:1.5;color:var(--ds-fg,var(--primary-text-color))}
-.pc.q .q-tele{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.pc.q .q-tele>div{min-width:0;padding:0 10px;border-left:1px solid var(--ds-line,var(--divider-color))}.pc.q .q-tele>div:first-child{padding-left:0;border:0}.pc.q .q-tele>div:last-child{padding-right:0}
-.pc.q .q-tele small{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)));min-height:22px}.pc.q .q-tele b{display:block;margin-top:2px;font-size:16px;font-weight:600;overflow-wrap:anywhere}.pc.q .q-tele em{display:block;margin-top:2px;font-style:normal;font-size:10.5px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}
-.pc.q .q-tele .q-icon{min-height:22px;width:22px}
-/* the temperature tone colours only the readout; --ds-ok keeps meaning success */.pc.q [data-tone=cool]{--pc-tone:rgb(var(--ds-info,121,173,255))}.pc.q [data-tone=warm]{--pc-tone:rgb(var(--ds-warn,250,204,21))}
-.pc.q .q-trow{display:flex;align-items:center;justify-content:space-between;gap:10px}.pc.q .q-trow small{display:block;font-size:12px;font-weight:500;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}
-.pc.q .q-big{display:block;margin-top:2px;font-size:26px;font-weight:700;letter-spacing:-.02em;color:color-mix(in srgb,var(--pc-tone,var(--cp-accent)) var(--cp-accent-keep,100%),var(--primary-text-color,currentColor))}
-.pc.q .q-chips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.pc.q .q-chips button{min-height:38px;padding:0 6px;border-radius:12px;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}
-.pc.q .q-chips button[aria-pressed=true]{border-color:var(--cp-accent);color:var(--cp-accent-text,var(--cp-accent));background:color-mix(in srgb,var(--cp-accent) 8%,transparent)}
-.pc.q hr{border:0;border-top:1px solid var(--ds-line,var(--divider-color));margin:0;width:100%}
-.pc.q .q-dur{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.pc.q .q-dur>div{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}.pc.q .q-tag{padding:2px 8px;border-radius:8px;background:var(--ds-card,rgba(127,127,127,.1));font-size:10.5px}.pc.q .q-dur b{font-size:14px;color:var(--ds-fg,var(--primary-text-color))}
-.pc.q .q-segd{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:4px;border-radius:14px;background:var(--ds-card,rgba(127,127,127,.08));border:1px solid var(--ds-line,rgba(127,127,127,.3))}
-.pc.q .q-segd button{min-height:36px;border:0;border-radius:10px;background:transparent;font-size:12.5px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}.pc.q .q-segd button[aria-pressed=true]{background:var(--cp-accent);color:var(--cp-ink,rgb(var(--ds-ac-ink,16,21,18)))}
-.pc.q .q-go{width:100%;min-height:48px;border-radius:var(--ctl-cta,16px);font-size:14px}
-.pc.q .q-wait,.pc.q .q-live{position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px;padding:0 12px;border-radius:16px;overflow:hidden;border:1px solid var(--ds-line,var(--divider-color));background:var(--ds-card,rgba(127,127,127,.06))}
-.pc.q .q-wait{justify-content:center;font-weight:600}.pc.q .q-live{border-color:color-mix(in srgb,var(--cp-accent) 35%,transparent)}.pc.q .q-fill{position:absolute;inset:0 auto 0 0;background:color-mix(in srgb,var(--cp-accent) 16%,transparent);transition:width 1s linear;pointer-events:none}
-.pc.q .q-live>.q-now{position:relative;display:flex;align-items:center;gap:8px}.pc.q .q-live>button{position:relative}.pc.q .q-live b{font-size:14px}.pc.q .q-live small{font-size:12px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}.pc.q .q-live .stop{min-height:36px;padding:0 12px;border-radius:12px;font-size:12px}
-.pc.q .q-dot{width:8px;height:8px;border-radius:50%;background:var(--cp-accent);animation:pcpulse 1.8s ease-in-out infinite}@keyframes pcpulse{50%{opacity:.45;transform:scale(.85)}}
-.pc.q .q-spin{width:16px;height:16px;border-radius:50%;border:2px solid color-mix(in srgb,var(--cp-accent) 30%,transparent);border-top-color:var(--cp-accent);animation:pcspin .8s linear infinite}
-.pc.q section.q-flush{padding:0;gap:0;overflow:hidden}.pc.q .q-rowbtn{width:100%;min-height:56px;padding:10px 14px;border:0;border-radius:0;background:transparent;justify-content:space-between;text-align:left}
-.pc.q .q-rowl{display:flex;align-items:center;gap:12px;min-width:0}.pc.q .q-rowl>span:last-child{display:grid;min-width:0}.pc.q .q-rowl b{font-size:13px;font-weight:600}.pc.q .q-rowl small{font-size:11.5px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)));font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pc.q .q-ico{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:10px;background:var(--ds-card,rgba(127,127,127,.1));color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}.pc.q .q-ico ha-icon{--mdc-icon-size:17px}
-.pc.q .q-badge2{padding:3px 10px;border-radius:9px;background:var(--ds-card,rgba(127,127,127,.1));font-size:12px;font-weight:600}.pc.q .q-badge2.on{background:color-mix(in srgb,var(--cp-accent) 15%,transparent);color:var(--cp-accent-text,var(--cp-accent))}
-.pc.q .q-rowr{display:flex;align-items:center;gap:8px;flex:none}.pc.q .q-chev{transition:transform .2s;opacity:.6}.pc.q .q-chev[data-open=true]{transform:rotate(90deg)}
-.pc.q .q-drawer{display:grid;gap:8px;padding:10px 14px 14px;border-top:1px solid var(--ds-line,var(--divider-color));background:rgba(0,0,0,.08)}
-/* Schedules row: a yellow Off while the main switch is off. Battery cell: one status pill (age, or Low / No data), tap for why. */
+/* The compact panel: the shared design kit draws it; only what is its own stays here. */
+.pc.q{gap:14px}.pc.q .dk{gap:14px}
+.pc.q .q-live .dk-ring{margin:0 auto}
+.pc.q .q-rep ha-icon{color:inherit}.pc.q .q-rep.spin ha-icon{animation:pcspin .8s linear infinite}@keyframes pcspin{to{transform:rotate(360deg)}}
+.pc.q .q-why{margin:0;font-size:12.5px;line-height:1.45;text-align:center;text-wrap:balance;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}
+.pc.q .q-why.bad{color:color-mix(in srgb,rgb(var(--ds-bad,248,113,113)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}.pc.q .q-why.warn{color:color-mix(in srgb,rgb(var(--ds-warn,250,204,21)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
+.pc.q .q-spin{width:18px;height:18px;border-radius:50%;border:2px solid color-mix(in srgb,var(--cp-accent) 30%,transparent);border-top-color:var(--cp-accent);animation:pcspin .8s linear infinite}
+.pc.q .q-wait{cursor:default}
+.pc.q .q-link2{flex:1;align-self:stretch;min-width:0;display:flex;align-items:center;gap:12px;margin:-9px 0;padding:9px 0;border:0;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}
+.pc.q .q-badge2{flex:none;padding:3px 10px;border-radius:9px;background:var(--cp-off-bg);font-size:12px;font-weight:600}.pc.q .q-badge2.on{background:color-mix(in srgb,var(--cp-accent) 15%,transparent);color:var(--cp-accent-text,var(--cp-accent))}
+.pc.q .q-drawer{display:grid;gap:8px;padding:10px 14px 14px}
+@media(prefers-reduced-motion:reduce){.pc.q :is(.q-spin,.q-rep.spin ha-icon){animation-duration:2.4s}}
+/* Schedules row: a yellow Off while the main switch is off. */
 .pc.q .q-badge2.warn{background:rgba(var(--c),.16);color:color-mix(in srgb,rgb(var(--c)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
-.pc.q .q-tele>div:last-child{position:relative}
-.pc.q button.q-bpill{display:inline-flex;align-items:center;gap:3px;min-height:22px;margin-top:3px;padding:1px 8px 1px 6px;border:0;border-radius:99px;font-size:11px;font-weight:600;line-height:1.2;white-space:nowrap;max-width:100%;color:color-mix(in srgb,rgb(var(--c)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));background:rgba(var(--c),.16)}
-.pc.q button.q-bpill ha-icon{--mdc-icon-size:13px;flex:none}
-.pc.q .q-btip{top:calc(100% + 6px)}
 .pc.q .q-shead{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px}.pc.q .q-shead b{font-size:13px;font-weight:600}
 /* main switch off: plans greyed and marked Paused (their own switch still works), one line with Turn on above them */
 .pc .paused{opacity:.55}
 .pc .chip.q-ptag{padding:1px 7px;font-size:10.5px;vertical-align:1px;margin-left:4px}
 .pc .q-pnote{color:color-mix(in srgb,rgb(var(--ds-warn,250,204,21)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
 .pc button.q-link{display:inline;min-height:0;padding:0;border:0;background:none;color:var(--cp-accent-text,var(--cp-accent));font-weight:600;text-decoration:underline;text-underline-offset:2px}
-.pc.q .q-row2{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px}.pc.q .q-row2 .q-rowl{flex:1}.pc.q .q-linkrow{min-height:0;padding:0;border:0;background:transparent;justify-content:flex-start;text-align:left;border-radius:var(--ctl-r,12px);cursor:pointer}
-.pc.q .q-rowl>span:last-child,.pc.q .q-rowl b,.pc.q .q-rowl small{min-width:0;overflow-wrap:anywhere}
 @media (max-width:430px){
-.pc.q section{gap:10px}
-.pc.q .q-tele>div{padding:0 6px}.pc.q .q-tele b{font-size:14px}.pc.q .q-tele small{font-size:10.5px}
-.pc.q .q-big{font-size:24px}
-.pc.q .q-chips,.pc.q .q-segd{gap:4px}.pc.q .q-chips button,.pc.q .q-segd button{padding:0 2px;font-size:12px}
-.pc.q .q-dur{flex-direction:column;align-items:stretch}
-.pc.q .q-live{flex-wrap:wrap;padding:8px 12px;row-gap:6px}
-.pc.q .q-tip{right:-8px;width:min(250px,calc(100vw - 56px))}
-.pc.q .q-rowbtn{padding:10px 12px}.pc.q .q-row2{padding:12px}.pc.q .q-drawer{padding:10px 12px 12px}
 .pc .days{gap:4px!important}.pc .days span{height:36px!important;font-size:12px}
 .pc .editor .actions{grid-template-columns:1fr}
 }
@@ -251,10 +214,11 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
   const watchConn=()=>{const c=getHass()?.connection;if(!c||c===conn)return;conn?.removeEventListener?.('disconnected',onDown);conn?.removeEventListener?.('ready',onUp);conn=c;c.addEventListener?.('disconnected',onDown);c.addEventListener?.('ready',onUp);if(c.connected===false)onDown();};
   const connPoll=setInterval(watchConn,5000);
   const ui={temperature:null,duration:null,comfort:null};
-  host.innerHTML='<style>'+loaderCss+STYLE+CLIMATE_CSS+SPARK_CSS+'</style><div class="pc">'+loaderHtml('snow')+'</div>';
+  const KIT=window.__DEEPAL_COMPANION_UI?.kit;
+  host.innerHTML='<style>'+loaderCss+(KIT?.css||'')+STYLE+CLIMATE_CSS+SPARK_CSS+'</style><div class="pc">'+loaderHtml('snow')+'</div>';
   const root=host.querySelector('.pc');if(mode==='quick')root.classList.add('q');
   const PAGE=!['quick','card','notifications','diagnostics'].includes(mode);if(PAGE)root.classList.add('pg');  /* the Companion dashboard page has its own layout */
-  let scrolled=false,infoOpen=false,batOpen=false,schedOpen=false,summaryOpen=false,reloading=false,pending=null,clock=null,saveTimer=null,queued={},spotBusy=false;
+  let scrolled=false,infoOpen=false,batOpen=false,cmfOpen=false,lit=-1,schedOpen=false,summaryOpen=false,reloading=false,pending=null,clock=null,saveTimer=null,queued={},spotBusy=false;
   /* Times follow the Home Assistant profile (12/24 h, language, time zone), not the browser language. */
   const fmt=()=>{const h=getHass(),F=window.__DEEPAL_COMPANION_UI.format(h),ms=ts=>{const n=Number(ts);return Number.isFinite(n)&&n>0?n*1000:NaN;};return{num:(v,digits=0,min=0)=>{const out=F.num?.(v,digits,min);if(out)return out;if(v===null||v===undefined||v==='')return '';const n=Number(v);return Number.isFinite(n)?String(n):'';},hm:ts=>ts?F.hm(ms(ts))||'—':'—',wd:ts=>ts?F.wd(ms(ts))||'—':'—',dt:ts=>ts?F.dt(ms(ts))||'—':'—',dateLabel:(iso,opts)=>F.dateLabel(iso,opts),clock:v=>F.clock(v)||'—',dayIso:(t,offset)=>F.dayIso(t,offset)};};
   const rawDigits=v=>{const m=/\.(\d+)$/.exec(String(v??''));return m?m[1].length:0;};
@@ -367,7 +331,6 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
   }
 
   /* Compact popup (the vehicle card sheet): header, live strip, manual control, one action, schedules and notifications rows. */
-  const toneOf=v=>v<=19?'cool':v<=22.5?'comfort':'warm';
   /* Why Start is off, or what it will do first: the backend's battery rule (battery_blocks) applies to manual and scheduled
      starts alike; an old reading is refreshed first and checked again, so the button stays available then. */
   function startNote(){
@@ -375,6 +338,7 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     if(offline)return '<p class="q-why" role="status">'+esc(T('No connection to Home Assistant. Start is available again when it reconnects.'))+'</p>';
     if(b.blocked==='battery_low'&&b.fresh)return '<p class="q-why bad" role="status">'+esc(T('Battery {0}% is at or below the protection level ({1}%), so Start is off.',b.soc,o.min_soc))+'</p>';
     if(o.enabled&&o.block_start!==false&&b.soc!=null&&b.soc<=o.min_soc&&!b.fresh)return '<p class="q-why warn" role="status">'+esc(T('The last battery reading ({0}%) is old. Start first asks the car for a new reading and stops if the battery is still at or below {1}%.',b.soc,o.min_soc))+'</p>';
+    if(!admin)return '<p class="q-why" role="status">'+esc(T('Only an administrator can start or stop it.'))+'</p>';
     return '';
   }
   function quickView(){
@@ -386,55 +350,63 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     const st=preconditionStatus(data),chip=[st.label,st.tone];
     const est=data.estimated_remaining,ends=owned?[s.deadline,s.stop_at].filter(Boolean):[];
     clock=owned&&est!=null?{rem:est,at:Date.now(),total:Math.max(1,ends.length?Math.min(...ends)-s.session_start:est)}:null;
-    const ico=(name,cls='')=>'<ha-icon icon="mdi:'+name+'"></ha-icon>';
-    const bs=batteryStatus();
-    const hero='<section class="q-hero"><div class="q-top"><span class="chip '+chip[1]+'">'+esc(T(chip[0]))+'</span><span class="q-rep">'+esc(T('Report'))+': '+esc(f.hm(c.report))+
-      '<button type="button" class="q-icon" data-act="info" aria-label="'+esc(T('Auto shutoff information'))+'" aria-expanded="'+infoOpen+'">'+ico('information-outline')+'</button>'+
-      (infoOpen?'<span class="q-tip" role="note">'+esc(T('The car turns remote A/C off by itself within 15 minutes. Times shown are estimates.'))+'</span>':'')+'</span></div>'+
-      '<div class="q-tele"><div><small>'+esc(T('Cabin'))+'</small><b>'+(c.current==null?'—':esc(f.num(c.current,1,1))+' °C')+'</b><em>'+esc(T('Interior'))+'</em></div>'+
-      '<div><small>'+esc(T('Target'))+'</small><b>'+(c.target==null?'—':esc(f.num(c.target,rawDigits(c.target),0))+' °C')+'</b><em>'+esc(T(active?'Active target':'Last sent'))+'</em></div>'+
-      '<div><small>'+esc(T('Battery'))+'<button type="button" class="q-icon'+(reloading?' spin':'')+'" data-act="reload" aria-label="'+esc(T('Refresh vehicle data'))+'" title="'+esc(T('Refresh vehicle data'))+'"'+(reloading?' aria-busy="true"':'')+'>'+ico('refresh')+'</button></small><b>'+(b.soc==null?'—':esc(b.soc)+'%')+'</b>'+
-        '<button type="button" class="q-bpill '+bs.tone+'" data-act="bat-info" aria-expanded="'+batOpen+'" aria-label="'+esc(T('Battery status')+': '+bs.text)+'">'+ico(bs.icon)+esc(bs.text)+'</button>'+
-        (batOpen?'<span class="q-tip q-btip" role="note">'+esc(bs.why)+'</span>':'')+'</div></div></section>';
+    const ico=name=>'<ha-icon icon="mdi:'+name+'"></ha-icon>',num=(v,d)=>f.num(v,d,d);
+    const bs=batteryStatus(),busyNow=starting||stopping,running=active&&!busyNow;
+    const cabin=c.current==null?'':T('Cabin')+' '+f.num(c.current,1,0)+' °C',target=c.target==null?'':T('Target')+' '+f.num(c.target,rawDigits(c.target),0)+' °C';
+    /* Before a start the ring is the temperature that Start will send. While the climate runs it is the time that is left
+       (or simply On, when it was started outside Companion): nothing can be chosen then, so nothing is offered. */
+    const ring=running
+      ?'<div class="dk-step q-live">'+KIT.ring({size:218,tone:'climate',from:0,to:1,mid:'<small>'+esc(T(clock?'Remaining':'Climate'))+'</small><b data-dk-val data-len="m" data-clock>'+(clock?'--:--':esc(T('On')))+'</b><small>'+[target,cabin].filter(Boolean).map(esc).join('<br>')+'</small>'})+'</div>'
+      :temperatureRing({t:T,n:num,temperature:tval,top:T('Target'),sub:cabin,size:218,disabled:busyNow,tempAttr:{'data-ui':'temperature'},stepAttr:d=>({'data-qstep':'temperature:'+d})});
+    const state=st.label==='Stopped'?['Not running','stop-circle-outline','neutral']:[st.label,{ok:'fan',warn:'alert-outline',bad:'alert-circle-outline'}[st.tone]||'timer-sand',{muted:'neutral'}[st.tone]||st.tone];
+    /* the icon says Battery: the word itself is only read aloud, so the three states keep one line in every language */
+    const battery=b.soc==null?bs.text:f.num(b.soc,0)+'%'+(bs.tone==='ok'?'':' · '+bs.text),batteryWord='<span class="dk-sr">'+esc(T('Battery'))+(b.soc==null?': ':' ')+'</span>';
+    const chips=KIT.chips([KIT.chip(T(state[0]),{icon:ico(state[1]),tone:state[2],cls:'q-state'}),
+      KIT.chip(battery,{tag:'button',cls:'q-bpill',before:batteryWord,icon:ico(b.charging?'battery-charging-outline':bs.tone==='ok'?'battery':'battery-alert-variant-outline'),tone:bs.tone,strong:bs.tone!=='ok',attrs:{'data-act':'bat-info','data-state':bs.tone,'aria-expanded':String(batOpen)}}),
+      KIT.chip(f.hm(c.report),{tag:'button',cls:'q-rep'+(reloading?' spin':''),icon:ico('refresh'),tone:'neutral',before:'<span class="dk-sr">'+esc(T('Report'))+': </span>',attrs:{'data-act':'reload',title:T('Refresh vehicle data'),'aria-label':T('Refresh vehicle data')+' · '+T('Report')+': '+f.hm(c.report),'aria-busy':reloading?'true':null}})])
+      +(batOpen?'<p class="dk-note q-btip" role="note" data-center>'+esc(bs.why)+'</p>':'')
+      +(!busyNow&&['FAILED','UNKNOWN'].includes(s.status)&&s.last_error?'<p class="dk-note q-why" role="status" data-center>'+esc(s.last_error)+'</p>':'');
     /* the same controls as the Control Center schedule and Comfort defaults editors (precondition-controls.js); this panel
-       keeps its own state (ui), its presets and its quiet remember-the-choice save, and sends only on Start */
+       keeps its own state (ui) and its quiet remember-the-choice save, and sends only on Start */
+    const choose=running?'':temperatureChoice({t:T,n:num,temperature:tval,disabled:busyNow,attr:v=>({'data-qset':'temperature:'+v})})
+      +KIT.label(T('Duration'),'<button type="button" class="dk-lk" data-act="info" aria-expanded="'+infoOpen+'">'+esc(T('then it turns off by itself'))+ico('information-outline')+'</button>')
+      +durationChoice({t:T,n:num,duration:dval,max:data.max_minutes,disabled:busyNow,attr:v=>({'data-qset':'duration:'+v})})
+      +(infoOpen?'<p class="dk-note" role="note">'+esc(T('The car turns remote A/C off by itself within 15 minutes. Times shown are estimates.'))+'</p>':'');
+    /* seats and wheel: what Start switches on too; while a session runs the same buttons change the car at once */
     const cmf=comfortControls({options:data.comfort_options,comfort:shownComfort(),t:T,attr:k=>'data-cm="'+k+'"',glyph:cico});
-    const manual='<section class="q-man" data-comfort-start>'+climateControls({t:T,n:(v,d)=>fmt().num(v,d,d),icon:name=>'<ha-icon icon="'+name+'"></ha-icon>',
-      temperature:tval,duration:dval,maxDuration:15,durationTitle:'Duration',tag:' <small class="q-tag">'+esc(T('Car turns it off after 15 min'))+'</small>',
-      tempAttr:'data-ui="temperature"',durAttr:'data-ui="duration"',stepAttr:(f,d)=>'data-qstep="'+f+':'+d+'"',
-      presets:{temperature:[[18,T('Cool')+' 18°'],[21,T('Comfort')+' 21°'],[24,T('Warm')+' 24°']],duration:[5,10,15].map(v=>[v,v+' '+T('min')])},presetAttr:(f,v)=>'data-qset="'+f+':'+v+'"',
-      comfort:cmf})+
-      (starting||stopping?'<div class="q-wait" role="status"><span class="q-spin"></span>'+esc(T(starting?'Starting':'Stopping'))+'…</div>'
-        :active?'<div class="q-live"><span class="q-fill" data-fill style="width:100%"></span><span class="q-now"><span class="q-dot"></span><b data-clock>'+(clock?'--:--':esc(T('On')))+'</b>'+(clock?'<small>'+esc(T('remaining'))+'</small>':'')+'</span>'+
-          '<button class="stop" type="button" data-cmd="precondition_stop"'+(busy||offline||!admin?' disabled':'')+'>'+ico('stop')+esc(T('Stop'))+'</button></div>'+(offline?startNote():'')
-        :'<button class="go q-go" type="button" data-cmd="precondition_start"'+(busy||blocked||offline||!admin?' disabled':'')+'>'+ico('play')+esc(T('Start preconditioning'))+'</button>'+startNote())+'</section>';
+    const comfort=!cmf?'':KIT.list([KIT.row({tag:'button',icon:ico('car-seat-heater'),title:T('Seats & steering wheel'),attrs:{'data-act':'cmf-toggle','aria-expanded':String(cmfOpen)},end:KIT.value(comfortSummary(data.comfort_options,shownComfort(),T),{chev:true})}),
+      cmfOpen?'<div class="dk-fold"><div class="pcc" data-comfort-start>'+cmf+'</div><p class="dk-note" data-center>'+esc(T(liveComfort()?'Each tap changes the car at once.':'Switched on together with the climate.'))+'</p></div>':'']);
+    const off=busy||offline||!admin;
+    const act=busyNow?'<div class="dk-go q-wait" data-quiet role="status"><span class="q-spin"></span>'+esc(T(starting?'Starting':'Stopping'))+'…</div>'
+      :running?KIT.go(T('Stop preconditioning'),{quiet:true,cls:'stop',icon:ico('stop'),attrs:{'data-cmd':'precondition_stop',disabled:off}})+(offline||!admin?startNote():'')
+      :KIT.go(T('Start preconditioning'),{cls:'q-go',icon:ico('play'),attrs:{'data-cmd':'precondition_start',disabled:off||blocked}})+startNote();
+    const manual='<div class="dk q-man" data-pcc-scope>'+ring+chips+choose+comfort+act+'</div>';
     const up=data.upcoming.filter(u=>u.next_start).sort((a,b2)=>a.next_start-b2.next_start)[0],onScheds=cfg.schedules.filter(x=>x.enabled);
     const sub=!cfg.scheduling_enabled?T('Scheduled preconditioning is off.'):up?T('Next start')+': '+f.dt(up.next_start):T('No upcoming run.');
     /* main switch off with plans saved: a yellow "Off", so paused plans are noticed; on but every plan off: a plain "Off" */
     const badge=cfg.scheduling_enabled&&onScheds.length?['Active schedules',' on']:cfg.schedules.length?['Off',cfg.scheduling_enabled?'':' warn']:['+ Add',''];
-    const sched='<section class="q-flush"><button type="button" class="q-rowbtn" data-act="sched-toggle" aria-expanded="'+schedOpen+'"><span class="q-rowl"><span class="q-ico">'+ico('calendar-clock')+'</span><span><b>'+esc(T('Schedules'))+'</b><small>'+esc(sub)+'</small></span></span>'+
-      '<span class="q-rowr"><span class="q-badge2'+badge[1]+'">'+esc(badge[0]==='+ Add'?'+ '+T('Add'):badge[0]==='Active schedules'?(T(badge[0])===badge[0]?'Active':T(badge[0])):T(badge[0]))+'</span><span class="q-chev" data-open="'+schedOpen+'">'+ico('chevron-right')+'</span></span></button>'+
+    const sched='<div class="dk-list q-flush">'+KIT.row({tag:'button',icon:ico('calendar-clock'),tone:'climate',title:T('Schedules'),sub,attrs:{'data-act':'sched-toggle','aria-expanded':String(schedOpen)},
+      end:'<span class="q-badge2'+badge[1]+'">'+esc(badge[0]==='+ Add'?'+ '+T('Add'):badge[0]==='Active schedules'?(T(badge[0])===badge[0]?'Active':T(badge[0])):T(badge[0]))+'</span>'+KIT.chev(true)})+
       (schedOpen?'<div class="q-drawer">'+
         /* the main switch heads the list; while it is off every plan is greyed and marked Paused, its own switch still works */
         '<div class="q-shead"><b>'+esc(T('Scheduled preconditioning'))+'</b>'+(admin?sw('scheduling_enabled',cfg.scheduling_enabled,busy,T('Scheduled preconditioning')):'<span class="chip '+(cfg.scheduling_enabled?'ok':'warn')+'">'+esc(T(cfg.scheduling_enabled?'On':'Off'))+'</span>')+'</div>'+
         (!cfg.scheduling_enabled?pausedNote():'')+
         (cfg.schedules.length?cfg.schedules.map(x=>'<div class="row'+(cfg.scheduling_enabled?'':' paused')+'"><span><b>'+esc(x.name||T('Schedule'))+intelligentMark(x,{master:cfg.scheduling_enabled,t:T})+(cfg.scheduling_enabled?'':pausedTag())+'</b><br><small class="note">'+esc(describe(x))+'</small></span>'+(admin?sw('sched:'+x.id,x.enabled,busy,T('Enabled')+' · '+(x.name||describe(x))):'')+'</div>').join(''):'<p class="note">'+esc(T('No schedules yet.'))+'</p>')+
-        (onMore&&admin?'<button type="button" data-act="more">'+ico('plus')+esc(T('Create schedule'))+'</button>':'')+'</div>':'')+'</section>';
-    const notif='<section class="q-row2">'+(onMore&&admin?'<button type="button" class="q-rowl q-linkrow" data-act="more" data-to="notifications" aria-label="'+esc(T('Open notification settings'))+'">':'<span class="q-rowl">')+'<span class="q-ico">'+ico('bell-outline')+'</span><span><b>'+esc(T('Preconditioning notifications'))+'</b><small>'+esc(T('Alerts when preconditioning starts or stops'))+'</small></span>'+(onMore&&admin?'</button>':'</span>')+sw('notify.enabled',n.enabled,busy||!admin,T('Preconditioning notifications'))+'</section>';
-    return hero+manual+sched+notif;
+        (onMore&&admin?'<button type="button" data-act="more">'+ico('plus')+esc(T('Create schedule'))+'</button>':'')+'</div>':'')+'</div>';
+    const bell=KIT.icon(ico('bell-outline'),'security')+'<span class="dk-x">'+esc(T('Preconditioning notifications'))+'<small>'+esc(T('Alerts when preconditioning starts or stops'))+'</small></span>';
+    const notif='<div class="dk-list q-row2"><div class="dk-row">'+(onMore&&admin?'<button type="button" class="dk-link q-link2" data-act="more" data-to="notifications" title="'+esc(T('Open notification settings'))+'">'+bell+'</button>':bell)+sw('notify.enabled',n.enabled,busy||!admin,T('Preconditioning notifications'))+'</div></div>';
+    return manual+sched+notif;
   }
-  function syncQuick(kind){const r=root.querySelector('[data-ui="'+kind+'"]');if(r)liveClimate(r,{t:T,n:(v,d)=>fmt().num(v,d,d)});}
-  function setQuick(kind,v){
-    const sl=root.querySelector('[data-ui="'+kind+'"]');if(!sl)return;
-    v=Math.min(Number(sl.max),Math.max(Number(sl.min),Math.round(v*2)/2));if(kind==='duration')v=Math.round(v);
-    sl.value=v;sl.dispatchEvent(new Event('input'));sl.dispatchEvent(new Event('change'));
-  }
+  /* A new temperature or duration in the compact panel: shown at once on the same controls, then remembered for next time. */
+  function showQuick(kind,v){ui[kind]=v;paintClimate(root,kind,v,{t:T,n:(x,d)=>fmt().num(x,d,d)});}
+  function remember(kind){if(!admin)return;queued[kind==='temperature'?'default_temperature':'default_duration']=ui[kind];clearTimeout(saveTimer);saveTimer=setTimeout(flushDefaults,700);}
+  function setQuick(kind,v){showQuick(kind,climateStep(kind,v,0,Number(data?.max_minutes)||15));remember(kind);}
   function tickClock(){
     if(dead||!clock)return;
     const el=root.querySelector('[data-clock]');if(!el)return;
     const left=Math.max(0,clock.rem-(Date.now()-clock.at)/1000),m=Math.floor(left/60),sec=Math.floor(left%60);
     el.textContent=String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');
-    const fill=root.querySelector('[data-fill]');if(fill)fill.style.width=Math.min(100,left/clock.total*100)+'%';
+    const on=Math.ceil(Math.min(1,left/clock.total)*60);if(on!==lit){lit=on;const svg=root.querySelector('.q-live .dk-svg');if(svg)svg.innerHTML=KIT.segments({n:60,from:0,to:on/60});}
   }
   const clockTimer=setInterval(tickClock,1000);
   const seg=(k,opts,val)=>'<div class="seg" role="group">'+opts.map(([v,l])=>'<button type="button" data-k="'+k+'" class="'+(v===val?'on':'')+'" data-seg="'+k+'" data-v="'+v+'" aria-pressed="'+(v===val)+'">'+esc(T(l))+'</button>').join('')+'</div><input type="hidden" data-e="'+k+'" value="'+esc(val)+'">';
@@ -601,7 +573,7 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
   let diagOpen=mode==='diagnostics';
   let masterOn=mode==='notifications'&&typeof window.__DEEPAL_MASTER_ON==='boolean'?window.__DEEPAL_MASTER_ON:null;const onMaster=e=>{masterOn=!!e.detail.on;if(!dead)draw();};if(mode==='notifications')window.addEventListener('deepal-companion-master',onMaster);
   let lastHtml='',touching=false;
-  host.addEventListener('pointerdown',e=>{touching=!!e.target.closest?.('input[type=range]');},true);host.addEventListener('pointerup',()=>{setTimeout(()=>{touching=false;},400);},true);host.addEventListener('pointercancel',()=>{setTimeout(()=>{touching=false;},400);},true);
+  host.addEventListener('pointerdown',e=>{touching=!!e.target.closest?.('input[type=range],[data-hold]');},true);host.addEventListener('pointerup',()=>{setTimeout(()=>{touching=false;},400);},true);host.addEventListener('pointercancel',()=>{setTimeout(()=>{touching=false;},400);},true);
   function scrollParent(){
     let el=host;
     while(el){
@@ -629,7 +601,7 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     const keepHeight=root.offsetHeight;root.style.minHeight=keepHeight+'px';  // no collapse, so the page cannot jump
     const sp=scrollParent(),top=sp?sp.scrollTop:0;
     const pillSnap=window.__DEEPAL_COMPANION_UI?.pillSnap?.(root);  /* the Settings .seg pill: snapshot before the redraw */
-    root.innerHTML=html;
+    root.innerHTML=html;lit=-1;
     if(sp)sp.scrollTop=top;  // iPhone Safari may scroll when the focused control is replaced: put it back
     requestAnimationFrame(()=>{root.style.minHeight='';if(sp&&Math.abs(sp.scrollTop-top)>1)sp.scrollTop=top;});
     bind();tickClock();
@@ -647,8 +619,8 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     root.querySelectorAll('input[type=range]').forEach(r=>r.addEventListener('input',()=>{const v=Number(r.value),u=r.dataset.unit,q=fmt(),vt=q.num(v,u==='°C'?1:0,u==='°C'?1:0);r.style.setProperty('--f',frac(v,Number(r.min),Number(r.max)));const out=r.closest('.f')?.querySelector('[data-out]');if(out)out.textContent=vt+' '+u;r.setAttribute('aria-valuetext',vt+' '+u);}));
     root.querySelectorAll('.stp').forEach(w=>{const h=w.querySelector('input[type=hidden]'),o=w.querySelector('output');let t;w.querySelectorAll('[data-stp]').forEach(b=>b.onclick=()=>{const v=Math.min(Number(h.max),Math.max(Number(h.min),Number(h.value)+Number(b.dataset.stp)*Number(h.step)));h.value=v;o.textContent=fmt().num(v,0,0)+' '+h.dataset.unit;clearTimeout(t);t=setTimeout(()=>h.dispatchEvent(new Event('change')),700);});});
     root.querySelectorAll('[data-qset]').forEach(b=>b.onclick=()=>{const [k,v]=b.dataset.qset.split(':');setQuick(k,Number(v));});
-    root.querySelectorAll('[data-qstep]').forEach(b=>b.onclick=()=>{const [k,d]=b.dataset.qstep.split(':'),r=root.querySelector('[data-ui="'+k+'"]');if(r)setQuick(k,Number(r.value)+Number(d));});
-    root.querySelectorAll('[data-ui]').forEach(r=>r.addEventListener('input',()=>syncQuick(r.dataset.ui,Number(r.value))));
+    root.querySelectorAll('[data-qstep]').forEach(b=>b.onclick=()=>{const [k,d]=b.dataset.qstep.split(':');setQuick(k,Number(ui[k]??data.config.default_temperature)+Number(d));});
+    if(mode==='quick')root.querySelectorAll('[data-ui]').forEach(r=>r.addEventListener('input',()=>showQuick(r.dataset.ui,Number(r.value))));
     root.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>{if(admin)command(b.dataset.cmd);});
     root.querySelectorAll('[data-ui]').forEach(s=>s.onchange=()=>{const v=Number(s.value),key=s.dataset.ui==='temperature'?'default_temperature':'default_duration';ui[s.dataset.ui]=v;if(!admin)return;queued[key]=v;clearTimeout(saveTimer);saveTimer=setTimeout(flushDefaults,700);});
     root.querySelectorAll('[data-cfg]').forEach(s=>s.onchange=()=>{const v=Number(s.value);if(Number.isFinite(v))save({[s.dataset.cfg]:v},'Saved');});
@@ -691,8 +663,9 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
       if(a==='clear-hist'){return askConfirm(T('Clear the whole session history?'),T('Removes the history of past preconditioning sessions. Recent activity in Notifications is kept.'),T('Delete')).then(ok=>{if(!ok)return;busy=true;draw();return request('precondition_clear_history').then(r=>{data=r;notify(T('Session history cleared.'));}).catch(e=>notify(window.__DEEPAL_COMPANION_UI.tError(e?.message)||T('Could not clear the history.'),true)).finally(()=>{busy=false;draw();});});}
       if(a==='test-notify'){busy=true;draw();request('precondition_test').then(r=>{const ok=(r.deliveries||[]).filter(d=>d.status==='accepted').length;testResult=T('Sent to {0} of {1} phones. Home Assistant accepted it; delivery is not confirmed.',ok,(r.deliveries||[]).length);}).catch(e=>{testResult=window.__DEEPAL_COMPANION_UI.tError(e?.message)||T('Test failed.');}).finally(()=>{busy=false;draw();});return;}
       if(a==='more'){onMore&&onMore(b.dataset.to||null);return;}
-      if(a==='info'){infoOpen=!infoOpen;batOpen=false;return draw();}
-      if(a==='bat-info'){batOpen=!batOpen;infoOpen=false;return draw();}
+      if(a==='info'){infoOpen=!infoOpen;return draw();}
+      if(a==='bat-info'){batOpen=!batOpen;return draw();}
+      if(a==='cmf-toggle'){cmfOpen=!cmfOpen;return draw();}
       if(a==='sched-on'){if(admin&&!busy)save({scheduling_enabled:true},'Saved');return;}
       if(a==='sched-toggle'){schedOpen=!schedOpen;return draw();}
       if(a==='summary-toggle'){summaryOpen=!summaryOpen;return draw();}
@@ -710,9 +683,10 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
       if(a==='del'){const id=b.dataset.id;return askConfirm(T('Delete this schedule?'),T('The schedule is removed. Sessions that already ran stay in the history.'),T('Delete')).then(ok=>{if(!ok)return;edit=null;return save({schedules:data.config.schedules.filter(s=>s.id!==id)},'Schedule deleted.');});}
     });
   }
+  const unhold=mode==='quick'?bindHold(host):null;
   load();
   watchConn();
-  return {refresh:load,destroy(){dead=true;clearInterval(connPoll);conn?.removeEventListener?.('disconnected',onDown);conn?.removeEventListener?.('ready',onUp);clearTimeout(settleTimer);window.removeEventListener('deepal-companion-master',onMaster);clearTimeout(timer);clearTimeout(saveTimer);clearInterval(clockTimer);}};
+  return {refresh:load,destroy(){dead=true;unhold?.();clearInterval(connPoll);conn?.removeEventListener?.('disconnected',onDown);conn?.removeEventListener?.('ready',onUp);clearTimeout(settleTimer);window.removeEventListener('deepal-companion-master',onMaster);clearTimeout(timer);clearTimeout(saveTimer);clearInterval(clockTimer);}};
 }
 
 /* the same stylesheet is reused by the charge plan window on the card */

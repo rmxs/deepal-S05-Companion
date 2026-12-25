@@ -1,8 +1,24 @@
-.tile { flex:1 0 auto; min-width: 88px; display:flex; align-items:center; gap:11px; padding:12px 15px; border-radius: min(var(--ds-tr), 16px); background: var(--ds-soft); border:1px solid var(--ds-line); }
-.tile .i { --is: 24px; color: rgb(var(--ds-ac, var(--ds-ok, 52,211,153))); }
-.tile .v { font-size:16px; font-weight:600; color: var(--ds-fg); white-space:nowrap; } .tile .v small { display:block; font-size:12px; font-weight:500; color: var(--ds-fg2); } .tile .l { font-size:13px; color: var(--ds-fg2); white-space:nowrap; }
-.tile[data-ms] { position:relative; cursor:pointer; } .tile[data-ms] .v .sub { font-size:12px; font-weight:500; color: var(--ds-fg2); margin-left:4px; }
-.tile[data-ms][data-tone="warn"] .v, .tile[data-ms][data-tone="warn"] .i { color: rgb(var(--ds-warn)); } .tile[data-ms][data-tone="bad"] .v, .tile[data-ms][data-tone="bad"] .i { color: rgb(var(--ds-bad)); }
-.tile[data-ms] .cpd { top:10px; right:12px; background: rgb(var(--ds-warn)); }
-.ms-sheet .msbody { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:grid; align-content:start; gap:10px; padding:4px 2px 2px; } .ms-sheet .msbody h4 { margin:6px 2px -2px; font-size:13px; font-weight:650; color: var(--ds-fg2); } .ms-sheet .mshint { margin:0; font-size:13px; line-height:1.5; color: var(--ds-fg2); }
-.ms-sheet .msopen { display:flex; align-items:center; justify-content:center; min-height:var(--cp-ctl-h); border-radius:var(--cp-ctl-r); border:1px solid var(--cp-off-line); background: var(--cp-off-bg); color: var(--ds-fg); text-decoration:none; font-size:13px; font-weight:600; }
+/* The information strip: one surface, items separated by thin dividers. Each item is a framed icon, then the value with a smaller unit
+   over its name. An item is as wide as its own words; when there are more than fit, the next one shows at the edge and fades out. */
+.info { position:relative; overflow:hidden; border-radius: var(--ds-tr); background: var(--ds-soft); border:1px solid var(--ds-line); }
+.itrack { --e:0px; --fl:0px; --fr:0px; display:flex; overflow-x:auto; scroll-snap-type:x proximity; scrollbar-width:none; overscroll-behavior-x:contain; }
+.itrack::-webkit-scrollbar { display:none; }
+.itrack[data-scroll] { cursor:grab; -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); }
+.itrack[data-l] { --fl:22px; } .itrack[data-r] { --fr:26px; }
+.itrack[data-dragging] { cursor:grabbing; scroll-snap-type:none; user-select:none; -webkit-user-select:none; }
+.tile { position:relative; display:flex; align-items:center; gap:10px; flex:1 0 116px; min-width:max-content; box-sizing:border-box; height:62px; padding:0 calc(14px + var(--e)) 0 12px; scroll-snap-align:start; border-radius:12px; }
+.itrack[data-tight] .tile { gap:7px; flex-basis:96px; padding:0 8px; } .itrack[data-tight] .tile > .i { --is:16px; --mdc-icon-size:16px; padding:6px; border-radius:9px; }
+.tile + .tile::before { content:""; position:absolute; left:0; top:15px; bottom:15px; width:1px; background: var(--ds-line); }
+.tile > div { display:grid; gap:1px; min-width:0; max-width:190px; }
+.tile > .i { --is:18px; --t: var(--ds-ac, var(--ds-ok, 52,211,153)); --mdc-icon-size:18px; flex:none; box-sizing:content-box; padding:8px; border-radius:11px; color: rgb(var(--t)); background: rgba(var(--t), .13); }
+.tile .l { min-width:0; margin:0; height:16px; line-height:16px; font-size:12px; color: var(--ds-fg2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .tile .l > span { display:inline-block; white-space:nowrap; will-change:auto; }
+.tile .l[data-mq] { text-overflow:clip; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent); }
+.tile .v { min-width:0; height:22px; line-height:22px; font-size:18px; font-weight:650; letter-spacing:-.01em; color: var(--ds-fg); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric: tabular-nums; }
+.tile .v .u, .tile .v small, .tile .v .sub { display:inline; margin:0; font-size:12px; font-weight:500; letter-spacing:0; color: var(--ds-fg2); }
+.tile .v[data-txt] { font-size:16px; font-weight:600; letter-spacing:0; } .tile .v[data-na] { color: var(--ds-fg2); font-weight:500; }
+.tile[data-ent], .tile[data-plan], .tile[data-ms], .tile[data-cl-tile] { cursor:pointer; }
+.tile:focus-visible { outline:2px solid var(--cp-accent, rgb(var(--ds-ac))); outline-offset:-2px; }
+.tile[data-ms][data-tone="warn"] .v, .tile[data-ms][data-tone="warn"] .i { --t: var(--ds-warn); color: rgb(var(--ds-warn)); } .tile[data-ms][data-tone="bad"] .v, .tile[data-ms][data-tone="bad"] .i { --t: var(--ds-bad); color: rgb(var(--ds-bad)); }
+.info .tile[data-ms] .cpd, .info .tile[data-plan] .cpd { top:11px; right:auto; left:39px; } .info .tile[data-ms] .cpd { background: rgb(var(--ds-warn)); }
+/* rows keep their full height: the list clips its corners, so an automatic row would shrink it to the window and nothing would scroll */
+.ms-sheet .msbody { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; align-content:start; grid-auto-rows:max-content; padding:4px 2px 2px; }

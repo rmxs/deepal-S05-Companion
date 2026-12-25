@@ -182,5 +182,22 @@
   "Wheels and wheel nuts": "Räder und Radmuttern",
     "{0} day": "{0} Tag",
     "{0} day overdue": "{0} Tag \u00fcberf\u00e4llig",
-  "No permission to control this": "Keine Berechtigung, dies zu steuern"
+  "No permission to control this": "Keine Berechtigung, dies zu steuern",
+  "Departure: the cable is not plugged in": "Abfahrt: Das Kabel ist nicht eingesteckt",
+  "Charging for your departure at {0} should have started. Plug in the cable.": "Das Laden für Ihre Abfahrt um {0} hätte beginnen sollen. Stecken Sie das Kabel ein.",
+  "Departure: the charge plan was not sent": "Abfahrt: Der Ladeplan wurde nicht gesendet",
+  "The charge plan for your departure at {0} could not be sent to the car. Check the charge plan.": "Der Ladeplan für Ihre Abfahrt um {0} konnte nicht an das Fahrzeug gesendet werden. Prüfen Sie den Ladeplan.",
+  "Departure: the charge plan is not confirmed": "Abfahrt: Der Ladeplan ist nicht bestätigt",
+  "The car has not confirmed the charge plan for your departure at {0}. Check the charge plan.": "Das Fahrzeug hat den Ladeplan für Ihre Abfahrt um {0} nicht bestätigt. Prüfen Sie den Ladeplan.",
+  "Departure: charging has not started": "Abfahrt: Das Laden hat nicht begonnen",
+  "The car is not charging for your departure at {0}. Check the cable and the charger.": "Das Fahrzeug lädt nicht für Ihre Abfahrt um {0}. Prüfen Sie das Kabel und das Ladegerät.",
+  "Your normal charge plan was not put back": "Ihr normaler Ladeplan wurde nicht wiederhergestellt",
+  "It was {0} to {1}. Open Departure to put it back, or set it yourself.": "Er war {0} bis {1}. Öffnen Sie Abfahrt, um ihn wiederherzustellen, oder stellen Sie ihn selbst ein.",
+  "It was from {0} until full. Open Departure to put it back, or set it yourself.": "Er war ab {0} bis voll. Öffnen Sie Abfahrt, um ihn wiederherzustellen, oder stellen Sie ihn selbst ein.",
+  "It was off. Open Departure to put it back, or switch the plan off yourself.": "Er war aus. Öffnen Sie Abfahrt, um ihn wiederherzustellen, oder schalten Sie den Plan selbst aus.",
+  "An older charge plan is still on": "Ein älterer Ladeplan ist noch eingeschaltet",
+  "The car keeps an older plan that could not be removed. Save the charge plan once more to try again.": "Das Auto hat noch einen älteren Plan, der nicht entfernt werden konnte. Speichern Sie den Ladeplan noch einmal, um es erneut zu versuchen.",
+  "Departure: an older charge plan is still on": "Abfahrt: Ein älterer Ladeplan ist noch eingeschaltet",
+  "Your normal charge plan is back, but the car also keeps an older plan that is on. To remove it, switch the charge plan off and save, then set it again.": "Ihr normaler Ladeplan ist wieder aktiv, aber das Auto hat noch einen älteren eingeschalteten Plan. Um ihn zu entfernen, schalten Sie den Ladeplan aus und speichern Sie, dann stellen Sie ihn neu ein.",
+  "Your charge plan is off again, but the car keeps an older plan that is on. To remove it, switch the charge plan on and save, then switch it off.": "Ihr Ladeplan ist wieder aus, aber das Auto hat noch einen älteren eingeschalteten Plan. Um ihn zu entfernen, schalten Sie den Ladeplan ein und speichern Sie, dann schalten Sie ihn aus."
 }

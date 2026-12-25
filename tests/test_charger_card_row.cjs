@@ -100,7 +100,7 @@ module.exports=async page=>{
   /* 320 px: the stopped tile (the widest text) is laid out inside itself and leaves room for its neighbours */
   await page.evaluate(()=>{const c=document.getElementById('mobile');c.style.width=c.style.minWidth=c.style.maxWidth='320px';window.__lim={phase:'stopped',target:80,config:{mode:'live'},energy_kwh:12.4};c._clAt=0;c._clFetch(true);});
   await waitTile('stopped');t=await tile();
-  assert.match(t.text,/Stopped 12\.4 kWh Charger limit/,'the stopped tile shows the energy of the charge under the state');
+  assert.match(t.text,/Stopped 12\.4 kWh Charger limit/,'the stopped tile shows the energy of the charge under the state '+JSON.stringify(t));
   assert.equal(t.sw<=t.cw+1,true,'the tile text does not overflow at 320 px');
   assert(t.w<=320*0.6,'the tile leaves room for the other tiles at 320 px ('+t.w+' px)');
   await page.evaluate(()=>{const c=document.getElementById('mobile');c.style.width=c.style.minWidth=c.style.maxWidth='390px';c._c={...c._c,info:window.__saved.info};c._force();});

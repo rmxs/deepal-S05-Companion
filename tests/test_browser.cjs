@@ -1,14 +1,21 @@
 const fs=require("fs"),path=require("path"),http=require("http"),assert=require("assert");
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE || "playwright-core");
+const steadyClock=require("./steady_clock.cjs"),picture=require("./picture.cjs");
 /* Run a test module and name it in the failure, so a red run points at the module that broke. */
 function runStandalone(name){require('child_process').execFileSync(process.execPath,[require('path').join(__dirname,name)],{stdio:'inherit'});}
 async function runModule(page,name){try{await require("./"+name)(page);}catch(error){error.message="["+name+"] "+error.message;throw error;}}
-const base=path.resolve(__dirname,"../custom_components/deepal_companion/frontend");
-const original=fs.readFileSync(path.resolve(__dirname,"../source/card.js"),"utf8").replace(/\r\n/g,"\n"),built=fs.readFileSync(base+"/companion-card.js","utf8");
-// The retained rendering/settings code must be byte-identical after namespace substitution.
-function normalize(s){return s.replaceAll("deepal-s05-card","deepal-companion-card").replaceAll("deepal-s05-settings","deepal-companion-settings").replaceAll("__DEEPAL_S05_","__DEEPAL_COMPANION_");}
-for(const [a,b]of [["const SKY_PH","class DeepalS05Card"],["class DeepalS05Settings","/* ───────────────────────── HA editor"],["  _applyTop()","  disconnectedCallback()"],["  _build()","const normPath"]]){
- const i=original.indexOf(a),j=original.indexOf(b,i+1);if(i>=0&&j>i)assert(built.includes(normalize(original.slice(i,j))),"Retained UI changed: "+a);
+const base=process.env.FRONTEND_DIR?path.resolve(process.env.FRONTEND_DIR):path.resolve(__dirname,"../custom_components/deepal_companion/frontend");
+/* Only the default run compares the bundle with its source, once and before any browser starts: an old build is then one clear
+   failure and not one in every *_ONLY run. "Generated files match the source" (scripts/validate.py, CI) stays the full check. */
+const defaultRun=!Object.keys(process.env).some(name=>/_ONLY$/.test(name)&&process.env[name])&&!process.env.PREVIEW_MODULE&&!process.env.AUDIT_SCRIPT;
+if(defaultRun&&!process.env.RUNNER_SELFTEST_FAIL)compareWithSource();
+function compareWithSource(){
+ const original=fs.readFileSync(path.resolve(__dirname,"../source/card.js"),"utf8").replace(/\r\n/g,"\n").replace(/\/\*@include ui\/road-scene\.js\*\//,()=>fs.readFileSync(path.resolve(__dirname,"../source/ui/road-scene.js"),"utf8").replace(/\r\n/g,"\n").replace(/\n$/,"")),built=fs.readFileSync(base+"/companion-card.js","utf8");
+ // The retained rendering/settings code must be byte-identical after namespace substitution.
+ function normalize(s){return s.replaceAll("deepal-s05-card","deepal-companion-card").replaceAll("deepal-s05-settings","deepal-companion-settings").replaceAll("__DEEPAL_S05_","__DEEPAL_COMPANION_");}
+ for(const [a,b]of [["const SKY_PH","class DeepalS05Card"],["class DeepalS05Settings","/* ───────────────────────── HA editor"],["  _applyTop()","  disconnectedCallback()"],["  _build()","const normPath"]]){
+  const i=original.indexOf(a),j=original.indexOf(b,i+1);if(i>=0&&j>i)assert(built.includes(normalize(original.slice(i,j))),"Retained UI changed: "+a);
+ }
 }
 let runnerFinished=false,cleanupFailed=false;
 function finishRunner(code){
@@ -34,7 +41,10 @@ const server=http.createServer((req,res)=>{
  try {
   /* Controlled failure for the DR-03 exit-code check: nothing is tested, the run must still end as failed. */
   if(process.env.RUNNER_SELFTEST_FAIL)throw new Error("injected failure: the runner must exit nonzero");
-  const page=await browser.newPage({viewport:{width:1440,height:1050},...(process.env.ENERGY_COST_ONLY?{timezoneId:"Pacific/Honolulu"}:{})}),errors=[];page.on("pageerror",e=>{errors.push(e.message);console.error("BROWSER:",e.stack);});
+  const errors=[]; /* page errors of every page this run opens */
+  /* A new page with the mocked Home Assistant and the three built cards. */
+  const openCards=async()=>{
+  const page=await browser.newPage({viewport:{width:1440,height:1050},...(process.env.ENERGY_COST_ONLY?{timezoneId:"Pacific/Honolulu"}:{})});page.on("pageerror",e=>{errors.push(e.message);console.error("BROWSER:",e.stack);});await steadyClock(page);
   /* A missing element must fail a module, never leave the runner alive forever. */
   page.setDefaultTimeout(20000);
   page.setDefaultNavigationTimeout(20000);
@@ -68,7 +78,7 @@ const server=http.createServer((req,res)=>{
    const now=new Date().toISOString(),state=(value,attributes={})=>({state:String(value),attributes,last_changed:now,last_updated:now});
    const states={};
    for(const [key,val]of Object.entries({battery_level:79,remaining_range:95,fuel_range:498,fuel_level:53,total_odometer:2811,inside_temperature:26,outside_temperature:22,cabin_humidity:9,ac_charge_current:0,dc_charge_current:0,power_status:"off",license_plate:"TEST",last_updated:now,remaining_charge_time_h_mm:"00:00"}))states["sensor.s05_"+key]=state(val,{unit_of_measurement:key==="battery_level"||key==="fuel_level"?"%":key.includes("range")?"km":key.includes("current")?"A":""});
-   states["lock.s05_doors"]=state("locked");states["cover.s05_windows"]=state("closed");states["cover.s05_trunk"]=state("closed");states["climate.s05_cabin_climate"]=state("off",{temperature:22,current_temperature:26,min_temp:16,max_temp:30,hvac_modes:["off","auto","cool","heat"],supported_features:385});
+   states["lock.s05_doors"]=state("locked");states["cover.s05_windows"]=state("closed");states["cover.s05_trunk"]=state("closed");states["climate.s05_cabin_climate"]=state("off",{temperature:22,current_temperature:26,min_temp:16,max_temp:30,hvac_modes:["off","heat_cool"],supported_features:385});
    for(const k of ["front_left_door","front_right_door","rear_left_door","rear_right_door","hood","trunk","charger_plugged","charging","cloud_connection","climate_on","position_lamp","low_beam","high_beam","front_left_window_open","front_right_window_open","rear_left_window_open","rear_right_window_open"])states["binary_sensor.s05_"+k]=state(k==="cloud_connection"?"on":"off");
    for(const wheel of ["front_left","front_right","rear_left","rear_right"]){states["sensor.s05_"+wheel+"_tire_pressure"]=state(2.95,{unit_of_measurement:"bar"});states["binary_sensor.s05_"+wheel+"_tire_alarm"]=state("off");}
    for(const side of ["front_left","front_right"])for(const fn of ["seat_heating_level","seat_ventilation_level"])states["number.s05_"+side+"_"+fn]=state(0,{min:0,max:3,step:1});
@@ -101,7 +111,8 @@ const server=http.createServer((req,res)=>{
    const config=m=>({vehicle_id:"car",view_id:m.view_id||"mobile",view_name:window.viewNames[m.view_id]||m.view_id||"mobile",revision:[revision,revision],config:{...window.views[m.view_id||"mobile"],...window.common},charge_prompt:reminder()});
    const hass=window.testHass={locale:{language:"en"},language:"en",user:{id:"admin",is_admin:true},states,entities:{},devices:{},services:{notify:{mobile_app_phone:{}},lock:{lock:{},unlock:{}},cover:{open_cover:{},close_cover:{}},climate:{set_temperature:{},turn_on:{},turn_off:{}}},config:{time_zone:"UTC",unit_system:{temperature:"°C"}},
     connection:{subscribeMessage:async(fn,m)=>{window.subscribers.push(fn);return ()=>{window.subscribers=window.subscribers.filter(f=>f!==fn);};}},
-    callService:async(...args)=>{window.serviceCalls.push(args);},callApi:async(...args)=>{window.apiCalls.push(args);return {};},
+    callService:async(...args)=>{window.serviceCalls.push(args);const [domain,service,data]=args; /* like the car: no temperature while off without a mode */
+      if(domain==="climate"&&service==="set_temperature"&&!data?.hvac_mode&&window.testHass?.states[data?.entity_id]?.state==="off")throw Error("The climate is off");},callApi:async(...args)=>{window.apiCalls.push(args);return {};},
     callWS:async m=>{
      if(!m.__inner)window.calls.push(m);
      if(m.type==="config/entity_registry/list")return [];if(m.type==="config/device_registry/list")return [];
@@ -170,174 +181,10 @@ const server=http.createServer((req,res)=>{
    for(const view_id of ["mobile","tablet","energy"]){const c=document.createElement("deepal-companion-card");c.id=view_id;c.setConfig({type:"custom:deepal-companion-card",vehicle_id:"car",view_id});document.querySelector("#cards").append(c);c.hass=hass;}
   });
   await page.waitForFunction(()=>["mobile","tablet","energy"].every(id=>document.getElementById(id)._built));
-  if(process.env.STALE_ONLY){await require('./test_stale_last_update.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
-  if(process.env.ENERGY_COST_ONLY){await page.addScriptTag({url:'/deepal_companion/frontend/energy/energy.js'});await require('./test_energy_cost_regressions.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
-  if(!process.env.CHARGING_EDITS_ONLY){
-  assert.equal(await page.evaluate(()=>document.getElementById("mobile")._el.nfbell.hidden),false,"Visible bell must not depend on push delivery being configured");
-  await page.evaluate(()=>{const card=document.getElementById("mobile");for(let i=0;i<3;i++){card._built=false;card._force();}});
-  assert.equal(await page.evaluate(()=>!!document.getElementById("mobile")._el.nfbell.querySelector("svg")),true,"Bell icon must survive rebuilds");
-  await page.evaluate(()=>window.testHass.callWS({type:"deepal_companion/request",op:"config_patch",vehicle_id:"car",view_id:"mobile",data:{patch:{top_buttons_hidden:["bell"]}}}));
-  await page.waitForFunction(()=>document.getElementById("mobile")._el.nfbell.hidden);
-  assert.equal(await page.evaluate(()=>document.getElementById("tablet")._el.nfbell.hidden),false,"Layout hiding must remain independent per card profile");
-  await page.evaluate(()=>window.testHass.callWS({type:"deepal_companion/request",op:"config_patch",vehicle_id:"car",view_id:"mobile",data:{patch:{top_buttons_hidden:[]}}}));
-  await page.waitForFunction(()=>!document.getElementById("mobile")._el.nfbell.hidden);
-  await page.evaluate(()=>{
-    const host=document.createElement("div");host.id="layout-check";host.style.width="1100px";document.body.append(host);
-    for(const view_id of ["mobile","tablet","energy"]){const card=document.createElement("deepal-companion-card");card.id="layout-"+view_id;card.setConfig({type:"custom:deepal-companion-card",vehicle_id:"car",view_id});host.append(card);card.hass=window.testHass;}
-  });
-  await page.waitForFunction(()=>["mobile","tablet","energy"].every(id=>document.getElementById("layout-"+id)._built));
-  const widths=await page.evaluate(()=>["mobile","tablet","energy"].map(id=>Math.round(document.getElementById("layout-"+id).getBoundingClientRect().width)));
-  assert.deepEqual(widths,[480,960,720]);
-  assert.equal(await page.evaluate(()=>{const root=document.getElementById("layout-tablet").shadowRoot;return root.querySelector(".stats").getBoundingClientRect().left>root.querySelector(".hero").getBoundingClientRect().left+300;}),true);
-  assert.equal(await page.evaluate(()=>{const root=document.getElementById("layout-energy").shadowRoot;return root.querySelector(".stats").getBoundingClientRect().top<root.querySelector(".hero").getBoundingClientRect().top;}),true);
-  await page.evaluate(()=>document.getElementById("layout-check").remove());
-  await page.evaluate(()=>document.getElementById("mobile")._patch({car_color:"blue",hero_space:"airy",charge_fx:"flow",target_style:"bar",lvl_green:"#22cc99"}));
-  await page.waitForFunction(()=>window.views.mobile.car_color==="blue"&&!document.getElementById("mobile")._compDirty);
-  assert.equal(await page.evaluate(()=>document.getElementById("tablet")._c.car_color),"white");
-  assert.equal(await page.evaluate(()=>document.getElementById("energy")._c.car_color),"silver");
-  await page.evaluate(()=>document.getElementById("mobile")._patch({battery_kwh:20}));
-  await page.waitForFunction(()=>document.getElementById("tablet")._c.battery_kwh===20);
-  assert.equal(await page.evaluate(()=>window.calls.filter(m=>m.type==="lovelace/config/save").length),0);
-  /* The Settings popup is gone from the card: the round gear opens the Companion dashboard instead. */
-  assert.equal(await page.evaluate(()=>document.getElementById("mobile")._el.foot.hidden),false,"Administrators see the Settings gear");
-  await page.evaluate(()=>document.getElementById("mobile")._el.foot.click());
-  await page.waitForFunction(()=>location.pathname==="/deepal-companion");
-  assert.equal(await page.evaluate(()=>!document.getElementById("mobile")._setEl),true,"The card no longer opens a settings popup");
-  await page.evaluate(()=>history.replaceState(null,"","/"));
-  await page.evaluate(()=>{const c=document.getElementById("mobile");c._closeSheet();c._view="iso";c._force();});
-  await page.waitForFunction(()=>document.getElementById("mobile").shadowRoot.querySelectorAll(".tp[data-t]").length===4);
-  await page.evaluate(()=>{const c=document.getElementById("mobile");c._view=null;c._enSheet=true;c._force();});
-  await page.waitForFunction(()=>!!document.getElementById("mobile").shadowRoot.querySelector(".cc-summary"));
-  await page.evaluate(()=>{window.archiveEmpty=true;window.recorderOnly=true;window.importedRows=[];window.forceRecorderSync=true;document.getElementById("mobile").shadowRoot.querySelector('[data-en-mode="costs"]').click();});
-  /* the costs tab is one month timeline (total, cost per week, This month list); per-session editing and profiles stay on the Energy tab */
-  await page.waitForFunction(()=>!!document.getElementById("mobile").shadowRoot.querySelector(".cct .cct-sum"));
-  assert.equal(await page.evaluate(()=>document.getElementById("mobile").shadowRoot.querySelectorAll(".cct-nav [data-cct-month]").length),2);
-  assert.equal(await page.evaluate(()=>document.getElementById("mobile").shadowRoot.querySelectorAll(".cc-session, .cc-summary, .en-cost-list, .cc-charts").length),0);
-  assert.equal(await page.evaluate(()=>!!document.getElementById("mobile").shadowRoot.querySelector('.cct [data-cc="profiles"][data-cc-tab="energy"]')),true,"the costs tab ends with the Charging profiles & tariffs action");
-  assert.equal(await page.evaluate(()=>!!document.getElementById("mobile").shadowRoot.querySelector('.cct .cc-editor form')),false,"the costs tab itself opens no editor: charging profiles open on the Energy tab");
-  await page.evaluate(()=>document.getElementById("mobile").shadowRoot.querySelector('[data-en-mode="energy"]').click());
-  await page.waitForFunction(()=>!!document.getElementById("mobile").shadowRoot.querySelector(".cc-session"));
-  await page.evaluate(()=>document.getElementById("mobile").shadowRoot.querySelector(".cc-session").click());
-  assert.equal(await page.evaluate(()=>document.getElementById("mobile").shadowRoot.querySelector(".cc-editor").previousElementSibling.matches(".cc-session-row")),true);
-  /* the backend prices charges, never the browser: the fake archive gets this charge, so the saved profile reaches its backend price */
-  await page.evaluate(()=>{const start=Number(document.getElementById("mobile").shadowRoot.querySelector(".cc-session").dataset.start);if(!window.importedRows.some(r=>r.s===start))window.importedRows.push({id:"archived",s:start,e:start+36e5,kwh:8,live:false,from:20,to:60,capacity:20,origin:"recorder",dc:false});});
-  await page.evaluate(()=>{const form=document.getElementById("mobile").shadowRoot.querySelector('.cc-editor form');const select=form.elements.profile;select.value="work";select.dispatchEvent(new Event("change",{bubbles:true}));form.querySelector('[data-cc="save-session"]').click();});
-  try { await page.waitForFunction(()=>document.getElementById("mobile").shadowRoot.querySelector(".cc-session").textContent.includes("€0.00"),null,{timeout:5000}); }
-  catch(error){console.log('CARD_COST_FAILURE',await page.evaluate(()=>({text:document.getElementById('mobile').shadowRoot.querySelector('.cc-session')?.textContent,status:document.getElementById('mobile').shadowRoot.querySelector('.cc-editor [role=status]')?.textContent,saved:window.costs,lastCalls:window.calls.slice(-8),form:document.getElementById('mobile').shadowRoot.querySelector('.cc-editor form')?.innerHTML})));throw error;}
-  await page.evaluate(()=>{window.costs.sessions={};window.archiveEmpty=false;window.recorderOnly=false;window.importedRows=(window.importedRows||[]).filter(r=>r.id!=="archived");}); /* the fixture charge above was only for this check */
-  await page.evaluate(()=>{
-    const spacer=document.createElement("div");spacer.id="scroll-test";spacer.style.height="1800px";document.body.append(spacer);
-    const menu=document.createElement("button");menu.id="outside-menu";menu.textContent="HA menu";menu.style="position:fixed;right:4px;top:4px;z-index:2";menu.onclick=()=>window.menuClicked=true;document.body.append(menu);
-  });
-  /* Click-through guard: a popup is open, the wheel outside it must not scroll the dashboard, and a real tap outside it
-     dismisses the popup without pressing the HA menu underneath (a vehicle command must never come out of a dismissal). */
-  const menuPoint=await page.evaluate(()=>{const r=document.getElementById("outside-menu").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
-  await page.evaluate(()=>{const c=document.getElementById("mobile");c._closeSheet();c._diagSheet=true;c._force();});
-  await page.waitForFunction(()=>{const s=document.getElementById("mobile")._el.sheet,r=s.getBoundingClientRect();return s.classList.contains("show")&&r.width>=innerWidth-1&&r.height>=innerHeight-1;});
-  await page.mouse.move(1435,650);await page.mouse.wheel(0,220);
-  await page.waitForTimeout(150);
-  assert.equal(await page.evaluate(()=>scrollY),0,'the dashboard does not scroll behind an open popup');
-  await page.mouse.click(menuPoint.x,menuPoint.y);
-  await page.waitForFunction(()=>!document.getElementById("mobile")._diagSheet);
-  assert.notEqual(await page.evaluate(()=>window.menuClicked),true,'the outside tap dismisses the popup and never presses the HA menu');
-  await page.waitForTimeout(700); /* the closing animation blocks for its whole length */
-  await page.mouse.click(menuPoint.x,menuPoint.y);
-  assert.equal(await page.evaluate(()=>window.menuClicked),true,'the page takes taps again after the popup has closed');
-  await page.mouse.move(1435,650);await page.mouse.wheel(0,220);
-  await page.waitForTimeout(150);
-  await page.waitForFunction(()=>scrollY>0);
-  await page.evaluate(()=>{document.querySelector("#scroll-test").remove();document.querySelector("#outside-menu").remove();scrollTo(0,0);});
-  const history=await page.evaluate(()=>window.calls.filter(m=>m.op==="sessions").length);assert(history>0);
-  /* The bell opens a notifications popup on the card and no longer leaves the dashboard. */
-  await page.evaluate(()=>{const card=document.getElementById('mobile');card._closeSheet();card._el.nfbell.click();});
-  await page.waitForFunction(()=>{const c=document.getElementById('mobile');return c._nfSheet&&c._el.sheet.classList.contains('show')&&!!c._el.box.querySelector('.nfpanel');});
-  assert.equal(await page.evaluate(()=>location.pathname+location.hash),'/');
-  await page.evaluate(()=>document.getElementById('mobile')._closeSheet());
-  assert.equal(await page.evaluate(()=>document.getElementById('mobile')._nfSheet),false);
-  await page.evaluate(()=>{const editor=document.createElement("deepal-companion-card-editor");editor.id="full-editor";editor.setConfig({type:"custom:deepal-companion-card",vehicle_id:"car",view_id:"mobile"});document.querySelector("#editor").append(editor);editor.hass=window.testHass;});
-  await page.waitForFunction(()=>document.getElementById("full-editor")._editorLoaded);
-  await page.evaluate(()=>document.getElementById('full-editor')._s._setTab('vehicle'));
-  for(const language of ['el','es','en']){
-    await page.evaluate(language=>{window.testHass.locale.language=language;document.getElementById('full-editor').hass=window.testHass;},language);
-    await page.waitForFunction(language=>{
-      const label=document.getElementById('full-editor')._s.shadowRoot.querySelector('[data-tab=vehicle]').textContent.trim();
-      return language==='en'?label==='Vehicle':label!=='Vehicle';
-    },language);
-    await page.waitForTimeout(100);
-    const label=await page.evaluate(()=>document.getElementById('full-editor')._s.shadowRoot.querySelector('[data-tab=vehicle]').textContent.trim());
-    assert.equal(/[\u0370-\u03ff]/.test(label),language==='el','Language-specific tab labels');
-  }
-  await page.evaluate(()=>{
-    const editor=document.getElementById("full-editor");window.testHass.locale.language="el";editor.hass=window.testHass;window.testHass.locale.language="en";editor.hass=window.testHass;
-  });
-  await page.evaluate(()=>document.getElementById("full-editor")._s._setTab("advanced")); /* entity mapping lives in the Advanced tab */
-  await page.waitForFunction(()=>document.getElementById("full-editor")._s.shadowRoot.textContent.includes("Change a sensor"));
-  assert.equal(await page.evaluate(()=>[...document.getElementById("full-editor")._s.shadowRoot.querySelectorAll('select[data-set="_mkey"] option')].find(n=>n.value==="binary_sensor.charger_plugged")?.textContent),"S05 Charger plugged in","A key with a working automatic entity can still be re-picked");
-  assert.deepEqual(await page.evaluate(()=>{
-    const s=document.getElementById("full-editor")._s,config=s._cfg;
-    s._cfg={...config,entities:{"binary_sensor.charger_plugged":"binary_sensor.deleted_one"}};s._render();
-    const key=s.shadowRoot.querySelector('[data-set="_mkey"]');key.value="binary_sensor.charger_plugged";key.dispatchEvent(new Event("change"));
-    const out=[!!s.shadowRoot.querySelector("[data-ent-stale]"),!!s.shadowRoot.querySelector('[data-delent="binary_sensor.charger_plugged"]'),s.shadowRoot.querySelector("[data-mapping-now]").textContent];
-    s._cfg=config;s._form.mkey="";s._render();return out;
-  }),[true,true,"Used now: binary_sensor.s05_charger_plugged"],"A saved entity that no longer exists is flagged, removable, and the automatic one is shown");
-  /* Another Home Assistant language: no entity id matches the English one, only the integration's fixed translation_key does. */
-  const cardSource=require("fs").readFileSync(__dirname+"/../source/card.js","utf8");
-  const tkOf=new Function(cardSource.slice(cardSource.indexOf("const TK_SPECIAL"),cardSource.indexOf("/* When a car has no entity"))+";return tkOf")();
-  const roles=await page.evaluate(()=>[...document.getElementById("full-editor")._s.shadowRoot.querySelectorAll('select[data-set="_mkey"] option')].map(n=>n.value).filter(Boolean));
-  assert.deepEqual(await page.evaluate(roles=>{
-    const s=document.getElementById("full-editor")._s,hass=s._hass,states={},entities={};
-    roles.forEach(([key,translation_key],i)=>{const id=key.split(".")[0]+".coche_nombre_"+i;states[id]={entity_id:id,state:"unavailable",attributes:{}};entities[id]={entity_id:id,platform:"deepal",translation_key,device_id:"car"};});
-    const config=s._cfg,battery=Object.keys(states)[roles.findIndex(([key])=>key==="sensor.battery_level")];
-    s._cfg={...config,entities:{"sensor.battery_level":battery}};s._hass={...hass,states,entities};s._render(); /* setup saves the battery entity itself */
-    const root=s.shadowRoot,out=[root.textContent.includes("All sensors found automatically."),root.querySelector("[data-mapping-more]").open];
-    s._cfg=config;s._hass=hass;s._render();return out;
-  },roles.map(key=>[key,tkOf(key)])),[true,false],"Every value is found by translation_key in any language, and the manual choice stays closed");
-  await page.evaluate(()=>{const e=document.getElementById("full-editor"),h=window.testHass,states={...h.states};window.savedPlug=states["binary_sensor.s05_charger_plugged"];delete states["binary_sensor.s05_charger_plugged"];h.states=states;e.hass=h;e._s._mappingOpen=undefined;e._s._render();});
-  assert.equal(await page.evaluate(()=>document.getElementById("full-editor")._s.shadowRoot.querySelector("[data-mapping-more]").open),true,"A missing sensor opens the manual choice");
-  assert.equal(await page.evaluate(()=>[...document.getElementById("full-editor")._s.shadowRoot.querySelectorAll('select[data-set="_mkey"] option')].find(n=>n.value==="binary_sensor.charger_plugged").textContent),"Charger plugged (not found)");
-  await page.evaluate(()=>{const h=window.testHass;h.states={...h.states,"binary_sensor.s05_charger_plugged":{...window.savedPlug,state:"unavailable"}};});
-  const offeredEntities=await page.evaluate(()=>{
-    const widget=document.getElementById("full-editor")._s,root=widget.shadowRoot,key=root.querySelector('[data-set="_mkey"]'),field=()=>root.querySelector('input[data-entity-pick="mapping"]');
-    if(!field().closest("label").hidden)throw Error("The entity field waits for a value to be chosen");
-    key.value="binary_sensor.charger_plugged";key.dispatchEvent(new Event("change"));
-    if(field().closest("label").hidden||root.querySelector("[data-addent]").hidden)throw Error("The entity field and button appear after choosing");
-    field().dispatchEvent(new FocusEvent("focusin",{bubbles:true}));
-    const ids=[...root.querySelectorAll(".ep-opt")].map(n=>n.dataset.entity);
-    field().value="binary_sensor.s05_charging";field().dispatchEvent(new Event("input",{bubbles:true}));root.querySelector("[data-addent]").click();
-    return ids;
-  });
-  assert(offeredEntities.length&&offeredEntities.every(id=>id.startsWith("binary_sensor.")),"Only entities of the same kind are offered: "+offeredEntities);
-  await page.waitForFunction(()=>window.common.entities["binary_sensor.charger_plugged"]==="binary_sensor.s05_charging");
-  await page.waitForFunction(()=>!!document.getElementById("full-editor")._s.shadowRoot.querySelector('[data-delent="binary_sensor.charger_plugged"]'));
-  await page.evaluate(()=>document.getElementById("full-editor")._s.shadowRoot.querySelector('[data-delent="binary_sensor.charger_plugged"]').click());
-  await page.waitForFunction(()=>!("binary_sensor.charger_plugged" in window.common.entities));
-  await page.evaluate(()=>{const h=window.testHass;h.states={...h.states,"binary_sensor.s05_charger_plugged":{...window.savedPlug,state:"off"}};});
-  const editorTabs=await page.evaluate(()=>document.getElementById("full-editor")._s.shadowRoot.querySelectorAll("[data-tab]").length);assert.equal(editorTabs,6);
-  await page.evaluate(()=>document.getElementById("full-editor")._s.onPatch({car_color:"grey"}));
-  await page.waitForFunction(()=>window.views.mobile.car_color==="grey");
-  await page.evaluate(()=>{
-    const editor=document.getElementById("full-editor"),preview=document.createElement("deepal-companion-card");
-    preview.id="editor-preview";preview.setConfig({type:"custom:deepal-companion-card",vehicle_id:"car",view_id:"mobile"});document.querySelector("#editor").append(preview);preview.hass=window.testHass;
-    editor.addEventListener("config-changed",event=>{preview.setConfig(event.detail.config);preview.hass=window.testHass;});
-  });
-  await page.locator("#full-editor [data-companion-view=tablet]").click();
-  await page.waitForFunction(()=>document.getElementById("editor-preview")._c?.car_color==="white");
-  await page.locator("#full-editor [data-companion-view=energy]").click();
-  await page.waitForFunction(()=>document.getElementById("editor-preview")._c?.car_color==="silver");
-  assert.equal(await page.evaluate(()=>document.getElementById("full-editor")._s.shadowRoot.querySelectorAll("[data-tab]").length),6);
-  await page.evaluate(()=>{
-    window.delayPatchMS=120;
-    const card=document.createElement("deepal-companion-card");card.id="race-card";card.setConfig({type:"custom:deepal-companion-card",vehicle_id:"car",view_id:"mobile"});document.body.append(card);card.hass=window.testHass;
-  });
-  await page.waitForFunction(()=>!!document.getElementById("race-card")._c);
-  await page.evaluate(()=>{const card=document.getElementById("race-card");card._patch({car_color:"blue"});card._doSaveYaml();card._patch({hero_space:"compact"});card.setConfig({type:"custom:deepal-companion-card",vehicle_id:"car",view_id:"tablet"});});
-  await page.waitForFunction(()=>!document.getElementById("race-card")._compWriteQueues?.size&&window.views.mobile.hero_space==="compact");
-  assert.equal(await page.evaluate(()=>document.getElementById("race-card")._c.car_color),"white","Late save must not replace the selected profile");
-  assert.equal(await page.evaluate(()=>window.views.tablet.car_color),"white");
-  await page.evaluate(async()=>{window.delayPatchMS=0;window.delayGet={mobile:150};const card=document.getElementById("race-card");card.setConfig({type:"custom:deepal-companion-card",vehicle_id:"car",view_id:"mobile"});await new Promise(r=>setTimeout(r,5));card.setConfig({type:"custom:deepal-companion-card",vehicle_id:"car",view_id:"energy"});await new Promise(r=>setTimeout(r,200));});
-  assert.equal(await page.evaluate(()=>document.getElementById("race-card")._c.car_color),"silver","Late read must not replace the selected profile");
-  await page.evaluate(()=>{window.delayGet={};document.getElementById("race-card").remove();});
-  }
+  return page;
+  };
+  /* The Companion panel on such a page; the three cards are hidden behind it. */
+  const mountPanel=async page=>{
   await page.evaluate(()=>{document.getElementById("mobile")._closeSheet();document.querySelector("#cards").style.display="none";document.querySelector("#editor").style.display="none";});
   await page.addScriptTag({url:"/deepal_companion/frontend/companion-panel.js",type:"module"});
   await page.waitForFunction(()=>!!customElements.get("deepal-companion-panel"));
@@ -347,6 +194,14 @@ const server=http.createServer((req,res)=>{
   assert.equal(await page.evaluate(()=>window.defaultMode),"control-center","The panel opens the Control Center by default");
   await page.evaluate(()=>{history.replaceState(null,"",location.pathname+location.search+"#control-center");const panel=document.createElement("deepal-companion-panel");document.querySelector("#panel").append(panel);panel.hass=window.testHass;});
   await page.waitForFunction(()=>!!document.querySelector("deepal-companion-panel").shadowRoot.querySelector("deepal-companion-control-center,.cc-body")||!!document.querySelector("deepal-companion-panel").controlCenter,null,{timeout:15000});
+  };
+  /* A slow or state-heavy module runs on a page of its own, so it does not pay for (or depend on) what the modules before it left behind. */
+  const runOnOwnPage=async name=>{const own=await openCards();await mountPanel(own);await runModule(own,name);await own.close();};
+  const page=await openCards();
+  if(process.env.STALE_ONLY){await require('./test_stale_last_update.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
+  if(process.env.ENERGY_COST_ONLY){await page.addScriptTag({url:'/deepal_companion/frontend/energy/energy.js'});await require('./test_energy_cost_regressions.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
+  if(defaultRun)await runModule(page,"test_card_basics.cjs");
+  await mountPanel(page);
   const p=page.locator("deepal-companion-panel");
   if(process.env.PREVIEW_MODULE){await require(path.resolve(process.env.PREVIEW_MODULE))(page);assert.equal(errors.length,0,errors.join(', '));return;} /* design previews: a throwaway module renders the real card and saves screenshots; nothing is asserted about the UI */
   if(process.env.CHARGER_CARD_ONLY){await runModule(page,"test_charger_card_row.cjs");assert.equal(errors.length,0,errors.join(', '));return;}
@@ -391,9 +246,10 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   if(process.env.FEATURE_ONLY){await require('./test_feature_updates.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.QA_ONLY){await runModule(page,"test_field_choices.cjs");await runModule(page,"test_end_user_qa.cjs");return;}
   if(process.env.LANG_ONLY){await page.addScriptTag({path:__dirname+'/page_mocks.js'});await require('./test_language_sweep.cjs')(page);return;}
-  if(process.env.NAV_ONLY){await runModule(page,"test_boot_loading.cjs");await runModule(page,"test_preview_controls.cjs");await runModule(page,"test_tab_navigation.cjs");await runModule(page,"test_panel_mobile.cjs");await runModule(page,"test_local_notifications.cjs");await require("./layout_validation.cjs")(page);return;}
+  if(process.env.NAV_ONLY){await runModule(page,"test_boot_loading.cjs");await runModule(page,"test_preview_controls.cjs");await runModule(page,"test_tab_navigation.cjs");await runModule(page,"test_panel_mobile.cjs");await runModule(page,"test_supplied_notifications.cjs");await require("./layout_validation.cjs")(page);return;}
   if(process.env.NOTIFY_FEATURES_ONLY){await require('./test_notification_features.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
-  if(process.env.NOTIFY_ONLY){await runModule(page,"test_local_notifications.cjs");return;}
+  if(process.env.NOTIFY_ONLY){await runModule(page,"test_supplied_notifications.cjs");return;}
+  if(process.env.AUDIT_SCRIPT){await require(path.resolve(process.env.AUDIT_SCRIPT))(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.CHART_ONLY){await runModule(page,"test_charging_dashboard.cjs");return;}
   if(process.env.FILTER_ONLY){await runModule(page,"test_session_filters.cjs");return;}
   if(process.env.FIELD_ONLY){await runModule(page,"test_field_choices.cjs");return;}
@@ -438,7 +294,7 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   assert.equal(await p.locator('[data-action="export"]').isVisible(),true);
   await p.locator('[data-action="data-menu"]').click();
   await page.evaluate(()=>scrollTo(0,0));await page.waitForTimeout(300);
-  await page.screenshot({path:path.resolve(__dirname,"../costs-dashboard-overview.png"),fullPage:true});
+  await picture(page,"costs-dashboard-overview.png");
   await p.locator('[data-action="data-menu"]').click();await p.locator('[data-action="sync-recorder"]').click();await page.waitForFunction(()=>document.querySelector("deepal-companion-panel").sessionsHost.archiveRows.length>0);
   /* the synced Recorder charge is listed with its energy; an unassigned charge has no backend price (the browser no longer sends one) */
   const synced=await page.evaluate(()=>{const row=document.querySelector("deepal-companion-panel").sessionsHost.archiveRows[0];return {kwh:row.kwh,cost:row.pricing?.cost??null};});
@@ -456,7 +312,7 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   await p.locator('.history-editor [name=profile]').evaluate((select,value)=>select._compPicker.dispatchEvent(new CustomEvent('value-changed',{detail:{value},bubbles:true})),"work");
   await page.evaluate(()=>window.failCostSave=true);
   await p.locator('.history-editor [data-cc="save-session"]').click();
-  await page.waitForFunction(()=>document.querySelector("deepal-companion-panel").sessionsHost.costs.message.includes("failed"));
+  await page.waitForFunction(()=>document.querySelector("deepal-companion-panel").sessionsHost.costs.message.includes("Failed to save changes"));
   assert.equal(await page.evaluate(()=>document.querySelector("deepal-companion-panel").sessionsHost.costs.dirty),true);
   assert.equal(await page.evaluate(()=>Object.keys(window.costs.sessions).length),0);
   await page.evaluate(()=>window.failCostSave=false);
@@ -469,14 +325,14 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   await p.locator('.history-editor [data-cc="save-session"]').click();
   await page.waitForFunction(()=>Object.values(window.costs.sessions).some(r=>r.profile.id==="manual"&&r.total===12.5));
   assert.equal(await page.evaluate(()=>window.costs.profiles.some(p=>p.id==="manual")),false);
-  await page.waitForFunction(()=>document.querySelector("deepal-companion-panel").sessionsHost.costGraph.textContent.includes("12.5"));
-  await page.screenshot({path:path.resolve(__dirname,"../charging-costs-preview.png"),fullPage:true});
+  await page.waitForFunction(()=>document.querySelector("deepal-companion-panel").sessionsHost.shadowRoot.querySelector("[data-kpi=cost]").textContent.includes("12.5"));
+  await picture(page,"charging-costs-preview.png");
   await p.locator(".session-price-dialog").waitFor({state:"detached"});
   await require("./cc_nav.cjs").studio(page);
   await page.waitForFunction(()=>!!document.querySelector("deepal-companion-panel").settings?._cfg);
   await page.waitForTimeout(300);
   assert.notEqual(await p.locator('[data-studio-action="create"]').evaluate(n=>getComputedStyle(n).backgroundColor),"rgba(0, 0, 0, 0)","The New profile action uses the palette accent");
-  await page.screenshot({path:path.resolve(__dirname,"../companion-desktop-preview.png"),fullPage:true});
+  await picture(page,"companion-desktop-preview.png");
   await page.setViewportSize({width:430,height:900});
   /* On a phone the Studio shows Edit and Live preview as two tabs: open the preview tab, as a visitor does. */
   await p.locator('[data-studio-view="preview"]').click();
@@ -488,7 +344,7 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
     assert.equal(card.y+card.height<=frame.y+frame.height+1&&card.x+card.width<=frame.x+frame.width+1&&card.x>=frame.x-1,true,'The preview card fits its window at 430 px');
   }
   await page.evaluate(()=>{document.querySelector("#cards").style.display="none";document.querySelector("#editor").style.display="none";});
-  await page.screenshot({path:path.resolve(__dirname,"../companion-app-preview.png"),fullPage:true});
+  await picture(page,"companion-app-preview.png");
   assert.equal(await page.evaluate(()=>document.querySelector("deepal-companion-panel").preview.inert),true);
   assert.equal(await page.evaluate(()=>!!document.querySelector("deepal-companion-panel").preview._el.nfbell.querySelector("svg")),true);
   assert.equal(await page.evaluate(()=>!!document.querySelector("deepal-companion-panel").preview._nfT),false,"Preview must not poll or mark notification history");
@@ -508,7 +364,7 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   await runModule(page,"test_charge_cost_live.cjs");
   await runModule(page,"test_refuelling_card.cjs");
   await runModule(page,"test_dashboard_add.cjs");
-  await runModule(page,"test_local_notifications.cjs");
+  await runModule(page,"test_supplied_notifications.cjs");
   await runModule(page,"test_notification_persistence.cjs");
   await runModule(page,"test_notification_maintenance.cjs");
   await runModule(page,"test_notification_mobile.cjs");
@@ -525,7 +381,6 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   await require("./layout_validation.cjs")(page);
   await runModule(page,"test_mobile_shell.cjs");
   await runModule(page,"test_tab_navigation.cjs");await runModule(page,"test_panel_mobile.cjs");
-  runStandalone("test_preconditioning_ui.cjs");
   runStandalone("test_car_log_page.cjs");
   runStandalone("test_climate_running_line.cjs");
   const before=await page.evaluate(()=>window.subscribers.length);
@@ -547,14 +402,15 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   await freshPanel();await runModule(page,"test_page_headers.cjs");
   await freshPanel();await runModule(page,"test_panel_profile_create.cjs");
   await runModule(page,"test_tyre_top_view.cjs");
-  await runModule(page,"test_seat_indicators.cjs");
   await runModule(page,"test_charger_card_row.cjs");
-  await runModule(page,"test_energy_liquid.cjs");
   await runModule(page,"test_energy_axis.cjs");
   await freshPanel();await runModule(page,"test_charger_page.cjs");
   await freshPanel();await runModule(page,"test_charging_page_layout.cjs");
   await freshPanel();await runModule(page,"test_boot_loading.cjs");
-  await runModule(page,"test_curve_scroll.cjs");
+  await runOnOwnPage("test_curve_scroll.cjs"); /* a live charge that an earlier module left on the shared page ends during this one and moves the page */
+  await page.close();
+  await runOnOwnPage("test_seat_indicators.cjs");
+  await runOnOwnPage("test_energy_liquid.cjs");
   assert.equal(errors.length,0,errors.join("\n"));
   console.log("PASS: retained card and 5 organized settings menus; 3 independent cards; visual card profile picker and native preview events; application settings without a card/modal; direct charger settings, profile duplication and archive.");
  } finally {

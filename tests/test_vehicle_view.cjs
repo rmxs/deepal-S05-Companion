@@ -95,6 +95,45 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
   const m=await ev(([vw])=>{set(c1,{"sensor.s05_front_left_window_opening":0,"binary_sensor.s05_front_left_window_open":"off"});__pump(300);
    const a=c1._winS.front_left.cur,b2=c2._winS&&c2._winS.front_left?c2._winS.front_left.cur:0;const shared=c1._cvImgs.some(i=>c2._cvImgs.includes(i));c2.remove();return {a,b:b2,shared,c2raf:c2._winRaf}},[vw]);
   ok(`${vn} two cards: separate window state and layers`,m.b===0&&!m.shared&&m.c2raf===0,m);
+  /* top view stands on a road that follows the sun; the 3/4 view keeps the chosen background */
+  const road=await ev(()=>{const root=()=>c1.shadowRoot,read=()=>{const h=root().querySelector(".hero"),s=h.querySelector(".sky svg.road");return s?h.dataset.sky+(s.querySelector("#rd-tail")?" lamps":" no-lamps"):"no road"};
+   const scene=()=>{const h=root().querySelector(".hero");return c1._heroView()+" "+(h.dataset.sky||"-")+(root().querySelector("#bayover svg")?" charger":"")};
+   const tap=()=>root().getElementById("vtg").click(),set=(id,state,attributes={})=>{const k=Object.keys(c1._hass.states).find(x=>x.endsWith(id))||(id.startsWith("sun")?"sun.sun":null);c1.hass={...c1._hass,states:{...c1._hass.states,[k]:{entity_id:k,state,attributes,last_changed:new Date().toISOString(),last_updated:new Date().toISOString()}}};c1._skySet(c1._heroView()==="top"||!c1._is("binary_sensor.charger_plugged","on"))};
+   const sun=e=>set("sun.sun","x",{elevation:e});set("power_status","on");if(c1._heroView()!=="top")tap();sun(30);const day=read();sun(-20);const night=read();tap();const iso=read();
+   set("power_status","off");const before=scene();set("charger_plugged","on");const plugged=scene();set("charger_plugged","off");tap();const parked=scene();
+   set("charger_plugged","on");const inTop=scene();set("charger_plugged","off");const unplugged=scene();tap();return {day,night,iso,before,plugged,parked,inTop,unplugged}});
+  /* time-of-day photo: the circle follows the lock state and stays dark when the state is unknown */
+  const ring=await ev(()=>{const root=c1.shadowRoot,old=c1._c.hero_sky,set=state=>{const k=Object.keys(c1._hass.states).find(x=>x.endsWith("_doors"));c1.hass={...c1._hass,states:{...c1._hass.states,[k]:{...c1._hass.states[k],state}}}};
+   const see=()=>{const r=root.querySelector(".sky svg.lkring");return r&&getComputedStyle(r).display!=="none"?getComputedStyle(r).getPropertyValue("--lk").trim():"none"};
+   if(c1._heroView()!=="iso")root.getElementById("vtg").click();c1._c.hero_sky="night";set("locked");c1._force();const locked=see();set("unlocked");const unlocked=see();set("unavailable");const unknown=see();set("locked");c1._c.hero_sky=old;c1._force();return{locked,unlocked,unknown}});
+  ok(`${vn} photo circle follows the lock state`,ring.locked!=="none"&&ring.unlocked!=="none"&&ring.locked!==ring.unlocked&&ring.unknown==="none",ring);
+  /* a chosen theme colour: the locked circle has the colour of the lock button, the unlocked one keeps its own orange */
+  const tint=await ev(()=>{const root=c1.shadowRoot,old=[c1._c.hero_sky,c1._c.accent_color],set=state=>{const k=Object.keys(c1._hass.states).find(x=>x.endsWith("_doors"));c1.hass={...c1._hass,states:{...c1._hass.states,[k]:{...c1._hass.states[k],state}}}},nums=s=>(s.match(/[\d.]+/g)||[]).slice(0,3).map(Number).join(",");
+   if(c1._heroView()!=="iso")root.getElementById("vtg").click();c1._c.hero_sky="night";const see=()=>{const l=root.querySelector(".lkring .line"),t=l.style.transition;l.style.transition="none";const v=nums(getComputedStyle(l).fill);l.style.transition=t;return v},out={};
+   for(const a of ["rose","blue","green"]){c1._c.accent_color=a;set("locked");c1._force();out[a]=[see(),nums(getComputedStyle(c1).getPropertyValue("--ds-ac"))]}set("unlocked");c1._force();out.unlocked=see();out.orange=nums(getComputedStyle(root.querySelector(".hero")).getPropertyValue("--ds-warnlock"));set("locked");c1._c.hero_sky=old[0];c1._c.accent_color=old[1];c1._force();return out});
+  ok(`${vn} photo circle has the theme colour when locked, orange when unlocked`,["rose","blue","green"].every(a=>tint[a][0]===tint[a][1])&&tint.rose[0]!==tint.blue[0]&&tint.unlocked===tint.orange,tint);
+  /* the light ring lies around the wheels: card and full page (tall hero), image zoom 1, 1.2 and 1.5, each side of the car. Wheel contacts in the car's own 750x500 pixels */
+  const around=await ev(()=>{const root=c1.shadowRoot,h=root.querySelector(".hero"),old=[c1._c.hero_sky,c1._c.image_scale,h.style.cssText],out=[];if(c1._heroView()!=="iso")root.getElementById("vtg").click();c1._c.hero_sky="night";
+   for(const app of [0,430,760])for(const z of [1,1.2,1.5]){c1._c.image_scale=z;c1._force();c1.toggleAttribute("data-app",!!app);h.style.aspectRatio=app?"auto":"";h.style.height=app?app+"px":"";h.style.flex=app?"none":"";
+    const v=root.querySelector(".cvi").getBoundingClientRect(),r=root.querySelector(".sky svg.lkring").getBoundingClientRect(),im=root.querySelector(".sky img.sk").getBoundingClientRect(),hr=h.getBoundingClientRect(),k=r.width/1182,flip=!!c1._mir;
+    const inside=([x,y])=>{if(flip)x=750-x;const X=v.left+x*v.width/750,Y=v.top+y*v.height/500,g=[r.left+590.5*k,r.top+628*k,489.3*k,85.9*k];return ((X-g[0])/g[2])**2+((Y-g[1])/g[3])**2<1};
+    out.push({app,z,wheels:[[360,385],[612,328]].every(inside),same:Math.abs(im.left-r.left)<.6&&Math.abs(im.top-r.top)<.6&&Math.abs(im.width-r.width)<.6&&Math.abs(im.height-r.height)<.6,cover:im.left<=hr.left+.5&&im.right>=hr.right-.5,fits:z>1.2||(r.left+74*k>=hr.left&&r.left+1106*k<=hr.right)});}
+   c1.removeAttribute("data-app");h.style.cssText=old[2];c1._c.hero_sky=old[0];c1._c.image_scale=old[1];c1._force();return out});
+  ok(`${vn} photo circle goes around the wheels at every height and zoom`,around.length===9&&around.every(x=>x.wheels&&x.same&&x.cover&&x.fits),around.filter(x=>!(x.wheels&&x.same&&x.cover&&x.fits)));
+  /* cable flow on the top view: only while charging and only when the chosen effect includes it */
+  const flow=await ev(()=>{const root=c1.shadowRoot,set=(id,state)=>{const k=Object.keys(c1._hass.states).find(x=>x.endsWith(id));c1.hass={...c1._hass,states:{...c1._hass.states,[k]:{...c1._hass.states[k],state}}}};
+   const see=()=>{const g=root.querySelector("#bayover .by-flow");return g?getComputedStyle(g).display:"none"};
+   if(c1._heroView()!=="top")root.getElementById("vtg").click();set("power_status","off");set("charger_plugged","on");const idle=see();set("charging","on");const charging=see();set("charging","off");const stopped=see();set("charger_plugged","off");root.getElementById("vtg").click();return{idle,charging,stopped}});
+  ok(`${vn} top view cable flow only while charging`,flow.idle==="none"&&flow.charging!=="none"&&flow.stopped==="none",flow);
+  /* full page (tall hero, car pinned to the bottom): the bay and the road stay centred on the car */
+  const app=await ev(()=>{const h=c1.shadowRoot.querySelector(".hero"),mid=e=>{const b=c1.shadowRoot.querySelector(e).getBoundingClientRect();return b.top+b.height/2},old=h.style.cssText;
+   const set=(id,state)=>{const k=Object.keys(c1._hass.states).find(x=>x.endsWith(id));c1.hass={...c1._hass,states:{...c1._hass.states,[k]:{...c1._hass.states[k],state}}}};
+   c1.setAttribute("data-app","");h.style.aspectRatio="auto";h.style.height="640px";if(c1._heroView()!=="top")c1.shadowRoot.getElementById("vtg").click();
+   set("power_status","off");const bay=Math.abs(mid(".sky > svg.bay")-mid(".cvt"));set("power_status","on");const road=Math.abs(mid(".sky > svg.road")-mid(".cvt"));
+   set("power_status","off");c1.shadowRoot.getElementById("vtg").click();c1.removeAttribute("data-app");h.style.cssText=old;return{bay,road}});
+  ok(`${vn} full page: bay and road centred on the car`,app.bay<3&&app.road<3,app);
+  ok(`${vn} top view road by day and night, none in 3/4 view`,road.day==="road-day no-lamps"&&road.night==="road-night lamps"&&road.iso==="no road",road);
+  ok(`${vn} top view only when chosen: bay when off, charger while plugged in`,road.before.startsWith("iso ")&&road.plugged.startsWith("iso ")&&road.parked==="top bay"&&road.inTop==="top bay-chg charger"&&road.unplugged==="top bay",road);
   /* presentation only: no service calls from any of the above */
   const calls=await ev(()=>window.calls.length);ok(`${vn} no vehicle service calls`,calls===0,calls);
   ok(`${vn} no page errors`,!errs.length,errs);

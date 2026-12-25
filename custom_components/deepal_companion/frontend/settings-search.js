@@ -49,7 +49,7 @@ const NESTED = [
   ["charger-energy", "mdi:lightning-bolt-outline", "Energy sensor (optional)", "An energy sensor from any device", "open:charger-setup", "Energy sensor (optional)", "kwh meter sensor", ["Charger setup"]],
   ["charger-position", "mdi:swap-horizontal", "Stops charging when it is", "Locked or Unlocked for a lock, On or Off for a switch", "open:charger-setup", "Stops charging when it is", "locked unlocked on off", ["Charger setup"]],
   ["charger-mode", "mdi:play-circle-outline", "Dry run", "Off, Dry run or Live for the Charger limit", "open:charger-setup", "Dry run", "mode live off limit", ["Charger setup"]],
-  ["charge-limit", "mdi:ev-plug-type2", "Charge target", "The charging target: Off, or 50 to 100 %", "open:charge", "Charge target", "charge limit goal percent soc stop full legacy", ["Charge target"], "", ["charge_target"]],
+  ["charge-limit", "mdi:ev-plug-type2", "Charge target", "The charging target: None, or 50 to 100 %", "open:charge", "Charge target", "charge limit goal percent soc stop full legacy", ["Charge target"], "", ["charge_target"]],
   ["plan-full", "mdi:battery-charging-100", "Until full", "Charge plan with no end time", "open:plan", "Until full", "start only end time scheduled", ["Charge Plan"]],
   ["alerts-rules", "mdi:format-list-checks", "Notification rules", "Choose which alerts are sent and edit their wording", "open:alerts-rules", "Quick setup", "rules alerts events messages wording title text icon appearance buttons custom basic recommended", ["Alert Center"]],
   ["alerts-quiet", "mdi:weather-night", "Quiet hours", "Alerts wait until these hours end", "open:quiet", "Quiet hours", "silent night do not disturb sleep", ["Alert Center"]],
@@ -72,7 +72,7 @@ const NESTED = [
   ["data-backup", "mdi:database-arrow-down-outline", "Database backup", "A copy of the Companion database", "open:data", "Database backup", "backup restore", ["Data management"]],
   ["data-deleted", "mdi:delete-restore", "Deleted charges", "Restore a deleted charge", "open:data", "Deleted charges", "restore trash undelete", ["Data management"]],
   ["card-profile", "mdi:card-account-details-outline", "Card profile", "Layout, controls and preview", "open:card", "Card profile", "profile view duplicate new delete name", ["Card & appearance"], "", []],
-  ["card-design", "mdi:palette-swatch-outline", "Design style", "Layout, controls and preview", "open:card", "Design style", "design mobile tablet energy minimal cockpit ultra", ["Card & appearance"], "", ["companion_design"]],
+  ["card-design", "mdi:palette-swatch-outline", "Design style", "Layout, controls and preview", "open:card", "Design style", "design mobile tablet energy minimal ultra", ["Card & appearance"], "", ["companion_design"]],
   ["card-width", "mdi:arrow-expand-horizontal", "Max width", "Layout, controls and preview", "open:card", "Max width", "width px size wide narrow", ["Card & appearance"], "", ["companion_width"]],
   ["health-checks", "mdi:heart-pulse", "Diagnostics", "Checks, diagnostics and reports", "open:diagnostics", "Diagnostics", "health errors problems logs report", ["Health"]],
 ];
@@ -94,8 +94,8 @@ const WORDS = {
   plan: "scheduled charging timer until full start time",
   energy: "charging costs sessions history kwh electricity",
   activity: "log timeline events history security",
-  "location-setup": "location gps map position zone where tracker device tracker enable disable display mode embedded expandable popup hero configure settings vehicle car parked",
-  location: "location gps map position zone where parked home address vehicle car live read only",
+  "location-setup": "vehicle location trips gps map position zone where tracker device tracker enable disable display mode embedded expandable popup hero configure settings vehicle car parked",
+  location: "vehicle location trips gps map position zone where parked home address vehicle car live read only",
   fuel: "petrol refuel refuelling fuel cost consumption litres",
   sessions: "charges history cost price kwh table grid",
   "battery-history": "battery level history graph soc petrol",
@@ -103,7 +103,7 @@ const WORDS = {
 };
 
 /* Destinations that must outrank a read-only twin for the same words: the setting you can change comes before the page
-   that only shows (Vehicle location settings before the Location map). */
+   that only shows (Map and trips settings before the Map and trips window). */
 const BOOST = { "location-setup": 600 };
 
 /* All entries for the current user and vehicle.

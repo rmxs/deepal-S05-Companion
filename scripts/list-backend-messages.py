@@ -6,12 +6,13 @@ separately as dynamic and skipped. Messages that are already keys in all four
 card dictionaries (de, el, es, it) are excluded.
 
 Usage: python scripts/list-backend-messages.py [output.json]
-Default output: the scratchpad file given in the project notes.
+Default output: deepal_backend_messages.json in the system temporary folder.
 """
 import ast
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,7 +20,7 @@ PKG = ROOT / "custom_components" / "deepal_companion"
 FILES = ["api.py", "database.py", "notifications.py", "charger_limit.py", "health.py", "preconditioning.py"]
 EXCEPTIONS = {"ValueError", "PermissionError", "RuntimeError", "HomeAssistantError"}
 LANGS = ["de", "el", "es", "it"]
-DEFAULT_OUT = Path(r"C:\Users\Lefteris\AppData\Local\Temp\claude\aef150f4ca32a101\42d95658-520b-478f-8988-6c7381c99a43\scratchpad\backend_messages.json")
+DEFAULT_OUT = Path(tempfile.gettempdir()) / "deepal_backend_messages.json"
 
 
 def exception_name(func):

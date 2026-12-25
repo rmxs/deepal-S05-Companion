@@ -108,6 +108,9 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         fake.set_plan = set_plan
         fake.plan_access = lambda runtime, user: {"can_control": bool(user.permissions.check_entity("switch.plan", "control"))}
         fake.debug_view = lambda runtime: {"available": True}
+        async def read_view(runtime):
+            return {"available": True, "read": True}
+        fake.read_view = read_view
         sys.modules["companion_api_test.plan_health"] = fake
         try:
             def user(admin, control):
@@ -124,6 +127,9 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.request("plan_access", {}, user(False, False))).results, [{"can_control": False}])
             view = await self.request("plan_debug_get", {}, user(False, True))
             self.assertEqual(view.results, [{"available": True, "access": {"can_control": True}}])
+            fresh = await self.request("plan_read", {}, user(False, False))
+            self.assertEqual(fresh.results, [{"available": True, "read": True, "access": {"can_control": False}}], "reading needs no control permission")
+            self.assertEqual(len(seen), 3, "and sends nothing")
         finally:
             sys.modules.pop("companion_api_test.plan_health", None)
 
@@ -542,6 +548,28 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.results[0]['series']['ac'][1]['s'],16)
         self.assertTrue((await self.request('session_curve',{'session_id':'missing'})).errors)
 
+    async def test_a_saved_change_is_never_reported_as_failed_when_the_reload_fails(self):
+        async def refresh():
+            raise RuntimeError("the archive is busy")
+        self.hub.vehicles["car"].refresh = refresh
+        self.hub.vehicles["car"].entities = {}
+        done = []
+        real = self.hub.db
+
+        async def db(method, *args):
+            if method in ("assign_charge_profile", "delete_session", "restore_session", "set_session_mode", "exclude_readings"):
+                done.append(method)
+                return {}
+            return await real(method, *args)
+        self.hub.db = db
+        with self.assertLogs(api._LOGGER, "WARNING"):
+            for op, data in (("charge_profile_assign", {"session_id": "s", "profile_id": "p"}), ("session_delete", {"session_id": "s"}),
+                             ("session_restore", {"session_id": "s"}), ("session_mode", {"session_id": "s", "dc": True}),
+                             ("curve_exclude", {"start": 1000, "end": 2000})):
+                answer = await self.request(op, data)
+                self.assertEqual((answer.errors, len(answer.results)), ([], 1), op)
+        self.assertEqual(len(done), 5)
+
     async def test_config_patch_persists(self):
         c = await self.request("config_patch", {"patch": {"car_color": "blue"}})
         self.assertFalse(c.errors)
@@ -629,6 +657,26 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e["revision"] for e in events], [4, 5])
         self.assertTrue(all(e["vehicle_id"] == "car" for e in events))
 
+    async def test_live_messages_reach_only_users_who_may_read_the_vehicle(self):
+        import companion_api_test.api as module_api
+        original = module_api.async_dispatcher_connect
+        for command in ("subscribe", "subscribe_plan", "subscribe_car_log"):
+            for allowed in (True, False):
+                with self.subTest(command=command, allowed=allowed):
+                    callbacks, events = [], []
+                    module_api.async_dispatcher_connect = lambda hass, signal, fn: (callbacks.append(fn), lambda: None)[1]
+                    connection = Connection(admin=False, allowed=allowed)
+                    connection.subscriptions = {}
+                    connection.send_event = lambda ident, payload: events.append((ident, payload["vehicle_id"]))
+                    try:
+                        getattr(module_api, command)(self.hass, connection, {"id": 7})
+                    finally:
+                        module_api.async_dispatcher_connect = original
+                    callbacks[0]("car")
+                    callbacks[0]("another car")
+                    self.assertEqual(events, [(7, "car")] if allowed else [])
+                    self.assertIn(7, connection.subscriptions)
+
     async def test_only_one_profile_can_be_suggested_for_new_charges(self):
         current = self.db.get('car', 'costs')['profiles']
         def attempt(flags):
@@ -709,8 +757,66 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(c.errors[0][0], "invalid_format")
 
     async def test_admin_required_for_shared_changes(self):
-        c = await self.request("config_patch", {"patch": {"car_color": "blue"}}, Connection(admin=False))
-        self.assertEqual(c.errors[0][0], "unauthorized")
+        """Every operation that changes something shared refuses a user without administrator rights, and changes nothing.
+
+        The recorders answer for everything behind the check, so an operation that lost its check would succeed here."""
+        touched = []
+        def recorder(name, answer=None):
+            async def call(*args, **kwargs):
+                touched.append(name)
+                return {} if answer is None else answer
+            return call
+        class Anything:
+            def __getattr__(self, name):
+                return recorder(name)
+        runtime = self.hub.vehicles["car"]
+        runtime.preconditioning = types.SimpleNamespace(entity=lambda logical: "climate.s05_cabin_climate", save=recorder("precondition.save"),
+                                                        test_notification=recorder("precondition.test"), clear_history=recorder("precondition.clear"))
+        runtime.notifications = Anything()
+        runtime.charger_limit = Anything()
+        self.hub.update_rate, self.hub.card_panel_in_sidebar, self.hub.card_panel_pin = 0, False, {"vehicle_id": "", "view_id": "", "design": ""}
+        self.hub.set_update_rate, self.hub.set_language = recorder("update_rate"), recorder("language")
+        self.hub.set_card_panel, self.hub.set_card_panel_pin = recorder("card_panel"), recorder("card_panel_pin")
+        def stored():
+            return {name: self.db.get("car", name) for name in ("costs", "common")}, self.db.config("car", self.view), self.db.sessions("car", 0, 2_000_000_000)
+        before = stored()
+        operations = {
+            **dict.fromkeys(("view", "costs_set", "costs_reprice", "backup", "charge_profile_assign", "sessions_import", "session_delete", "session_restore",
+                             "sessions_deleted", "session_mode", "curve_exclude", "refuel_save", "refuel_create", "refuel_remove", "trips_positions_set",
+                             "trips_positions_delete", "precondition_test", "precondition_clear_history"), {}),
+            "config_patch": {"patch": {"car_color": "blue"}},
+            "notification_language_set": {"language": "el"}, "update_rate_set": {"seconds": 300}, "precondition_set": {"value": {}},
+            **dict.fromkeys(("notifications_get", "notifications_history", "notifications_live_status_test"), {}),
+            "notifications_set": {"value": {}}, "notifications_test": {"rule": {}}, "notifications_history_delete": {"all": True}, "charger_limit_set": {"value": {}}, "charger_limit_resume": {}, "charger_limit_test": {}, "health_dismiss": {"id": "x", "key": "y"},
+        }
+        for op, data in operations.items():
+            with self.subTest(op=op):
+                refused = await self.request(op, data, Connection(admin=False))
+                self.assertEqual([code for code, _ in refused.errors], ["unauthorized"])
+                self.assertEqual(refused.results, [])
+        async def card_panel(connection, **change):
+            await api.card_panel(self.hass, connection, {"id": 1, "type": "deepal_companion/card_panel", **change})
+            return connection
+        changes = {"sidebar": True, "vehicle_id": "car", "view_id": self.view, "design": "mobile"}
+        for key, value in changes.items():
+            with self.subTest(card_panel=key):
+                refused = await card_panel(Connection(admin=False), **{key: value})
+                self.assertEqual([code for code, _ in refused.errors], ["unauthorized"])
+                self.assertEqual(refused.results, [])
+        self.assertEqual(touched, [], "a refused request reaches nothing behind the check")
+        self.assertEqual(stored(), before, "a refused request stores nothing")
+        # The same requests from an administrator do reach what they change, so the refusals above are not an accident of the doubles.
+        for op in ("notification_language_set", "update_rate_set", "precondition_set", "precondition_test", "precondition_clear_history"):
+            touched.clear()
+            runtime.notifications = None
+            await self.request(op, operations[op], Connection(admin=True))
+            self.assertEqual(len(touched), 1, op)
+        for key, value in changes.items():
+            touched.clear()
+            allowed = await card_panel(Connection(admin=True), **{key: value})
+            self.assertEqual((len(touched), allowed.errors), (1, []), key)
+        # Reading the page settings stays open to everyone.
+        self.assertTrue((await card_panel(Connection(admin=False))).results)
 
     async def test_vehicle_permission_required(self):
         c = await self.request("config_get", connection=Connection(allowed=False))

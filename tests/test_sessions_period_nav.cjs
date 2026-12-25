@@ -18,7 +18,7 @@ module.exports = async page => {
   const S = q('.cc-sheet .canon') + '.shadowRoot';
   const ev = s => page.evaluate(s);
   const OUT = path.resolve(__dirname, '../screenshots/sessions-period');
-  fs.mkdirSync(OUT, { recursive: true });
+  if (process.env.TEST_PICTURES) fs.mkdirSync(OUT, { recursive: true });
 
   const measure = () => ev(`(() => {
     const r = ${S}, nav = r.querySelector('.cost-period');
@@ -41,6 +41,7 @@ module.exports = async page => {
   })()`);
 
   const shot = async (name) => {
+    if (!process.env.TEST_PICTURES) return; /* pictures only on request, see picture.cjs */
     const rect = await ev(`(() => { const s = ${q('.cc-sheet')}; if (!s) return null; const b = s.getBoundingClientRect(); return { x: Math.max(0, Math.round(b.left)), y: Math.max(0, Math.round(b.top)), width: Math.round(Math.min(b.width, innerWidth - Math.max(0, b.left))), height: Math.round(Math.min(b.height, innerHeight - Math.max(0, b.top))) }; })()`);
     if (!rect || rect.width < 10 || rect.height < 10) return;
     await page.screenshot({ path: path.join(OUT, name + '.png'), clip: rect });

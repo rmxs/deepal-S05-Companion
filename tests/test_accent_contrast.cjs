@@ -16,8 +16,19 @@ for (const a of accents) {
 assert.strictEqual(accents[0].id, "green", "the first accent is the default and must be green");
 assert.deepStrictEqual(problems, [], "\n" + problems.join("\n"));
 
+// The windows over the light card write status words and figures in these shades: text needs 4.5:1 on the white sheet and on
+// the faint tint (8%) of the same colour that a pill or note puts behind it.
+const { onLight } = JSON.parse(fs.readFileSync("source/colour-tokens.json", "utf8")), lightProblems = [];
+for (const [name, c] of Object.entries(onLight)) {
+  assert(Array.isArray(c) && c.length === 3 && c.every((v) => Number.isInteger(v) && v >= 0 && v <= 255), "onLight." + name + " must be [R,G,B]");
+  const tint = c.map((v) => Math.round(v * .08 + 255 * .92));
+  for (const [what, got] of [["white", ratio(c, LIGHT_CARD)], ["its own tint", ratio(c, tint)]]) if (got < 4.5) lightProblems.push(name + " on " + what + " is " + got.toFixed(2) + ":1, needs 4.5:1");
+}
+assert.deepStrictEqual(lightProblems, [], "\n" + lightProblems.join("\n"));
+
 // Shared switch (source/companion-shared.css): the knob and track are non-text UI, so each pair needs 3:1.
-// The knob follows the theme text colour when off and the accent ink when on; the track mixes 49% text into the card.
+// Dark themes: the knob follows the theme text colour when off and the accent ink when on. Light themes: a white knob on a deeper
+// track (switchTones in source/card.js). The switched-off track mixes 49% text into the card.
 const css = fs.readFileSync("source/companion-shared.css", "utf8");
 assert.ok(css.includes("background:var(--cp-sw-knob,var(--primary-text-color,#fff))"), "the off knob uses the adaptive token");
 assert.ok(css.includes("background:var(--cp-sw-knob-on,var(--cp-ink))"), "the on knob uses the accent ink");
@@ -32,20 +43,26 @@ assert.ok(ccOn && ccOn[0].includes("background:var(--cp-sw-knob-on,"), "the Cont
 assert.ok(!/\.ccsw [^}]*background:#fff/.test(cc), "no Control Center knob keeps a fixed white");
 const MIX = .49, SW_LIGHT_TEXT = [33, 33, 33], SW_DARK_TEXT = [225, 225, 225], SW_LIGHT_CARD = [255, 255, 255], SW_DARK_CARD = [28, 28, 30];
 const mixed = (fg, bg) => fg.map((v, i) => Math.round(v * MIX + bg[i] * (1 - MIX)));
+const cardSource = fs.readFileSync("source/card.js", "utf8"), switchTones = new Function(cardSource.match(/\/\*accents:begin\*\/([\s\S]*?)\/\*accents:end\*\//)[1] + cardSource.match(/const switchTones = [\s\S]*?\n\};/)[0] + "return switchTones;")();
+const tonesOf = (id, dark, own) => { const set = {}; switchTones({style: {setProperty: (k, v) => { if (v) set[k] = v; else delete set[k]; }}}, id, dark, own); return set; };
+assert.deepStrictEqual(tonesOf("green", true), {}, "dark themes keep the shared switch tokens");
+assert.strictEqual(tonesOf("green", false, true)["--cp-sw-on"], "var(--ds-ok-sw,rgb(" + onLight.ok.join(",") + "))", "the panel follows a green the user chose");
+for (const file of ["source/companion-shared.css", "source/ui/design-kit.js", "custom_components/deepal_companion/frontend/companion-control-center.js"]) assert.ok(fs.readFileSync(file, "utf8").includes("var(--cp-sw-on,"), file + ": the on track uses the shared switch token");
+const WHITE = [255, 255, 255], lightOn = (a) => { const set = tonesOf(a.id, false); assert.strictEqual(set["--cp-sw-knob"], "#fff"); assert.strictEqual(set["--cp-sw-knob-on"], "#fff"); return set["--cp-sw-on"].match(/\d+/g).map(Number); };
 const switchProblems = [], off = {};
 for (const [theme, text, card] of [["light", SW_LIGHT_TEXT, SW_LIGHT_CARD], ["dark", SW_DARK_TEXT, SW_DARK_CARD]]) {
   const track = mixed(text, card);
-  off[theme] = {knob: ratio(text, track), track: ratio(track, card)};
+  off[theme] = {knob: ratio(theme === "dark" ? text : WHITE, track), track: ratio(track, card)};
   for (const [what, got] of [["knob / off track", off[theme].knob], ["off track / card", off[theme].track]]) {
     if (got < 3) switchProblems.push(theme + ": " + what + " is " + got.toFixed(2) + ":1, needs 3:1");
   }
   for (const a of accents) {
-    const got = ratio(theme === "dark" ? a.ink : a.inkLight, theme === "dark" ? a.dark : a.light);
+    const got = theme === "dark" ? ratio(a.ink, a.dark) : ratio(WHITE, lightOn(a));
     if (got < 3) switchProblems.push(a.id + " " + theme + ": on knob / accent is " + got.toFixed(2) + ":1, needs 3:1");
   }
 }
 assert.deepStrictEqual(switchProblems, [], "\n" + switchProblems.join("\n"));
-const worstOn = Math.min(...accents.map((a) => Math.min(ratio(a.ink, a.dark), ratio(a.inkLight, a.light))));
+const worstOn = Math.min(...accents.map((a) => Math.min(ratio(a.ink, a.dark), ratio(WHITE, lightOn(a)))));
 console.log("Accent contrast test passed (" + accents.length + " colours).");
 console.log("Switch contrast: OFF knob " + off.light.knob.toFixed(2) + ":1 light / " + off.dark.knob.toFixed(2) + ":1 dark; " +
   "track " + off.light.track.toFixed(2) + ":1 light / " + off.dark.track.toFixed(2) + ":1 dark; worst ON " + worstOn.toFixed(2) + ":1.");

@@ -58,3 +58,19 @@ sheet on the battery tile, and the Refuelling sheet with its costs block). After
 | Free charging | `Free` chip and `€0.00`, "Free" in the chart tooltip | kept |
 | Mixed currencies | total `null` (`—`), each row keeps its own amount and currency | kept |
 | Fuel telemetry unavailable | Petrol `–`, fuel range absent, the car stays a plug-in hybrid, refuelling action kept | kept |
+
+## 2.1.4 redesign (revision `20261221-28`): where everything went
+
+| Information or action | Before | After |
+| --- | --- | --- |
+| Vehicle status, last charge | Energy tab, top | **Today**, first card |
+| Items without a price | Costs list only | **Today** (profile buttons and Enter cost) and the Costs list |
+| Month total and split | Costs tab | Costs tab, and short on **Today** |
+| Period choice | Energy: last 7 / 30 days or custom; Costs: month or custom | one shared choice: calendar Week, Month, Custom (with Last 30 days) |
+| Distance, energy added, charge count | Energy period card | **History** figures, plus consumption and petrol used |
+| Charging cost of the period | Energy period card | **Costs** |
+| Daily activity, charging sessions | folded | **History**, open |
+| Battery & petrol chart, How it is calculated | chart open, notes folded | both folded at the end of History |
+| Charging profiles & tariffs | button on Energy; Costs switched to Energy | opens inside Costs |
+| Control Center: free charging | tile, facts and split | split only ("Free (n)") |
+| Control Center: deleted charges | footer button | **More** in the footer |

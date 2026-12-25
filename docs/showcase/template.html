@@ -48,7 +48,7 @@
   .frame.card { border-radius: 36px; }
   .frame.phone { border-radius: 52px; box-shadow: 0 0 0 10px #1c1f23, 0 0 0 11px rgba(255,255,255,.16), 0 50px 90px -24px rgba(0,0,0,.9), 0 0 70px -10px color-mix(in srgb, var(--accent) 35%, transparent); }
 
-  /* The hero at the top of the README: title, laptop, phone and the car itself. */
+  /* The hero at the top of the README: title, three phones and the car itself. */
   #hero { display: none; position: absolute; inset: 0; }
   [data-layout="hero"] > .brand, [data-layout="hero"] > .copy, [data-layout="hero"] > #shots { display: none; }
   [data-layout="hero"] #hero { display: block; }
@@ -57,13 +57,9 @@
   #hero .badge { position: absolute; left: 90px; top: 236px; display: flex; align-items: center; gap: 14px; height: 60px; padding: 0 30px 0 24px; border-radius: 30px;
     border: 1.5px solid color-mix(in srgb, var(--accent) 70%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); font-size: 27px; font-weight: 500; }
   #hero .badge i { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
-  #hero .car { position: absolute; right: -70px; top: -30px; width: 760px; aspect-ratio: var(--car-ratio); -webkit-mask-image: linear-gradient(180deg, #000 78%, transparent); }
+  #hero .car { position: absolute; right: -50px; top: 380px; width: 660px; aspect-ratio: var(--car-ratio); -webkit-mask-image: linear-gradient(180deg, #000 88%, transparent); }
   #hero .car img { position: absolute; inset: 0; width: 100%; height: 100%; }
-  #hero .lid { position: absolute; left: 90px; top: 330px; width: 1148px; padding: 18px 18px 20px; border-radius: 28px 28px 10px 10px; background: #07080a;
-    box-shadow: 0 0 0 2px #3a3f45, 0 50px 100px -20px rgba(0,0,0,.9), 0 0 90px -20px color-mix(in srgb, var(--accent) 45%, transparent); }
-  #hero .lid img { display: block; width: 100%; height: 696px; object-fit: cover; object-position: top; border-radius: 8px; }
-  #hero .deck { position: absolute; left: 30px; top: 1064px; width: 1268px; height: 16px; border-radius: 0 0 22px 22px; background: linear-gradient(#8b939b, #3a3f45); }
-  #hero .phone { position: absolute; left: 1290px; top: 300px; width: 380px; height: 822px; overflow: hidden; border-radius: 58px; background: #17191c;
+  #hero .phone { position: absolute; top: 340px; width: 380px; height: 822px; overflow: hidden; border-radius: 58px; background: #17191c;
     box-shadow: 0 0 0 11px #121418, 0 0 0 13px #4a5058, 0 50px 90px -20px rgba(0,0,0,.95); }
   #hero .phone img { display: block; width: 100%; }
 </style>
@@ -75,12 +71,12 @@
   <div class="brand"><i></i><div><b>Deepal Companion <span>2.1</span></b><small>Home Assistant Integration</small></div></div>
   <div class="copy"><div class="category"></div><h1></h1><p></p><div class="rule"></div></div>
   <div id="shots"></div>
-  <div id="hero"><h1></h1><h2></h2><div class="badge"><i></i><span></span></div><div class="car"></div><div class="lid"><img alt=""></div><div class="deck"></div><div class="phone"><img alt=""></div></div>
+  <div id="hero"><h1></h1><h2></h2><div class="badge"><i></i><span></span></div><div class="car"></div><div class="phone" style="left:90px"><img alt=""></div><div class="phone" style="left:512px"><img alt=""></div><div class="phone" style="left:934px"><img alt=""></div></div>
 </div>
 <script>
   /* banner: { category, headline, text, accent, layout: "left"|"right"|"top",
                shots: [{ src, frame: "window"|"card"|"phone", crop: [x, y, w, h] (0..1), scale }] } */
-  /* hero: { headline, text, badge, car: [layer images], shots: [desktop, phone] } */
+  /* hero: { headline, text, badge, car: [layer images], shots: [three phones] } */
   const renderHero = async (banner, stage) => {
     stage.style.setProperty('--glow-x', '1550px'); stage.style.setProperty('--glow-y', '300px');
     Object.assign(document.getElementById('arc-a').style, { left: '560px', top: '-300px' });
@@ -93,7 +89,7 @@
     const layers = await Promise.all(banner.car.map(async src => { const img = new Image(); img.src = src; await img.decode(); return img; }));
     car.style.setProperty('--car-ratio', layers[0].naturalWidth + ' / ' + layers[0].naturalHeight);
     car.append(...layers);
-    for (const [selector, shot] of [['.lid img', banner.shots[0]], ['.phone img', banner.shots[1]]]) { const img = hero.querySelector(selector); img.src = shot.src; await img.decode(); }
+    for (const [i, img] of hero.querySelectorAll('.phone img').entries()) { img.src = banner.shots[i].src; await img.decode(); }
     await document.fonts.ready;
   };
   window.render = async banner => {

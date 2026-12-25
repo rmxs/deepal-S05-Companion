@@ -13,9 +13,9 @@
   /* The one edit icon of an applied range: the same drawing in every consumer, at the standard 18 px icon size. */
   const EDIT = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M14.5 6.5l3 3"/></svg>';
   const CSS = `
-.dr-editor{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto auto;grid-template-areas:"from to apply cancel" "note note note note";align-items:end;gap:6px 8px;width:100%;min-width:0;padding:0;border:0;background:none;color:var(--ds-fg)}
+.dr-editor{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto auto;grid-template-areas:"from to apply cancel" "note note note note" "quick quick quick quick";align-items:end;gap:6px 8px;width:100%;min-width:0;padding:0;border:0;background:none;color:var(--ds-fg)}
 .dr-field{display:flex;flex-direction:column;gap:3px;min-width:0;margin:0} /* the panel stylesheet gives every label a 14 px margin: the fields must sit on the same line as the two actions */.dr-from{grid-area:from}.dr-to{grid-area:to}
-.dr-lab{font-size:10.5px;line-height:1.15;font-weight:600;letter-spacing:.02em;text-transform:uppercase;color:var(--ds-fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dr-lab{font-size:10.5px;line-height:1.15;font-weight:600;color:var(--ds-fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dr-box{position:relative;display:flex;align-items:center;min-width:0;min-height:44px;box-sizing:border-box;padding:0 10px;border:1px solid var(--ds-line);border-radius:10px;background:rgba(var(--rgb-primary-text-color,255,255,255),.04);color:var(--ds-fg);cursor:pointer}
 .dr-field:focus-within .dr-box{border-color:rgba(var(--ds-ac,var(--ds-ok)),.55)}
 .dr-field:has(input:focus-visible) .dr-box{box-shadow:0 0 0 2px rgba(var(--ds-ac,var(--ds-ok)),.2)}
@@ -31,6 +31,10 @@
 .dr-btn[data-cancel]:hover,.dr-btn[data-cancel]:focus-visible{color:var(--ds-fg);border-color:rgba(var(--rgb-primary-text-color,255,255,255),.3)}
 .dr-btn:focus-visible{outline:2px solid rgb(var(--ds-ac,var(--ds-ok)));outline-offset:2px}
 .dr-btn:disabled{opacity:.42;cursor:default}
+.dr-quick{grid-area:quick;display:flex;flex-wrap:wrap;gap:8px}
+.dr-quick button{min-height:44px;padding:0 14px;border:1px solid var(--ds-line);border-radius:10px;background:transparent;color:var(--ds-fg);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.dr-quick button[aria-pressed=true]{background:rgba(var(--ds-ac,var(--ds-ok)),.16);border-color:rgba(var(--ds-ac,var(--ds-ok)),.45)}
+.dr-quick button:focus-visible{outline:2px solid rgb(var(--ds-ac,var(--ds-ok)));outline-offset:2px}
 .dr-note{grid-area:note;display:flex;align-items:baseline;min-width:0;margin:2px 0 0;font-size:11.5px;line-height:1.3;color:var(--ds-fg2)}
 .dr-note b{font-weight:600;font-variant-numeric:tabular-nums}.dr-note .dr-year{font-variant-numeric:tabular-nums}
 .dr-note .dr-year:not(:empty)::before,.dr-note [data-note]:not(:empty)::before{content:"·";margin:0 6px}
@@ -149,6 +153,7 @@
       + '<input type="date" data-to aria-label="' + t("To") + '" max="' + today + '"' + (min ? ' min="' + min + '"' : "") + ' value="' + end + '"></span></label>'
       + '<button type="button" class="dr-btn" data-apply disabled aria-label="' + t("Apply") + '" title="' + t("Apply") + '">' + CHECK + '</button>'
       + '<button type="button" class="dr-btn" data-cancel aria-label="' + t("Cancel") + '" title="' + t("Cancel") + '">' + CROSS + '</button>'
+      + ((opts.quick || []).length ? '<div class="dr-quick">' + opts.quick.map((q, i) => '<button type="button" data-quick="' + i + '" aria-pressed="' + !!q.on + '">' + q.label + "</button>").join("") + "</div>" : "")
       + '<p class="dr-note"><b data-days></b><span class="dr-year" data-year></span><span data-note role="status"></span></p></div>';
     const box = host.firstElementChild, from = box.querySelector("[data-from]"), to = box.querySelector("[data-to]"),
       note = box.querySelector("[data-note]"), count = box.querySelector("[data-days]"), apply = box.querySelector("[data-apply]"),
@@ -187,6 +192,8 @@
     from.addEventListener("input", onInput); to.addEventListener("input", onInput);
     from.addEventListener("change", onInput); to.addEventListener("change", onInput);
     box.querySelector("[data-cancel]").addEventListener("click", () => opts.onCancel?.());
+    /* a rolling choice of the host ("Last 30 days"): applied at once, it needs no dates */
+    box.querySelectorAll("[data-quick]").forEach((node) => node.addEventListener("click", () => { if (!busy) opts.quick[Number(node.dataset.quick)]?.pick?.(); }));
     apply.addEventListener("click", async () => {
       if (!check() || busy) return;
       busy = true; check(); note.textContent = t("Applying…");

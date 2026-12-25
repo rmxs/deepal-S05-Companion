@@ -106,7 +106,14 @@ class PresetTests(unittest.TestCase):
             item = presets.BY_ID[ident]
             self.assertTrue(item["time_only"])
             self.assertEqual(presets.schedule(item, False), {"km": None, "months": value})
-        self.assertIn("User-approved", presets.BY_ID["rear_reducer_oil"]["note"])
+        self.assertIn("Counted by time only: 60 months.", presets.BY_ID["rear_reducer_oil"]["note"])
+        self.assertFalse([i["id"] for i in presets.PRESETS if "approved" in (i["note"] or "").lower()])
+
+    def test_a_base_that_is_not_an_object_is_refused_in_plain_words(self):
+        manager = SimpleNamespace(today=lambda: TODAY)
+        for wrong in ("2026-12-20", ["2026-12-20"], 5):
+            with self.assertRaisesRegex(ValueError, "Enter the date"):
+                m.Maintenance._item_change(manager, {"items": {}}, presets.BY_ID["tyres"], {"base": wrong})
 
     def test_normal_is_default_and_severe_counts_total_kilometres(self):
         oil = presets.BY_ID["engine_oil"]
@@ -148,6 +155,17 @@ class CalcTests(unittest.TestCase):
         self.assertEqual(self.evaluate("general_service", base=base, total=100, today=date(2027, 6, 1))["status"], "due_soon")  # 19 days
         self.assertEqual(self.evaluate("general_service", base=base, total=100, today=date(2027, 6, 20))["status"], "due")
         self.assertEqual(self.evaluate("general_service", base=base, total=100, today=date(2027, 6, 21))["status"], "overdue")
+
+    def test_each_deadline_has_its_own_share_and_status(self):
+        # the window draws one ring per deadline, so each carries its own share of the interval and its own status
+        row = self.evaluate("general_service", base={"date": "2026-06-20", "km": 5000}, total=20000)
+        self.assertEqual((row["days_used"], row["km_used"]), (0.573, 0.75))
+        self.assertEqual((row["days_status"], row["km_status"], row["status"], row["progress"]), ("ok", "ok", "ok", 0.75))
+        late = self.evaluate("general_service", base={"date": "2026-12-01", "km": 0}, total=20500)
+        self.assertEqual((late["days_status"], late["km_status"], late["km_used"]), ("ok", "overdue", 1.0))
+        unknown = self.evaluate("general_service", base={"date": "2026-06-20", "km": 0}, total=None)
+        self.assertEqual((unknown["km_used"], unknown["km_status"]), (None, None))
+        self.assertEqual(unknown["progress"], unknown["days_used"])
 
     def test_either_threshold_first(self):
         row = self.evaluate("general_service", base={"date": "2026-12-01", "km": 0}, total=20500)

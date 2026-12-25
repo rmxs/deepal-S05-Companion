@@ -2,6 +2,7 @@
 import asyncio
 import importlib.util
 from pathlib import Path
+import re
 import sys
 import types
 import unittest
@@ -221,7 +222,9 @@ class InterruptedShutdown(unittest.IsolatedAsyncioTestCase):
         finally:
             for name in ("deepal_companion", "deepal_companion.const"):
                 sys.modules.pop(name, None)
-        self.assertEqual([row["args"] for row in rows], [["1970-01-01 09:00"], ["?"], ["?"]], "Home Assistant's time zone")
+        self.assertEqual([row["args"] for row in rows], [[{"times": [0.0], "more": False}]] + [[{"times": [None], "more": False}]] * 2, "the page writes the time in the viewer's format")
+        self.assertIn("1970-01-01 09:00", rows[0]["detail"], "the English text: Home Assistant's time zone")
+        self.assertIn("?", rows[1]["detail"])
         async def read_history(load):
             return load(types.SimpleNamespace(damaged_blocks=lambda vehicle: {"count": 2, "first": 0, "last": 3600}))
         rt.hub.read_history = read_history
@@ -232,7 +235,7 @@ class InterruptedShutdown(unittest.IsolatedAsyncioTestCase):
             for name in ("deepal_companion", "deepal_companion.const"):
                 sys.modules.pop(name, None)
         row = checks["history_blocks"]
-        self.assertEqual((row["status"], row["args"], row["dismiss_key"]), ("warning", ["2", "1970-01-01 09:00", "1970-01-01 10:00"], "2|0|3600"))
+        self.assertEqual((row["status"], row["args"], row["dismiss_key"]), ("warning", ["2", {"times": [0.0], "more": False}, {"times": [3600.0], "more": False}], "2|0|3600"))
 
 
 def full_state(value, unit=None, name=None, age=60):
@@ -301,12 +304,25 @@ class ShutdownWarning(unittest.IsolatedAsyncioTestCase):
         events = [{"id": str(n), "at": at, "write": "finished"} for n, at in enumerate((1774745100.0, 1774748700.0))]
         marker = {"version": 2, "at": events[-1]["at"], "write": "finished", "events": events, "dropped": 0}
         row = await self.warning(marker, {})
-        self.assertEqual(row["args"], ["2", "2", "2026-03-29 04:45, 2026-03-29 02:45"])
+        self.assertEqual(row["args"], ["2", "2", {"times": [1774748700.0, 1774745100.0], "more": False}], "the page formats the times itself")
+        self.assertIn("2026-03-29 04:45, 2026-03-29 02:45", row["detail"], "the English text for Copy diagnostics")
         first = await self.warning(marker, {"interrupted_shutdown": health.shutdown_key(events[0])})
         self.assertEqual((first["status"], first["args"][1]), ("warning", "1"), "acknowledging one does not hide the next")
         both = await self.warning(marker, {"interrupted_shutdown": health.shutdown_key(events[1])})
         self.assertEqual((both["status"], both["dismissed"], both["args"][1]), ("ok", "warning", "0"))
         self.assertIn("may be missing", both["detail"], "acknowledged is not recovered")
+
+
+class Labels(unittest.TestCase):
+    def test_every_followed_sensor_has_a_name_people_can_read(self):
+        """A role without a label was shown as its internal key ("fuel_range")."""
+        text = (Path(health.__file__).parent / "const.py").read_text(encoding="utf-8")
+        block = text[text.index("ENERGY_KEYS = {"):]
+        roles = re.findall(r'"([a-z_]+)": "(?:binary_)?sensor\.', block[:block.index("}")]) + ["fuel_range"]
+        self.assertGreater(len(roles), 8)
+        self.assertEqual([role for role in roles if role not in health.LABELS], [])
+        rt = runtime({"sensor.s05_fuel_range": full_state("410", "km")}, {"fuel_range": "sensor.s05_fuel_range"})
+        self.assertEqual([row["title"] for row in health.sensor_checks(rt, NOW)], ["Fuel range"])
 
 
 class Inventory(unittest.TestCase):

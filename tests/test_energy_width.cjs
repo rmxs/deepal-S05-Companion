@@ -1,4 +1,5 @@
 const assert = require('assert');
+const settled = require('./settled.cjs');
 /* BF-23: the Energy workspace keeps one content width across Combined, Charging and Fuel; the cost/quantity metrics read the
    same daily expense model as Combined; and the daily figures reconcile with the period totals (controlled synthetic records).
    The owner's screenshot figures are evidence only; nothing here hardcodes them. All requests are mocked. */
@@ -12,11 +13,11 @@ module.exports = async page => {
   await ev(`(()=>{window.__keepRefuel=window.pageMocks.refuel_list;window.pageMocks.refuel_list=()=>({available:true,currency:'EUR',rows:[{id:'w1',t:Date.now()-60000,litres:25,total:50}],summary:{count:1,litres:25,cost:50,unpriced_count:0,average_price:2},total:1})})()`);
   const widths = [320, 390, 430, 768, 1280, 1440];
   for (const width of widths) {
-    await page.setViewportSize({ width, height: width > 800 ? 900 : 844 }); await page.waitForTimeout(150);
+    await page.setViewportSize({ width, height: width > 800 ? 900 : 844 }); await settled(page, 150);
     await ev(`(${C}).closeSheet(false,false,true); (${C}).open('energy')`);
     await page.waitForFunction(`!!(${R}).querySelector('.cc-sheet .en2 .en-bar')`, null, { timeout: 8000 });
-    for (const period of ['month', 'week', 'd30']) {
-      await ev(`(${R}).querySelector('.cc-sheet [data-eact="period"][data-value="${period}"]').click()`); await page.waitForTimeout(250);
+    for (const period of ['month', 'week']) {
+      await ev(`(${R}).querySelector('.cc-sheet [data-eact="period"][data-value="${period}"]').click()`); await settled(page, 250);
       const seen = {};
       for (let i = 0; i < 12; i++) {
         const tab = ['combined', 'charging', 'fuel'][i % 3];
@@ -47,7 +48,7 @@ module.exports = async page => {
 
   /* ---- other states keep the same outer geometry: loading, BEV (no fuel), error and long translated labels ---- */
   for (const width of [320, 390, 1280]) {
-    await page.setViewportSize({ width, height: width > 800 ? 900 : 844 }); await page.waitForTimeout(150);
+    await page.setViewportSize({ width, height: width > 800 ? 900 : 844 }); await settled(page, 150);
     await ev(`(${C}).closeSheet(false,false,true); (${C}).open('energy')`);
     await page.waitForFunction(`!!(${R}).querySelector('.cc-sheet .en2 .en-bar')`, null, { timeout: 8000 });
     await ev(`(${R}).querySelector('.cc-sheet [data-eact="tab:charging"]').click()`); await page.waitForTimeout(80);
@@ -66,7 +67,8 @@ module.exports = async page => {
       for (const key of ['body', 'en', 'bar']) assert.ok(Math.abs(m[key].l - ref[key].l) <= 1 && Math.abs(m[key].r - ref[key].r) <= 1, `${width}px ${name}: ${key} keeps its boundaries`);
       assert.ok(m.sw <= m.cw + 1, `${width}px ${name}: no horizontal overflow`);
       if (name.startsWith('BEV')) {
-        assert.equal(await ev(`(${R}).querySelectorAll('.cc-sheet .en-tabs button').length`), 1, 'a BEV has only the Charging tab');
+        assert.equal(await ev(`(${R}).querySelectorAll('.cc-sheet .en-tabs').length`), 0, 'a BEV has no tab bar: there is nothing to choose');
+        assert.equal(await ev(`!!(${R}).querySelector('.cc-sheet .en2 .en-step') && !!(${R}).querySelector('.cc-sheet .en2 .en-sum')`), true, 'a BEV sees its charging directly');
         assert.equal(await ev(`!(${R}).querySelector('.cc-sheet [data-eact="tab:fuel"], .cc-sheet [data-eact="tab:combined"], .cc-sheet [data-which="fuel"]')`), true, 'no fuel control is left');
       }
       await ev(`(()=>{const c=${C},h=c.hass,k=window.__st;c.data.charging=k.ch;c.data.fuel=k.fu;c.data.expenses=k.ex;h.language=k.l[0];h.locale.language=k.l[1];c.energy.error=k.err;c.paintEnergy()})()`);

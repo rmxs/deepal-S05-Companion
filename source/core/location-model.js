@@ -4,7 +4,7 @@
  * Assistant zone and says how old the reading is. It never renders, never polls, never stores and never sends
  * anything. The coordinates stay in the browser: no request, no log line, no file.
  * A missing, unknown or unavailable reading is a normal state, not an error. */
-const LOCATION_MODES = ["embed", "expand", "popup", "hero"];
+const LOCATION_MODES = ["embed", "expand", "popup", "hero", "trips"];
 /* One zoom for every surface (the map card's default_zoom and the engine's own zoom). 15 showed about 1.3 km across
  * the 348 px hero, so a street name was unreadable; 16 shows about 650 m and keeps the car in its context. The modal is
  * large enough for 16 as well, so a marker never jumps when the window opens. */
@@ -220,6 +220,13 @@ function locAgo(ms) {
   return T("{0} d ago", Math.floor(min / 1440));
 }
 
+/* What the time of a reading measures (a GPS fix or the tracker's own update) and its accuracy, in one line. */
+function locFix(m, now) {
+  const when = m.observed || m.updated, age = when ? (now || Date.now()) - Date.parse(when) : NaN;
+  const time = Number.isFinite(age) && age >= 0 ? T(m.observed ? "Last GPS fix" : "Last tracker update") + " · " + locAgo(age) : "";
+  return [time, m.accuracy !== null ? `±${Math.round(m.accuracy)} ${m.accuracyUnit}` : ""].filter(Boolean).join(" · ");
+}
+
 /* What every surface shows: the name, the icon, the tone and the small second line.
  * Unknown, unavailable and missing readings never look like a position. */
 function locView(m, now) {
@@ -250,7 +257,8 @@ function locSig(hass, c) {
 
 /* The Quick Action is shown only in Popup mode, and only when it has something to say (or hiding is off). */
 function locAction(hass, c) {
-  if (!c || !c.location_on || locMode(c) !== "popup") return false;
+  if (!c || !c.location_on) return false;
+  if (locMode(c) === "trips") return true; // its window has the trips also for a car without a position
   const m = locRead(hass, c);
   return m.status === "ok" || c.location_hide !== true;
 }

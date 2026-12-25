@@ -26,7 +26,7 @@ Everything is saved in one place. A choice you change on the card, in the Contro
 
 1. Open **Preconditioning** on the card.
 2. Move the **Temperature** bar (18–32 °C, in 0.5 °C steps) and the **Duration** bar (1–15 minutes).
-   In the card popup you can also use the temperature slider, the **Cool**, **Comfort** and **Hot** quick choices, and the **5**, **10** and **15** minute buttons. The refresh button asks the car for fresh data and keeps spinning until the new report arrives. The sliders icon at the top opens the Preconditioning page of the Companion dashboard, and tapping the notifications text opens it at the link to Notifications (administrators only).
+   In the card popup you can also use the temperature slider, the **Cool**, **Comfort** and **Warm** quick choices, and the **5**, **10** and **15** minute buttons. The refresh button asks the car for fresh data and keeps spinning until the new report arrives. The sliders icon at the top opens the Preconditioning page of the Companion dashboard, and tapping the notifications text opens it at the link to Notifications (administrators only).
 3. Press **Start preconditioning**. While it runs, the button is replaced by a countdown with a **Stop** button.
 4. Watch the status chip: **Starting**, **Verifying**, then **Active**. Press **Stop preconditioning** at any time to end it early.
 

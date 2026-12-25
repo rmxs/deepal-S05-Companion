@@ -79,7 +79,7 @@ module.exports=async page=>{
     const latin=[...seen].filter(([t])=>/^[\x20-\x7e’—–·…°]+$/.test(t)&&/[A-Za-z]{2}/.test(t)&&!values.has(t)).map(([t,w])=>t+'  @'+w);
     report[lang]={untranslated:untranslated.sort(),unknown:unknown.sort(),latin:latin.sort(),...(process.env.LANG_DUMP?{seen:[...seen].map(([t,w])=>t+'  @'+w)}:{})};
   }
-  require('fs').writeFileSync(process.env.LANG_REPORT||'language-sweep.json',JSON.stringify(report,null,1));
+  const file=process.env.LANG_REPORT||(process.env.TEST_PICTURES?'language-sweep.json':'');if(file)require('fs').writeFileSync(file,JSON.stringify(report,null,1));
   for(const [lang,r] of Object.entries(report))console.log(lang,'untranslated keys shown:',r.untranslated.length,'| English-looking unknown:',r.unknown.length);
   /* ---- Gates. Every exception below has a reason; nothing is silently skipped. ---- */
   /* 1. A text that has a translation but is shown in English fails the run, except these. */
@@ -87,15 +87,14 @@ module.exports=async page=>{
     'Choose an entity  @page chargers':'the Home Assistant selector test double (tests/ha_selector_double.js) draws this placeholder; the real selector is Home Assistant\'s own',
     'Charging complete  @page notifications':'the name of a rule in the fake activity log (stored user data, shown as saved, never translated)',
     'Free  @page history':'a charging profile NAME from the fake data (user-defined); its translated label "Free charging" is on the same page',
-    'Grid  @page history':'a charging profile NAME from the fake data (user-defined)','Home  @page history':'a charging profile NAME from the fake data (user-defined)',
+    'Home  @page history':'a charging profile NAME from the fake data (user-defined)',
     'Public  @page history':'a charging profile NAME from the fake data (user-defined)','Work  @page history':'a charging profile NAME from the fake data (user-defined)',
-    'Location  @page history':'seen once in English and once in Greek on the same page (a render before the language watcher ran, or a hidden copy); tracked as OPEN in the audit register (AUD-TST-2)',
-    'Sort by  @page history':'same as Location: both the English and the Greek label are on the page; tracked as OPEN (AUD-TST-2)',
-    'Table  @page history':'same as Location (view-switch label); tracked as OPEN (AUD-TST-2)',
   };
-  const drift=Object.entries(report).flatMap(([lang,r])=>r.untranslated.filter(t=>!Object.prototype.hasOwnProperty.call(allowed,t)).map(t=>lang+': '+t));
+  /* only for one language */
+  const allowedIn={'it: Report  @page health':'Italian for the key "Reports" (the Health reports); the key "Report" is another text, the car\'s own report (Rapporto)'};
+  const drift=Object.entries(report).flatMap(([lang,r])=>r.untranslated.filter(t=>!Object.prototype.hasOwnProperty.call(allowed,t)).map(t=>lang+': '+t)).filter(t=>!Object.prototype.hasOwnProperty.call(allowedIn,t));
   assert.equal(drift.length,0,'Translated texts shown in English:\n'+drift.join('\n'));
-  const staleAllow=Object.keys(allowed).filter(key=>!Object.values(report).some(r=>r.untranslated.includes(key)));
+  const staleAllow=[...Object.keys(allowed).filter(key=>!Object.values(report).some(r=>r.untranslated.includes(key))),...Object.keys(allowedIn).filter(key=>!report[key.slice(0,2)]?.untranslated.includes(key.slice(4)))];
   assert.equal(staleAllow.length,0,'These allowed exceptions no longer occur, remove them:\n'+staleAllow.join('\n'));
   /* 2. English-looking text with no dictionary entry. A text that stays identical in every language is either fixture data or a missing
      translation: it must be listed here with the reason. Entries marked OPEN are real gaps found by the audit, kept visible until translated. */

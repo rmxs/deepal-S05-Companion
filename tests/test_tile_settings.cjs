@@ -53,4 +53,5 @@ module.exports=async page=>{
   assert.deepEqual(chip.editor,['choose-value','more-info']);
   await require('./test_entity_picker.cjs')(page);
   console.log('PASS: Info order and custom entity order save through the settings and preview.');
+  await require('./test_info_strip.cjs')(page);
 };

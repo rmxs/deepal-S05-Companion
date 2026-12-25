@@ -20,7 +20,8 @@ from homeassistant.util import dt as dt_util
 
 from .charging import ChargingEngine, OFFLINE_LIMIT, number
 from .const import CAR_LOG_SIGNAL, DEEPAL_PLATFORM, DEFAULT_PROFILES, DEFAULT_SPIKE_JUMP, DOMAIN, ENERGY_KEYS, RANGES, SIGNAL, expected_entity, translation_key_of, update_floor, vehicle_entity
-from .pricing import calculate, odometer_distance
+from .names import EntityNames
+from .pricing import calculate
 from . import refuel as refuel_mod
 from .health import BACKLOG_LIMIT
 
@@ -97,6 +98,7 @@ class VehicleRuntime:
         self._device_id = None
         self._tk_index = {}  # (domain, translation_key) -> entity id on the vehicle's device, rebuilt on every refresh
         self.device_entities = []  # Deepal Alternative entities of the vehicle's device, for the Health sensor list
+        self.names = EntityNames(self)  # the names each sensor had, for every read of saved data
         self._resolved = {}  # logical id -> registry match ("" for none), cleared on every refresh
         self.refresh_delay = 2  # seconds of registry quiet time before mappings are rebuilt
         self.degraded_reason = None
@@ -151,6 +153,12 @@ class VehicleRuntime:
             await self.car_log.start()
         except Exception:  # the log must never block the vehicle
             _LOGGER.exception("Car log for %s could not start", self.vehicle)
+        from .trips import Trips
+        self.trips = Trips(self)
+        try:
+            await self.trips.start()
+        except Exception:  # trips must never block the vehicle
+            _LOGGER.exception("Trips for %s could not start", self.vehicle)
         from .notifications import NotificationEngine
         self.notifications = NotificationEngine(self)
         await self.notifications.start()
@@ -173,6 +181,13 @@ class VehicleRuntime:
             await self.charger_limit.start()
         except Exception:  # never block the vehicle when the charger limit cannot start
             _LOGGER.exception("Charger limit for %s could not start", self.vehicle)
+        from .departure import Departure
+        self.departure = Departure(self)  # after the cabin and the charger limit: it uses both
+        try:
+            await self.departure.start()
+        except Exception:  # never block the vehicle when a saved departure cannot load
+            _LOGGER.exception("Departure for %s could not start", self.vehicle)
+            self.departure = None
 
     async def _shutdown(self, _event):
         # A fired listen_once listener is already removed by Home Assistant; unsubscribing it again logs an error.
@@ -210,8 +225,12 @@ class VehicleRuntime:
             if e.translation_key:
                 index.setdefault((e.entity_id.split(".", 1)[0], e.translation_key), e.entity_id)
         self.device_entities = device_entities
+        since = time.time()  # taken before the new names are in use: every reading under them is later
         self._tk_index, self._resolved = index, {}
         self.entities = {role: self.resolve_entity(key) for role, key in ENERGY_KEYS.items()}
+        # Petrol range is archived only for plug-in hybrids; electric cars keep the same entity set as before.
+        if self.has_fuel():
+            self.entities["fuel_range"] = self.resolve_entity("sensor.fuel_range")
         # Optional live timer follows the same vehicle and user entity mappings.
         remaining_suffixes = ("remaining_charge_time_h_mm", "remaining_charge_time_hhmm", "remaining_charge_time_formatted", "remaining_charge_time")
         mapped = next((cfg.get("entities", {}).get("sensor." + suffix) for suffix in remaining_suffixes
@@ -222,6 +241,14 @@ class VehicleRuntime:
         costs = await self.hub.db("get", self.vehicle, "costs", {})
         if self._stopped:
             return
+        meters = [p["entity"] for p in costs.get("profiles", []) if p.get("entity") and p.get("source") != "battery"]
+        moved = await self.names.sync(meters, since)
+        if self._stopped:
+            return
+        if moved.keys() & set(meters):  # the charging profiles follow a renamed meter; receipts keep the id they stored
+            costs = await self.hub.db("get", self.vehicle, "costs", {})
+            self.signal_revision += 1
+            async_dispatcher_send(self.hass, SIGNAL, self.vehicle)
         profiles = list(costs.get("profiles", [])) + [r.get("profile", {}) for r in costs.get("sessions", {}).values()]
         self.charger_entities = {p["entity"] for p in profiles if p.get("entity") and p.get("source") != "battery"}
         if hasattr(self, "state_unsub"):
@@ -232,6 +259,8 @@ class VehicleRuntime:
             self.plan_log.refresh()
         if getattr(self, "car_log", None) is not None:
             self.car_log.refresh()
+        if getattr(self, "trips", None) is not None:
+            self.trips.refresh()
         try:
             good = await self.hub.db("last_good_readings", self.vehicle, [e for e in self.entities.values() if e])
             if self._stopped:
@@ -300,41 +329,30 @@ class VehicleRuntime:
             unit = state.attributes.get("unit_of_measurement") if state else None
             if unit is None:
                 unit = "%" if capacity else ""
-            return refuel_mod.states_series(await self._recorder_states(entity, now - refuel_mod.RECOVERY_DAYS * 86400, now), unit, capacity)
+            from .odometer import layered
+            names, start = await self.hub.read_db(lambda snap: snap.entity_names(self.vehicle, entity)), now - refuel_mod.RECOVERY_DAYS * 86400
+            series = {name: await self._recorder_states(name, start, min(now, until)) for name, _, until in names if until > start}
+            return refuel_mod.states_series(layered(names, series), unit, capacity)
         except Exception:  # noqa: BLE001 - no recorder or a failed read: the archive is still used
             _LOGGER.debug("The recorder history of %s could not be read for refuels", entity, exc_info=True)
             return []
 
-    async def _recorder_states(self, entity, start, end):
-        """(seconds, state) of one entity from Home Assistant's recorder, read in the recorder's executor."""
+    async def _recorder_states(self, entity, start, end, units=False):
+        """(seconds, state) of one entity from Home Assistant's recorder, read in the recorder's executor; with `units` also the
+        unit each state had."""
         from homeassistant.components.recorder import get_instance, history
 
         def read():
             return history.get_significant_states(self.hass, dt_util.utc_from_timestamp(start), dt_util.utc_from_timestamp(end), [entity],
-                                                  include_start_time_state=True, significant_changes_only=False, no_attributes=True)
+                                                  include_start_time_state=True, significant_changes_only=False, no_attributes=not units)
         found = await get_instance(self.hass).async_add_executor_job(read)
-        return [(item.last_changed.timestamp(), item.state) for item in (found or {}).get(entity, []) if getattr(item, "last_changed", None)]
+        return [(item.last_changed.timestamp(), item.state, *((item.attributes.get("unit_of_measurement", ""),) if units else ()))
+                for item in (found or {}).get(entity, []) if getattr(item, "last_changed", None)]
 
     async def odometer_distance(self, start, end):
-        """Kilometres driven in a period, from the archive and the recorder together (either alone is enough), or None."""
-        entity = self.entities.get("odo")
-        if not entity:
-            return None
-        readings = {}
-        try:
-            for stamp, state in await self._recorder_states(entity, start, end):
-                readings[stamp] = state
-        except Exception:  # noqa: BLE001 - no recorder or a failed read: the archive is still used
-            _LOGGER.debug("The recorder history of %s could not be read for the distance", entity, exc_info=True)
-        try:
-            archived = await self.hub.read_history(lambda snap: snap.history(self.vehicle, [entity], start, end))
-            readings.update((row["lu"], row["s"]) for row in archived.get(entity, []))
-        except Exception:  # noqa: BLE001 - a distance is an extra figure: without it the costs are still shown
-            _LOGGER.debug("The archived readings of %s could not be read for the distance", entity, exc_info=True)
-        state = self.hass.states.get(entity)
-        miles = str((state.attributes if state else {}).get("unit_of_measurement", "")).lower() in ("mi", "mile", "miles")
-        pairs = ((stamp, number(value)) for stamp, value in readings.items())
-        return odometer_distance([(stamp, km * 1.609344 if miles else km) for stamp, km in pairs if km is not None], start, end)
+        """Kilometres driven in a period, or None (odometer.py)."""
+        from .odometer import distance
+        return await distance(self, start, end)
 
     def _sync_refuel_source(self):
         """Keep only the detector of the chosen source. After a switch the old detector state is dropped and the new one
@@ -452,6 +470,7 @@ class VehicleRuntime:
         touched = {e for e in (data.get("entity_id"), data.get("old_entity_id")) if e}
         old, new = data.get("old_entity_id"), data.get("entity_id")
         if old and new and old != new:  # renamed in Home Assistant: saved references follow the new id
+            self.names.renamed.add(old)  # the refresh below compares the names; saved readings stay under the old one
             for engine in (getattr(self, "notifications", None), getattr(self, "charger_limit", None)):
                 if engine is not None:
                     self.hass.async_create_task(engine.rename_entity(old, new))
@@ -750,6 +769,7 @@ class VehicleRuntime:
         self._next_maintenance = clock + 3600
         try:
             await self.hub.db("purge_deleted", self.vehicle)  # charges removed more than UNDO_DAYS ago
+            await self.hub.db("purge_positions", self.vehicle)  # trip lines older than POSITION_DAYS
             result = await self.hub.db("maintain_storage", self.vehicle)
             if result["more"]:
                 self._next_maintenance = clock + 60
@@ -765,7 +785,7 @@ class VehicleRuntime:
         self._refresh_task = None
         if self._refuel_recovery is not None and not self._refuel_recovery.done():
             self._refuel_recovery.cancel()
-        for name in ("plan_log", "car_log"):
+        for name in ("departure", "plan_log", "car_log", "trips"):  # the departure first: it commands the others
             if getattr(self, name, None) is not None:
                 try:
                     await asyncio.wait_for(getattr(self, name).stop(), self.stop_timeout)

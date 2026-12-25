@@ -29,6 +29,19 @@ class StorageTests(unittest.TestCase):
         self.db.ensure_vehicle('typed', 'Typed', {'prefix': 's05', 'battery_entity': 'sensor.b', 'powertrain': 'phev'})
         self.assertEqual(self.db.config('typed')['config']['powertrain'], 'auto', 'Explicit Automatic survives restarts')
 
+    def test_a_damaged_vehicle_or_profile_row_never_blocks_and_is_never_overwritten(self):
+        with self.db.connect() as db:
+            db.execute("UPDATE vehicles SET config='{broken' WHERE id='car'")
+            db.execute("UPDATE views SET config='[1' WHERE vehicle='car'")
+            view = db.execute("SELECT id FROM views WHERE vehicle='car'").fetchone()[0]
+        self.db.ensure_vehicle('car', 'New name', {'prefix': 's05', 'battery_entity': 'sensor.battery'})
+        self.assertTrue(self.db.config('car')['config'] is not None)
+        self.db.view('car', 'create', name='Copy', source=view)
+        with self.db.connect() as db:
+            self.assertEqual(tuple(db.execute("SELECT name,config FROM vehicles WHERE id='car'").fetchone()), ('New name', '{broken'))
+            self.assertEqual(db.execute("SELECT config FROM views WHERE id=?", (view,)).fetchone()[0], '[1')
+            self.assertEqual(db.execute("SELECT config FROM views WHERE name='Copy'").fetchone()[0], '{}')
+
     def test_existing_vehicle_without_type_takes_the_setup_choice(self):
         self.db.ensure_vehicle('car', 'Car', {'prefix': 's05', 'battery_entity': 'sensor.battery', 'powertrain': 'ev'})
         self.assertEqual(self.db.config('car')['config']['powertrain'], 'ev')
@@ -129,7 +142,7 @@ class StorageTests(unittest.TestCase):
         self.db.initialize()
         self.assertEqual(self.db.storage_stats()['hot_readings'], 24)
         with self.db.connect() as db:
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 3)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 4)
 
     def test_backup_keeps_cold_readings_and_sessions(self):
         self.seed()

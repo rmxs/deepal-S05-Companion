@@ -14,7 +14,7 @@
 .dgtog .i { --is:20px; flex:none; } .dgtog span { flex:1; } .dgtog em { font-style:normal; font-weight:600; padding:1px 8px; border-radius:9px; background: rgba(var(--ds-ok), .16); } .dgtog { --cp-press:.985; }
 .dgsum { margin:4px 2px 10px; font-size:13px; font-weight:600; color: var(--ds-fg2); } .dgsum.ok { color: rgb(var(--ds-ok)); } .dgsum.bad { color: rgb(var(--ds-bad)); }
 .dgbody { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:0 2px; }
-.dgh { display:flex; align-items:center; gap:7px; margin:12px 2px 6px; font-size:11.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color: var(--ds-fg2); } .dgh em { font-style:normal; font-weight:600; padding:1px 7px; border-radius:9px; background: var(--ds-soft); letter-spacing:0; }
+.dgh { display:flex; align-items:center; gap:7px; margin:12px 2px 6px; font-size:11.5px; font-weight:700; color: var(--ds-fg2); } .dgh em { font-style:normal; font-weight:600; padding:1px 7px; border-radius:9px; background: var(--ds-soft); letter-spacing:0; }
 .dgh.bad { color: rgb(var(--ds-bad)); } .dgh.ok { color: rgb(var(--ds-ok)); }
 .dglist { display:grid; grid-template-columns: 1fr; gap:6px; } .dglist.ok, .dglist.na { grid-template-columns: 1fr 1fr; }
 .dgrow { --c: var(--ds-ok); display:flex; align-items:center; gap:10px; padding:8px 10px; min-height:52px; border-radius:14px; border:1px solid rgba(var(--c), .3); background: rgba(var(--c), .09); color: var(--ds-fg); text-align:left; cursor:pointer; font:inherit; -webkit-tap-highlight-color: transparent; }
@@ -34,7 +34,7 @@
 .chgbox > b { font-size:20px; color: rgb(var(--tone)); } .chgbox.beside > b { font-size:22px; }
 .chgbox.icons { gap:5px; font-size:13px; font-weight:700; } .chgbox.icons .ir { display:flex; align-items:center; gap:6px; } .chgbox.icons .i { --is:14px; color: rgb(var(--tone)); }
 .chgbox.split { gap:3px; } .chgbox.split b { font-size:16px; } .chgbox.split .l b { color: rgb(var(--tone)); }
-.chgbox.split .u { padding:0 7px; border-radius:8px; border:1px solid rgb(var(--tone)); color: rgb(var(--tone)); font-size:10.5px; font-weight:800; text-transform:uppercase; }
+.chgbox.split .u { padding:0 7px; border-radius:8px; border:1px solid rgb(var(--tone)); color: rgb(var(--tone)); font-size:10.5px; font-weight:800; }
 .chgbox[hidden] { display:none; }
 /* Car View: the socket is in a different place than in the photos and moves with the width and zoom; the charging text is tied to it (cqw = 1% of the hero width) */
 /* Car View background by time of day: dark-theme friendly skies (deep blue by day, dusk in the evening); the soft ground shadow under the car stays */
@@ -42,8 +42,8 @@
 .hero[data-style="carview"][data-sky="afternoon"] { background: radial-gradient(ellipse 60% calc(.5 * 100cqw / var(--ds-ar0, 1.4)) at 56% calc(100% - .2 * 100cqw / var(--ds-ar0, 1.4)), rgba(15,30,50,.40) 0%, rgba(15,30,50,0) 70%), linear-gradient(180deg, #17365a 0%, #2c5b8e 52%, #5683b0 100%); }
 .hero[data-style="carview"][data-sky="evening"] { background: radial-gradient(ellipse 60% calc(.5 * 100cqw / var(--ds-ar0, 1.4)) at 56% calc(100% - .2 * 100cqw / var(--ds-ar0, 1.4)), rgba(20,10,30,.45) 0%, rgba(20,10,30,0) 70%), linear-gradient(180deg, #1c1d4a 0%, #54386a 50%, #a8654f 100%); }
 .hero[data-style="carview"][data-sky^="neon"] .shade-top { opacity:.55; } .hero[data-style="carview"][data-sky^="neon"] .shade-left { opacity:.6; } .hero[data-style="carview"][data-sky^="neon"] .hero-top { text-shadow: 0 1px 6px rgba(0,0,0,.6); }
-.hero[data-style="carview"][data-sky="morning"] .shade-top, .hero[data-style="carview"][data-sky="afternoon"] .shade-top, .hero[data-style="carview"][data-sky="evening"] .shade-top { opacity:.6; }
-.hero[data-style="carview"][data-sky="morning"] .shade-left, .hero[data-style="carview"][data-sky="afternoon"] .shade-left, .hero[data-style="carview"][data-sky="evening"] .shade-left { opacity:.7; }
+.hero[data-style="carview"][data-sky="morning"] .shade-top, .hero[data-style="carview"][data-sky="afternoon"] .shade-top, .hero[data-style="carview"][data-sky="evening"] .shade-top, .hero[data-style="carview"][data-sky^="road"] .shade-top, .hero[data-style="carview"][data-sky^="bay"] .shade-top { opacity:.6; }
+.hero[data-style="carview"][data-sky="morning"] .shade-left, .hero[data-style="carview"][data-sky="afternoon"] .shade-left, .hero[data-style="carview"][data-sky="evening"] .shade-left, .hero[data-style="carview"][data-sky^="road"] .shade-left, .hero[data-style="carview"][data-sky^="bay"] .shade-left { opacity:.7; }
 .hero[data-style="carview"][data-sky="morning"] .hero-top, .hero[data-style="carview"][data-sky="afternoon"] .hero-top, .hero[data-style="carview"][data-sky="evening"] .hero-top { text-shadow: 0 1px 6px rgba(0,0,0,.45); }
 .hero[data-style="carview"] { --ds-px: calc(50% + var(--ds-cvs, 1.08) * 26.47cqw); --ds-py: calc(50% + var(--ds-cvs, 1.08) * .27cqw); }
 /* Charging scene: the details sit on and beside the wall charger, which moves with the width and zoom like the car (cqw = 1% of the hero width).
@@ -65,6 +65,9 @@
   :host([data-app]) ha-card { height:auto; min-height: calc(var(--card-page-h, 100dvh) - var(--card-pad, 0px)); box-sizing:border-box; }
   :host([data-app]) ha-card > .hero { flex:1 1 0; aspect-ratio:auto; min-height:max(230px, 32dvh); }
   :host([data-app]) .hbox { top:auto; height: calc(100cqw / var(--ds-ar0, 1.7778)); -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16%); mask-image: linear-gradient(to bottom, transparent 0, #000 16%); }
+  /* full page: the car's box sits at the bottom of a taller hero, so the top-view road and bay follow it there */
+  :host([data-app]) .sky { --cy: calc(100% - 100cqw * var(--ds-fx, 0) - 50cqw / var(--ds-ar0, 1.7778)); }
+  :host([data-app]) .sky > svg.road, :host([data-app]) .sky > svg.bay, :host([data-app]) .bayover > svg.bay { top: calc(100% - 100cqw * var(--ds-fx, 0) - 50cqw / var(--ds-ar0, 1.7778)); }
   :host([data-app]) ha-card > :not(.hero):not(.sheet) { flex:none; }
 }
 @container (max-width: 370px) { .chgbox > b, .chgbox.beside > b { font-size:17px; } .chgbox.split b { font-size:14px; } .chgbox small { font-size:10px; } }

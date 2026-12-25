@@ -108,5 +108,30 @@
         "awd": "Trazione integrale (AWD)"
       }
     }
+  },
+  "issues": {
+    "archive_damaged": {
+      "title": "Il database di Companion non è leggibile",
+      "description": "Il file del database di Companion non è leggibile, quindi Companion non si è avviato. Il file non è stato modificato. Ripristina un backup di Home Assistant che lo contiene e riavvia Home Assistant."
+    },
+    "archive_newer": {
+      "title": "Il database di Companion è di una versione più recente",
+      "description": "Il database di Companion è stato scritto da una versione più recente, quindi Companion non si è avviato. Il file non è stato modificato. Reinstalla la versione più recente o ripristina un backup precedente."
+    },
+    "archive_busy": {
+      "title": "Il database di Companion ora non si apre",
+      "description": "Il database di Companion è in uso o non è raggiungibile. Home Assistant riprova da solo. Se continua, controlla lo spazio libero sul disco e riavvia Home Assistant."
+    }
+  },
+  "exceptions": {
+    "archive_damaged": {
+      "message": "Il file del database di Companion non è leggibile, quindi Companion non si è avviato. Il file non è stato modificato. Ripristina un backup di Home Assistant che lo contiene e riavvia Home Assistant."
+    },
+    "archive_newer": {
+      "message": "Il database di Companion è stato scritto da una versione più recente, quindi Companion non si è avviato. Il file non è stato modificato. Reinstalla la versione più recente o ripristina un backup precedente."
+    },
+    "archive_busy": {
+      "message": "Il database di Companion è in uso o non è raggiungibile. Home Assistant riprova da solo. Se continua, controlla lo spazio libero sul disco e riavvia Home Assistant."
+    }
   }
 }

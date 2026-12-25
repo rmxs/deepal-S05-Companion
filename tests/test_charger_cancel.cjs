@@ -21,7 +21,7 @@ module.exports=async page=>{
   await page.waitForFunction(()=>!document.querySelector('deepal-companion-panel').costs.dirty);
   assert.notEqual(await page.evaluate(()=>JSON.stringify(window.costs)),saved,'Picker changes autosave');
   await page.evaluate(()=>window.failCostSave=true);if(!(await home.evaluate(n=>n.open)))await home.locator('summary').click();await home.locator('[name=price]').fill('0.99');
-  await page.waitForFunction(()=>document.querySelector('deepal-companion-panel').costs.message.includes('failed'));
+  await page.waitForFunction(()=>document.querySelector('deepal-companion-panel').costs.message.includes('Failed to save changes'));
   assert.equal(await panel.evaluate(root=>root.costs.dirty),true,'A failed autosave keeps the change pending');
   await page.evaluate(()=>window.failCostSave=false);if(!(await home.evaluate(n=>n.open)))await home.locator('summary').click();await home.locator('[name=price]').fill('0.98');
   await page.waitForFunction(()=>!document.querySelector('deepal-companion-panel').costs.dirty&&window.costs.profiles[0].price===.98);

@@ -327,6 +327,27 @@ class CarLogTests(unittest.TestCase):
         self.assertGreaterEqual(data["rows"][0]["time"], data["rows"][1]["time"])
         self.assertEqual(data["retention_days"], 30)
 
+    def test_one_day_with_the_state_at_its_start(self):
+        hass, runtime, log = build()
+        runtime.car_log = log
+        runtime.preconditioning = SimpleNamespace(history=[])
+        start = (time.time() // 86400 - 3) * 86400
+
+        def row(ident, offset, kind, title):
+            return {"id": ident, "time": start + offset, "cat": "security", "kind": kind, "title": title, "sev": "info", "icon": "", "origin": "direct"}
+        log.rows.clear()
+        log.rows.extend([row("a", -9000, "locked", "Doors locked"), row("b", -8000, "unlocked", "Doors unlocked"), row("c", -7000, "trunk_open", "Trunk opened"),
+                       row("d", -6000, "trunk_closed", "Trunk closed"), row("e", 0, "door_open", "Front left door opened"), row("f", 500, "locked", "Doors locked"),
+                       row("g", 1000, "window_open", "Rear left window opened"), row("h", 2000, "window_closed", "Rear left window closed"),
+                       row("i", 2001, "door_closed", "Rear left door closed"), row("j", 86400, "unlocked", "Doors unlocked")])
+        data = asyncio.run(car_log.view(runtime, {"range": "today", "start": start, "end": start + 86400, "limit": 100}))
+        self.assertEqual([r["id"] for r in data["rows"]], ["i", "h", "g", "f", "e"], "the day only, midnight included, the next midnight not; a window opened alone keeps its closing")
+        self.assertEqual({r["id"] for r in data["carry"]}, {"b", "d"}, "the last known state of each part before the day")
+        first = asyncio.run(car_log.view(runtime, {"start": start, "end": start + 86400, "limit": 2}))
+        self.assertTrue(first["more"])
+        self.assertNotIn("carry", asyncio.run(car_log.view(runtime, {"range": "30"})))
+        self.assertTrue(asyncio.run(car_log.view(runtime, {"range": "30", "start": "x", "end": start}))["rows"], "a wrong day falls back to the range")
+
     def test_archived_charges_fill_the_time_before_the_log(self):
         hass, runtime, log = build()
         runtime.car_log = log

@@ -30,10 +30,13 @@ const EXCEPTIONS = [
   { file: "source/styles/card-action-rows.css", values: "*", reason: "photographic scrims" },
   { file: "source/core/vehicle-geometry.js", values: "*", reason: "fixed vehicle artwork geometry colours" },
   { file: "source/core/vehicle-layout.js", values: "*", reason: "fixed vehicle body artwork" },
+  { file: "source/styles/card-xmas.css", values: "*", reason: "fixed holiday-scene artwork and its button on the photograph" },
+  { file: "source/companion-xmas.js", values: "*", reason: "fixed holiday-scene artwork (lamps, bulbs, cable, snow)" },
+  { file: "source/ui/road-scene.js", values: "*", reason: "fixed top-view artwork (road by day and night, lamps, parking floor, charger cable)" },
   { file: "source/ui/icons.js", values: "*", reason: "fixed icon artwork stroke defaults" },
   { file: "source/cost-design.html", values: "*", reason: "compile-time design source; the build maps every colour, and the generated costCss is checked below for a literal that escaped" },
   { file: "source/core/defaults.js", values: "*", reason: "user-editable level and airflow defaults; tests/test_colour_tokens.cjs checks the ones that mirror a token" },
-  { file: "source/card.js", values: ["#ffe9bf", "#f4f8ff", "#9fb3c8", "#8fb0d2", "#ffb871", "#ffb98a", "#ffcfa8", "#8a5f86", "#eaf0ff", "#7f9ad8", "#8fb0ff", "#35508f", "#737373", "#7a7a7a", "#E20074", "#ef7777", "rgb(255,120,0)", "rgb(255,150,50)", "rgb(255,170,80)", "rgba(112,20,26,.95)", "#202226"], reason: "fixed Car View sky (SKY_PH), neon scene (NFX) and the single last-resort card surface when Home Assistant defines no card background; not a reusable palette" },
+  { file: "source/card.js", values: ["#737373", "#7a7a7a", "#E20074", "#ef7777", "rgb(255,120,0)", "rgb(255,150,50)", "rgb(255,170,80)", "rgba(112,20,26,.95)", "#202226"], reason: "fixed Car View sky (SKY_PH), neon scene (NFX) and the single last-resort card surface when Home Assistant defines no card background; not a reusable palette" },
   { file: "source/styles/settings.css", values: ["#00dcff", "#ff28b9"], reason: "fixed neon loading effect" },
   { file: "custom_components/deepal_companion/frontend/companion-precondition.js", values: ["#38bdf8", "#ff6a4d", "#101512"], reason: "fixed icon artwork stroke defaults" },
   { file: "custom_components/deepal_companion/frontend/precondition-controls.js", values: ["#101512"], reason: "fixed icon/vehicle ink artwork" },
@@ -62,6 +65,7 @@ const BLOCKS = [
   /\/\*ui:begin\*\/[\s\S]*?\/\*ui:end\*\//g,
   /\/\*accentcopy:begin\*\/[\s\S]*?\/\*accentcopy:end\*\//g,
   /\/\*product:begin\*\/[\s\S]*?\/\*product:end\*\//g,
+  /\/\*lightwindow:begin\*\/[\s\S]*?\/\*lightwindow:end\*\//g,
 ];
 const strip = (text) => BLOCKS.reduce((t, re) => t.replace(re, ""), text).replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
 

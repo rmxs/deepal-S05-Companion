@@ -108,5 +108,30 @@
         "awd": "Allradantrieb (AWD)"
       }
     }
+  },
+  "issues": {
+    "archive_damaged": {
+      "title": "Die Companion-Datenbank kann nicht gelesen werden",
+      "description": "Die Datenbankdatei von Companion kann nicht gelesen werden, deshalb ist Companion nicht gestartet. Die Datei wurde nicht verändert. Stelle eine Home-Assistant-Sicherung wieder her, die sie enthält, und starte Home Assistant neu."
+    },
+    "archive_newer": {
+      "title": "Die Companion-Datenbank stammt aus einer neueren Version",
+      "description": "Die Companion-Datenbank wurde von einer neueren Version geschrieben, deshalb ist Companion nicht gestartet. Die Datei wurde nicht verändert. Installiere die neuere Version wieder oder stelle eine ältere Sicherung wieder her."
+    },
+    "archive_busy": {
+      "title": "Die Companion-Datenbank lässt sich gerade nicht öffnen",
+      "description": "Die Companion-Datenbank wird verwendet oder ist nicht erreichbar. Home Assistant versucht es von selbst erneut. Bleibt das so, prüfe den freien Speicherplatz und starte Home Assistant neu."
+    }
+  },
+  "exceptions": {
+    "archive_damaged": {
+      "message": "Die Datenbankdatei von Companion kann nicht gelesen werden, deshalb ist Companion nicht gestartet. Die Datei wurde nicht verändert. Stelle eine Home-Assistant-Sicherung wieder her, die sie enthält, und starte Home Assistant neu."
+    },
+    "archive_newer": {
+      "message": "Die Companion-Datenbank wurde von einer neueren Version geschrieben, deshalb ist Companion nicht gestartet. Die Datei wurde nicht verändert. Installiere die neuere Version wieder oder stelle eine ältere Sicherung wieder her."
+    },
+    "archive_busy": {
+      "message": "Die Companion-Datenbank wird verwendet oder ist nicht erreichbar. Home Assistant versucht es von selbst erneut. Bleibt das so, prüfe den freien Speicherplatz und starte Home Assistant neu."
+    }
   }
 }

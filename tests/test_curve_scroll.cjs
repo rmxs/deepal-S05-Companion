@@ -54,4 +54,33 @@ module.exports=async page=>{
   }
   assert.deepEqual(moved,[],'The page moved while the live curve refreshed:\n'+moved.join('\n'));
   assert.equal(await page.evaluate(()=>window.serviceCalls.length),0,'No vehicle command is ever sent');
+
+  /* 2.1.4 review: a zoom kept from an earlier charge must not leave the plot empty when a new charge replaces the data */
+  {
+    const size=await page.viewportSize();
+    await page.setViewportSize({width:390,height:760});
+  const r=await page.evaluate(async()=>{
+    const module=await import('/deepal_companion/frontend/charging-curve.js');
+    const wrap=document.createElement('div');wrap.id='live';wrap.style.cssText='position:fixed;left:10px;top:10px;width:370px;z-index:2147483000;background:#232528;padding:8px';document.body.append(wrap);
+    const states=window.testHass.states;let t=Date.now()-3600000;
+    const readHass={states,companionRequest:async()=>({}),callWS:async m=>{if(m.type!=='history/history_during_period')return{};const rows={};const b=m.entity_ids.find(i=>i.endsWith('battery_level')),a=m.entity_ids.find(i=>i.endsWith('ac_charge_current')),d=m.entity_ids.find(i=>i.endsWith('dc_charge_current'));
+      const k=window.__k||3600000;rows[b]=[{lu:t/1000,s:'20'},{lu:(t+k/3)/1000,s:'35'},{lu:(t+2*k/3)/1000,s:'55'},{lu:(t+k)/1000,s:'79'}];rows[a]=[{lu:t/1000,s:'8'},{lu:(t+k/6)/1000,s:'10'},{lu:(t+k/3)/1000,s:'16'},{lu:(t+2*k/3)/1000,s:'16'},{lu:(t+k)/1000,s:'0'}];rows[d]=[{lu:t/1000,s:'0'}];return rows;}};
+    const card={_c:{charge_curve_gap:15,order:['curve']},_companion:'car',_previewMode:'live',_hass:readHass,_id:id=>'sensor.s05_'+id.replace('sensor.',''),_n:id=>Number(states[card._id(id)]?.state)||0,_s:id=>states[card._id(id)]?.state||''};
+    const live=module.mountCurve(card,null,wrap);live.update();
+    for(let i=0;i<50&&!wrap.querySelector('.curve-chart');i++)await new Promise(r=>setTimeout(r,100));await new Promise(r=>setTimeout(r,300));
+    const svg=()=>wrap.querySelector('.curve-chart'),dom=()=>svg()?({start:+svg().dataset.start,end:+svg().dataset.end,len:wrap.innerHTML.length}):({none:true,html:wrap.innerHTML.slice(0,200)});
+    const first=dom();if(first.none)return {first};const b=svg().getBoundingClientRect();
+    for(let i=0;i<10;i++){svg().dispatchEvent(new WheelEvent('wheel',{deltaY:-200,ctrlKey:true,clientX:svg().getBoundingClientRect().x+20,clientY:b.y+b.height/2,bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,40));}
+    await new Promise(r=>setTimeout(r,150));const zoomed=dom();
+    /* a NEW charge, 2 h later, replaces the data (same car, sensor state changes) */
+    window.__k=1500000;t=Date.now()-1500000;const ac=card._id('sensor.ac_charge_current');states[ac]={...(states[ac]||{}),state:String(Number(states[ac]?.state||0)+1)};
+    live.update();await new Promise(r=>setTimeout(r,1500));const after=dom();
+
+    wrap.remove();live.destroy();return {zoomed,after,dataStart:t,dataEnd:t+1500000};
+  });
+    assert(r.zoomed.end<r.dataStart,'the viewport was zoomed into the old charge');
+    assert(r.after.start>=r.dataStart-1000&&r.after.end<=r.dataEnd+1000&&r.after.start<r.after.end,'a new charge shows whole again ('+JSON.stringify(r)+')');
+    await page.setViewportSize(size);
+  }
+
 };

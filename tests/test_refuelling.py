@@ -44,9 +44,11 @@ class DetectionTests(unittest.TestCase):
         self.assertEqual((record["volume_before"], record["volume_after"]), (12.4, 43.8))
         self.assertEqual(record["id"], refuel.event_id(T0 + 60 * MIN))
 
-    def test_a_temporary_spike_never_confirms(self):
-        _, found = run([(0, 20), (5, 48), (6, 20.1), (30, 19.9), (40, 0), (41, 19.8), (50, 19.7)])
-        self.assertEqual(found, {})
+    def test_rises_that_are_not_refuels(self):
+        for name, readings in (("a temporary spike", [(0, 20), (5, 48), (6, 20.1), (30, 19.9), (40, 0), (41, 19.8), (50, 19.7)]),
+                               ("small rises and sloshing", [(0, 30), (5, 33), (6, 29), (7, 32.5), (8, 30.2), (9, 34.4), (10, 30)])):
+            with self.subTest(name):
+                self.assertEqual(run(readings)[1], {})
 
     def test_several_increases_of_one_refuel_give_one_record(self):
         _, found = run([(0, 10), (1, 10), (30, 18), (31, 26), (32, 35), (33, 41.5), (40, 41.4), (200, 40)])
@@ -77,10 +79,6 @@ class DetectionTests(unittest.TestCase):
         self.assertIsNone(refuel.reading("40", "gal"))
         self.assertEqual(refuel.reading("40", "L"), 40.0)
         _, found = run([(0, 12.4), (5, "unavailable"), (6, "unknown"), (10, 12.4)])
-        self.assertEqual(found, {})
-
-    def test_small_rises_and_sloshing_are_not_refuels(self):
-        _, found = run([(0, 30), (5, 33), (6, 29), (7, 32.5), (8, 30.2), (9, 34.4), (10, 30)])
         self.assertEqual(found, {})
 
     def test_small_genuine_refuel_is_found(self):
@@ -220,6 +218,19 @@ class StorageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.db.create_refuel("car", (T0 + 86400 * 5) * 1000, 20, 35, now=T0)  # in the future
         self.assertEqual(self.db.refuels("other"), [])  # vehicles are kept apart
+
+    def test_the_same_refuel_sent_twice_is_kept_once(self):
+        at = (T0 - 20 * 86400) * 1000
+        first = self.db.create_refuel("car", at, 20, 35.6, "EUR", now=T0 + 3600)["row"]
+        for force in (False, True):
+            again = self.db.create_refuel("car", at, 20, 35.6, "EUR", force=force, now=T0 + 3717)["row"]
+            self.assertEqual(again["id"], first["id"])
+        self.assertEqual(len(self.db.refuels("car")), 1)
+        unpriced = self.db.create_refuel("car", at, 20, None, now=T0 + 3823)["row"]
+        self.assertNotEqual(unpriced["id"], first["id"], "another total is another refuel")
+        self.assertEqual(self.db.create_refuel("car", at, 20, None, now=T0 + 3931)["row"]["id"], unpriced["id"])
+        self.db.remove_refuel("car", first["id"], "delete", first["revision"])
+        self.assertNotEqual(self.db.create_refuel("car", at, 20, 35.6, "EUR", now=T0 + 4049)["row"]["id"], first["id"], "a deleted one does not count")
 
     def test_summary_uses_effective_litres_and_only_priced_litres_for_the_average(self):
         self.detect()
@@ -471,12 +482,12 @@ class MigrationTests(unittest.TestCase):
                 conn.execute("PRAGMA user_version=2")
             upgraded = Database(path)
             upgraded.initialize()
-            self.assertEqual(upgraded.schema_version(), 3)
+            self.assertEqual(upgraded.schema_version(), 4)
             self.assertEqual(upgraded.get("car", "costs"), {"profiles": [], "sessions": {"1": {"total": 3}}})
             self.assertEqual([s["id"] for s in upgraded.sessions("car")], ["s1"])
             self.assertEqual(upgraded.refuels("car"), [])
             with closing(sqlite3.connect(path)) as conn:
-                conn.execute("PRAGMA user_version=4")
+                conn.execute("PRAGMA user_version=5")
                 conn.commit()
             with self.assertRaises(RuntimeError):
                 Database(path).initialize()

@@ -393,10 +393,11 @@ const CONTROLS_CSS = `
 :is(.btn1,.btn2,.mt .btn,.enpanel .cc-button):disabled{opacity:.45;cursor:default}
 :is(.btn1,.btn2,.mt .btn,.enpanel .cc-button):focus-visible{outline:2px solid var(--cp-accent);outline-offset:2px}
 :is(.btn1,.btn2,.mt .btn,.enpanel .cc-button) :is(.i,ha-icon){--is:18px;--mdc-icon-size:18px}
-.mt .tabs,.enpanel .en-cost-tabs,.enpanel .cct-mode{display:flex;gap:4px;box-sizing:border-box;padding:3px;border:1px solid var(--cp-off-line,var(--divider-color));border-radius:var(--cp-ctl-r,12px);background:var(--cp-off-bg)}
-:is(.mt .tabs,.enpanel .en-cost-tabs,.enpanel .cct-mode)>button{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:1 1 0;min-width:0;min-height:38px;padding:4px 12px;border:0;border-radius:calc(var(--cp-ctl-r,12px) - 3px);background:transparent;color:var(--ds-fg2,var(--secondary-text-color));font:inherit;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-:is(.mt .tabs,.enpanel .en-cost-tabs,.enpanel .cct-mode)>button:is([aria-pressed=true],[aria-selected=true]){background:var(--cp-on-bg);color:var(--cp-accent-text,var(--cp-accent));box-shadow:inset 0 0 0 1px var(--cp-on-line)}
-:is(.mt .tabs,.enpanel .en-cost-tabs,.enpanel .cct-mode)>button:focus-visible{outline:2px solid var(--cp-accent);outline-offset:-2px}
+.mt .tabs,.enpanel .en-cost-tabs{display:flex;gap:4px;box-sizing:border-box;padding:3px;border:1px solid var(--cp-off-line,var(--divider-color));border-radius:var(--cp-ctl-r,12px);background:var(--cp-off-bg)}
+:is(.mt .tabs,.enpanel .en-cost-tabs)>button{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:1 1 0;min-width:0;min-height:38px;padding:4px 12px;border:0;border-radius:calc(var(--cp-ctl-r,12px) - 3px);background:transparent;color:var(--ds-fg2,var(--secondary-text-color));font:inherit;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+:is(.mt .tabs,.enpanel .en-cost-tabs)>button{position:relative}:is(.mt .tabs,.enpanel .en-cost-tabs)>button::before{content:"";position:absolute;inset:-3px -2px}
+:is(.mt .tabs,.enpanel .en-cost-tabs)>button:is([aria-pressed=true],[aria-selected=true]){background:var(--cp-on-bg);color:var(--cp-accent-text,var(--cp-accent));box-shadow:inset 0 0 0 1px var(--cp-on-line)}
+:is(.mt .tabs,.enpanel .en-cost-tabs)>button:focus-visible{outline:2px solid var(--cp-accent);outline-offset:-2px}
 `;
 /* Shared header for all sheets (Settings, Notifications, Diagnostics, Energy): icon + title + close */
-const sheetHd = (icon, title, sub = "") => `<div class="hd sh"><span class="eic">${ico(icon)}</span><div class="ttl"><h3>${esc(title)}</h3>${sub ? `<small class="ver">${esc(sub)}</small>` : ""}</div><button class="x" data-close aria-label="Close">${ico("close")}</button></div>`;
+const sheetHd = (icon, title, sub = "") => `<div class="hd sh"><span class="eic">${ico(icon)}</span><div class="ttl"><h3>${esc(KIT.soft(title))}</h3>${sub ? `<small class="ver">${esc(sub)}</small>` : ""}</div><button class="x" data-close aria-label="Close">${ico("close")}</button></div>`;

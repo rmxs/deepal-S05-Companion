@@ -1,6 +1,7 @@
 const assert = require('assert');
 const path = require('path');
-const shot = name => path.join(__dirname, '..', 'screenshots', name);
+const fs = require('fs');
+const picture = require('./picture.cjs');
 /* Focused regression for the additive Control Center and its stabilisation work:
    - the legacy panel keeps its default landing page and every destination;
    - the Overview shows the backend's own figures, the canonical preconditioning state and the Car logs grouping;
@@ -39,6 +40,7 @@ module.exports = async page => {
       charger_limit_set: () => charger(),
       /* The backend's plan_set: an enabled Until full save is recorded as its request, every other save as the schedule command. */
       plan_set: d => { if (d.no_end && d.enabled) { window.serviceCalls.push(['plan_set', 'no_end', { start_time: d.start_time }]); return { ok: true }; } if (d.until_full && d.enabled) { window.serviceCalls.push(['plan_set', 'until_full', d]); return { ok: true }; } window.serviceCalls.push(['deepal', 'set_charge_schedule', { start_time: d.start_time, end_time: d.end_time, enabled: d.enabled }]); return { ok: true }; },
+      plan_read: d => { window.planReads = (window.planReads || 0) + 1; return window.pageMocks.plan_debug_get(d); },
       plan_debug_get: () => ({ available: true, pending: false, plans: [{ id: 'plan-1', start: '23:00', end: '07:00', days: [0, 1, 2, 3, 4] }], active: [], shown: 'plan-1', switch: null, mismatch: false, log: [], retention_days: 30, now: nowMs / 1000 }),
       /* The owner's car logs: several changes of one parking session, one whole charge, one other event. */
       car_log_get: () => ({
@@ -239,9 +241,12 @@ module.exports = async page => {
   assert.deepEqual(order.map(entry => entry.split(':')[0]), ['bad', 'bad', 'warn'], 'problems are listed before warnings: ' + order.join(', '));
   assert.equal(order[2], 'warn:mdi:ev-station', 'the charger warning follows the two problems');
   /* The widget's own period segmented control drives the figures, and back again. */
-  await click('[data-act="period:d30"]');
+  /* Last 30 days lives inside Custom, on the Overview and in the workspace alike */
+  assert.deepEqual(await page.evaluate(`[...(${root()}).querySelectorAll('.w-energy [data-act^="period:"]')].map(b => b.dataset.act)`), ['period:week', 'period:month', 'period:custom'], 'Week, Month, Custom');
+  const last30 = async (opener, scope) => { await click(opener); await page.waitForFunction(sel => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector(sel), scope + ' [data-quick]'); await click(scope + ' [data-quick]'); };
+  await last30('[data-act="period:custom"]', '.w-energy');
   await page.waitForFunction(() => /31\.5/.test(document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.w-energy .hero')?.textContent || ''));
-  assert.equal(await page.evaluate(`(${root()}).querySelector('[data-act="period:d30"]').getAttribute('aria-pressed')`), 'true', 'the chosen period is the pressed segment');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('[data-act="period:custom"]').getAttribute('aria-pressed')`), 'true', 'the chosen period is the pressed segment');
   await click('[data-act="period:month"]');
   await page.waitForFunction(() => /24\.7/.test(document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.w-energy .hero')?.textContent || ''));
   /* BUG-01: the maintenance summary and the Next service tile come from the same snapshot. */
@@ -270,6 +275,19 @@ module.exports = async page => {
   assert.match(activity, /Parked & secured/, 'a parking session is one grouped entry');
   assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.w-activity .ev-row').length`), 3, 'three meaningful groups, not six raw changes');
   assert.equal(await page.evaluate(`(${root()}).querySelector('.w-activity .ev-stamp')?.textContent?.replace(/[^0-9]/g, '').length > 5`), true, 'a grouped entry carries a real timestamp');
+  /* An entry of another day says which day; a time alone reads as today. An error message stays until its own × is pressed. */
+  assert.deepEqual(await page.evaluate(() => {
+    const cc = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'), box = document.createElement('div');
+    const today = cc.dayKey(Date.now()), keep = cc.data.activity, noon = days => cc.dayKey(today - days * 86400000 + 43200000) + 43200000, old = noon(4);
+    const days = time => { cc.data.activity = { ...keep, rows: keep.rows.map(row => ({ ...row, time: time / 1000 })) }; box.innerHTML = cc.activityMarkup(); cc.data.activity = keep; return [...new Set([...box.querySelectorAll('.ev-stamp')].map(e => e.querySelector('small')?.textContent || ''))]; };
+    return [days(today + 1000), days(noon(1)), days(old)[0] === window.__DEEPAL_COMPANION_UI.format(cc.hass).dm(old), /\d/.test(days(old)[0])];
+  }), [[''], ['Yesterday'], true, true], 'Recent activity names the day of an older entry');
+  assert.deepEqual(await page.evaluate(() => {
+    const cc = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'), x = () => cc.shadowRoot.querySelector('.cc-toast-x');
+    cc.toastShow('Saved', 'success'); const plain = !x();
+    cc.toastShow('No answer', 'error'); const label = x().getAttribute('aria-label'), r = x().getBoundingClientRect(); x().click();
+    return [plain, label, r.width >= 36 && r.height >= 36, cc.shadowRoot.querySelector('.cc-toast').hidden];
+  }), [true, 'Close', true, true], 'an error message can be closed');
   /* BUG-05: the switch has a visible track and a thumb, and the accent is present at all. */
   const toggle = await page.evaluate(() => {
     const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot;
@@ -282,7 +300,7 @@ module.exports = async page => {
   assert.match(toggle.thumb, /20px/, 'the thumb is visible');
   assert.notEqual(toggle.background, 'rgba(0, 0, 0, 0)', 'the off track is visible, not transparent');
   assert.match(toggle.accent, /rgb\(/, 'the accent colour resolves');
-  await page.screenshot({ path: shot('cc-desktop-overview.png'), fullPage: true });
+  await picture(page, 'screenshots/cc-desktop-overview.png');
 
   /* Inline control: one authoritative write that keeps the stored rules. */
   await click('[data-toggle="notif-master"]');
@@ -326,6 +344,13 @@ module.exports = async page => {
   assert.deepEqual(ruleValue.rules.find(rule => rule.id === 'charge_done').devices, ['notify.mobile_app_phone'], 'the phones are kept');
   await wait(() => { const input = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('[data-toggle="rule:charge_done"]'); return input && !input.disabled && input.checked === false; });
   assert.match(await read('.w-notify'), /1 phone selected/, 'one phone is singular');
+  /* Undo puts the switch back with one more save and offers no second Undo; then the switch is used again. */
+  const undo = () => page.evaluate(() => { const b = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-toast:not([hidden]) button'); if (!b || !b.getClientRects().length || getComputedStyle(b).pointerEvents === 'none') return undefined; const text = b.textContent; b.click(); return text; });
+  const ruleSaves = () => page.evaluate(() => window.calls.filter(call => call.op === 'notifications_set').map(call => (call.data || call).value.ui.events.charge_done.on));
+  assert.equal(await undo(), 'Undo', 'the message offers Undo');
+  await page.waitForFunction(() => window.calls.filter(call => call.op === 'notifications_set').length === 2); await page.waitForTimeout(150);
+  assert.deepEqual([await ruleSaves(), await undo()], [[false, true], undefined], 'Undo saves the earlier choice once');
+  await click('[data-toggle="rule:charge_done"]'); await page.waitForFunction(() => window.calls.filter(call => call.op === 'notifications_set').length === 3); await page.waitForTimeout(150);
 
   const canon = () => `(${root()}).querySelector('.cc-sheet .canon')?.shadowRoot`;
   /* P5 WS05 native Alert Center: Overview, Rules, Delivery and Quiet hours in the Control Center's own styles, one
@@ -342,12 +367,12 @@ module.exports = async page => {
   assert.equal(await page.evaluate(`!${sheetSel('.canon')}`), true, 'the Alert Center is native, not the embedded page');
   assert.deepEqual(await page.evaluate(() => window.calls.filter(call => /_set$|_save$|_test$/.test(call.op || '')).map(call => call.op)), [], 'opening the Alert Center writes nothing');
   assert.match(await page.evaluate(`${sheetSel('.ac')}.textContent`), /Current iPhone/, 'the overview names the chosen phone');
-  await page.screenshot({ path: shot('cc-alert-center.png') });
+  await picture(page, 'screenshots/cc-alert-center.png', {});
   await acClick('[data-ac-tab="rules"]');
   await acWait('rules');
   assert.ok(await page.evaluate(`(${root()}).querySelectorAll('.cc-sheet .ac-rule').length`) > 5, 'every rule of this car is listed');
-  assert.ok(await page.evaluate(`(${root()}).querySelectorAll('.cc-sheet .ac-h').length`) >= 3, 'rules are grouped by category');
-  await page.screenshot({ path: shot('cc-alert-rules.png') });
+  assert.ok(await page.evaluate(`(${root()}).querySelectorAll('.cc-sheet [data-ac-cat]').length`) >= 3, 'rules are grouped by category');
+  await picture(page, 'screenshots/cc-alert-rules.png', {});
   /* one rule switch: one save, the other preferences and the phones are kept */
   const beforeRule = await page.evaluate(() => structuredClone(window.localNotifications));
   await acClick('[data-ac-toggle="rule:plugged_idle"]');
@@ -409,7 +434,7 @@ module.exports = async page => {
   set = await lastSet();
   assert.equal(set.value.ui.quiet.mode, 'skip', 'the quiet mode is saved');
   assert.ok(set.value.rules.filter(rule => rule.preset).every(rule => rule.quiet.mode === 'skip'), 'every rule carries the quiet hours');
-  await page.screenshot({ path: shot('cc-alert-quiet.png') });
+  await picture(page, 'screenshots/cc-alert-quiet.png', {});
   assert.equal(await page.evaluate(() => window.calls.filter(call => call.op === 'notifications_test').length + window.serviceCalls.length - window.__acServices), 0, 'nothing is sent');
   await closeSheet();
   assert.equal(await page.evaluate(`!(${root()}).querySelector('.cc-sheet .ac-foot')`), true, 'closing removes the editor footer');
@@ -436,14 +461,14 @@ module.exports = async page => {
     /* Off, chosen deliberately with the Off preset, is its own stop: empty track, neutral thumb, named Off, and not a 50 % target. */
     await click('.cc-sheet .ct-presets [data-v="0"]');
     const ctOff = await ctState();
-    assert.deepEqual({ value: ctOff.value, off: ctOff.off, text: ctOff.text, readout: ctOff.readout, apply: ctOff.apply }, { value: '45', off: 'true', text: 'Off', readout: 'Off', apply: false }, 'Off sits on the Off stop below 50 %: ' + JSON.stringify(ctOff));
+    assert.deepEqual({ value: ctOff.value, off: ctOff.off, text: ctOff.text, readout: ctOff.readout, apply: ctOff.apply }, { value: '45', off: 'true', text: 'None', readout: 'None', apply: false }, 'Off sits on the Off stop below 50 %: ' + JSON.stringify(ctOff));
     assert.equal(parseFloat(ctOff.fill), 0, 'the Off stop has an empty track, so Off never looks like 50 %');
     await page.evaluate(() => { window.calls.length = 0; const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const r = root.querySelector('.cc-sheet input[data-ed="target"]'); r.value = '47'; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); });
-    assert.equal((await ctState()).readout, 'Off', 'dragging inside the Off stop (45–47) stays Off');
+    assert.equal((await ctState()).readout, 'None', 'dragging inside the Off stop (45–47) stays Off');
     await key('ArrowRight');
     assert.deepEqual([(await ctState()).readout, (await ctState()).value, (await ctState()).off], ['50%', '50', 'false'], 'one deliberate step up from Off is the lowest target, 50 %');
     await key('ArrowLeft');
-    assert.deepEqual([(await ctState()).readout, (await ctState()).value, (await ctState()).off], ['Off', '45', 'true'], 'one step down from 50 % is Off again');
+    assert.deepEqual([(await ctState()).readout, (await ctState()).value, (await ctState()).off], ['None', '45', 'true'], 'one step down from 50 % is Off again');
     await page.evaluate(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const r = root.querySelector('.cc-sheet input[data-ed="target"]'); r.value = '46'; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); });
     assert.equal((await ctState()).value, '45', 'a position inside the Off stop is placed on the Off stop when released');
     await page.evaluate(() => { window.calls.length = 0; const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const range = root.querySelector('.cc-sheet input[data-ed="target"]'); range.value = '80'; range.dispatchEvent(new Event('input', { bubbles: true })); range.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -463,14 +488,14 @@ module.exports = async page => {
     for (let i = 0; i < 7; i++) await key('ArrowLeft');
     assert.equal((await ctState()).readout, '50%', 'the lowest target is 50 %');
     await key('ArrowLeft');
-    assert.deepEqual([(await ctState()).readout, (await ctState()).value, (await ctState()).off], ['Off', '45', 'true'], 'one more step is Off');
+    assert.deepEqual([(await ctState()).readout, (await ctState()).value, (await ctState()).off], ['None', '45', 'true'], 'one more step is Off');
     await key('ArrowRight'); await key('ArrowRight');
     assert.equal((await ctState()).readout, '55%', 'and up again by 5 %');
     for (let i = 0; i < 8; i++) await key('ArrowRight');
     assert.equal((await ctState()).readout, '95%');
     await key('ArrowRight');
     assert.equal((await ctState()).readout, '96%', 'above 95 % the step is 1 %');
-    await page.screenshot({ path: shot('cc-charge-limit.png') });
+    await picture(page, 'screenshots/cc-charge-limit.png', {});
     await click('.cc-sheet [data-act="sheet:cancel"]');
     await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
     assert.deepEqual(await writes(), [], 'Cancel writes nothing');
@@ -481,7 +506,7 @@ module.exports = async page => {
     const SHOTS = !!process.env.INTEL_SHOTS, sheet = sel => `(${root()}).querySelector('.cc-sheet ${sel}')`;
     const center = "document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center')";
     const click = async selector => { const hit = await page.evaluate(`(() => { const e = (${root()}).querySelector(${JSON.stringify(selector)}); if (e) e.click(); return !!e; })()`); assert.ok(hit, 'missing ' + selector); };
-    const shoot = async name => { if (SHOTS) { const tall = /^(range|heating-needed|cooling-needed|outdated|unavailable|card-list|light|narrow|sched-enabled|sched-disabled)$/.test(name), keep = tall ? page.viewportSize() : null; if (tall) await page.setViewportSize({ width: 430, height: 1500 }); await page.waitForTimeout(400); await page.screenshot({ path: shot('intel-' + name + '.png') }); if (tall) await page.setViewportSize(keep); } };
+    const shoot = async name => { if (SHOTS) { const tall = /^(range|heating-needed|cooling-needed|outdated|unavailable|card-list|light|narrow|sched-enabled|sched-disabled)$/.test(name), keep = tall ? page.viewportSize() : null; if (tall) await page.setViewportSize({ width: 430, height: 1500 }); await page.waitForTimeout(400); await page.screenshot({ path: path.join(__dirname, '..', 'screenshots', 'intel-' + name + '.png') }); if (tall) await page.setViewportSize(keep); } };
     const cabin = async (temperature, status = 'ok') => { await page.evaluate(`(() => { const c = ${center}; c.data.precondition = { ...c.data.precondition, cabin: { temperature: ${JSON.stringify(temperature)}, status: ${JSON.stringify(status)} } }; c.paintEditor(); })()`); };
     const text = sel => page.evaluate(`${sheet(sel)}?.textContent.replace(/\\s+/g, ' ').trim() || ''`);
     const has = sel => page.evaluate(`!!${sheet(sel)}`);
@@ -497,38 +522,31 @@ module.exports = async page => {
     await page.waitForFunction(() => (document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet')?.textContent || '').includes('Morning'));
     await click('.cc-sheet [data-act="sched-new"]');
     await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet input[data-ed="name"]'));
-    /* 1. off by default: the existing comfort presentation, the standard-schedule preview, and no intelligent controls */
+    /* one line for each setting; it opens where it stands, one at a time */
+    const fold = async key => { if (!(await page.evaluate(`${sheet('[data-act="ed-fold:' + key + '"]')}.getAttribute('aria-expanded') === 'true'`))) await click('.cc-sheet [data-act="ed-fold:' + key + '"]'); };
+    const RING = '.se-temp input[type=range]';
+    /* 1. off by default: the usual lines, no intelligent controls and no preview */
     assert.equal(await page.evaluate(`${sheet('[data-toggle="ed-intelligent"]')}.checked`), false, 'Intelligent Climate is off by default');
     assert.equal(await has('.ir'), false, 'no activation range while it is off');
-    assert.equal(await has('.se-temp'), true, 'the existing cabin temperature control is shown while it is off');
+    assert.equal(await has('.se-temp'), false, 'the temperature is one closed line');
+    await fold('temperature'); assert.equal(await has('.se-temp'), true, 'that opens the usual cabin temperature control');
+    await fold('duration'); assert.deepEqual([await has('.se-temp'), await has('.se-dset')], [false, true], 'one line is open at a time'); await fold('temperature');
     assert.equal(await has('.ic-prev'), false, 'a standard schedule adds no preview: the editor stays short');
-    /* 1b. Schedule enabled sits first, right under the header, as one compact row; the old bottom block is gone */
-    assert.deepEqual(await page.evaluate(`[...${sheet('.se')}.children].slice(0, 2).map(e => e.className.split(' ')[0])`), ['se-en', 'se-tile'], 'the enabled row is first, the Once / Repeat tile follows');
-    assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.cc-sheet [data-toggle="ed-enabled"]').length`), 1, 'one Schedule enabled switch, no duplicate');
-    assert.equal(await has('.se-on'), false, 'the old bottom block is removed');
-    assert.match(await text('.se-en'), /^Schedule enabled\s?Ready for scheduled execution$/, 'enabled title and subtitle');
-    assert.equal(await page.evaluate(`${sheet('.se-en')}.dataset.on`), 'true', 'a new schedule starts enabled');
-    await shoot('sched-enabled');
-    await page.evaluate(`window.__name = ${sheet('.se-name')}; window.__sc = ${sheet('.sh-body')}.scrollTop; window.calls.length = 0`);
-    await click('.cc-sheet [data-toggle="ed-enabled"]');
-    assert.match(await text('.se-en'), /^Schedule disabled\s?Schedule will not run$/, 'disabled title and subtitle');
-    assert.equal(await page.evaluate(`${sheet('.se-en')}.dataset.on`), 'false');
-    assert.equal(await page.evaluate(`${sheet('.se-name')} === window.__name && ${sheet('.sh-body')}.scrollTop === window.__sc`), true, 'toggling redraws nothing and the page does not move');
-    assert.equal(await page.evaluate(`${sheet('input[data-ed="name"]')}.disabled || ${sheet('input[data-ed="time"]')}.disabled`), false, 'the other settings stay editable while disabled');
-    assert.equal(await page.evaluate(`${center}.editor.draft.enabled`), false, 'only the draft changed'); assert.deepEqual(await calls(), [], 'nothing is sent by the switch');
-    await shoot('sched-disabled');
-    await click('.cc-sheet [data-toggle="ed-enabled"]'); assert.equal(await page.evaluate(`${center}.editor.draft.enabled`), true);
+    /* 1b. the time and the summary lead; a new schedule is enabled when it is saved, so it has no switch for that yet */
+    assert.deepEqual(await page.evaluate(`[...${sheet('.se')}.children].slice(0, 4).map(e => e.classList[0])`), ['dk-clock', 'dk-chips', 'dk-seg', 'dk-days'], 'time, summary, Ready by or Start at, days');
+    assert.equal(await has('[data-toggle="ed-enabled"]'), false, 'no enabled switch on a new schedule');
+    assert.equal(await page.evaluate(`${center}.editor.draft.enabled`), true, 'a new schedule starts enabled');
     /* 2. on: ONE range with two handles; no mode selector, no separate stepper blocks, no passive band */
     await click('.cc-sheet [data-toggle="ed-intelligent"]');
     for (const gone of ['.ic-seg', '[data-strategy]', '.ic-cond', '[data-ic-val]', '.ic-band', '.ic-bar', '.ic-cur', 'button.ic-pm']) assert.equal(await has(gone), false, gone + ' no longer exists');
     assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.cc-sheet .ir').length`), 1, 'exactly one range control');
-    assert.equal(await text('.se-temp > strong'), 'Cabin target', 'the standard temperature card becomes the cabin target');
-    const shown = await page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet [data-pcc-val="temperature"], .cc-sheet .ir-v')].map(e => e.textContent.replace(/\\s/g, ''))`);
+    assert.equal((await text('[data-se-val="temperature"]')).replace(/\s/g, ''), '21°C', 'the temperature line shows the cabin target');
+    const shown = await page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet .se-temp [data-dk-val], .cc-sheet .ir-v')].map(e => e.textContent.replace(/\\s/g, ''))`);
     assert.deepEqual(shown, ['21°C', '18°', '26°'], 'the target starts at the Comfort Defaults temperature, the handles show their own temperature ' + JSON.stringify(shown));
     assert.deepEqual(await page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet [data-ir-th]')].map(e => [e.getAttribute('role'), e.getAttribute('aria-label'), e.getAttribute('aria-valuenow'), e.getAttribute('aria-valuemin'), e.getAttribute('aria-valuemax')])`),
       [['slider', 'Heat below', '18', '5', '21'], ['slider', 'Cool above', '26', '21', '40']], 'both handles are labelled sliders whose limits are the canonical ones');
     assert.match(await text('.ir-leg'), /Heat.*18.*26.*Skip.*Cool/, 'the legend names the three regions');
-    assert.equal(await page.evaluate(`${sheet('input.se-trng')}.value`), '21', 'the temperature bar sits on the target');
+    assert.equal(await page.evaluate(`${sheet(RING)}.value`), '21', 'the ring sits on the target');
     assert.equal(await has('.ic-act .ic-lab'), true, 'one short title above the range');
     /* 3. the preview follows the one decision contract and describes what WOULD happen, never a running climate */
     const previews = [[null, 'unavailable', /Temperature unavailable.*fresh temperature reading cannot be obtained/, 'neutral', 'unavailable'], [12, 'stale', /Temperature outdated.*Vehicle data will be refreshed at scheduled start\./, 'neutral', 'outdated'],
@@ -550,7 +568,7 @@ module.exports = async page => {
     /* 4. dragging: real mouse, one gesture travels the range; nothing is redrawn, requested or saved while it moves */
     const box = sel => page.evaluate(`(() => { const r = ${sheet(sel)}.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
     const draft = () => page.evaluate(`({ ...${center}.editor.draft.intelligent })`);
-    await page.evaluate(`window.__keep = ${sheet('.ic-head')}; window.calls.length = 0; window.__scroll = ${sheet('.sh-body')}.scrollTop`);
+    await page.evaluate(`window.__keep = ${sheet('.ic-act')}; window.calls.length = 0; window.__scroll = ${sheet('.sh-body')}.scrollTop`);
     let heat = await box('[data-ir-th="heat_below"]'); const track = await box('.ir-box');
     await page.mouse.move(heat.x + heat.w / 2, heat.y + heat.h / 2); await page.mouse.down();
     await page.mouse.move(heat.x + heat.w / 2 - 40, heat.y + 2, { steps: 5 });
@@ -562,7 +580,7 @@ module.exports = async page => {
     assert.deepEqual([high.target, high.cool_above], [21, 26], 'no other temperature is changed to resolve the combination');
     await page.mouse.move(track.x - 200, heat.y + 2, { steps: 8 }); assert.equal((await draft()).heat_below, 5, 'the heating handle stops at the lower bound');
     await page.mouse.up();
-    assert.equal(await page.evaluate(`${sheet('.ic-head')} === window.__keep`), true, 'the editor was not redrawn');
+    assert.equal(await page.evaluate(`${sheet('.ic-act')} === window.__keep`), true, 'the editor was not redrawn');
     assert.equal(await page.evaluate(`${sheet('.sh-body')}.scrollTop === window.__scroll`), true, 'the page did not jump');
     assert.deepEqual(await calls(), [], 'nothing is sent while dragging');
     assert.match(await text('.ir-leg'), /5.*26.*Skip/, 'the legend follows the handles');
@@ -590,7 +608,7 @@ module.exports = async page => {
     assert.deepEqual(await calls(), [], 'the keyboard sends nothing either');
     /* the cabin target stays between the thresholds */
     await page.evaluate(`(() => { const e = ${center}.editor; e.draft.intelligent = { ...e.draft.intelligent, heat_below: 18, cool_above: 26, target: 21 }; ${center}.paintEditor(); })()`);
-    const setTarget = value => page.evaluate(`(() => { const i = ${sheet('input.se-trng')}; i.value = ${JSON.stringify(String(value))}; i.dispatchEvent(new Event('input', { bubbles: true })); return i.value; })()`);
+    const setTarget = value => page.evaluate(`(() => { const i = ${sheet(RING)}; i.value = ${JSON.stringify(String(value))}; i.dispatchEvent(new Event('input', { bubbles: true })); return i.value; })()`);
     assert.equal(await setTarget(24), '24', 'a target inside the interval is accepted'); assert.equal((await draft()).target, 24);
     assert.equal(await setTarget(30), '26', 'the target cannot pass the cooling temperature'); assert.equal((await draft()).target, 26);
     assert.equal(await setTarget(18), '18', 'the target may equal the heating temperature'); assert.equal((await draft()).target, 18);
@@ -640,8 +658,9 @@ module.exports = async page => {
     await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet input[data-ed="name"]'));
     await click('.cc-sheet [data-toggle="ed-intelligent"]');
     await page.evaluate(`window.calls.length = 0`);
+    await fold('temperature');
     heat = await box('[data-ir-th="heat_below"]'); await page.mouse.move(heat.x + heat.w / 2, heat.y + heat.h / 2); await page.mouse.down(); await page.mouse.move(heat.x + heat.w / 2 + 25, heat.y + 2, { steps: 4 }); await page.mouse.up();
-    await click('.cc-sheet [data-ed-step="int:target"][data-v="0.5"]');
+    await click('.cc-sheet [data-ed-step="temperature"][data-v="0.5"]');
     await page.evaluate(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const i = root.querySelector('.cc-sheet input[data-ed="name"]'); i.value = 'Smart'; i.dispatchEvent(new Event('input', { bubbles: true })); });
     const dragged = await draft();
     await click('.cc-sheet [data-act="sheet:apply"]');
@@ -661,7 +680,16 @@ module.exports = async page => {
     const enabledOf = id => page.evaluate(`${center}.data.precondition.config.schedules.find(s => s.id === ${JSON.stringify(id)}).enabled`);
     await click('.cc-sheet [data-act="sched-edit:s1"]'); await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .se-en'));
     assert.equal(await page.evaluate(`${sheet('.se-en')}.dataset.on`), String(await enabledOf('s1')), 'editing keeps the saved enabled state');
-    await click('.cc-sheet [data-toggle="ed-enabled"]'); await click('.cc-sheet [data-act="sheet:cancel"]');
+    assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.cc-sheet [data-toggle="ed-enabled"]').length`), 1, 'one Schedule enabled switch');
+    assert.match(await text('.se-en'), /^Schedule enabled\s?Ready for scheduled execution/, 'enabled title and subtitle'); await shoot('sched-enabled');
+    await page.evaluate(`window.__name = ${sheet('input[data-ed="name"]')}; window.__sc = ${sheet('.sh-body')}.scrollTop; window.calls.length = 0`);
+    await click('.cc-sheet [data-toggle="ed-enabled"]');
+    assert.match(await text('.se-en'), /^Schedule enabled\s?Schedule will not run/, 'the line says what the switch means now');
+    assert.equal(await page.evaluate(`${sheet('.se-en')}.dataset.on`), 'false');
+    assert.equal(await page.evaluate(`${sheet('input[data-ed="name"]')} === window.__name && ${sheet('.sh-body')}.scrollTop === window.__sc`), true, 'toggling redraws nothing and the page does not move');
+    assert.equal(await page.evaluate(`${sheet('input[data-ed="name"]')}.disabled || ${sheet('input[data-ed="time"]')}.disabled`), false, 'the other settings stay editable while disabled');
+    assert.equal(await page.evaluate(`${center}.editor.draft.enabled`), false, 'only the draft changed'); assert.deepEqual(await calls(), [], 'nothing is sent by the switch'); await shoot('sched-disabled');
+    await click('.cc-sheet [data-act="sheet:cancel"]');
     assert.equal(await enabledOf('s1'), true, 'Cancel discards the change');
     await openSheet('open:schedules');
     await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-act="sched-edit:s1"]'));
@@ -724,7 +752,7 @@ module.exports = async page => {
         assert.equal(overlap(geo.th[0], geo.th[1]), false, 'the handles never overlap' + tag);
         assert.equal(overlap(geo.v[0], geo.v[1]), false, 'the temperature labels never overlap' + tag);
         for (const v of geo.v) assert.ok(v.left >= geo.box.left - 1 && v.right <= geo.box.right + 1, 'a label stays inside the range' + tag);
-        assert.ok(await page.evaluate(`(() => { const e = ${sheet('.se-en')}.getBoundingClientRect(), b = ${sheet('.sh-body')}.getBoundingClientRect(); return e.left >= b.left - 1 && e.right <= b.right + 1; })()`), 'the enabled row fits' + tag);
+        assert.ok(await page.evaluate(`(() => { const e = ${sheet('.dk-list')}.getBoundingClientRect(), b = ${sheet('.sh-body')}.getBoundingClientRect(); return e.left >= b.left - 1 && e.right <= b.right + 1; })()`), 'the list of settings fits' + tag);
         assert.ok(geo.th[0].bottom - geo.th[0].top >= 28, 'the handle is large enough to hold');
       }
       await page.evaluate(`(() => { const e = ${center}.editor; e.draft.intelligent = { ...e.draft.intelligent, heat_below: 18, cool_above: 26, target: 22 }; ${center}.paintEditor(); })()`);
@@ -732,8 +760,8 @@ module.exports = async page => {
       assert.equal(small, 0, 'every button is at least 38 px at ' + width);
       if (width === 320) { await page.setViewportSize({ width, height: 1500 }); await shoot('narrow'); await page.setViewportSize({ width, height }); }
     }
-    await page.evaluate(`(() => { ${sheet('.sh-body')}.scrollTop = 180; })()`);
-    await click('.cc-sheet [data-ed-step="int:target"][data-v="0.5"]');
+    await fold('temperature'); await page.evaluate(`(() => { ${sheet('.sh-body')}.scrollTop = 180; })()`);
+    await click('.cc-sheet [data-ed-step="temperature"][data-v="0.5"]');
     assert.ok(await page.evaluate(`${sheet('.sh-body')}.scrollTop >= 150`), 'a step keeps the scroll position');
     await page.setViewportSize(keep);
     await page.evaluate(() => { window.testHass.themes = { darkMode: false }; const panel = document.querySelector('deepal-companion-panel'), hosts = [document.documentElement, panel, panel.shadowRoot.querySelector('deepal-companion-control-center')]; for (const [k, v] of Object.entries({ '--card-background-color': '#ffffff', '--primary-text-color': '#1b1b1f', '--secondary-text-color': '#5c5f66', '--rgb-primary-text-color': '27,27,31', '--divider-color': '#d9dbe0', '--primary-background-color': '#f3f4f7' })) for (const host of hosts) host.style.setProperty(k, v); const c = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); c.panel.hass = window.testHass; c.paint(); });
@@ -759,7 +787,7 @@ module.exports = async page => {
   assert.equal(await page.evaluate(() => window.calls.filter(call => /^precondition_(start|stop)$/.test(call.op)).length + window.serviceCalls.length), 0, 'opening the Climate Center sends no command');
   assert.equal(await page.evaluate(`!!(${root()}).querySelector('.cc-sheet .cl-hist')`), true, 'recent runs are listed');
   await page.evaluate(() => { window.__quickHost = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-pc-now]'); });
-  await page.screenshot({ path: shot('cc-schedules.png') });
+  await picture(page, 'screenshots/cc-schedules.png', {});
   /* The schedule editor writes once, through precondition_set, only on Save. */
   await click('.cc-sheet [data-act="sched-edit:s1"]');
   await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet input[data-ed="name"]'));
@@ -784,7 +812,7 @@ module.exports = async page => {
   await page.waitForFunction(`!!(${canon()})?.querySelector('.cl [data-f="mode"] button')`);
   const segWidths = await page.evaluate(`[...(${canon()}).querySelectorAll('.cl [data-f="mode"] button')].map(b => Math.round(b.getBoundingClientRect().width))`);
   assert.ok(Math.max(...segWidths) - Math.min(...segWidths) <= 1, 'the mode segments are equal: ' + segWidths);
-  assert.equal(await page.evaluate(`getComputedStyle((${canon()}).querySelector('.cl .cl-tile')).display`), 'none', 'Charger Setup does not repeat the charge target');
+  assert.equal(await page.evaluate(`(${canon()}).querySelectorAll('.cl .cl-tile, .cl input[type=range]').length`), 0, 'Charger Setup does not repeat the charge target');
   await closeSheet();
 
   /* CC-15: Record Service opens the Maintenance workspace's own editor (no native dialog); the sheet header carries its
@@ -804,6 +832,28 @@ module.exports = async page => {
   await openSheet('open:energy');
   /* the history opens on the week; the fixture charges are 1 and 2 days old, so on a Monday or Tuesday they are outside it: use the month, which always holds both */
   await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-eact="period"][data-value="month"]'));
+  /* Week, Month and Custom: one width, on one line, also with the longer words of the other languages on a phone */
+  {
+    const before = page.viewportSize(), sizes = {};
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      sizes[width] = await page.evaluate(() => {
+        const seg = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .en-period'), buttons = [...seg.children], own = buttons.map(b => b.textContent), out = {};
+        for (const [lang, words] of Object.entries({ en: own, de: ['Woche', 'Monat', 'Benutzerdefiniert'], el: ['Εβδομάδα', 'Μήνας', 'Προσαρμοσμένο'], es: ['Semana', 'Mes', 'Personalizado'], it: ['Settimana', 'Mese', 'Personalizzato'] })) {
+          buttons.forEach((b, i) => { b.textContent = words[i]; });
+          out[lang] = { w: buttons.map(b => Math.round(b.getBoundingClientRect().width)), cut: buttons.some(b => b.scrollWidth > b.clientWidth) || seg.scrollWidth > seg.clientWidth };
+        }
+        buttons.forEach((b, i) => { b.textContent = own[i]; });
+        return out;
+      });
+    }
+    await page.setViewportSize(before);
+    if (process.env.PERIOD_SIZES) console.log(JSON.stringify(sizes));
+    for (const [width, langs] of Object.entries(sizes)) for (const [lang, { w, cut }] of Object.entries(langs)) {
+      assert.equal(cut, false, 'period choice cut: ' + lang + ' ' + width + ' ' + w);
+      assert(Math.abs(w[0] - w[1]) <= 1 && (lang === 'de' || width === '320' || Math.abs(w[2] - w[0]) <= 1), 'period choice not one width: ' + lang + ' ' + width + ' ' + w);
+    }
+  }
   await click('.cc-sheet [data-eact="period"][data-value="month"]');
   await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .en-list')).catch(async error => {
     console.error('ENERGY SHEET:', JSON.stringify(await page.evaluate(() => { const panel = document.querySelector('deepal-companion-panel'); return { body: panel.shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .sh-body')?.innerHTML?.slice(0, 300), message: panel.message, errors: panel.controlCenter?.errors }; })));
@@ -818,21 +868,21 @@ module.exports = async page => {
   assert.equal(await page.evaluate(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const row = root.querySelector('.cc-sheet .en-row'); const box = row.getBoundingClientRect(); const hit = root.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2); return !!hit && (hit === row || row.contains(hit)); }), true, 'nothing invisible sits over the session row');
   /* the period selector is a real control: the chosen period drives the figures */
   const pick = (selector, value) => page.evaluate(([selector, value]) => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const select = root.querySelector(selector); select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); }, [selector, value]);
-  await click('.cc-sheet [data-eact="period"][data-value="d30"]');
-  await page.waitForFunction(() => (document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .en-kpis')?.textContent || '').includes('31.5'));
-  assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-eact="period"][data-value="d30"]').getAttribute('aria-pressed')), 'true', 'the period control keeps the chosen value');
+  await last30('.cc-sheet [data-eact="period"][data-value="custom"]', '.cc-sheet');
+  await page.waitForFunction(() => (document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .en-sum')?.textContent || '').includes('31.5'));
+  assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-eact="period"][data-value="custom"]').getAttribute('aria-pressed')), 'true', 'the period control keeps the chosen value');
   /* the sorting selector is a real control too */
   await pick('.cc-sheet [data-eact="sort"]', 'oldest');
   await page.waitForFunction(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').energy?.sort === 'oldest');
   assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-eact="sort"]').value), 'oldest', 'the sorting control keeps the chosen value');
   assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .err')), null, 'no error banner from a working filter');
-  await page.screenshot({ path: shot('cc-energy.png') });
+  await picture(page, 'screenshots/cc-energy.png', {});
   /* P5 WS04: weekly and monthly navigation (never into the future), and the sessions as a table. */
   const center = `(${root()}).host`;
   const dash = () => page.evaluate(() => window.calls.filter(call => call.op === 'charging_dashboard').map(call => (call.data || call).start_time));
   await click('.cc-sheet [data-eact="period"][data-value="month"]');
   await page.waitForFunction(`${center}.period === 'month' && !!(${root()}).querySelector('.cc-sheet .en-step')`);
-  assert.equal(await page.evaluate(`(${root()}).querySelector('.cc-sheet [data-eact="step"][data-value="1"]').disabled`), true, 'the current month cannot step into the future');
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.cc-sheet [data-eact="step"][data-value="1"]').length`), 0, 'the current month offers no step into the future');
   await page.evaluate(() => { window.calls.length = 0; });
   await click('.cc-sheet [data-eact="step"][data-value="-1"]');
   await page.waitForFunction(() => window.calls.some(call => call.op === 'charging_dashboard'));
@@ -846,12 +896,12 @@ module.exports = async page => {
   await page.waitForFunction(`${center}.period === 'week' && ${center}.periodOffset === 0`);
   const monday = await page.evaluate(() => { const d = new Date(); d.setUTCHours(0, 0, 0, 0); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString(); });
   await page.waitForFunction(m => window.calls.some(call => call.op === 'charging_dashboard' && (call.data || call).start_time === m), monday);
-  await click('.cc-sheet [data-eact="period"][data-value="d30"]');
+  await last30('.cc-sheet [data-eact="period"][data-value="custom"]', '.cc-sheet');
   await page.waitForFunction(`${center}.energy && ${center}.energy.loading === false && (${root()}).querySelectorAll('.cc-sheet .en-row').length === 2`);
   await click('.cc-sheet [data-eact="view"][data-value="table"]');
   assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.cc-sheet .en-table tbody tr').length`), 2, 'the table lists the same sessions');
   assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.cc-sheet .en-table th').length`), 6, 'with labelled columns');
-  await page.screenshot({ path: shot('cc-energy-table.png') });
+  await picture(page, 'screenshots/cc-energy-table.png', {});
   await click('.cc-sheet [data-eact="view"][data-value="list"]');
   /* a session row opens its details in the sheet */
   await page.waitForFunction(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.cc-sheet .en-row').length > 0);
@@ -863,6 +913,8 @@ module.exports = async page => {
   /* P4-02: the charge's price and location are edited in this sheet with the Sessions page's own editor (costs_set) */
   await page.evaluate(`(${root()}).querySelector('.cc-sheet [data-eact="sedit"]').click()`);
   await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-cc-form="session"] select[name="profile"]'));
+  assert.match(await read('.cc-sheet'), /Edit charging session/, 'the sheet is titled for the whole session, not only its location');
+  assert.equal(await page.evaluate(`getComputedStyle((${root()}).querySelector('.cc-sheet .cc-editor-head')).display`), 'none', 'the sheet title is the only title');
   assert.deepEqual(await writes(), [], 'opening the session editor writes nothing');
   await page.evaluate(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const select = root.querySelector('.cc-sheet select[name="profile"]'); select.value = 'work'; select.dispatchEvent(new Event('input', { bubbles: true })); select.dispatchEvent(new Event('change', { bubbles: true })); });
   await page.evaluate(`(${root()}).querySelector('.cc-sheet [data-cc="save-session"]').click()`);
@@ -879,6 +931,8 @@ module.exports = async page => {
      the Control Center. The full Sessions page stays reachable as a compatibility route (deep link). */
   assert.equal(await page.evaluate(`!(${root()}).querySelector('.cc-sheet .en-sess [data-act^="legacy:"]')`), true, 'the sessions list has no Classic shortcut');
   assert.equal(await page.evaluate(`!!(${root()}).querySelector('.cc-sheet .en-foot [data-act="open:data"]') && !!(${root()}).querySelector('.cc-sheet .en-foot [data-act="open:tariffs"]')`), true, 'deleted charges and locations open as sheets');
+  assert.equal(await page.evaluate(`!!(${root()}).querySelector('.cc-sheet .en-foot details.en-more:not([open]) [data-act="open:data"]')`), true, 'deleted charges wait behind More');
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.cc-sheet .en-facts, .cc-sheet .en-kpis [data-tone=ok]').length`), 0, 'free charging is said once, in Cost and source');
   /* an old page name opens the matching workspace inside the Control Center: never a second page, never a second menu */
   await page.evaluate(() => { document.querySelector(`deepal-companion-panel`).navigateMode('history'); });
   await page.waitForFunction(`!!(${root()}).querySelector('.cc-sheet .canon, .cc-sheet .en-sess')`);
@@ -897,7 +951,7 @@ module.exports = async page => {
   assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.cc-body input:not([data-st-search]),.cc-body select,.cc-body textarea').length`), 0, 'Settings opens editors, it does not repeat their fields');
   assert.equal(await page.evaluate(`[...(${root()}).querySelectorAll('.cat')].map(node => node.dataset.act).filter(act => act.startsWith('legacy:')).join()`), '', 'every Settings category opens inside the Control Center (P5 WS03: Card & appearance too)');
   assert.equal(await page.evaluate(`(${root()}).querySelector('.cat[data-cat="card"]').dataset.act`), 'open:card', 'Card & appearance opens the studio');
-  await page.screenshot({ path: shot('cc-desktop-settings.png'), fullPage: true });
+  await picture(page, 'screenshots/cc-desktop-settings.png');
 
   /* Global Settings search: one registry (destinations, every Card & appearance setting read from the Studio editor, nested
      settings of the other workspaces), ranked: an exact name first, a description last. Results show the name, a short
@@ -916,8 +970,8 @@ module.exports = async page => {
   /* the iPhone defect: Location listed only Charging profiles & tariffs (its description says "Locations") */
   await search('Location');
   let hits = await found();
-  assert.equal(hits[0].act, 'open:location-setup', 'Location: the Vehicle location settings come first');
-  assert.equal(hits[0].title, 'Vehicle location');
+  assert.equal(hits[0].act, 'open:location-setup', 'Location: the Map and trips settings come first');
+  assert.equal(hits[0].title, 'Map and trips');
   assert.ok(hits.findIndex(item => item.act === 'open:tariffs') > 0, 'the description match (Charging profiles & tariffs) comes after the name matches');
   assert.ok(hits.some(item => item.path.includes('Card & appearance') && item.path.includes('Layout')), 'the Display mode of the vehicle location in Card & appearance → Layout is found too');
   assert.match(await page.evaluate(`(${root()}).querySelector('.st-count').textContent`), /^\d+ results$/, 'a result count is shown');
@@ -933,7 +987,7 @@ module.exports = async page => {
   await search('LOCA'); assert.equal((await found())[0].act, 'open:location-setup', 'case and a partial word do not matter');
   assert.ok((await found()).every(item => item.icon.startsWith('mdi:') && item.title), 'every result has its feature icon and a name');
   await search('display mode'); hits = await found();
-  assert.ok(hits.some(item => item.sr.startsWith('card:layout:Vehicle location')) , 'a Card & appearance setting is found by its own name: ' + JSON.stringify(hits.slice(0, 4)) + ' ' + await page.evaluate(`(${root()}).host.searchError`));
+  assert.ok(hits.some(item => item.sr.startsWith('card:layout:Map and trips')) , 'a Card & appearance setting is found by its own name: ' + JSON.stringify(hits.slice(0, 4)) + ' ' + await page.evaluate(`(${root()}).host.searchError`));
   /* a Card & appearance setting that is deep in a tab: the colour of a state in Advanced */
   await search('accent'); assert.ok((await found()).some(item => item.act === 'open:card'), 'a Studio setting such as the accent is found');
   await search('zzqx');
@@ -962,43 +1016,43 @@ module.exports = async page => {
   assert.ok(focusRing.font >= 16, 'the field text is at least 16 px so iOS does not zoom in');
   /* navigation: a result opens the workspace, the tab and the section, scrolls to the setting and marks it */
   await search('display mode'); hits = await found();
-  const target = hits.find(item => item.sr.startsWith('card:layout:Vehicle location'));
+  const target = hits.find(item => item.sr.startsWith('card:layout:Map and trips'));
   await click('.st-found .cat[data-sr="' + target.sr + '"]');
   await wait(() => !document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
   await page.waitForFunction(() => { const w = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle?.widget; return !!w?.shadowRoot?.querySelector('.hl'); }, null, { timeout: 15000 });
   const revealed = await page.evaluate(() => { const w = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle.widget, mark = w.shadowRoot.querySelector('.hl'), grp = mark.closest('.grp'); return { tab: w.tab, open: grp && !grp.classList.contains('cl'), text: mark.textContent.replace(/\s+/g, ' ').trim().slice(0, 40), key: !!mark.querySelector('[data-sset^="location_mode|"]') }; });
   assert.equal(revealed.tab, 'layout', 'the Layout tab opened');
-  assert.equal(revealed.open, true, 'the Vehicle location section opened');
-  /* Vehicle location is off in this profile, so its Display mode row is not drawn: the switch that turns the feature on is marked */
-  assert.ok(revealed.key || /^Enable Vehicle location/.test(revealed.text), 'the Display mode row (or, while the feature is off, its enabling switch) is the marked one: ' + revealed.text);
+  assert.equal(revealed.open, true, 'the Map and trips section opened');
+  /* Map and trips is off in this profile, so its Display mode row is not drawn: the switch that turns the feature on is marked */
+  assert.ok(revealed.key || /^Enable Map and trips/.test(revealed.text), 'the Display mode row (or, while the feature is off, its enabling switch) is the marked one: ' + revealed.text);
   await closeSheet();
-  /* Settings Accessibility: the Vehicle location settings are one visible destination, reachable from the Settings page, the
-     search, the map window and the Overview widget; all of them open the ONE Appearance Studio at Layout, Vehicle location */
+  /* Settings Accessibility: the Map and trips settings are one visible destination, reachable from the Settings page, the
+     search, the map window and the Overview widget; all of them open the ONE Appearance Studio at Layout, Map and trips */
   await search('');
-  assert.equal(await page.evaluate(`(${root()}).querySelector('.cat[data-cat="location-setup"]').dataset.act`), 'open:location-setup', 'the Settings page lists Vehicle location (feature off, no tracker)');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('.cat[data-cat="location-setup"]').dataset.act`), 'open:location-setup', 'the Settings page lists Map and trips (feature off, no tracker)');
   assert.equal(await page.evaluate(`(${root()}).querySelector('.qchip[data-act="open:location-setup"]') !== null`), true, 'and a quick shortcut');
   const savedLocation = await page.evaluate(() => document.querySelector('deepal-companion-panel').config.location_on);
   const studioAtLocation = () => page.evaluate(() => { const w = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle?.widget, mark = w?.shadowRoot?.querySelector('.hl'); return w && mark ? { tab: w.tab, open: !mark.closest('.grp')?.classList.contains('cl'), sec: mark.closest('.grp')?.dataset.sec, tgl: !!mark.querySelector('[data-tgl="location_on"]') || mark.dataset.tgl === 'location_on' } : null; });
   await click('.cat[data-cat="location-setup"]');
   await page.waitForFunction(() => { const w = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle?.widget; return !!w?.shadowRoot?.querySelector('.hl'); }, null, { timeout: 15000 });
   let at = await studioAtLocation();
-  assert.deepEqual(at, { tab: 'layout', open: true, sec: 'layout:Vehicle location', tgl: true }, 'the Settings entry opens the Studio at the Enable Vehicle location switch: ' + JSON.stringify(at));
+  assert.deepEqual(at, { tab: 'layout', open: true, sec: 'layout:Map and trips', tgl: true }, 'the Settings entry opens the Studio at the Enable Map and trips switch: ' + JSON.stringify(at));
   assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').config.location_on), savedLocation, 'opening the settings never turns the feature on');
   /* independent controls: showing or hiding the location section on the card never enables or disables the feature */
   const patched = await page.evaluate(() => { const w = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle.widget, seen = [], old = w.onPatch; w.onPatch = patch => seen.push(patch); w.shadowRoot.querySelector('[data-vis="sec|location"]').click(); w.onPatch = old; return seen; });
   assert.equal(patched.length, 1, 'one change is sent');
   assert.deepEqual(Object.keys(patched[0]), ['hidden'], 'Show location section changes only the section list, never location_on: ' + JSON.stringify(patched[0]));
-  assert.match(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle.widget.shadowRoot.querySelector('.grp[data-sec="layout:Vehicle location"] .row.tg small').textContent), /only shows or hides its place/, 'the enable switch says that the section list is a separate control');
+  assert.match(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle.widget.shadowRoot.querySelector('.grp[data-sec="layout:Map and trips"] .row.tg small').textContent), /only shows or hides its place/, 'the enable switch says that the section list is a separate control');
   await closeSheet();
   /* the Overview widget and the map window carry the same gear, which opens the same editor */
   const gear = await page.evaluate(() => { const c = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'), box = document.createElement('div'); box.innerHTML = c.locationGear(); const b = box.querySelector('button'); return { act: b.dataset.act, label: b.getAttribute('aria-label') }; });
-  assert.deepEqual(gear, { act: 'open:location-setup', label: 'Location settings' }, 'the gear opens the one location editor');
+  assert.deepEqual(gear, { act: 'open:location-setup', label: 'Map and trips settings' }, 'the gear opens the one location editor');
   await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').open('location'));
   await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .sh .loc-gear'));
   await click('.cc-sheet .sh .loc-gear');
   await page.waitForFunction(() => { const w = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle?.widget; return !!w?.shadowRoot?.querySelector('.hl'); }, null, { timeout: 15000 });
   at = await studioAtLocation();
-  assert.equal(at && at.sec, 'layout:Vehicle location', 'the gear of the map window opens Layout, Vehicle location');
+  assert.equal(at && at.sec, 'layout:Map and trips', 'the gear of the map window opens Layout, Map and trips');
   await closeSheet();
   /* permissions: a non-administrator sees the settings read-only (the backend allows config_patch to administrators only) */
   const ro = await page.evaluate(async () => {
@@ -1071,7 +1125,7 @@ module.exports = async page => {
   await page.waitForFunction(`!!(${canon()})?.querySelector('.charging-settings .cc-editor')`);
   assert.equal(await page.evaluate(() => window.__profileMounts), 1, 'the sheet mounts the shared profiles editor');
   assert.deepEqual(await writes(), [], 'opening the tariffs editor writes nothing');
-  await page.screenshot({ path: shot('cc-tariffs.png') });
+  await picture(page, 'screenshots/cc-tariffs.png', {});
   await closeSheet();
   assert.deepEqual(await writes(), [], 'closing it writes nothing');
 
@@ -1087,7 +1141,7 @@ module.exports = async page => {
   await page.waitForFunction(`!(${canon()}).querySelector('[data-dm="backup"]').disabled`);
   assert.deepEqual(await dataOps(), ['backup'], 'a double press runs one backup');
   assert.match(await page.evaluate(`(${root()}).querySelector('.cc-toast')?.textContent || ''`), /Backup saved/, 'the result is shown above the sheet');
-  await page.screenshot({ path: shot('cc-data-management.png') });
+  await picture(page, 'screenshots/cc-data-management.png', {});
   await closeSheet();
 
   /* P5 WS03 Card & Appearance Studio: the canonical settings widget, the panel's save path and the real card as a
@@ -1105,6 +1159,7 @@ module.exports = async page => {
   assert.deepEqual(await writes(), [], 'opening the studio writes nothing');
   assert.equal(await patches(), 0, 'opening the studio patches nothing');
   const studioPick = (key, value) => page.evaluate(([sel, key, value]) => { const select = eval(sel).querySelector('[data-studio="' + key + '"]'); select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); }, [canon(), key, value]);
+  assert.deepEqual(await page.evaluate(`[...(${canon()}).querySelectorAll('[data-studio="design"] option')].map(option => option.value)`), ['', 'mobile', 'tablet', 'energy', 'minimal', 'ultra'], 'the designs that can be chosen');
   await studioPick('mode', 'ac');
   assert.equal(await patches(), 0, 'a preview state is a simulation: nothing is saved or sent');
   const before = await page.evaluate(() => document.querySelector('deepal-companion-panel').config.companion_design || '');
@@ -1115,7 +1170,7 @@ module.exports = async page => {
   await page.evaluate(`(${canon()}).querySelector('[data-studio-view="preview"]').click()`);
   assert.equal(await page.evaluate(`(${canon()}).querySelector('.studio').dataset.view`), 'preview', 'the Edit / Live preview switch changes the focused pane');
   await page.evaluate(`(${canon()}).querySelector('[data-studio-view="edit"]').click()`);
-  await page.screenshot({ path: shot('cc-card-studio.png') });
+  await picture(page, 'screenshots/cc-card-studio.png', {});
   await studioPick('design', before);
   await page.waitForFunction(() => window.calls.filter(call => call.op === 'config_patch').length === 2 && !document.querySelector('deepal-companion-panel').pending);
   await closeSheet();
@@ -1147,11 +1202,11 @@ module.exports = async page => {
   await click('[data-act="view:overview"]');
   assert.equal(await page.evaluate(() => { const arc = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.w-charge .g-arc'); return arc ? getComputedStyle(arc).stroke : ''; }), 'rgb(45, 212, 170)', 'BF-11: the charging gauge keeps the fixed charging mint with a blue accent');
   assert.equal(await page.evaluate(() => { const b = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-tabs [aria-pressed=true]'); return b ? getComputedStyle(b).color : ''; }), 'rgb(0, 145, 255)', 'the navigation (interactive) follows the accent');
-  await page.screenshot({ path: shot('cc-accent-blue.png'), fullPage: true });
+  await picture(page, 'screenshots/cc-accent-blue.png');
   await click('[data-act="view:settings"]');
   await page.evaluate(() => { window.testHass.themes = { darkMode: false }; const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); center.panel.hass = window.testHass; center.paint(); });
   assert.equal(await accent(), '0,92,190', 'a light-theme blue accent is applied');
-  await page.screenshot({ path: shot('cc-light-settings.png'), fullPage: true });
+  await picture(page, 'screenshots/cc-light-settings.png');
   await page.evaluate(() => { const panel = document.querySelector('deepal-companion-panel'); panel.config = window.__ccSavedConfig; window.testHass.themes = window.__ccSavedThemes || { darkMode: true }; const center = panel.shadowRoot.querySelector('deepal-companion-control-center'); center.panel.hass = window.testHass; center.paint(); });
 
   /* P4-03: Charge Plan in the Control Center: the card's own checks and commands, never on open or Cancel. */
@@ -1176,14 +1231,18 @@ module.exports = async page => {
   await planState('on', '00:00:00', '07:00:00', 'off'); await openPlan(); await planInput('pl-start', '22:00'); await planInput('pl-end', '06:00');
   await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForFunction(() => window.serviceCalls.length > 0);
   assert.deepEqual(await services(), [['deepal', 'set_charge_schedule', { start_time: '22:00', end_time: '06:00', enabled: true }]], 'an overnight plan keeps its end on the next morning');
-  /* below five minutes is refused before any command */
-  await planState('on', '00:00:00', '07:00:00', 'off'); await openPlan(); await planInput('pl-start', '06:56');
-  assert.equal(await page.evaluate(`(${root()}).querySelector('.cc-sheet [data-act="sheet:apply"]').disabled`), true, 'a plan shorter than 5 minutes cannot be saved');
+  /* below thirty minutes is refused before any command, as in the Deepal app */
+  await planState('on', '00:00:00', '07:00:00', 'off'); await openPlan();
+  const planWhy = () => page.evaluate(() => { const why = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-plan-why]'); return [why.textContent, getComputedStyle(why).display !== 'none']; });
+  assert.deepEqual(await planWhy(), ['', false], 'a plan that can be saved has no message');
+  await planInput('pl-start', '06:31');
+  assert.deepEqual(await planWhy(), ['The end time must be at least 30 minutes after the start time.', true], 'the editor says why Save is off');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('.cc-sheet [data-act="sheet:apply"]').disabled`), true, 'a plan shorter than 30 minutes cannot be saved');
   await click('.cc-sheet [data-act="sheet:cancel"]'); await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
-  /* exactly five minutes is a valid plan */
-  await planState('on', '00:00:00', '07:00:00', 'off'); await openPlan(); await planInput('pl-start', '06:55');
+  /* exactly thirty minutes is a valid plan */
+  await planState('on', '00:00:00', '07:00:00', 'off'); await openPlan(); await planInput('pl-start', '06:30');
   await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForFunction(() => window.serviceCalls.length > 0);
-  assert.deepEqual(await services(), [['deepal', 'set_charge_schedule', { start_time: '06:55', end_time: '07:00', enabled: true }]], 'a five-minute plan is accepted');
+  assert.deepEqual(await services(), [['deepal', 'set_charge_schedule', { start_time: '06:30', end_time: '07:00', enabled: true }]], 'a thirty-minute plan is accepted');
   /* a plan stored with a short window can still be switched off */
   await planState('on', '07:00:00', '07:20:00', 'off'); await openPlan(); await click('.cc-sheet [data-toggle="pl-on"]');
   await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForFunction(() => window.serviceCalls.length > 0);
@@ -1222,6 +1281,30 @@ module.exports = async page => {
   await page.waitForFunction(`(${root()}).querySelector('.cc-sheet')?.dataset.kind === 'plan'`);
   await page.evaluate(() => { window.pageMocks.health_get = window.__healthMock; });
   await closeSheet();
+  /* An open plan editor reads the car's list once and follows the car until something is changed here; it never sends anything. */
+  const planNow = (changes, attributes) => page.evaluate(([changes, attributes]) => { const states = { ...window.testHass.states }, now = new Date().toISOString(); for (const [id, state] of Object.entries(changes)) states[id] = { ...states[id], state, last_changed: now, last_updated: now, ...(attributes ? { attributes } : {}) };
+    window.testHass.states = states; document.querySelector('deepal-companion-panel').hass = window.testHass; }, [changes, attributes]).then(() => page.waitForTimeout(150));
+  const planShown = () => page.evaluate(() => { const q = n => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet ' + n);
+    return [q('[data-toggle="pl-on"]')?.getAttribute('aria-checked') ?? String(q('[data-toggle="pl-on"]')?.checked), q('input[data-ed="pl-start"]')?.value, q('input[data-ed="pl-end"]')?.value ?? 'full', !q('[data-act="sheet:apply"]').disabled, q('[data-plan-report]')?.textContent.includes('9:15 PM') ?? false]; });
+  await planState('on', '23:00:00', '07:00:00', 'off'); await page.evaluate(() => { window.planReads = 0; });
+  await openPlan(); await page.waitForFunction(() => window.planReads === 1);
+  await page.evaluate(() => { window.__planKeep = window.pageMocks.plan_debug_get; window.pageMocks.plan_debug_get = d => ({ ...window.__planKeep(d), plans: [{ id: 'plan-2', start: '21:15', end: '05:45', days: [] }], active: [] }); });
+  await planNow({ 'switch.s05_charge_schedule': 'off', 'time.s05_charge_schedule_start': '21:15:00', 'time.s05_charge_schedule_end': '05:45:00' });
+  assert.deepEqual((await planShown()).slice(1), ['21:15', '05:45', false, true], 'an untouched editor shows the car\'s new plan and its new report');
+  const planUnsaved = () => page.evaluate(() => { const cc = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); return cc.unsaved(); });
+  assert.equal(await planUnsaved(), false, 'following the car is not an unsaved change');
+  await planInput('pl-start', '22:10'); await planNow({ 'time.s05_charge_schedule_start': '20:00:00', 'time.s05_charge_schedule_end': '04:00:00' });
+  assert.deepEqual((await planShown()).slice(1, 4), ['22:10', '04:00', true], 'the person\'s own time stays, the other one follows the car');
+  assert.deepEqual(await page.evaluate(() => { const cc = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); cc.relabel(); cc.openRoute({}); return [cc.unsaved(), cc.dismissSheet('flick'), cc.sheetOpen, cc.shadowRoot.querySelector('.cc-sheet input[data-ed="pl-start"]')?.value]; }), [true, false, true, '22:10'], 'a new language, the plain address and a swipe down keep the unsaved time');
+  /* the car changes the plan while a time field is still open and Save is pressed at once: nothing old is sent */
+  await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet input[data-ed="pl-start"]').focus());
+  await planNow({ 'time.s05_charge_schedule_end': '03:00:00' }); await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForTimeout(150);
+  assert.deepEqual([(await planShown()).slice(1, 4), await services(), /The plan changed in the car/.test(await read('.cc-sheet'))], [['22:10', '03:00', true], [], true], 'Save with an old time shows the new one and sends nothing');
+  await page.evaluate(() => { window.planReads = 1; document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.activeElement?.blur(); });
+  await planNow({ 'switch.s05_charge_schedule': 'on' }, { controllable: false });
+  assert.deepEqual(await page.evaluate(() => { const q = n => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet ' + n); return [!!q('.pe-lock'), q('input[data-ed="pl-start"]').disabled, q('[data-act="sheet:apply"]').disabled]; }), [true, true, true], 'a plan set in the app locks the open editor');
+  assert.deepEqual([await services(), await page.evaluate(() => window.planReads)], [[], 1], 'following the car sends nothing and reads the list only on opening');
+  await planNow({ 'switch.s05_charge_schedule': 'on' }, {}); await closeSheet(); await page.evaluate(() => { window.pageMocks.plan_debug_get = window.__planKeep; });
   /* Plan editor states (AUD-PLAN): no Until full switch on the car, a plan locked by the Deepal app, an unknown time. */
   const planUi = () => page.evaluate(() => { const r = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot, q = n => r.querySelector('.cc-sheet ' + n);
     return { fullBtn: !!q('[data-ed-set="pl-full"]'), endInput: !!q('input[data-ed="pl-end"]'), locked: !!q('.pe-lock'), startDisabled: q('input[data-ed="pl-start"]')?.disabled, apply: q('[data-act="sheet:apply"]')?.disabled, startValue: q('input[data-ed="pl-start"]')?.value }; });
@@ -1268,7 +1351,7 @@ module.exports = async page => {
 
   /* Health (AUD-HLT): zero checks is "Not checked", never Healthy; the summary follows a fresh answer; no double counting. */
   const hz = () => page.evaluate(() => { const c = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'), r = c.shadowRoot, q = n => r.querySelector(n);
-    return { word: q('.cc-sheet .hz-mid b')?.textContent.trim(), tone: q('.cc-sheet .hz-ring')?.dataset.tone, small: q('.cc-sheet .hz-mid small')?.textContent.trim(), rows: [...r.querySelectorAll('.cc-sheet .hz-list li')].map(li => li.dataset.status + ':' + li.querySelector('.hz-b').textContent.trim()), chip: q('[data-health]')?.dataset.tone, chipText: q('[data-health]')?.textContent.trim(), run: !!q('.cc-sheet [data-act="health:run"]') }; });
+    return { word: q('.cc-sheet .hz-ring [data-dk-val]')?.textContent.trim(), tone: q('.cc-sheet .hz-ring')?.dataset.tone, small: q('.cc-sheet .hz-ring [data-dk-sub]')?.textContent.trim() ?? '', rows: [...r.querySelectorAll('.cc-sheet .hz-list li')].map(li => li.dataset.status + ':' + li.querySelector('.hz-b').textContent.trim()), chip: q('[data-health]')?.dataset.tone, chipText: q('[data-health]')?.textContent.trim(), run: !!q('.cc-sheet [data-act="health:run"]') }; });
   const healthWith = (checks, extra = {}) => page.evaluate(([checks, extra]) => { window.__healthKeep = window.__healthKeep || window.pageMocks.health_get; const count = s => checks.filter(c => c.status === s).length;
     window.pageMocks.health_get = () => ({ status: 'ok', version: '2.1.0', checked: Date.now() / 1000, counts: { ok: count('ok'), warning: count('warning'), error: count('error'), info: 0 }, checks, sensors: { counts: { ok: 0 }, rows: [] }, ...extra }); }, [checks, extra]);
   await healthWith([]);
@@ -1284,27 +1367,30 @@ module.exports = async page => {
   assert.deepEqual([h.word, h.tone], ['Needs attention', 'warn'], 'a fresh answer repaints the open Health summary ' + JSON.stringify(h)); assert.ok(h.rows.includes('warning:Warning') && h.rows.includes('ok:OK'), 'and its area list ' + JSON.stringify(h.rows));
   /* the ring keeps every line inside its stroke, in every state, at phone widths and with the long translations */
   const keepViewport = page.viewportSize();
+  const ringTexts = [['', '', ''], ['Needs attention', 'Problem found', '20 of 21 checks passed']].concat(['de', 'el', 'es', 'it'].map(lang => {
+    const text = fs.readFileSync(path.resolve(__dirname, '../custom_components/deepal_companion/frontend/lang/' + lang + '.js'), 'utf8');
+    return ['Needs attention', 'Problem found', '{0} of {1} checks passed'].map(key => { const at = text.indexOf('"' + key + '": "'); assert.ok(at > 0, lang + ' has ' + key); return text.slice(at + key.length + 5).split('"')[0].replace('{0}', '20').replace('{1}', '21'); });
+  }));
   for (const width of [320, 375, 430]) {
     await page.setViewportSize({ width, height: 800 });
-    const outside = await page.evaluate(() => { const c = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'), keep = c.data.health, bad = [];
+    const outside = await page.evaluate(texts => { const c = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'), keep = c.data.health, bad = [];
       const holder = document.createElement('div'), body = c.shadowRoot.querySelector('.cc-sheet .hz'); body.parentElement.append(holder);
-      const texts = [['', '', ''], ['Needs attention', 'Problem found', '20 of 21 checks passed'], ['Aufmerksamkeit erforderlich', 'Problem gefunden', '20 von 21 Prüfungen bestanden'], ['Θέλει προσοχή', 'Βρέθηκε πρόβλημα', '20 από 21 έλεγχοι επιτυχείς'], ['Requiere atención', 'Problema detectado', '20 de 21 comprobaciones superadas'], ['Richiede attenzione', 'Problema rilevato', '20 di 21 verifiche superate']];
       for (const tone of ['ok', 'warning', 'error']) for (const [warn, error, small] of texts) {
         const checks = Array.from({ length: 21 }, (_, i) => ({ id: 'sensor_' + i, status: i ? 'ok' : tone }));
         c.data.health = { counts: { warning: tone === 'warning' ? 1 : 0, error: tone === 'error' ? 1 : 0 }, checks }; holder.innerHTML = c.healthHero();
-        if (small) { const b = holder.querySelector('.hz-mid b'); if (tone !== 'ok') b.textContent = tone === 'warning' ? warn : error; holder.querySelector('.hz-mid small').textContent = small; }
-        const ring = holder.querySelector('.hz-ring').getBoundingClientRect(), arc = holder.querySelector('.hz-arc'), box = holder.querySelector('svg').viewBox.baseVal;
-        const inner = (arc.r.baseVal.value - parseFloat(getComputedStyle(arc).strokeWidth) / 2) * ring.width / box.width, x = ring.x + ring.width / 2, y = ring.y + ring.height / 2;
-        for (const node of holder.querySelectorAll('.hz-mid>*')) { const range = document.createRange(); range.selectNodeContents(node);
+        if (small) { const mid = holder.querySelector('.dk-mid'), icon = mid.querySelector('ha-icon').outerHTML; mid.innerHTML = c.UI.kit.middle({ icon, word: true, value: tone === 'warning' ? warn : tone === 'error' ? error : mid.querySelector('[data-dk-val]').textContent, sub: small }); }
+        const ring = holder.querySelector('.dk-ring').getBoundingClientRect(), bar = holder.querySelector('.dk-s'), box = holder.querySelector('.dk-svg').viewBox.baseVal;
+        const inner = (box.height / 2 - bar.y.baseVal.value - bar.height.baseVal.value) * ring.width / box.width, x = ring.x + ring.width / 2, y = ring.y + ring.height / 2;
+        for (const node of holder.querySelectorAll('.dk-mid>*')) { const range = document.createRange(); range.selectNodeContents(node);
           for (const r of node.tagName === 'HA-ICON' ? [node.getBoundingClientRect()] : range.getClientRects())
-            if (r.width && Math.max(...[r.left, r.right].flatMap(px => [r.top, r.bottom].map(py => Math.hypot(px - x, py - y)))) > inner) bad.push(tone + ' ' + (node.textContent || node.tagName)); }
-        if (!small && tone === 'warning') for (const node of holder.querySelectorAll('.hz-mid b,.hz-mid small')) if (node.getBoundingClientRect().height > parseFloat(getComputedStyle(node).lineHeight) * 1.5) bad.push('wrapped: ' + node.textContent);
+            { const far = Math.max(...[r.left, r.right].flatMap(px => [r.top, r.bottom].map(py => Math.hypot(px - x, py - y)))); if (r.width && far > inner) bad.push([tone, node.textContent || node.tagName, 'by', (far - inner).toFixed(1), 'ring', Math.round(ring.width), 'font', getComputedStyle(node).fontSize].join(' ')); } }
+        for (const node of holder.querySelectorAll('.dk-mid b,.dk-mid small')) if (node.getBoundingClientRect().height > parseFloat(getComputedStyle(node).lineHeight) * 2.5) bad.push('more than two lines: ' + node.textContent);
       }
-      c.data.health = keep; holder.remove(); return [...new Set(bad)]; });
-    assert.deepEqual(outside, [], 'the Health ring text stays inside the ring at ' + width + ' px');
+      c.data.health = keep; holder.remove(); return [...new Set(bad)]; }, ringTexts);
+    assert.deepEqual(outside, [], 'the Health ring text stays inside the ring at ' + width + ' px ' + JSON.stringify(outside));
   }
   await page.setViewportSize(keepViewport);
-  assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .hz-mid b ha-icon')), null, 'attention has no inline sign beside the word');
+  assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .hz-ring b ha-icon')), null, 'attention has no inline sign beside the word');
 
   /* the same fault is not counted twice in Needs attention */
   const issues = (charger, plan, checks) => page.evaluate(([charger, plan, checks]) => { const c = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'), keep = { charger: c.data.charger, plan: c.data.plan, health: c.data.health };
@@ -1354,7 +1440,7 @@ module.exports = async page => {
     return root.querySelector('.dock').getBoundingClientRect().top - root.querySelector('.w-maint').getBoundingClientRect().bottom;
   });
   assert.ok(endGap >= 8 && endGap <= 40, 'the last card clears the dock without a large blank gap: ' + endGap);
-  await page.screenshot({ path: shot('cc-mobile-overview.png'), fullPage: true });
+  await picture(page, 'screenshots/cc-mobile-overview.png');
   /* P4-09 journey 13: on a phone a sheet fits the screen, keeps the safe area below its content, and the backdrop or
      Escape dismisses it without writing anything. */
   await page.evaluate(() => { window.calls.length = 0; window.serviceCalls.length = 0; });
@@ -1371,7 +1457,7 @@ module.exports = async page => {
   assert.equal(await page.evaluate(() => window.serviceCalls.length), 0, 'and sends no command');
   await page.setViewportSize({ width: 844, height: 390 });
   assert.equal(await page.evaluate(() => { const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); return center.scrollWidth <= center.clientWidth + 1; }), true, 'no horizontal overflow in landscape');
-  await page.screenshot({ path: shot('cc-mobile-landscape.png') });
+  await picture(page, 'screenshots/cc-mobile-landscape.png', {});
   await page.setViewportSize({ width: 390, height: 844 });
   /* CC-10/11: Settings always opens at its top; Overview returns to where it was. */
   await page.evaluate(async () => { document.querySelector('deepal-companion-panel').scrollTop = 1e6; await new Promise(r => setTimeout(r, 100)); });
@@ -1379,34 +1465,27 @@ module.exports = async page => {
   await click('[data-act="view:settings"]');
   await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.cat').length === 10);
   assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').scrollTop), 0, 'Settings opens at the top');
-  await page.screenshot({ path: shot('cc-mobile-settings.png'), fullPage: true });
+  await picture(page, 'screenshots/cc-mobile-settings.png');
   await click('[data-act="view:overview"]');
   await page.waitForTimeout(200);
   assert.ok(Math.abs(await page.evaluate(() => document.querySelector('deepal-companion-panel').scrollTop) - overviewPos) <= 2, 'Overview restores its scroll position');
   await click('[data-act="view:settings"]');
-  await page.screenshot({ path: shot('cc-mobile-settings.png'), fullPage: true });
+  await picture(page, 'screenshots/cc-mobile-settings.png');
   await page.setViewportSize({ width: 1440, height: 1050 });
 
-  /* BUG-02: the Car logs timeline (the Activity workspace) is left-aligned and never moves when an entry is opened. */
+  /* BUG-02: the Car logs board (the Activity workspace): nothing moves when the changes are opened. */
   await page.evaluate(() => document.querySelector('deepal-companion-panel').navigateMode('logs'));
-  await page.waitForFunction(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .canon')?.shadowRoot?.querySelector('.carlog .tl-card')).catch(async error => {
+  await page.waitForFunction(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .canon')?.shadowRoot?.querySelector('.carlog .cb-grid')).catch(async error => {
     console.error('CAR LOGS:', JSON.stringify(await page.evaluate(() => { const panel = document.querySelector('deepal-companion-panel'); return { text: panel.shadowRoot.querySelector('.carlog')?.textContent?.slice(0, 300), mode: panel.mode, message: panel.message }; })));
     throw error;
   });
-  const timeline = await page.evaluate(() => {
-    const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .canon').shadowRoot;
-    const card = root.querySelector('.carlog .tl-card'), node = root.querySelector('.carlog .tl-item .tl-node');
-    const before = card.getBoundingClientRect().left;
-    card.click();
-    const after = card.getBoundingClientRect().left;
-    const steps = card.querySelector('.tl-steps');
-    return { before, after, moved: Math.abs(after - before), indent: steps ? parseFloat(getComputedStyle(steps).paddingLeft) : null, scale: getComputedStyle(card).scale, nodeLeft: node.getBoundingClientRect().left, cardLeft: card.getBoundingClientRect().left };
+  const steps = await page.evaluate(() => {
+    const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .canon').shadowRoot, q = s => root.querySelector('.carlog ' + s);
+    const before = q('.cb-grid').getBoundingClientRect().left; q('[data-tr=all]')?.click(); /* just after midnight today is still empty */ const list = q('.tl-steps');
+    return { moved: Math.abs(q('.cb-grid').getBoundingClientRect().left - before), indent: list ? parseFloat(getComputedStyle(list).paddingLeft) : 0, rows: root.querySelectorAll('.cb-n').length, out: root.querySelector('.carlog').scrollWidth - root.querySelector('.carlog').clientWidth };
   });
-  assert.equal(timeline.moved, 0, 'opening a timeline entry does not move it horizontally');
-  assert.equal(timeline.scale, 'none', 'no press-scale effect on a timeline entry');
-  assert.ok(timeline.indent !== null && timeline.indent <= 24, 'the change list is indented by at most 24px, not pushed to the middle: ' + timeline.indent);
-  assert.ok(timeline.cardLeft > timeline.nodeLeft && timeline.cardLeft - timeline.nodeLeft <= 44, 'the event icon stays on the left rail, the text right beside it');
-  await page.screenshot({ path: shot('cc-car-logs.png'), fullPage: true });
+  assert.deepEqual([steps.moved, steps.out <= 1, steps.rows >= 5, steps.indent <= 24], [0, true, true, true], 'the board has its rows, fits, and the change list stays at the left: ' + JSON.stringify(steps));
+  await picture(page, 'screenshots/cc-car-logs.png');
   await closeSheet();
 
   /* ===================== Phase 6: feature parity (all mocked; nothing reaches a car, a charger or a phone) ===================== */
@@ -1453,7 +1532,7 @@ module.exports = async page => {
     const adv = await page.evaluate(() => window.localNotifications.ui.events.unlocked.adv);
     assert.equal(adv.on, true); assert.equal(adv.mode, 'all'); assert.equal(adv.rows.length, rows, 'every row is saved'); assert.equal(adv.rows[0].t, 5);
     assert.match(await page.evaluate(() => window.localNotifications.rules.find(rule => rule.preset === 'unlocked').condition), / and /, 'the rule condition combines the rows with "all"');
-    await page.screenshot({ path: shot('cc-p6-advanced.png') });
+    await picture(page, 'screenshots/cc-p6-advanced.png', {});
     /* Closure: singular and plural of the advanced-conditions summary. */
     await go('[data-ac-rule="unlocked"]'); await view('rule');
     const summary = () => page.evaluate(`${S('[data-ac="adv-open"] small')}.textContent`);
@@ -1475,7 +1554,7 @@ module.exports = async page => {
     assert.match(await page.evaluate(`${S('.ac-result')}.textContent`), /not that the phone showed it/, 'acceptance is not called delivery');
     const test = await page.evaluate(() => window.calls.find(call => call.op === 'notifications_test').data);
     assert.equal(test.rule.enabled, false, 'the test rule is never enabled'); assert.deepEqual(test.rule.devices, ['notify.replacement_phone'], 'to the chosen phones');
-    await page.screenshot({ path: shot('cc-p6-custom.png') });
+    await picture(page, 'screenshots/cc-p6-custom.png', {});
     await go('[data-ac="draft-save"]'); await view('rules');
     let custom = await page.evaluate(() => window.localNotifications.rules.filter(rule => !rule.preset));
     assert.equal(custom.length, 1); assert.equal(custom[0].name, 'Window open at night'); assert.match(custom[0].id, /^custom_[a-z0-9]+$/);
@@ -1510,7 +1589,7 @@ module.exports = async page => {
     const schedulesBefore = await page.evaluate(`JSON.stringify(${C}.data.precondition?.config?.schedules || null)`);
     await page.evaluate(`${C}.open('comfort')`); await page.waitForFunction(`!!${S('.se-temp')}`);
     await go('[data-ed-step="temperature"][data-v="0.5"]'); await page.evaluate(`${S('[data-ed-cmf]')}?.click()`); const hasComfort = await page.evaluate(`!!${S('[data-ed-cmf]')}`);
-    await page.screenshot({ path: shot('cc-p6-comfort.png') });
+    await picture(page, 'screenshots/cc-p6-comfort.png', {});
     await go('[data-act="sheet:apply"]'); await page.waitForFunction(`!${C}.sheetOpen`);
     const writes = await page.evaluate(() => window.calls.filter(call => call.op === 'precondition_set').map(call => call.data));
     assert.equal(writes.length, 1); assert.deepEqual(Object.keys(writes[0].value).sort(), hasComfort ? ['default_temperature', 'manual_comfort'] : ['default_temperature'], 'only the changed defaults are written');
@@ -1524,7 +1603,7 @@ module.exports = async page => {
     await page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet details[data-hz-area]')].forEach(d => d.open = true)`);
     await page.waitForFunction(`/Stop control/.test(${S('[data-hz-area="charger"]')}.textContent) && /Session history/.test(${S('[data-hz-area="climate"] .hz-embed')}?.shadowRoot?.textContent || '')`);
     assert.equal(await page.evaluate(() => window.calls.some(call => /_test$|_start$|_stop$|_set$/.test(call.op))), false, 'the reports only read');
-    await page.screenshot({ path: shot('cc-p6-health.png') });
+    await picture(page, 'screenshots/cc-p6-health.png', {});
     await dismiss();
 
     /* 8/9. Pagination beyond 8 pages (older backend without the date-range read) and incomplete-data presentation. */
@@ -1539,12 +1618,12 @@ module.exports = async page => {
     await page.evaluate(`${C}.open('energy')`); await settle();
     await go('[data-eact="period"][data-value="month"]'); await settle();
     for (let k = 0; k < 3; k++) { await go('[data-eact="step"][data-value="-1"]'); await settle(); }
-    /* The period arrows and the applied range's pencil are the same small square: one shape for one row. */
-    const arrows = await page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet .en-bar .en-step .en-stepb')].map(n => { const b = n.getBoundingClientRect(), s = getComputedStyle(n); return [Math.round(b.width), Math.round(b.height), s.borderRadius, s.padding]; })`);
-    assert.ok(arrows.length === 2 && arrows.every(a => a.join() === '34,34,9px,0px'), 'the period arrows are the shared 34 px square ' + JSON.stringify(arrows));
+    /* The period arrows and the calendar are the same round button: one shape for one row. */
+    const arrows = await page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet .en-bar .en-step .dk-rb')].map(n => { const b = n.getBoundingClientRect(), s = getComputedStyle(n); return [Math.round(b.width), Math.round(b.height), s.borderRadius, s.padding]; })`);
+    assert.ok(arrows.length === 3 && arrows.every(a => a.join() === arrows[0].join() && a[0] === a[1] && a[0] >= 40 && a[2] === '50%'), 'earlier, later and calendar are one round button of at least 40 px ' + JSON.stringify(arrows));
     assert.equal(await page.evaluate(`${C}.energy.complete`), false, 'three months back is not reached in one bounded step');
     assert.equal(await page.evaluate(`!!${S('[data-incomplete]')} && !${S('.en-list .empty')}`), true, '9. the period says it is not loaded yet, never "No charges"');
-    await page.screenshot({ path: shot('cc-p6-paging-incomplete.png') });
+    await picture(page, 'screenshots/cc-p6-paging-incomplete.png', {});
     let steps = 0;
     while (await page.evaluate(`!!${S('[data-eact="more"]')}`) && steps++ < 10) { await go('[data-eact="more"]'); await settle(); }
     const expect = await page.evaluate(`(() => { const r = ${C}.periodRange(); return window.p6rows.filter(x => x.s >= r.start && x.s <= r.end).map(x => x.id); })()`);
@@ -1626,11 +1705,11 @@ module.exports = async page => {
     /* cancel: closing the editor sends nothing */
     await page.evaluate(`${F('[data-fh-edit="r1"]')}.click()`);
     /* the line icons of the Fuel history are strokes in the text colour: they were a black fill where the shared svg.i rule was missing */
-    for (const sel of ['.fh-ic', '[data-fh-edit]', '[data-fp=save]']) {
-      const paint = await page.evaluate(`(() => { const n = ${F(sel)}, v = n && n.querySelector('svg'); if (!v) return null; const c = getComputedStyle(v); return { fill: c.fill, stroke: c.stroke, color: getComputedStyle(n).color }; })()`);
-      assert.ok(paint, 'the Fuel history icon ' + sel + ' is drawn');
-      assert.equal(paint.fill, 'none', 'the icon ' + sel + ' has no fill');
-      assert.equal(paint.stroke, paint.color, 'the icon ' + sel + ' is stroked in its own text colour, not black');
+    for (const sel of ['[data-refuel="r1"]', '[data-fp=save]']) {
+      const paint = await page.evaluate(`[...(${F(sel)}?.querySelectorAll('svg') || [])].map(v => { const c = getComputedStyle(v); return { fill: c.fill, own: c.stroke === getComputedStyle(v.parentElement).color }; })`);
+      assert.ok(paint.length, 'the Fuel history icon in ' + sel + ' is drawn');
+      assert.ok(paint.every(p => p.fill === 'none'), 'no icon in ' + sel + ' has a fill ' + JSON.stringify(paint));
+      assert.ok(paint.every(p => p.own), 'every icon in ' + sel + ' is stroked in its own text colour, not black ' + JSON.stringify(paint));
     }
     await page.evaluate(`(() => { const i = ${F('.fh-edit [data-fp=total]')}; i.value = '45'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await page.evaluate(`${C}.load({ silent: true })`); await page.waitForTimeout(150);
@@ -1643,12 +1722,12 @@ module.exports = async page => {
     await page.evaluate(`(() => { const i = ${F('.fh-edit [data-fp=total]')}; i.value = '45'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     const lists0 = await page.evaluate(() => window.calls.filter(call => call.op === 'refuel_list').length);
     await page.evaluate(`(() => { const b = ${F('.fh-edit [data-fp=save]')}; b.click(); b.click(); })()`);
-    await page.waitForFunction(`/45/.test(${S('.en-kpis')}?.textContent || '')`);
+    await page.waitForFunction(`/45/.test(${S('.en-fu [data-en-fuel]')}?.textContent || '')`);
     const fuelWrites = await page.evaluate(() => window.calls.filter(call => /^refuel_(save|create|remove)$/.test(call.op)).map(call => [call.op, call.data]));
     assert.deepEqual(fuelWrites, [['refuel_save', { id: 'r1', revision: 1, changes: { total: 45 } }]], 'one refuel_save with only the changed total (no duplicate write)');
     assert.equal(await page.evaluate(() => window.calls.filter(call => call.op === 'refuel_list').length) - lists0, 1, 'one refuel_list read refreshes the period');
     assert.match(await page.evaluate(`${F('[data-fh-status]')}.textContent`), /Refuelling saved/, 'the editor confirms the save');
-    assert.match(await page.evaluate(`${F('.fh-row[data-refuel="r1"]')}.textContent`), /45/, 'the record shows the new cost');
+    assert.match(await page.evaluate(`${F('[data-refuel="r1"]')}.textContent`), /45/, 'the record shows the new cost');
     assert.equal(await page.evaluate(`${C}.energy.tab`), 'fuel', 'the Fuel tab stays selected');
     assert.equal(await page.evaluate(`${S('[data-eact="period"][aria-pressed="true"]')}.dataset.value`), await page.evaluate(`${C}.period`), 'the period is kept');
     { const sc = await page.evaluate(`[${S('.sh-body')}.scrollTop, ${S('.sh-body')}.scrollHeight, ${S('.sh-body')}.clientHeight]`); assert(sc[0] === scroll0 || (sc[0] > 0 && sc[1] - sc[2] < scroll0 + 40), 'the scroll position is kept (the week view can only clamp it when the closing editor leaves less to scroll) ' + JSON.stringify([scroll0, sc])); }
@@ -1661,8 +1740,8 @@ module.exports = async page => {
     await page.waitForFunction(`!!${S('.en-fuel-host')}.shadowRoot.querySelector('[data-fh-edit="r2"]')`);
     assert.equal(await page.evaluate(() => window.calls.filter(call => call.op === 'refuel_create').length), 1, 'one refuel_create');
     assert.equal(await page.evaluate(() => window.serviceCalls.length - window.__fuelServices), 0, 'no vehicle command');
-    await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(200); await page.screenshot({ path: shot('cc-closure-fuel-390.png') });
-    await page.setViewportSize({ width: 1280, height: 900 }); await page.waitForTimeout(200); await page.screenshot({ path: shot('cc-closure-fuel-1280.png') });
+    await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(200); await picture(page, 'screenshots/cc-closure-fuel-390.png', {});
+    await page.setViewportSize({ width: 1280, height: 900 }); await page.waitForTimeout(200); await picture(page, 'screenshots/cc-closure-fuel-1280.png', {});
     await dismiss();
     await page.evaluate(() => { for (const k of ['refuel_list', 'refuel_save', 'refuel_create']) delete window.pageMocks[k]; });
 
@@ -1780,10 +1859,10 @@ module.exports = async page => {
     const pIcon = pencil && pencil.querySelector('svg'), pIconBox = pIcon && pIcon.getBoundingClientRect(), pBox = pencil && pencil.getBoundingClientRect();
     out.pencilIcon = pIconBox ? [Math.round(pIconBox.width), Math.round(pIconBox.left + pIconBox.width / 2 - (pBox.left + pBox.width / 2)), Math.round(pIconBox.top + pIconBox.height / 2 - (pBox.top + pBox.height / 2))] : null;
     center.custom = null; center.period = 'd30'; center.paint();
-    /* the same small square, rendered on its own, carries the arrows' rules too */
-    const probe = document.createElement('div'); probe.className = 'en-step';
-    probe.innerHTML = '<button type="button" class="en-stepb">a</button>';
-    center.shadowRoot.append(probe); out.arrowShapes = shape(probe.firstElementChild); probe.remove();
+    /* the shared period line, rendered on its own: both arrows and the calendar are one round button */
+    const probe = document.createElement('div'); probe.className = 'dk';
+    probe.innerHTML = center.UI.kit.period({ title: 'x', prev: {}, next: {}, calendar: {} });
+    center.shadowRoot.append(probe); out.arrowShapes = [...probe.querySelectorAll('button')].map(shape); probe.remove();
     /* 5. a saved choice that arrives after the user picked a period does not overwrite it */
     const bag = window.userData.deepal_period.byVehicle[center.vehicleKey()], kept = structuredClone(bag.insights);
     bag.insights = { mode: 'custom', from: '2026-01-05', to: '2026-01-20' };
@@ -1820,7 +1899,7 @@ module.exports = async page => {
   assert.ok(calendar.chart.day === 90 && calendar.chart.bars >= 1 && calendar.chart.inside && calendar.chart.weekly, 'a 90-day chart is drawn in weekly buckets inside its window ' + JSON.stringify(calendar.chart));
   assert.deepEqual(calendar.rowShape, [34, 34, '9px', '0px'], 'the applied range row uses the shared small square ' + JSON.stringify(calendar.rowShape));
   assert.deepEqual(calendar.pencilIcon, [18, 0, 0], 'the pencil icon is 18 px and centred in its button ' + JSON.stringify(calendar.pencilIcon));
-  assert.equal(calendar.arrowShapes.join(), '34,34,9px,0px', 'the period arrows are the same small square ' + JSON.stringify(calendar.arrowShapes));
+  assert.deepEqual(calendar.arrowShapes, [[44, 44, '50%', '0px'], [44, 44, '50%', '0px'], [44, 44, '50%', '0px']], 'both period arrows and the calendar are the same round button ' + JSON.stringify(calendar.arrowShapes));
   assert.deepEqual(calendar.late, { changed: false, period: 'week', custom: null }, 'a late saved choice is dropped ' + JSON.stringify(calendar.late));
   assert.deepEqual(calendar.isolation.a1, { insights: { mode: 'custom', from: '2026-01-05', to: '2026-01-20' }, history: { mode: 'month' } }, 'both workspaces of one user are kept ' + JSON.stringify(calendar.isolation.a1));
   assert.deepEqual(calendar.isolation.a2, { insights: { mode: 'week' } }, 'another vehicle has its own choices ' + JSON.stringify(calendar.isolation.a2));

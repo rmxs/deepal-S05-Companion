@@ -37,6 +37,7 @@ class ArchiveTests(unittest.IsolatedAsyncioTestCase):
         self.archive.ensure_vehicle(VEHICLE, "Car", {"prefix": "s05", "battery_entity": "sensor.battery"})
         loop = asyncio.get_running_loop()
         self.hub = Hub.__new__(Hub)  # the production hub.db wrapper: lock plus executor
+        self.hub.archive_fault = None
         self.hub.lock = asyncio.Lock()
         self.hub.archive = self.archive
         self.hub.vehicles = {}

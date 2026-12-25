@@ -1,4 +1,4 @@
-# Vehicle location
+# Map and trips
 
 Optional. Off by default: an existing card does not change.
 
@@ -7,11 +7,11 @@ Optional. Off by default: an existing card does not change.
 The card reads **one** Home Assistant `device_tracker` and shows where the car is on Home Assistant's own map.
 No API key, no subscription, no second map library and no external geocoding.
 
-Settings live in **Card & appearance → Layout → Vehicle location**:
+Settings live in **Card & appearance → Layout → Map and trips**:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| Enable Vehicle location | off | Adds the feature to the card. |
+| Enable Map and trips | off | Adds the feature to the card. |
 | Location entity | empty | Empty = automatic discovery of the vehicle's own tracker. A tracker that is unknown or unavailable today can still be chosen. |
 | Display mode | Expandable | *Embedded*: a compact ambient map in the card. *Expandable*: a compact location strip that opens the map. *Popup*: one Quick Action that opens the window. *Hero map*: a button in the vehicle image switches that area between the vehicle and the map. |
 | Hide when the location is unavailable | off | Off: the map stays, with the car at Home and a red mark. On: no empty place and no map. |
@@ -30,14 +30,20 @@ Exactly one mode is active at a time; the modes are presentation choices of the 
 - **Expandable — location strip.** A compact row, about 68 px high, with the zone icon, the zone name and one short
   status line. It creates no map while it is closed. Opening it shows the map on the same surface, with an **Open map**
   row for the shared window.
-- **Popup — location control button.** One read-only button in the Control Buttons, with the zone icon and name. It
-  opens the shared window; it never sends a command. Its place in the button order is kept.
+- **Popup — location control button.** Only the button described below, nothing else on the card.
 - **Hero map — the vehicle image area.** A new button in the hero's own toolbar switches that area between the vehicle
   view and the map. It is read-only and never sends a command. The card keeps its height, the control buttons, the
   tiles and every other section do not move, and the view returns to the map only while the page is open (it is not
   saved). With the location hidden the button is hidden too and no map is created.
 
+**The location control button** is available in every display mode: one read-only button in the Control Buttons, with the
+zone icon and name. It opens the **Map and trips** window at **Now** and never sends a command.
+Turn it on or off and move it in **Card & appearance > Layout > Control buttons**. While Map and trips is off it is greyed
+out there.
+
 The selected view is kept during ordinary state updates. Two cards on the same page keep their own view.
+
+A fifth choice, **Summary**, shows the place, the time parked and the trips of the day, also for a car without a position. See [Map and trips](USAGE.md#21-see-the-car-on-the-map).
 
 ## What it shows
 
@@ -166,7 +172,7 @@ the window, the light and dark theme — is the real card.
 
 ## Control Center widget
 
-The Control Center has an optional **Vehicle location** widget: the zone name and icon, whether the car is inside a
+The Control Center has an optional **Map and trips** widget: the zone name and icon, whether the car is inside a
 Home Assistant zone, the last reported location and a row that opens the same Vehicle Location window (the shared
 window is mounted in the Control Center's own sheet, without its own header). It is on the shared model and the
 shared map adapter — there is no second model, no second map and no separate settings page.

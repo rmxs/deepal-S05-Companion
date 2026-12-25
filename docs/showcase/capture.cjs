@@ -9,7 +9,7 @@
 const fs = require('fs'), path = require('path'), os = require('os'), vm = require('vm');
 const nav = require('../../tests/cc_nav.cjs');
 const OUT = process.env.SHOTS || path.join(os.tmpdir(), 'deepal-showcase');
-const DESK = { width: 1440, height: 900 }, PHONE = { width: 390, height: 844 };
+const PHONE = { width: 390, height: 844 }; /* every picture is taken at the size of a phone */
 const SHEETS = ['energy', 'sessions', 'battery-history', 'charge', 'plan', 'schedules', 'comfort', 'alerts', 'quiet', 'maintenance', 'activity', 'diagnostics', 'card', 'tariffs', 'fuel', 'charger-setup', 'protection', 'data'];
 
 function icons() {
@@ -55,26 +55,35 @@ module.exports = async page => {
   }, icons());
 
   await page.addScriptTag({ path: path.join(__dirname, 'data.js') });
-  await page.evaluate(async () => {
+  await page.evaluate(async view => {
+    window.showcaseMaintenance = view;
     window.showcaseData();
     window.testHass.config = { ...window.testHass.config, currency: 'EUR', time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
     window.common.powertrain = 'phev';
-  });
+  }, JSON.parse(fs.readFileSync(path.join(__dirname, '../../tests/fixtures/maintenance_contract.json'), 'utf8')).on_track.view);
 
   /* Device scale and locale come from preload.cjs, so shots are sharp and dates and times read the same way. */
   const snap = async (name, clip) => {
+    await page.evaluate(() => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; el?.blur?.(); }); /* no focus ring */
+    /* the two status lines of the card fade into each other: wait until one of them stands still */
+    await page.waitForFunction(() => {
+      const lines = [...(document.getElementById('mobile')?.shadowRoot?.querySelectorAll('.s.rl .rf') || [])].map(el => getComputedStyle(el));
+      return !lines.length || lines.filter(c => Number(c.opacity) > 0.01).length === 1 && lines.some(c => Number(c.opacity) === 1 && /^(none|blur\(0px\))$/.test(c.filter));
+    }, null, { timeout: 12000, polling: 50 }).catch(() => console.warn('status text still moving', name));
     const view = page.viewportSize(), size = clip || { x: 0, y: 0, ...view };
     await page.screenshot({ path: path.join(OUT, name + '.png'), ...(clip ? { clip } : {}) });
     console.log('shot', name, Math.round(size.width) + 'x' + Math.round(size.height));
   };
   const settle = () => page.waitForTimeout(700);
-  const deepClick = async label => {
-    const button = page.locator('deepal-companion-panel .cc-veil button', { hasText: label }).first();
-    if (await button.count()) { await button.click(); await page.waitForTimeout(1500); }
+  /* The Energy windows open on this week: the calendar button shows the choices. */
+  const wholeMonth = async () => {
+    const veil = page.locator('deepal-companion-panel .cc-veil');
+    await veil.locator('[data-eact="choose"]').first().click(); await page.waitForTimeout(500);
+    await veil.locator('[data-eact="period"][data-value="month"]').first().click(); await page.waitForTimeout(1500);
   };
 
   /* --- The Control Center, desktop and phone --- */
-  for (const [device, view] of [['desktop', DESK], ['phone', PHONE]]) {
+  for (const [device, view] of [['phone', PHONE]]) {
     await page.setViewportSize(view);
     await page.evaluate(async () => {
       document.querySelector('#cards').style.display = 'none';
@@ -91,11 +100,9 @@ module.exports = async page => {
       try {
         await nav.open(page, kind);
         await page.waitForTimeout(1500);
-        if (kind === 'energy' || kind === 'fuel') await deepClick('Month');
+        if (kind === 'energy' || kind === 'fuel') await wholeMonth();
         await snap(name);
-        /* The sheet alone, for banners that show one feature large. */
-        const box = await page.locator('deepal-companion-panel .cc-veil .cc-sheet').first().boundingBox();
-        if (box) await snap(name + '-sheet', box);
+        if (kind === 'energy') { await page.mouse.move(195, 600); await page.mouse.wheel(0, 2000); await page.waitForTimeout(700); await snap(name + '-more'); }
         await nav.close(page);
       } catch (error) { console.warn('skipped', name, error.message.split('\n')[0]); }
     }
@@ -108,7 +115,7 @@ module.exports = async page => {
 
   /* The saved curve of one session, opened from the sessions list. */
   if (wanted('pop-curve')) {
-    await page.setViewportSize(DESK);
+    await page.setViewportSize(PHONE);
     await page.evaluate(() => { document.querySelector('#cards').style.display = 'none'; document.querySelector('#panel').style.display = ''; });
     await nav.open(page, 'sessions'); await page.waitForTimeout(2000);
     await page.locator('deepal-companion-panel [data-action="view-curve"]').first().click();
@@ -138,9 +145,11 @@ module.exports = async page => {
   const cardShot = async name => snap(name, await page.locator('#mobile').boundingBox());
   const variants = {
     card: {}, 'card-blue': { car_color: 'blue' }, 'card-white': { car_color: 'white', hero_sky: 'morning' }, 'card-silver': { car_color: 'silver', hero_sky: 'evening' },
-    'card-night': { car_color: 'grey', hero_sky: 'night' }, 'card-neon': { car_color: 'white', hero_sky: 'neon-night' }, 'card-violet': { accent_color: 'violet' }, 'card-layout': { button_layout: 'swipe' },
+    'card-night': { car_color: 'grey', hero_sky: 'night' }, 'card-neon': { car_color: 'white', hero_sky: 'neon-night' }, 'card-top': { car_color: 'blue', hero_view: 'top' }, 'card-violet': { accent_color: 'violet' }, 'card-layout': { button_layout: 'swipe' },
   };
   for (const [name, patch] of Object.entries(variants)) if (wanted(name)) { await showCard(patch); await cardShot(name); }
+
+  if (wanted('phone-vehicle')) { await showCard({ car_color: 'white', hero_sky: 'evening', location_on: true, location_mode: 'trips' }); await snap('phone-vehicle'); }
 
   const popups = {
     'pop-climate': card => card.getByText('Temperature', { exact: true }),
@@ -150,6 +159,14 @@ module.exports = async page => {
     'pop-seats': card => card.getByText('Temperature', { exact: true }),
     'pop-confirm': card => card.getByText('Locked', { exact: true }).last(),
   };
+  for (const [name, flag, patch] of [['pop-departure', '_depSheet', {}], ['pop-trips', '_tripSheet', { location_on: true, location_mode: 'trips' }]]) {
+    if (!wanted(name)) continue;
+    await showCard(patch);
+    await page.evaluate(flag => { const card = document.getElementById('mobile'); card[flag] = true; card._force(); }, flag);
+    await page.waitForTimeout(2500);
+    if (name === 'pop-departure') console.log('departure', await page.evaluate(() => [...document.getElementById('mobile').shadowRoot.querySelectorAll('#box [data-dp]')].map(el => el.dataset.dp + '=' + (el.dataset.v ?? '')).join(' ')));
+    await snap(name);
+  }
   if (wanted('card-reminder')) { /* a finished charge that has no price yet */
     await page.evaluate(() => { const e = Date.now() - 36e5; window.promptFixture = { id: 'showcase-prompt', s: e - 255 * 6e4 + 1234, e, from: 34, to: 79, gain: 45, kwh: 14.2, live: false }; });
     await showCard(); await cardShot('card-reminder');
@@ -169,7 +186,7 @@ module.exports = async page => {
     await showCard({ car_color: 'white' });
     const layers = await page.evaluate(() => {
       const found = [], root = document.getElementById('mobile').shadowRoot;
-      for (const el of root.querySelectorAll('img, image, [style*="images/iso"]')) {
+      for (const el of root.querySelectorAll('img[data-n]') /* not the reflection or the number plate, they are cut pieces of the base */) {
         const style = getComputedStyle(el), src = el.getAttribute('src') || el.getAttribute('href') || (style.backgroundImage.match(/url\("([^"]+)"/) || [])[1] || '';
         if (src.includes('/images/iso/') && style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) > 0.5) found.push(src.split('/images/iso/')[1].split('?')[0]);
       }

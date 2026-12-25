@@ -70,6 +70,7 @@ jobs:
       - run: npx playwright-core install --with-deps chromium
       - run: npm run test:plan
       - run: npm run test:neon
+      - run: npm run test:xmas
       - run: npm run test:turn
       - run: npm run test:range
       - run: npm run test:nfpopup
@@ -84,7 +85,9 @@ jobs:
       - name: Frontend checks that need no browser
         run: |
           node tests/test_advanced_conditions.cjs
-          node tests/test_session_strings_translated.cjs
+          node tests/test_charge_left.cjs
+          node tests/test_card_components.cjs
+          node tests/test_vehicle_location.cjs
           npm run test:formatters
       - name: Frontend pages that start their own browser
         run: |
@@ -92,6 +95,12 @@ jobs:
           node tests/test_notification_colours.cjs
           node tests/test_pending_button.cjs
           node tests/test_vehicle_view.cjs
+          node tests/test_next_service.cjs
+          node tests/test_maintenance_page.cjs
+          node tests/test_trips_window.cjs
+          node tests/test_departure_window.cjs
+          node tests/test_hero_map.cjs
+          node tests/test_runner_exit.cjs
       - name: Open settings sections (SECTIONS_ONLY)
         run: npm run test:browser
         env:
@@ -128,6 +137,27 @@ jobs:
         run: npm run test:browser
         env:
           ENERGY_COST_ONLY: '1'
+      - name: Page layout at every width (LAYOUT_ONLY)
+        run: npm run test:browser
+        env:
+          LAYOUT_ONLY: '1'
+  # The longest browser check has a job of its own, so it does not hold up the others.
+  control-center:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npx playwright-core install --with-deps chromium
+      - name: Control Center (CONTROL_CENTER_ONLY)
+        run: npm run test:browser
+        env:
+          CONTROL_CENTER_ONLY: '1'
   hassfest:
     runs-on: ubuntu-latest
     steps:

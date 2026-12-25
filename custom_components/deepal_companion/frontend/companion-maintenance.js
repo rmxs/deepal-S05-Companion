@@ -9,171 +9,77 @@ const STATUS_TONE={ok:'ok',due_soon:'warn',due:'warn',overdue:'bad',setup_requir
 const STATUS_NAME={ok:'On track',due_soon:'Due soon',due:'Due',overdue:'Overdue',setup_required:'Setup required',unavailable:'Unavailable',disabled:'Disabled'};
 const ACTION_NAME={inspected:'Inspected',adjusted:'Adjusted',replaced:'Replaced',cleaned:'Cleaned',serviced:'Serviced'};
 const KIND_NAME={inspection:'Inspection',adjustment:'Adjustment',replacement:'Replacement',recommended_replacement:'Recommended replacement',cleaning:'Cleaning',service:'Service'};
+const KIND_SHORT={...KIND_NAME,recommended_replacement:'Recommended change'}; /* on the narrow rows */
 const KIND_ACTION={inspection:'inspected',adjustment:'adjusted',replacement:'replaced',recommended_replacement:'replaced',cleaning:'cleaned',service:'serviced'};
 const CAT_ICON={general:'mdi:car-wrench',engine:'mdi:engine-outline',drivetrain:'mdi:car-electric-outline',high_voltage:'mdi:lightning-bolt-outline',brakes_wheels:'mdi:car-brake-abs',chassis:'mdi:steering',electrical:'mdi:car-battery',climate:'mdi:air-conditioner',cooling:'mdi:coolant-temperature'};
 const has=n=>n!==null&&n!==undefined;
 const RANK={disabled:0,setup_required:0,unavailable:0,ok:1,due_soon:2,due:3,overdue:4};
-const TABS=[['overview','Overview'],['schedule','Schedule'],['history','History'],['setup','Setup']];
+/* the trailing space gives this tab its own short translation */
+const TABS=[['overview','Overview '],['schedule','Schedule'],['history','History'],['setup','Setup']];
 /* item icons for the schedule and Record Service lists; anything not listed uses its category icon */
 const ITEM_ICON={general_service:'mdi:car-wrench',engine_oil:'mdi:oil',engine_oil_filter:'mdi:filter-outline',engine_air_filter:'mdi:air-filter',spark_plugs:'mdi:flash-outline',engine_thermostat:'mdi:thermometer',fuel_system:'mdi:gas-station-outline',carbon_canister:'mdi:filter-variant',hv_battery:'mdi:car-battery',battery_insulation:'mdi:shield-outline',battery_cell_voltage:'mdi:sine-wave',hv_wiring:'mdi:cable-data',brake_fluid:'mdi:water-outline',brake_pads_discs:'mdi:car-brake-alert',brake_lines:'mdi:pipe',tyres:'mdi:tire',wheels_nuts:'mdi:nut',steering_system:'mdi:steering',handbrake:'mdi:car-brake-parking',electrical_lighting:'mdi:car-light-high',cabin_filter:'mdi:air-filter',ac_system:'mdi:snowflake',coolant:'mdi:coolant-temperature'};
 
 const styles=`
-.mt{--mt-ac:var(--cp-accent);--mt-ac-ink:var(--cp-ink);--mt-line:var(--cp-off-line,var(--divider-color));--mt-card:color-mix(in srgb,var(--primary-text-color,#eee) 3.5%,transparent);--mt-soft:color-mix(in srgb,var(--primary-text-color,#eee) 5%,transparent);--mt-r:16px;
- --mt-tone:rgb(var(--pc-service));--mt-ok:var(--ds-ok,52,211,153);--mt-warn:var(--ds-warn,250,204,21);--mt-bad:var(--ds-bad,248,113,113);
- container:mt/inline-size;display:block;width:100%;max-width:1180px;margin:0 auto;color:var(--primary-text-color);font-size:14px;line-height:1.4}
+.mt{container:mt/inline-size;display:block;width:100%;max-width:1180px;margin:0 auto;color:var(--primary-text-color);font-size:14px;line-height:1.4}
 .mt *{box-sizing:border-box}
-.mt label{margin:0}  /* the panel stylesheet gives every label a 14px margin */
-.mt p{margin:0}
+.mt :is(label,p,h2,h3,h4){margin:0}.mt label{color:var(--primary-text-color)}
 .mt ha-icon{--mdc-icon-size:20px;flex:none}
-.mt button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.mt button:disabled{cursor:default;opacity:.5}
-.mt :focus-visible{outline:2px solid var(--mt-ac);outline-offset:2px}
-.mt .note{font-size:12.5px;line-height:1.5;color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .err{margin:0 0 12px;padding:10px 12px;border-radius:12px;font-size:13px;color:color-mix(in srgb,rgb(var(--mt-bad)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));background:rgba(var(--mt-bad),.1)}
-.mt .ok-note{margin:0 0 12px;padding:10px 12px;border-radius:12px;font-size:13px;color:color-mix(in srgb,rgb(var(--mt-ok)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));background:rgba(var(--mt-ok),.1)}
-.mt .ico{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;background:var(--mt-soft);border:1px solid var(--mt-line);color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .ico ha-icon{--mdc-icon-size:20px}
-.mt .ico.tone{color:color-mix(in srgb,rgb(var(--mt-tone)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));background:rgba(var(--mt-tone),.13);border-color:rgba(var(--mt-tone),.22)}
-/* destinations */
-.mt .mt-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px}
-.mt .tabs{min-width:0;flex:1 1 100%}
-.mt .btn{white-space:nowrap}
-.mt .btn.quiet{border-color:transparent;background:transparent;color:var(--cp-accent-text,var(--mt-ac));padding:0 8px;min-height:36px}
-.mt .row-actions{display:flex;gap:8px;flex-wrap:wrap}.mt .sec-h .row-actions{flex:none;gap:0}.mt .sec-h .lbl:has(+.row-actions){flex-direction:column;gap:0}
-.mt .actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:10px}
-.mt .actions.one{grid-template-columns:minmax(0,1fr)}
-/* surfaces */
-.mt .grid{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
-.mt .card{border:1px solid var(--mt-line);border-radius:var(--mt-r);background:var(--mt-card);padding:14px;min-width:0}
-.mt .card>h3,.mt .sec-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 10px;font-size:14px;font-weight:700}
-.mt .sec-h small{font-weight:500;font-size:12px;color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .sec-h .lbl{display:flex;align-items:baseline;gap:6px;min-width:0}
-.mt .last{display:flex;align-items:center;gap:12px;min-width:0}
-.mt .last div{flex:1;min-width:0}
-.mt .last strong{display:block;font-size:13.5px}
-.mt .last small{display:block;font-size:12px;color:var(--cp-muted-text,var(--secondary-text-color));overflow-wrap:anywhere}
-/* schedule */
-.mt .grp+.grp{margin-top:14px}
-.mt .grp-h{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .grp-h ha-icon{--mdc-icon-size:16px;color:color-mix(in srgb,rgb(var(--mt-tone)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
-.mt .grp-h small{margin-left:auto;font-size:11.5px;font-weight:500;letter-spacing:0;text-transform:none}
-.mt .task{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:12px;width:100%;min-height:56px;padding:8px 12px;margin:0;border:1px solid var(--mt-line);border-radius:14px;background:var(--mt-soft);text-align:left;transition:border-color .15s,background .15s}
-.mt .task+.task{margin-top:6px}
-.mt .task:hover{border-color:color-mix(in srgb,var(--mt-ac) 45%,var(--mt-line))}
-.mt .task .ico{width:36px;height:36px;border-radius:11px;background:transparent}
-.mt .task strong{display:block;font-size:13.5px;font-weight:650;overflow-wrap:anywhere}
-.mt .task small{display:block;font-size:12px;color:var(--cp-muted-text,var(--secondary-text-color));overflow-wrap:anywhere}
-.mt .task .go{--mdc-icon-size:18px;color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .task.off{background:transparent}
-.mt .task.off strong{color:var(--cp-muted-text,var(--secondary-text-color));font-weight:550}
+.mt button{-webkit-tap-highlight-color:transparent}
+.mt section,.mt .ed,.mt [data-baseline]{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0}
+.mt :is(.mt-top,.mt-say){margin-bottom:14px}
+.mt .msg:empty{display:none}
+.mt .all{display:flex;flex-wrap:wrap;gap:10px}.mt .all .dk-pill{flex:1 1 150px;max-width:none;min-height:44px}
+.mt .dk-lab ha-icon{--mdc-icon-size:17px;color:color-mix(in srgb,rgb(var(--pc-service)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}.mt .dk-lab>span:first-child{display:inline-flex;align-items:center;gap:7px;min-width:0}
+.mt .off .dk-x{color:var(--cp-muted-text,var(--secondary-text-color));font-weight:500}.mt .off .dk-g{background:var(--cp-off-bg);color:var(--cp-muted-text,var(--secondary-text-color))}
+.mt .dk-row>:is(.mv-chip,.dk-v)+.dk-chev{margin-inline-start:-6px}
 /* history */
-.mt .rec{border:1px solid var(--mt-line);border-radius:14px;background:var(--mt-card)}
-.mt .rec+.rec{margin-top:8px}
-.mt .rec>summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:10px 12px;cursor:pointer;list-style:none}
-.mt .rec>summary::-webkit-details-marker{display:none}
-.mt .rec strong{display:block;font-size:13.5px}
-.mt .rec small{display:block;font-size:12px;color:var(--cp-muted-text,var(--secondary-text-color));overflow-wrap:anywhere}
-.mt .rec .amt{font-weight:650;font-size:13px;white-space:nowrap}
-.mt .rec .body{padding:0 12px 12px;display:grid;gap:10px}
-.mt .pills{display:flex;flex-wrap:wrap;gap:6px}
-.mt .mtr-chips{display:flex;flex-wrap:wrap;gap:6px;min-height:34px}.mt .mtr-chip{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--divider-color);background:transparent;color:inherit;font:inherit;font-size:12.5px;cursor:pointer}
-.mt .mtr-chip[aria-pressed=true]{background:rgba(var(--cc-ac-rgb,45,212,170),.16);border-color:rgba(var(--cc-ac-rgb,45,212,170),.5)}.mt .mtr-add{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.mt .mtr-add input{width:110px;min-height:40px}
-.mt .mtr-sw{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0}.mt .mtr-sec{display:grid;gap:8px;margin:12px 0 0}.mt .mtr-sec h4{margin:0;font-size:13px}
-.mt .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--mt-soft);border:1px solid var(--mt-line);font-size:12px}
-.mt .pill em{font-style:normal;color:var(--cp-muted-text,var(--secondary-text-color))}
-/* forms */
-.mt .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.mt .fld{display:grid;align-content:start;gap:6px;min-width:0;font-size:12.5px;color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .fld.span{grid-column:1/-1}
-.mt input:not([type=checkbox]),.mt select,.mt textarea{display:block;width:100%;min-width:0;min-height:44px;margin:0;padding:9px 12px;border-radius:12px;border:1px solid var(--mt-line);background:color-mix(in srgb,var(--primary-text-color,#eee) 4%,transparent);color:var(--primary-text-color);font:inherit;font-size:14px;color-scheme:var(--deepal-scheme,dark)}
-.mt select{appearance:none;-webkit-appearance:none;padding-right:34px;background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);background-position:calc(100% - 17px) 52%,calc(100% - 12px) 52%;background-size:5px 5px;background-repeat:no-repeat}
-.mt textarea{min-height:64px;resize:vertical}
-.mt [aria-invalid=true]{border-color:rgb(var(--mt-bad))!important}
-.mt input:focus,.mt select:focus,.mt textarea:focus{outline:none;border-color:var(--mt-ac);box-shadow:0 0 0 3px color-mix(in srgb,var(--mt-ac) 22%,transparent)}
-/* switches are the shared panel switch (.sw, .sw.on) */
-.mt .sw{appearance:none;-webkit-appearance:none;cursor:pointer}
-.mt .sw-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px}
-.mt .sw-row>span{display:flex;align-items:center;gap:12px;min-width:0}
-.mt .sw-row strong{display:block;font-size:14px;font-weight:650}.mt .sw-row small{display:block;font-size:12px;color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .kv{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0 0;margin-top:10px;border-top:1px solid var(--mt-line);font-size:13px}
-.mt .kv span{color:var(--cp-muted-text,var(--secondary-text-color))}
-/* focused editors */
-.mt .ed{display:grid;gap:12px}
-.mt .ed-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:12px;padding:8px 0;background:var(--mt-bg,var(--card-background-color,#1c1c1c));box-shadow:0 -24px 0 var(--mt-bg,var(--card-background-color,#1c1c1c))}
-.mt .ed-head div{flex:1;min-width:0}
-.mt .ed-head h2{margin:0;font-size:18px;font-weight:750;overflow-wrap:anywhere}
-.mt .ed-head p{font-size:12.5px;color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .icon-btn{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border-radius:12px;border:1px solid var(--mt-line);background:transparent}
-.mt .in2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.mt .tin{display:flex;align-items:center;gap:12px;min-width:0;padding:8px 12px 8px 8px;border-radius:14px;border:1px solid var(--mt-line);background:var(--mt-soft)}
-.mt .tin:focus-within{border-color:var(--mt-ac)}
-.mt .tin .ico{background:transparent}
-.mt .tin label{display:grid;gap:0;flex:1;min-width:0;font-size:11.5px;color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .tin input,.mt .tin textarea{min-height:30px;padding:2px 0;border:0;background:transparent;font-size:16px;font-weight:650;box-shadow:none!important}
-.mt .tin .unit{font-size:13px;color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .tin.notes{align-items:flex-start}
-.mt .tin.notes textarea{font-size:14px;font-weight:450;min-height:48px}
-.mt .list-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px}
-.mt .list-h h3{margin:0;flex:1;min-width:0;font-size:15px;font-weight:700}
-.mt .count{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;background:color-mix(in srgb,var(--mt-ac) 18%,transparent);color:var(--cp-accent-text,var(--mt-ac));white-space:nowrap}
-.mt .ilist{border:1px solid var(--mt-line);border-radius:14px;background:var(--mt-bg,transparent);padding:4px 6px;overflow:auto;overscroll-behavior:contain}
-.mt .ig-h{position:sticky;top:-4px;z-index:1;display:flex;align-items:center;gap:7px;padding:9px 8px 5px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--cp-muted-text,var(--secondary-text-color));background:var(--mt-bg,var(--card-background-color,#1c1c1c))}
-.mt .ig-h ha-icon{--mdc-icon-size:15px;color:color-mix(in srgb,rgb(var(--mt-tone)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
-.mt .pick{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;gap:10px;min-height:50px;padding:6px 8px;border-radius:11px;transition:background .15s}
-.mt .pick+.pick{border-top:1px solid color-mix(in srgb,var(--mt-line) 60%,transparent)}
-.mt .pick.on{background:color-mix(in srgb,var(--mt-ac) 7%,transparent)}
-.mt .pick label{display:contents;cursor:pointer}
-.mt .pick input[type=checkbox]{appearance:none;-webkit-appearance:none;position:relative;width:22px;height:22px;margin:0;border-radius:7px;border:2px solid color-mix(in srgb,var(--primary-text-color,#eee) 30%,transparent);background:transparent;cursor:pointer}
-.mt .pick input[type=checkbox]:checked{background:var(--mt-ac);border-color:var(--mt-ac)}
-.mt .pick input[type=checkbox]:checked::after{content:'';position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid var(--mt-ac-ink);border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}
-.mt .pick .pi{--mdc-icon-size:19px;color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .pick.on .pi{color:var(--primary-text-color)}
-.mt .pick .nm{font-size:13.5px;font-weight:600;overflow-wrap:anywhere;min-width:0}
-.mt .pick .nm .due{display:block;font-size:11px;font-weight:650;color:color-mix(in srgb,rgb(var(--mt-warn)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
-.mt .pick select{width:auto;min-width:118px;min-height:34px;padding:4px 30px 4px 10px;border-radius:10px;font-size:12.5px;font-weight:600}
-.mt .pick .one{display:inline-flex;align-items:center;min-width:118px;min-height:34px;padding:0 10px;border-radius:10px;border:1px solid var(--mt-line);font-size:12.5px;font-weight:600;color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .pick:not(.on) select{opacity:.55}
-.mt .ed-foot{position:sticky;bottom:0;z-index:2;display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;padding:12px 0 calc(12px + max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)));margin-top:2px;border-top:1px solid var(--mt-line);background:var(--mt-bg,var(--card-background-color,#1c1c1c));box-shadow:0 48px 0 var(--mt-bg,var(--card-background-color,#1c1c1c))}
-.mt .ed-foot .msg{flex:1 1 160px;min-width:0;font-size:12.5px;color:color-mix(in srgb,rgb(var(--mt-bad)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
-.mt .ed-foot .btn{min-width:132px}
-.mt .ed-foot .btn.primary{min-width:180px}
-.mt .facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.mt .fact{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:var(--mt-soft);border:1px solid var(--mt-line);min-width:0}
-.mt .fact .ico{width:34px;height:34px;border-radius:10px;background:transparent}
-.mt .fact span{display:block;font-size:11.5px;color:var(--cp-muted-text,var(--secondary-text-color))}.mt .fact b{display:block;margin-top:1px;font-size:14.5px;overflow-wrap:anywhere}
-.mt .row-x{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}
-@container mt (min-width:560px){
- .mt .ilist{max-height:360px}
-}
-@container mt (min-width:900px){
- .mt .grid.setup{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
-}
-@container mt (max-width:460px){
- .mt .card{padding:12px}
- .mt .fields,.mt .facts{grid-template-columns:minmax(0,1fr)}
- .mt .in2{grid-template-columns:minmax(0,1fr)}
- .mt .task{gap:10px}
- .mt .actions{grid-template-columns:minmax(0,1fr)}
- .mt .actions .btn.primary{order:-1}
- .mt .pick{gap:8px}
- .mt .pick select,.mt .pick .one{min-width:0;max-width:118px}
- .mt .list-h h3{flex-basis:100%}
- .mt .ed-foot .msg{flex-basis:100%}
- .mt .ed-foot .msg:empty{display:none}
- .mt .ed-foot .btn{flex:1 1 0;min-width:0}
- .mt .ed-foot .btn.primary{flex:1.4 1 0;min-width:0}
+.mt .rec>summary{list-style:none}.mt .rec>summary::-webkit-details-marker{display:none}
+.mt .pills{display:flex;flex-wrap:wrap;gap:6px}.mt .pills .dk-chip i{font-style:normal;font-weight:500;color:var(--cp-muted-text,var(--secondary-text-color))}
+.mt .rec .dk-two{max-width:360px}.mt .rec .dk-pill{max-width:none;min-height:44px}
+/* fields inside the kit's rows and tiles */
+.mt .num{cursor:text}.mt .num>span{display:flex;align-items:baseline;gap:6px;margin-top:3px}.mt .num>span>i{flex:none;font-style:normal;font-size:13px;font-weight:600;color:var(--cp-muted-text,var(--secondary-text-color))}
+.mt .num input{flex:1;width:100%;min-width:0;min-height:30px;margin:0;padding:0;border:0;border-radius:0;background:none;color:var(--primary-text-color);font:inherit;font-size:20px;font-weight:700;letter-spacing:-.01em;-moz-appearance:textfield;appearance:textfield}.mt .num input:focus{outline:0;box-shadow:none}.mt .num:focus-within{border-color:var(--cp-accent)}
+.mt :is(.num input,.dk-in)::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}.mt .dk-in{-moz-appearance:textfield;appearance:textfield}.mt .num input::placeholder{color:var(--cp-muted-text,var(--secondary-text-color));opacity:1}
+.mt .dk-time>input{color-scheme:var(--deepal-scheme,light dark)}
+.mt .dk-tile:has([aria-invalid=true]){border-color:rgb(var(--ds-bad,248,113,113))}.mt .dk-in[aria-invalid=true]{border-color:rgb(var(--ds-bad,248,113,113))}
+.mt .unit{flex:none;margin-inline-start:-8px;font-size:13px;color:var(--cp-muted-text,var(--secondary-text-color))}
+.mt .notes{display:grid;gap:4px;padding:11px 14px}.mt .notes small{font-size:12px;color:var(--cp-muted-text,var(--secondary-text-color))}
+.mt .notes textarea{display:block;width:100%;min-height:52px;margin:0;padding:0;border:0;border-radius:0;background:none;color:var(--primary-text-color);font:inherit;font-size:16px;line-height:1.4;resize:vertical}.mt .notes textarea:focus{outline:0;box-shadow:none}.mt .notes:focus-within{box-shadow:inset 0 0 0 1px var(--cp-accent);border-radius:0 0 15px 15px}
+/* reminders */
+.mt .lead{display:grid;gap:12px;padding:12px 14px 14px}.mt .lead .dk-chips,.mt .phones{justify-content:flex-start;gap:10px}.mt .lead .dk-chips:empty{display:none}.mt .lead .dk-chip{min-height:34px}.mt .lead .dk-chip .dk-ic{width:14px;height:14px;margin-inline-end:-2px;color:var(--cp-muted-text,var(--secondary-text-color))}
+.mt .mtr-add{display:flex;align-items:center;gap:8px}.mt .mtr-add input{flex:none;width:112px;min-height:44px;margin:0;padding:4px 12px;border:1px solid var(--cp-off-line);border-radius:12px;background:var(--cp-off-bg);color:var(--primary-text-color);font:inherit;font-size:16px;font-weight:600}.mt .mtr-add input:focus{outline:0;border-color:var(--cp-accent)}.mt .mtr-add .dk-pill{min-height:44px}.mt .mtr-add .dk-ic{width:17px;height:17px}
+.mt .phones .dk-chip{min-height:38px;padding:5px 14px}.mt .phones .dk-chip:not([data-tone]){color:var(--cp-muted-text,var(--secondary-text-color))}
+.mt button.dk-chip:disabled{opacity:.5;cursor:default}
+/* the checklist of a service */
+.mt .cat{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;min-height:34px;padding:7px 14px;font-size:12px;font-weight:650;color:var(--cp-muted-text,var(--secondary-text-color));background:color-mix(in srgb,var(--mt-bg,var(--card-background-color)) 94%,var(--primary-text-color))}.mt .cat ha-icon{--mdc-icon-size:16px;color:color-mix(in srgb,rgb(var(--pc-service)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
+.mt .ilist{overflow:auto;overscroll-behavior:auto}
+.mt .pick{display:flex;align-items:center;min-height:52px;padding:0 14px 0 0}.mt .pick label{display:flex;align-items:center;gap:12px;flex:1;min-width:0;min-height:52px;padding:6px 10px 6px 14px;cursor:pointer}
+.mt .pick input[type=checkbox]{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:24px;height:24px;margin:0;border:2px solid var(--cp-muted-text,var(--secondary-text-color));border-radius:8px;background:transparent;cursor:pointer}
+.mt .pick input[type=checkbox]:checked{border-color:var(--cp-accent);background:var(--cp-accent)}.mt .pick input[type=checkbox]:checked::after{content:'';position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid var(--cp-ink);border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}.mt .pick input[type=checkbox]:disabled{opacity:.5;cursor:default}
+.mt .pick .nm{flex:1;min-width:0;font-size:14px;font-weight:600;line-height:1.3;overflow-wrap:anywhere}.mt .pick:not(.on) .nm{font-weight:500}
+.mt .pick .do{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:flex-end;gap:3px;max-width:42%;min-height:44px;font-size:13px;font-weight:600;text-align:end;color:var(--cp-muted-text,var(--secondary-text-color))}.mt .pick.on .do{color:var(--primary-text-color)}
+.mt .pick .do select{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;padding:0;border:0;opacity:0;font:inherit;font-size:16px;cursor:pointer;-webkit-appearance:none;appearance:none}.mt .pick .do:has(select:focus-visible){outline:2px solid var(--cp-accent);outline-offset:2px;border-radius:8px}.mt .pick .do .dk-chev{width:17px;height:17px}
+/* focused editors: the header of the window is used in the Control Center; alone, the editor draws its own */
+.mt .ed:focus{outline:0}.mt .ed-head{display:flex;align-items:center;gap:12px}.mt .ed-head>div{flex:1;min-width:0}.mt .ed-head h2{font-size:18px;font-weight:750;overflow-wrap:anywhere}
+.mt .ed-foot{position:sticky;bottom:0;z-index:2;display:grid;gap:10px;padding:12px 0 calc(12px + max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px)));background:var(--mt-bg,var(--card-background-color));border-top:1px solid var(--cp-off-line);box-shadow:0 48px 0 var(--mt-bg,var(--card-background-color))}
+.mt .ed-foot .acts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:10px}
+.mt .msg{font-size:13px;line-height:1.45;color:color-mix(in srgb,rgb(var(--ds-bad,248,113,113)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
+@container mt (min-width:560px){.mt .ilist{max-height:380px}.mt .ed-foot .acts{grid-template-columns:150px 230px;justify-content:end}}
+@container mt (min-width:780px){
+ .mt :is(.wide,.ov){grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 18px;align-items:start}.mt .ov>:is([data-timeline],[data-hero].mv-empty){grid-column:1/-1}.mt .ov>.mv-empty{max-width:520px;width:100%;margin:0 auto}.mt .ov>.mv-empty~[data-side]{grid-column:1/-1}
 }
 @media (prefers-reduced-motion:reduce){.mt *{transition:none!important}}
 `;
 
 export async function mountMaintenance(panel,stage,options={}){
   const t=(...args)=>panel.t(...args);
-  const host=document.createElement('div');host.className='mt';host.innerHTML='<style>'+window.__DEEPAL_COMPANION_UI.controlsCss+styles+window.__DEEPAL_COMPANION_UI.maintenance.css()+'</style><div class="mt-root"></div>';stage.append(host);
+  const host=document.createElement('div');host.className='mt';host.innerHTML='<style>'+window.__DEEPAL_COMPANION_UI.maintenance.css()+styles+'</style><div class="mt-root"></div>';stage.append(host);
   const root=host.querySelector('.mt-root'),owner={...panel.selected},admin=!!panel._hass?.user?.is_admin,embedded=!!options.embedded;
   let dead=false,data=null,busy=false,again=false,unsub=null,timer=null,note='',flash='',historyExtra=[],generation=0,lastSig=null,coalesce=null;
   let view=['overview','schedule','history','setup'].includes(options.view)?options.view:'overview',editor=null,back='overview';
+  let draft=null; /* the vehicle baseline as it is typed, until it is saved or left */
   /* Regional presentation comes from the effective Home Assistant settings (date format, number format, currency). */
-  const ui=window.__DEEPAL_COMPANION_UI,line=ui.maintenance,localeOf=()=>ui?.numberLocale?ui.numberLocale(panel._hass):panel._hass?.locale?.language||undefined;
+  const ui=window.__DEEPAL_COMPANION_UI,K=ui.kit,line=ui.maintenance,localeOf=()=>ui?.numberLocale?ui.numberLocale(panel._hass):panel._hass?.locale?.language||undefined;
   let nf=null,nfKey=null;
   const nfNow=()=>{const key=String(localeOf()??'');if(key!==nfKey){nfKey=key;nf=new Intl.NumberFormat(key||undefined,{maximumFractionDigits:1});}return nf;};
   const num=n=>has(n)?nfNow().format(n):'–',km=n=>has(n)?t('{0} km',nfNow().format(n)):'–';
@@ -184,15 +90,21 @@ export async function mountMaintenance(panel,stage,options={}){
   const money=(value,currency)=>has(value)?(ui?.money?ui.money(panel._hass,value,currency,2):'')||(nfNow().format(value)+' '+(currency||'')):'';
   const icon=name=>'<ha-icon icon="'+escape(name)+'" aria-hidden="true"></ha-icon>';
   const chip=status=>'<span class="mv-chip" data-tone="'+(STATUS_TONE[status]||'off')+'">'+escape(t(STATUS_NAME[status]||status))+'</span>';
+  const link=(text,attrs)=>'<button type="button" class="dk-lk" data-accent'+K.attrs(attrs)+'>'+escape(text)+'</button>';
+  const say=(text,tone,role)=>text?'<div class="mt-say">'+K.box(text,{icon:icon(tone==='ok'?'mdi:check-circle-outline':'mdi:alert-circle-outline'),tone,attrs:{role}})+'</div>':'';
+  /* a date in the Home Assistant format with the native field over it, and a whole number in a tile; both keep the plain machine value */
+  const day=({label,name,value,attrs={},off=false})=>K.time({type:'date',icon:icon('mdi:calendar-month-outline'),label,name,text:value?date(value):t('Choose'),value:value||'',disabled:off,attrs:{max:data.today,...attrs}});
+  const distance=({label,name,value,attrs={},off=false})=>'<label class="dk-tile num"><small>'+icon('mdi:speedometer')+escape(label)+'</small><span><input'+K.attrs({type:'number',inputmode:'numeric',min:0,step:1,value:String(value??''),placeholder:'\u2013',disabled:off,'aria-label':name||null,...attrs})+'><i>km</i></span></label>';
+  const field=(label,sub,attrs,unit='')=>'<label class="dk-row"><span class="dk-x">'+escape(label)+(sub?'<small>'+escape(sub)+'</small>':'')+'</span><input class="dk-in"'+K.attrs(attrs)+'>'+(unit?'<span class="unit">'+escape(unit)+'</span>':'')+'</label>';
   const opt=(value,label,sel)=>'<option value="'+escape(value)+'"'+(sel?' selected':'')+'>'+escape(label)+'</option>';
   const dis=admin?'':' disabled';
   const numOrNull=v=>v===''||v==null?null:Number(v);
   const itemOf=id=>(data.items||[]).find(i=>i.id===id);
   const names=()=>({...(data.item_names||{}),...Object.fromEntries((data.items||[]).map(i=>[i.id,i.name]))});
-  const intervalText=item=>[has(item.interval_months)?t('{0} months',item.interval_months):'',!item.time_only&&has(item.interval_km)?km(item.interval_km):''].filter(Boolean).join(' · ')||'–';
-  const kinds=x=>(x.kinds||[]).map(k=>t(KIND_NAME[k]||k)).join(' · ');
+  const intervalText=item=>[has(item.interval_months)?t('{0} months',item.interval_months):'',!item.time_only&&has(item.interval_km)?km(item.interval_km):''].filter(Boolean).map(text=>text.replaceAll(' ','\u00a0')).join(' · ')||'–'; /* a number never leaves its unit alone on the next line */
+  const kinds=(x,name=KIND_NAME)=>(x.kinds||[]).map(k=>t(name[k]||k)).join(' · ');
   /* the shared Service Timeline (source/companion-info-tiles.js): the same markup as the vehicle card's Maintenance sheet */
-  const GLYPH={calendar:'mdi:calendar-month-outline',road:'mdi:road-variant',alert:'mdi:alert-circle-outline',chevron:'mdi:chevron-right'};
+  const GLYPH={alert:'mdi:alert-circle-outline',chevron:'mdi:chevron-right',wrench:'mdi:wrench-outline'};
   const look={t,num,date:iso=>ui.dateOnly(iso,panel._hass,true)||date(iso),pick:true,icon:(name,cls)=>icon(GLYPH[name]).replace('<ha-icon','<ha-icon class="'+(cls||'')+'"'),itemIcon:id=>icon(itemIcon(id))};
   const opened=new Map(); /* what the reader opened or closed in the timeline, kept while this workspace is open */
 
@@ -213,75 +125,75 @@ export async function mountMaintenance(panel,stage,options={}){
 
   /* ----- destinations ----- */
   function overview(){
-    if(!data.enabled)return `<div class="card"><div class="sw-row"><span><span class="ico tone">${icon('mdi:wrench-outline')}</span><span><strong>${escape(t('Maintenance is disabled'))}</strong><small>${escape(t('Turn maintenance on in Setup to follow service deadlines.'))}</small></span></span><button type="button" class="btn" data-tab="setup">${escape(t('Open setup'))}</button></div></div>`;
-    const s=data.summary||{};
-    let hero;
-    if(!s.item||s.status==='setup_required'){
-      hero=`<div class="card" data-hero><div class="sw-row"><span><span class="ico tone">${icon('mdi:clipboard-text-clock-outline')}</span><span><strong>${escape(t('Setup required'))}</strong><small>${escape(t('Enter the vehicle history in Setup so the deadlines can be calculated.'))}</small></span></span><button type="button" class="btn" data-tab="setup">${escape(t('Open setup'))}</button></div></div>`;
-    }else hero=line.summary(s,look);
+    if(!data.enabled)return K.list([K.row({icon:icon('mdi:wrench-outline'),tone:'service',title:t('Maintenance is disabled'),sub:t('Turn maintenance on in Setup to follow service deadlines.')})])+K.go(t('Open setup'),{attrs:{'data-tab':'setup'}});
+    const s=data.summary||{},ready=s.item&&s.status!=='setup_required',record=admin?K.go(t('Record Service'),{icon:K.sign('plus'),attrs:{'data-act':'record'}}):'';
+    const hero=ready?line.summary(s,look):line.empty(s,look,{record,fresh:K.go(t('It is new, none has been done'),{quiet:true,attrs:{'data-act':'fresh'}}),list:K.go(t('Open the schedule'),{attrs:{'data-act':'schedule'}}),note:admin?'':t('Only an administrator can change maintenance.')});
     const last=(data.history||[])[0];
-    const recent=`<div class="card" data-recent><div class="last"><span class="ico tone">${icon('mdi:history')}</span><div>${last?`<strong>${escape(t('Last service')+': '+date(last.date))}</strong><small>${escape([has(last.km)?km(last.km):'',count((last.items||[]).length),has(last.cost)?money(last.cost,last.currency||data.currency):''].filter(Boolean).join(' · '))}</small>`:`<strong>${escape(t('Last service'))}</strong><small>${escape(t('No service recorded yet.'))}</small>`}</div>${last?`<button type="button" class="btn quiet" data-tab="history">${escape(t('All history'))}${icon('mdi:chevron-right')}</button>`:''}</div></div>`;
-    const actions=`<div class="actions${admin?'':' one'}"><button type="button" class="btn" data-tab="schedule">${icon('mdi:format-list-checks')}${escape(t('Service details'))}</button>${admin?`<button type="button" class="btn primary" data-act="record">${icon('mdi:plus')}${escape(t('Record Service'))}</button>`:''}</div>`;
-    return `<div class="grid ov">${hero}${timeline()}${recent}${actions}</div>`;
+    const rows=K.list([K.row({tag:'button',icon:icon('mdi:history'),tone:'service',title:t('Last service'),sub:last?[date(last.date),has(last.km)?km(last.km):'',count((last.items||[]).length),has(last.cost)?money(last.cost,last.currency||data.currency):''].filter(Boolean).join(' \u00b7 '):t('Not recorded yet'),end:K.chev(),attrs:{'data-act':'history','data-recent':true}}),
+      K.row({icon:icon('mdi:speedometer'),tone:'service',title:t('Mileage now'),sub:has(data.mileage)?'':t('Mileage unavailable'),end:has(data.mileage)?K.value(km(data.mileage),{strong:true}):'',attrs:{'data-mileage':true}})]);
+    return `<div class="dk ov">${hero}${ready||last?`<div class="dk" data-side>${rows}${ready?record:''}</div>`:''}${timeline()}</div>`;
   }
   const itemIcon=id=>ITEM_ICON[id]||CAT_ICON[itemOf(id)?.category]||'mdi:wrench-outline';
-  /* the service groups as the backend made them; the current mileage is said once, beside the title */
+  /* the service groups as the backend made them; items without a deadline are found in the schedule */
   function timeline(){
     const groups=data.groups;
-    const inner=groups===undefined?`<p class="note">${escape(t('Restart Home Assistant to load the updated Companion backend.'))}</p>`:!groups.length?`<p class="note">${escape(t('Nothing is scheduled yet.'))}</p>`:line.groups(groups,data.items,look,opened);
-    return `<section data-timeline><div class="sec-h"><span class="lbl">${escape(t('Service timeline'))}</span><small data-mileage>${has(data.mileage)?escape(t('Current mileage')+': '+km(data.mileage)):escape(t('Mileage unavailable'))}</small></div>${inner}</section>`;
+    if(groups&&!groups.some(g=>g.key!=='setup'))return '';
+    return `<section data-timeline>${K.label(t('Service timeline'))}${groups===undefined?K.note(t('Restart Home Assistant to load the updated Companion backend.')):line.groups(groups,data.items,look,opened)}</section>`;
   }
   /* Schedule: which items are followed and how often. Deadlines live in the timeline, so a row only shows a status that needs attention. */
-  const taskRow=item=>`<button type="button" class="task${item.enabled?'':' off'}" data-item="${escape(item.id)}"><span class="ico">${icon(itemIcon(item.id))}</span><span><strong>${escape(t(item.name))}</strong><small>${escape(kinds(item)+' · '+intervalText(item))}</small></span>${item.enabled&&item.status==='ok'?'<span></span>':chip(item.enabled?item.status:'disabled')}${icon('mdi:chevron-right').replace('<ha-icon','<ha-icon class="go"')}</button>`;
+  const taskRow=item=>K.row({tag:'button',cls:'task'+(item.enabled?'':' off'),icon:icon(itemIcon(item.id)),tone:'service',title:t(item.name),sub:kinds(item,KIND_SHORT)+' \u00b7 '+intervalText(item),end:(!item.enabled?K.value(t('Off')):item.status==='ok'?'':chip(item.status))+K.chev(),attrs:{'data-item':item.id}});
   const byCategory=list=>{const order=(data.categories||[]).map(c=>c.id);const groups=new Map();for(const x of list){const cat=itemOf(x.id)?.category||'general';if(!groups.has(cat))groups.set(cat,[]);groups.get(cat).push(x);}return [...groups.entries()].sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]));};
   const catName=id=>t((data.categories||[]).find(c=>c.id===id)?.name||id);
   function scheduleView(){
     const all=data.items||[];
-    if(!all.length)return `<div class="card"><p class="note">${escape(t('Nothing is scheduled yet.'))}</p></div>`;
+    if(!all.length)return K.list([K.row({icon:icon('mdi:clipboard-text-clock-outline'),tone:'service',title:t('Nothing is scheduled yet.')})]);
     const sorted=list=>[...list].sort((a,b)=>(b.enabled-a.enabled)||((RANK[b.status]??0)-(RANK[a.status]??0)));
     const on=all.filter(i=>i.enabled).length;
-    return `<div class="card" data-items><div class="sec-h"><span class="lbl">${escape(t('Maintenance schedule'))}<small>${escape(t('{0} of {1} enabled',on,all.length))}</small></span>${admin?`<span class="row-actions"><button type="button" class="btn quiet" data-act="all-on">${escape(t('Enable all'))}</button><button type="button" class="btn quiet" data-act="all-off">${escape(t('Disable all'))}</button></span>`:''}</div>
-      ${byCategory(all).map(([cat,list])=>`<div class="grp" data-cat="${escape(cat)}"><div class="grp-h">${icon(CAT_ICON[cat]||'mdi:wrench-outline')}${escape(catName(cat))}<small>${escape(count(list.length))}</small></div>${sorted(list).map(taskRow).join('')}</div>`).join('')}</div>`;
+    return `<div class="dk" data-items>${K.label(t('Maintenance schedule'),'<span>'+escape(t('{0} of {1} enabled',nfNow().format(on),nfNow().format(all.length)))+'</span>')}
+      ${admin?`<div class="all">${on<all.length?K.pill(t('Enable all'),{attrs:{'data-act':'all-on'}}):''}${on?K.pill(t('Disable all'),{attrs:{'data-act':'all-off'}}):''}</div>`:''}
+      ${byCategory(all).map(([cat,list])=>`<div class="dk grp" data-cat="${escape(cat)}"><div class="dk-lab"><span>${icon(CAT_ICON[cat]||'mdi:wrench-outline')}${escape(catName(cat))}</span></div>${K.list(sorted(list).map(taskRow))}</div>`).join('')}</div>`;
   }
   function historyView(){
-    const rows=[...data.history,...historyExtra.filter(x=>!data.history.some(h=>h.id===x.id))];
-    const head=`<div class="sec-h"><span class="lbl">${escape(t('Service history'))}<small>${data.history_total?escape(t(data.history_total===1?'{0} record':'{0} records',data.history_total)):''}</small></span>${admin&&data.enabled?`<button type="button" class="btn primary" data-act="record" style="min-height:38px">${icon('mdi:plus')}${escape(t('Record Service'))}</button>`:''}</div>`;
-    if(!rows.length)return head+`<div class="card"><div class="last"><span class="ico tone">${icon('mdi:history')}</span><div><strong>${escape(t('No service recorded yet.'))}</strong><small>${escape(t('Recorded services restart the deadlines of the items they cover.'))}</small></div></div></div>`;
-    const nm=names();
-    return head+rows.map(r=>{const items=r.items||[],shown=items.slice(0,3).map(x=>t(nm[x.id]||x.id));const more=items.length>3?' +'+(items.length-3):'';
-      return `<details class="rec" data-rec="${escape(r.id)}"><summary><span class="ico tone">${icon('mdi:wrench-check-outline')}</span><span><strong>${escape(date(r.date))}${has(r.km)?' · '+escape(km(r.km)):''}</strong><small>${escape(shown.join(', ')+more)}</small></span><span class="amt">${escape(has(r.cost)?money(r.cost,r.currency||data.currency):count(items.length))}</span></summary>
-        <div class="body"><div class="pills">${items.map(x=>`<span class="pill">${escape(t(nm[x.id]||x.id))}<em>${escape(t(ACTION_NAME[x.action]||x.action))}</em></span>`).join('')}</div>
-        ${r.workshop?`<p class="note">${escape(t('Workshop'))}: ${escape(r.workshop)}</p>`:''}${r.notes?`<p class="note">${escape(r.notes)}</p>`:''}
-        ${admin?`<div class="row-actions"><button type="button" class="btn" data-act="hist-edit" data-id="${escape(r.id)}">${icon('mdi:pencil-outline')}${escape(t('Edit'))}</button><button type="button" class="btn danger" data-act="hist-delete" data-id="${escape(r.id)}">${icon('mdi:delete-outline')}${escape(t('Delete'))}</button></div>`:''}</div></details>`;}).join('')
-      +(data.history_total>data.history_offset+data.history.length+historyExtra.length?`<div class="row-actions" style="margin-top:12px"><button type="button" class="btn" data-act="hist-more">${escape(t('Show older'))}</button></div>`:'');
+    const rows=[...data.history,...historyExtra.filter(x=>!data.history.some(h=>h.id===x.id))],nm=names();
+    const add=admin&&data.enabled?K.add(t('Record Service'),{'data-act':'record'}):'';
+    if(!rows.length)return K.list([K.row({icon:icon('mdi:history'),tone:'service',title:t('No service recorded yet.'),sub:t('Recorded services restart the deadlines of the items they cover.')})])+add;
+    const list=rows.map(r=>{const items=r.items||[],shown=items.slice(0,3).map(x=>t(nm[x.id]||x.id)),more=items.length>3?' +'+(items.length-3):'';
+      return `<details class="rec" data-rec="${escape(r.id)}">${K.row({tag:'summary',icon:icon('mdi:wrench-check-outline'),tone:'service',title:date(r.date)+(has(r.km)?' \u00b7 '+km(r.km):''),sub:shown.join(', ')+more,end:K.value(has(r.cost)?money(r.cost,r.currency||data.currency):count(items.length),{strong:has(r.cost)})+K.chev(true)})}
+        <div class="dk-fold"><div class="pills">${items.map(x=>`<span class="dk-chip"><span>${escape(t(nm[x.id]||x.id))} <i>${escape(t(ACTION_NAME[x.action]||x.action))}</i></span></span>`).join('')}</div>
+        ${r.workshop?K.note(t('Workshop')+': '+r.workshop):''}${r.notes?K.note(r.notes):''}
+        ${admin?`<div class="dk-two">${K.pill(t('Edit'),{icon:icon('mdi:pencil-outline'),attrs:{'data-act':'hist-edit','data-id':r.id}})}${K.pill(t('Delete'),{tone:'bad',icon:icon('mdi:delete-outline'),attrs:{'data-act':'hist-delete','data-id':r.id}})}</div>`:''}</div></details>`;});
+    if(data.history_total>data.history_offset+data.history.length+historyExtra.length)list.push(`<button type="button" class="dk-more" data-act="hist-more">${escape(t('Show older'))}</button>`);
+    return K.label(t('Service history'),data.history_total?'<span>'+escape(t(data.history_total===1?'{0} record':'{0} records',nfNow().format(data.history_total)))+'</span>':'')+K.list(list)+add;
   }
+  /* The vehicle baseline: what is saved, or what is being typed. A refresh or a refused save never throws a draft away; leaving the tab does. */
+  const baseline=()=>{const init=data.config.initial||{};return draft||{mode:init.mode||'',date:init.date||'',km:init.km??'',driving:data.config.driving==='severe'?'severe':'normal',completed:[...(init.completed||[])]};};
   function setupView(){
-    const init=data.config.initial||{},mode=init.mode||'',done=init.completed||[];
-    const general=`<div class="card"><label class="sw-row"><span><span class="ico tone">${icon('mdi:wrench-cog-outline')}</span><span><strong>${escape(t('Maintenance enabled'))}</strong><small>${escape(data.vehicle.name+' · '+(data.vehicle.powertrain==='phev'?'PHEV':'BEV'))}</small></span></span><input type="checkbox" class="sw${data.enabled?' on':''}" data-act="master" ${data.enabled?'checked':''}${dis}></label>
-      ${data.vehicle.powertrain==='bev'?`<p class="note">${escape(t('Drivetrain'))}: ${escape(data.awd?t('Four-wheel drive (AWD)'):t('Two-wheel drive'))}. ${escape(t('The drivetrain is set in Card & appearance, Vehicle.'))}</p>`:''}
-      <div class="kv"><span>${escape(t('Maintenance schedule'))}</span><button type="button" class="btn quiet" data-tab="schedule">${escape(t('{0} of {1} enabled',(data.items||[]).filter(i=>i.enabled).length,(data.items||[]).length))}${icon('mdi:chevron-right')}</button></div></div>`;
-    const baseline=`<div class="card" data-baseline><h3>${escape(t('Vehicle baseline'))}</h3><div class="fields">
-      <label class="fld span">${escape(t('Vehicle history'))}<select data-s="mode"${dis}>${opt('',t('Not set'),!mode)}${opt('new',t('New vehicle, no previous service'),mode==='new')}${opt('serviced',t('Vehicle with previous service'),mode==='serviced')}</select></label>
-      <label class="fld">${escape(mode==='serviced'?t('Last service date'):t('Purchase or delivery date'))}<input type="date" max="${escape(data.today||'')}" data-s="date" value="${escape(init.date||'')}"${dis}></label>
-      <label class="fld">${escape(mode==='serviced'?t('Mileage at last service'):t('Mileage at delivery'))}<input type="number" inputmode="numeric" min="0" step="1" data-s="km" value="${escape(init.km??'')}"${dis}></label>
-      <label class="fld span">${escape(t('Driving conditions'))}<select data-s="driving"${dis}>${opt('normal',t('Normal'),data.config.driving!=='severe')}${data.severe_available===false?'':opt('severe',t('Severe'),data.config.driving==='severe')}</select></label></div>
-      ${data.severe_available===false?`<p class="note" style="margin-top:8px">${escape(t('Severe driving conditions are only part of the PHEV manual, so a BEV keeps the normal intervals.'))}</p>`:''}
-      ${mode==='serviced'?`<p class="sec-h" style="margin:14px 0 6px;font-size:13px">${escape(t('Maintenance items actually completed'))}</p><div class="ilist">${(data.items||[]).map(i=>`<div class="pick${done.includes(i.id)?' on':''}"><label><input type="checkbox" data-done="${escape(i.id)}" ${done.includes(i.id)?'checked':''}${dis}>${icon(itemIcon(i.id)).replace('<ha-icon','<ha-icon class="pi"')}<span class="nm">${escape(t(i.name))}</span></label></div>`).join('')}</div>`:''}
-      <div class="row-x" style="margin-top:12px"><p class="note">${escape(t('The current mileage is never copied without your confirmation.'))}</p><div class="row-actions"><button type="button" class="btn" data-act="use-km"${dis}>${escape(t('Use current mileage'))}</button><button type="button" class="btn primary" data-act="setup-save"${dis}>${escape(t('Save'))}</button></div></div></div>`;
-    return `<div class="grid setup">${general}${baseline}${remindersCard()}</div>`;
+    const f=baseline(),served=f.mode==='serviced',off=!admin,all=data.items||[];
+    const general=K.list([K.row({icon:icon('mdi:wrench-outline'),tone:'service',title:t('Maintenance enabled'),sub:data.vehicle.name+' \u00b7 '+(data.vehicle.powertrain==='phev'?'PHEV':'BEV'),end:K.toggle(t('Maintenance enabled'),!!data.enabled,{disabled:off,attrs:{'data-act':'master'}})}),
+      K.row({tag:'button',icon:icon('mdi:format-list-checks'),tone:'service',title:t('Maintenance schedule'),sub:t('{0} of {1} enabled',all.filter(i=>i.enabled).length,all.length),end:K.chev(),attrs:{'data-act':'schedule'}})])
+      +(data.vehicle.powertrain==='bev'?K.note(t('Drivetrain')+': '+(data.awd?t('Four-wheel drive (AWD)'):t('Two-wheel drive'))+'. '+t('The drivetrain is set in Card & appearance, Vehicle.')):'');
+    const base=`<div data-baseline>${K.label(t('Vehicle baseline'))}${K.list([
+      K.pick({icon:icon('mdi:car-info'),tone:'service',title:t('Vehicle history'),options:[['',t('Not set')],['new',t('New vehicle, no previous service')],['serviced',t('Vehicle with previous service')]],value:f.mode,shown:f.mode==='new'?t('New vehicle'):served?t('Serviced before'):t('Not set'),attrs:{'data-s':'mode'},disabled:off}),
+      K.pick({icon:icon('mdi:road-variant'),tone:'service',title:t('Driving conditions'),options:[['normal',t('Normal')],...(data.severe_available===false?[]:[['severe',t('Severe')]])],value:f.driving,attrs:{'data-s':'driving'},disabled:off})])}
+      ${f.mode?`${K.label(served?t('Last service'):t('Purchase or delivery'))}<div class="dk-two">${day({label:t('Date'),name:served?t('Last service date'):t('Purchase or delivery date'),value:f.date,attrs:{'data-s':'date'},off})}${distance({label:t('Mileage'),name:served?t('Mileage at last service'):t('Mileage at delivery'),value:f.km,attrs:{'data-s':'km'},off})}</div>
+      ${admin&&has(data.mileage)?`<div class="dk-lab"><span>${escape(t('Mileage now')+': '+km(data.mileage))}</span>${link(t('Use'),{'data-act':'use-km','aria-label':t('Use current mileage')})}</div>`:''}`:''}
+      ${served?K.label(t('Maintenance items actually completed'))+`<div class="dk-list ilist">${all.map(i=>`<div class="pick${f.completed.includes(i.id)?' on':''}"><label><input type="checkbox" data-done="${escape(i.id)}"${f.completed.includes(i.id)?' checked':''}${dis}><span class="nm">${escape(t(i.name))}</span></label></div>`).join('')}</div>`:''}
+      ${data.severe_available===false?K.note(t('Severe driving conditions are only part of the PHEV manual, so a BEV keeps the normal intervals.')):''}
+      ${admin?'<p class="msg" data-err role="alert"></p>'+K.go(t('Save'),{quiet:!draft,attrs:{'data-act':'setup-save'}}):''}</div>`;
+    return `<div class="dk wide"><div class="dk">${general}${base}</div>${remindersCard()}</div>`;
   }
   /* Maintenance reminders (days and kilometres ahead, what to send, phones): the backend owns the values (maintenance_get /
      maintenance_patch {notify}); every change is saved at once through the same call() the rest of this workspace uses. */
   const LEAD={days:{high:365,start:7,label:'Days before',hint:'Remind me when this many days are left',unit:'{0} days'},km:{high:50000,start:250,label:'Kilometres before',hint:'Remind me when this many kilometres are left',unit:'{0} km'}},MAX_LEADS=6;
   function remindersCard(){
-    const n=data.config.notify||{},dis=admin?'':' disabled',devices=data.devices||[];
-    const lead=kind=>{const L=LEAD[kind],vals=n[kind]||[];return `<div class="mtr-sec" data-mt-lead="${kind}"><h4>${escape(t(L.label))}</h4><p class="note">${escape(t(L.hint))}</p><div class="mtr-chips" data-mt-list="${kind}">${vals.map(v=>`<button type="button" class="mtr-chip" data-mt-remove="${kind}" data-value="${v}" aria-pressed="false" aria-label="${escape(t('Remove'))} ${escape(t(L.unit,v))}"${dis}>${escape(t(L.unit,v))}${icon('mdi:close')}</button>`).join('')}</div><div class="mtr-add"><input type="number" inputmode="numeric" min="1" max="${L.high}" step="1" value="${L.start}" data-mt-new="${kind}" aria-label="${escape(t('New reminder'))}"${dis}><button type="button" class="btn" data-mt-add="${kind}"${dis}>${icon('mdi:plus')}${escape(t('Add'))}</button></div></div>`;};
-    const sw=(key,label,sub)=>`<label class="mtr-sw"><span><strong>${escape(t(label))}</strong><small>${escape(t(sub))}</small></span><input type="checkbox" role="switch" class="sw" data-mt-switch="${key}"${n[key]?' checked':''}${dis}></label>`;
-    const known=new Set(devices.map(d=>d.svc)),phones=[...devices.map(d=>[d.svc,d.name||d.svc]),...(n.devices||[]).filter(svc=>!known.has(svc)).map(svc=>[svc,svc+' · '+t('Unavailable')])];
-    return `<div class="card" data-mt-reminders><h3>${escape(t('Reminders'))}</h3>${sw('enabled','Maintenance reminders','Reminders for service dates and mileage')}${data.enabled===false?`<p class="note">${escape(t('Maintenance is switched off on the Maintenance page, so no reminders are sent.'))}</p>`:''}${lead('days')}${lead('km')}
-      <div class="mtr-sec"><h4>${escape(t('What to send'))}</h4>${sw('due','When service is due','The day the date or mileage is reached')}${sw('overdue','When service is overdue','After the date or mileage has passed')}${sw('complete','When a service is recorded','A short confirmation that it was saved')}</div>
-      <div class="mtr-sec"><h4>${escape(t('Phones'))}</h4><p class="note">${escape(t('Nothing selected: the phones of your enabled notifications are used.'))}</p><div class="mtr-chips" data-mt-devices>${phones.map(([svc,name])=>`<button type="button" class="mtr-chip" data-mt-device="${escape(svc)}" aria-pressed="${(n.devices||[]).includes(svc)}"${dis}>${escape(name)}</button>`).join('')}</div></div>
-      <div class="kv"><span>${escape(t('Notification settings'))}</span><button type="button" class="btn quiet" data-act="alerts">${escape(t('Notification settings'))}${icon('mdi:chevron-right')}</button></div></div>`;
+    const n=data.config.notify||{},off=!admin,devices=data.devices||[];
+    const lead=kind=>{const L=LEAD[kind],vals=n[kind]||[];return `<div class="lead" data-mt-lead="${kind}"><span class="dk-x">${escape(t(L.label))}<small>${escape(t(L.hint))}</small></span><div class="dk-chips dk-wrap" data-mt-list="${kind}">${vals.map(v=>{const text=t(L.unit,nfNow().format(v));return `<button type="button" class="dk-chip mtr-chip" data-mt-remove="${kind}" data-value="${v}" aria-label="${escape(t('Remove')+' '+text)}"${dis}><span>${escape(text)}</span>${off?'':K.sign('close')}</button>`;}).join('')}</div>${off?'':`<div class="mtr-add"><input type="number" inputmode="numeric" min="1" max="${L.high}" step="1" value="${L.start}" data-mt-new="${kind}" aria-label="${escape(t('New reminder')+': '+t(L.label))}">${K.pill(t('Add'),{icon:K.sign('plus'),attrs:{'data-mt-add':kind}})}</div>`}</div>`;};
+    const sw=(key,label,sub,ic)=>K.row({icon:ic?icon(ic):'',tone:'service',title:t(label),sub:t(sub),end:K.toggle(t(label),!!n[key],{disabled:off,attrs:{'data-mt-switch':key}})});
+    const known=new Set(devices.map(d=>d.svc)),phones=[...devices.map(d=>[d.svc,d.name||d.svc]),...(n.devices||[]).filter(svc=>!known.has(svc)).map(svc=>[svc,svc+' \u00b7 '+t('Unavailable')])],sends=svc=>(n.devices||[]).includes(svc);
+    return `<div class="dk" data-mt-reminders>${K.label(t('Reminders'))}${K.list([sw('enabled','Maintenance reminders','Reminders for service dates and mileage','mdi:bell-outline'),lead('days'),lead('km')])}${data.enabled===false?K.note(t('Maintenance is switched off on the Maintenance page, so no reminders are sent.')):''}
+      ${K.label(t('What to send'))}${K.list([sw('due','When service is due','The day the date or mileage is reached'),sw('overdue','When service is overdue','After the date or mileage has passed'),sw('complete','When a service is recorded','A short confirmation that it was saved')])}
+      ${K.label(t('Phones'))}${phones.length?`<div class="dk-chips dk-wrap phones" data-mt-devices>${phones.map(([svc,name])=>K.chip(name,{tag:'button',strong:sends(svc),tone:sends(svc)?'ok':'',attrs:{'data-mt-device':svc,'aria-pressed':String(sends(svc)),disabled:off}})).join('')}</div>`:''}${phones.some(([svc])=>sends(svc))?'':K.note(t('Nothing selected: the phones of your enabled notifications are used.'))}
+      ${K.list([K.row({tag:'button',icon:icon('mdi:cog-outline'),tone:'neutral',title:t('Notification settings'),end:K.chev(),attrs:{'data-act':'alerts'}})])}</div>`;
   }
   async function saveNotify(next){
     const ok=await call('maintenance_patch',{notify:next});
@@ -293,49 +205,46 @@ export async function mountMaintenance(panel,stage,options={}){
   /* Embedded in the Control Center the sheet header carries the editor's title, subtitle and Back; on the Classic page
      the editor draws its own header. */
   const edHead=(title,sub,ic)=>{if(embedded&&options.head){options.head({title,subtitle:sub,icon:ic,back:()=>{view=back;closeEditor('');}});return '';}
-    return `<div class="ed-head"><button type="button" class="icon-btn" data-act="ed-back" aria-label="${escape(t('Back'))}">${icon('mdi:chevron-left')}</button><span class="ico tone">${icon(ic)}</span><div><h2>${escape(title)}</h2>${sub?`<p>${escape(sub)}</p>`:''}</div></div>`;};
-  const edFoot=(primary,extra='')=>`<div class="ed-foot"><p class="msg" data-err role="alert"></p>${extra}<button type="button" class="btn" data-act="ed-cancel">${escape(t('Cancel'))}</button><button type="button" class="btn primary" data-act="ed-save"${dis}>${icon('mdi:check')}${escape(primary)}</button></div>`;
+    return `<div class="ed-head"><button type="button" class="dk-rb" data-act="ed-back" aria-label="${escape(t('Back'))}">${K.sign('left')}</button><div><h2>${escape(title)}</h2>${sub?`<p class="dk-note">${escape(sub)}</p>`:''}</div></div>`;};
+  const edFoot=primary=>`<div class="ed-foot"><p class="msg" data-err role="alert"></p><div class="acts">${K.go(t('Cancel'),{quiet:true,attrs:{'data-act':'ed-cancel'}})}${K.go(primary,{icon:K.sign('check'),attrs:{'data-act':'ed-save',disabled:!admin}})}</div></div>`;
   const actionsOf=i=>{const a=[...new Set((i?.kinds||[]).map(k=>KIND_ACTION[k]).filter(Boolean))];return a.length?a:['serviced'];};
   function recordEditor(ed){
     const nm=names(),next=new Set((data.next_items||[]).map(x=>x.id));
-    const pick=i=>{const actions=actionsOf(i),on=ed.items.has(i.id),cur=ed.items.get(i.id)||actions[0];
-      const act=actions.length===1?`<span class="one">${escape(t(ACTION_NAME[actions[0]]))}</span>`:`<select data-action-sel="${escape(i.id)}" aria-label="${escape(t('Service action')+': '+t(i.name))}">${actions.map(a=>opt(a,t(ACTION_NAME[a]),a===cur)).join('')}</select>`;
-      return `<div class="pick${on?' on':''}" data-pick="${escape(i.id)}"><label><input type="checkbox" data-it="${escape(i.id)}" ${on?'checked':''}>${icon(itemIcon(i.id)).replace('<ha-icon','<ha-icon class="pi"')}<span class="nm">${escape(t(i.name))}</span></label>${act}</div>`;};
-    const extra=[...ed.items.keys()].filter(id=>!itemOf(id)).map(id=>`<div class="pick on" data-pick="${escape(id)}"><label><input type="checkbox" data-it="${escape(id)}" checked>${icon('mdi:wrench-outline').replace('<ha-icon','<ha-icon class="pi"')}<span class="nm">${escape(t(nm[id]||id))}</span></label><span class="one">${escape(t(ACTION_NAME[ed.items.get(id)]||ed.items.get(id)))}</span></div>`).join('');
+    const check=(id,name,act)=>`<div class="pick${ed.items.has(id)?' on':''}" data-pick="${escape(id)}"><label><input type="checkbox" data-it="${escape(id)}"${ed.items.has(id)?' checked':''}><span class="nm">${escape(name)}</span></label>${act}</div>`;
+    const pick=i=>{const actions=actionsOf(i),cur=ed.items.get(i.id)||actions[0];
+      return check(i.id,t(i.name),actions.length===1?`<span class="do">${escape(t(ACTION_NAME[actions[0]]))}</span>`:`<span class="do"><span data-do>${escape(t(ACTION_NAME[cur]))}</span>${K.chev(true)}<select data-action-sel="${escape(i.id)}" aria-label="${escape(t('Service action')+': '+t(i.name))}">${actions.map(a=>opt(a,t(ACTION_NAME[a]),a===cur)).join('')}</select></span>`);};
+    const extra=[...ed.items.keys()].filter(id=>!itemOf(id)).map(id=>check(id,t(nm[id]||id),`<span class="do">${escape(t(ACTION_NAME[ed.items.get(id)]||ed.items.get(id)))}</span>`)).join('');
     /* items due at this service first, then the rest by category */
     const due=(data.items||[]).filter(i=>next.has(i.id)),rest=(data.items||[]).filter(i=>!next.has(i.id));
-    const groups=(due.length?`<div class="ig-h">${icon('mdi:calendar-check-outline')}${escape(t('Due at this service'))}</div>${due.map(pick).join('')}`:'')
-      +byCategory(rest).map(([cat,list])=>`<div class="ig-h">${icon(CAT_ICON[cat]||'mdi:wrench-outline')}${escape(catName(cat))}</div>${list.map(pick).join('')}`).join('');
-    const cur=ed.currency||data.currency;
-    return `<div class="ed" data-editor="record">${edHead(ed.id?t('Edit service record'):t('Record Service'),t('Add a completed service to your history'),'mdi:clipboard-text-outline')}
-      <div class="in2"><div class="tin"><span class="ico">${icon('mdi:calendar-month-outline')}</span><label>${escape(t('Service date'))}<input type="date" name="date" max="${escape(data.today)}" value="${escape(ed.date)}"></label></div>
-        <div class="tin"><span class="ico">${icon('mdi:speedometer')}</span><label>${escape(t('Mileage at service'))}<input type="number" inputmode="numeric" name="km" min="0" step="1" value="${escape(ed.km??'')}"></label><span class="unit">km</span></div></div>
-      <p class="note">${escape(t('Check the mileage: for a past service enter the mileage of that day.'))}</p>
-      <div class="list-h"><h3>${escape(t('Completed maintenance items'))}</h3>${next.size&&!ed.id?`<button type="button" class="btn quiet" data-act="pick-next">${escape(t('Select due items'))}</button>`:''}<span class="count" data-count>${escape(t('{0} selected',nfNow().format(ed.items.size)))}</span></div>
-      <div class="ilist" role="group" aria-label="${escape(t('Completed maintenance items'))}">${groups}${extra}</div>
-      <div class="fields"><label class="fld">${escape(t('Workshop'))}<input name="workshop" maxlength="120" value="${escape(ed.workshop)}" placeholder="${escape(t('Optional'))}"></label>
-        <label class="fld">${escape(t('Cost')+(cur?' ('+cur+')':''))}<input type="number" inputmode="decimal" name="cost" min="0" step="0.01" value="${escape(ed.cost??'')}" placeholder="0.00"></label></div>
-      <div class="tin notes"><span class="ico">${icon('mdi:message-text-outline')}</span><label>${escape(t('Notes (optional)'))}<textarea name="notes" rows="2" maxlength="1000">${escape(ed.notes)}</textarea></label></div>
-      ${edFoot(t('Save service'))}</div>`;
+    const cat=(ic,text)=>`<div class="cat">${icon(ic)}${escape(text)}</div>`;
+    const groups=(due.length?cat('mdi:calendar-check-outline',t('Due at this service'))+due.map(pick).join(''):'')+byCategory(rest).map(([id,list])=>cat(CAT_ICON[id]||'mdi:wrench-outline',catName(id))+list.map(pick).join('')).join('');
+    return `<div class="ed" tabindex="-1" data-editor="record">${edHead(ed.id?t('Edit service record'):t('Record Service'),t('Add a completed service to your history'),'mdi:clipboard-text-outline')}
+      <div class="dk-two">${day({label:t('Date'),name:t('Service date'),value:ed.date,attrs:{name:'date'}})}${distance({label:t('Mileage'),name:t('Mileage at service'),value:ed.km,attrs:{name:'km'}})}</div>
+      ${K.note(t('Check the mileage: for a past service enter the mileage of that day.'))}
+      <div class="dk-lab"><span>${escape(t('Completed items'))}</span><span data-count>${escape(t('{0} selected',nfNow().format(ed.items.size)))}</span></div>
+      ${next.size&&!ed.id?K.add(t('Select due items'),{'data-act':'pick-next'}):''}
+      <div class="dk-list ilist" role="group" aria-label="${escape(t('Completed maintenance items'))}">${groups}${extra}</div>
+      <div class="dk-list">${field(t('Workshop'),'',{name:'workshop',maxlength:120,value:ed.workshop,placeholder:t('Optional'),autocomplete:'off'})}${field(t('Cost'),'',{name:'cost',type:'number',inputmode:'decimal',min:0,step:'0.01',value:String(ed.cost??''),placeholder:t('Optional')},ed.currency||data.currency?ui.currencySymbol?.(ed.currency||data.currency,localeOf())||ed.currency||data.currency:'')}
+        <label class="notes"><small>${escape(t('Notes (optional)'))}</small><textarea name="notes" rows="2" maxlength="1000">${escape(ed.notes)}</textarea></label></div>
+      ${edFoot(t('Save'))}</div>`;
   }
   function itemEditor(ed){
-    const item=itemOf(ed.id);if(!item)return '';const base=item.base||{},own=item.base&&item.base.origin==='item';
-    const kmField=item.time_only?'':`<label class="fld">${escape(t('Custom mileage interval (km)'))}<input type="number" min="1" step="1" data-f="km" value="${escape(item.custom&&item.interval_km!==item.factory_km?item.interval_km:'')}" placeholder="${escape(has(item.factory_km)?item.factory_km:'')}"${dis}></label>`;
-    const extras=admin?`${own?`<button type="button" class="btn quiet" data-act="item-clear">${escape(t('Clear last service'))}</button>`:''}<button type="button" class="btn quiet" data-act="item-reset">${escape(t('Restore factory defaults'))}</button>`:'';
-    const fact=(ic,k,v)=>`<div class="fact"><span class="ico">${icon(ic)}</span><div><span>${escape(k)}</span><b>${escape(v)}</b></div></div>`;
-    return `<div class="ed" data-editor="item" data-item-body="${escape(item.id)}">${edHead(t(item.name),[catName(item.category),kinds(item)].filter(Boolean).join(' · '),itemIcon(item.id))}
-      <div class="card"><div class="row-x" style="margin-bottom:10px"><span class="note">${escape(item.time_only?t('Time-based only'):t('Time or distance, whichever comes first'))}</span>${item.enabled?chip(item.status):chip('disabled')}</div>
-        <div class="facts">${fact('mdi:calendar-month-outline',t('Next due date'),date(item.due_date))}${item.time_only?'':fact('mdi:road-variant',t('Next due mileage'),km(item.due_km))}
-        ${fact('mdi:timer-sand',t('Remaining days'),days(item.remaining_days))}${item.time_only?'':fact('mdi:map-marker-distance',t('Remaining kilometres'),km(item.remaining_km))}</div>
-        ${item.note?`<p class="note" style="margin-top:10px">${escape(t(item.note))}</p>`:''}
-        <p class="note" style="margin-top:10px">${escape(t('Last service'))}: ${escape(base.date?date(base.date)+(!item.time_only&&has(base.km)?' · '+km(base.km):''):'–')}</p>
-        ${item.mileage_unavailable?`<p class="note" style="color:color-mix(in srgb,rgb(var(--mt-warn)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))">${escape(t('The mileage needed for this item is not available.'))}</p>`:''}</div>
-      <div class="card"><label class="sw-row"><span><span><strong>${escape(t('Enabled'))}</strong><small>${escape(t('Factory'))}: ${escape([has(item.factory_months)?t('{0} months',item.factory_months):'',has(item.factory_km)?km(item.factory_km):''].filter(Boolean).join(' / '))}</small></span></span><input type="checkbox" class="sw${item.enabled?' on':''}" data-f="enabled" ${item.enabled?'checked':''}${dis}></label>
-        <div class="fields" style="margin-top:8px"><label class="fld">${escape(t('Custom time interval (months)'))}<input type="number" min="1" max="240" step="1" data-f="months" value="${escape(item.custom&&item.interval_months!==item.factory_months?item.interval_months:'')}" placeholder="${escape(has(item.factory_months)?item.factory_months:'')}"${dis}></label>${kmField}</div>
-        <p class="sec-h" style="margin:14px 0 8px;font-size:13px">${escape(t('Last completed service'))}</p>
-        <div class="fields"><label class="fld">${escape(t('Date'))}<input type="date" max="${escape(data.today||'')}" data-f="base_date" value="${escape(own?base.date:'')}"${dis}></label>
-        ${item.time_only?'':`<label class="fld">${escape(t('Mileage'))}<input type="number" min="0" step="1" data-f="base_km" value="${escape(own&&has(base.km)?base.km:'')}"${dis}></label>`}</div>
-        ${extras?`<div class="row-actions" style="margin-top:10px">${extras}</div>`:''}</div>
+    const item=itemOf(ed.id);if(!item)return '';const base=item.base||{},own=base.origin==='item',off=!admin;
+    const info=(ic,title,sub,tone='service')=>K.list([K.row({icon:icon(ic),tone,title,sub})]);
+    const state=!item.enabled?info('mdi:bell-off-outline',t('This item is off'),t('It has no deadline and sends no reminder.'),'neutral')
+      :item.status==='setup_required'?info('mdi:calendar-question',t('No deadline yet'),t('Enter below when it was last done.')):line.summary({...item,name:'Next service',attention:0},look);
+    const factory=(value,text)=>has(value)?t('Factory')+': '+text(value):'',every=n=>t('{0} months',nfNow().format(n));
+    const interval=(key,own)=>item.custom&&own!==item['factory_'+key]?String(own??''):'';
+    const last=base.date?date(base.date)+(!item.time_only&&has(base.km)?' \u00b7 '+km(base.km):''):'';
+    return `<div class="ed" tabindex="-1" data-editor="item" data-item-body="${escape(item.id)}">${edHead(t(item.name),[...new Set([catName(item.category),kinds(item)])].filter(Boolean).join(' \u00b7 '),itemIcon(item.id))}
+      ${state}${item.note?K.note(t(item.note)):''}
+      ${K.label(t('How often'),admin&&item.custom?link(t('Restore factory defaults'),{'data-act':'item-reset'}):'')}
+      ${K.list([K.row({title:t('Enabled'),sub:item.time_only?t('Time-based only'):'',end:K.toggle(t('Enabled'),!!item.enabled,{disabled:off,attrs:{'data-f':'enabled'}})}),
+        field(t('Every how many months'),factory(item.factory_months,every),{type:'number',inputmode:'numeric',min:1,max:240,step:1,'data-f':'months',value:interval('months',item.interval_months),placeholder:item.factory_months??'\u2013',disabled:off}),
+        item.time_only?'':field(t('Every how many kilometres'),factory(item.factory_km,km),{type:'number',inputmode:'numeric',min:1,step:1,'data-f':'km',value:interval('km',item.interval_km),placeholder:item.factory_km??'\u2013',disabled:off})])}
+      ${K.label(t('Last completed service'),admin&&own?link(t('Clear last service'),{'data-act':'item-clear'}):'')}
+      <div class="${item.time_only?'dk':'dk-two'}">${day({label:t('Date'),value:own?base.date:'',attrs:{'data-f':'base_date'},off})}${item.time_only?'':distance({label:t('Mileage'),value:own&&has(base.km)?base.km:'',attrs:{'data-f':'base_km'},off})}</div>
+      ${last&&!own?K.note(t('Counted from {0}',last)):''}
       ${edFoot(t('Save'))}</div>`;
   }
 
@@ -346,12 +255,12 @@ export async function mountMaintenance(panel,stage,options={}){
   const activeIn=()=>{const r=host.getRootNode();return (r&&r.activeElement!==undefined?r:document).activeElement;};
   const focusKey=node=>!node||!node.dataset?null:node.dataset.tab?'t:'+node.dataset.tab:node.dataset.item?'i:'+node.dataset.item:node.dataset.act?'a:'+node.dataset.act+(node.dataset.id||''):null;
   function draw(force){
-    if(editor&&!force)return;  // a refresh never replaces a draft
-    if(!data){lastSig=null;root.innerHTML=note?`<p class="err">${escape(note)}</p>`:'<p class="note">'+escape(t('Loading…'))+'</p>';return;}
+    if((editor||(draft&&view==='setup'))&&!force)return;  // a refresh never replaces a draft
+    if(!data){lastSig=null;root.innerHTML=note?say(t(note),'bad','alert'):K.note(t('Loading…'));return;}
     if(editor){line.open(root,opened);root.innerHTML=editor.kind==='record'?recordEditor(editor):itemEditor(editor);lastSig=null;return;}
-    const top=`<div class="mt-top"><div class="tabs" role="tablist" aria-label="${escape(t('Maintenance'))}">${TABS.map(([k,l])=>`<button type="button" role="tab" data-tab="${k}" aria-selected="${String(view===k)}">${escape(t(l))}</button>`).join('')}</div></div>`;
-    const html=(note?`<p class="err" role="alert">${escape(t(note))}</p>`:'')+(flash?`<p class="ok-note" role="status">${escape(flash)}</p>`:'')+(!admin?`<p class="note" style="margin:0 0 12px">${escape(t('Only an administrator can change maintenance.'))}</p>`:'')
-      +top+`<section data-view="${view}">${view==='history'?historyView():view==='setup'?setupView():view==='schedule'?scheduleView():overview()}</section>`;
+    const top=K.seg({cls:'mt-top',tabs:true,label:t('Maintenance'),attr:'data-tab',value:view,items:TABS.map(([k,l])=>[k,t(l)])});
+    const html=top+say(note?t(note):'','bad','alert')+say(flash,'ok','status')+(!admin&&view!=='overview'?'<div class="mt-say">'+K.note(t('Only an administrator can change maintenance.'))+'</div>':'')
+      +`<section data-view="${view}">${view==='history'?historyView():view==='setup'?setupView():view==='schedule'?scheduleView():overview()}</section>`;
     const next=sig([html,admin]);
     if(!force&&next===lastSig&&root.querySelector('.mt-top'))return;  // the user-visible payload did not change
     lastSig=next;
@@ -365,7 +274,7 @@ export async function mountMaintenance(panel,stage,options={}){
   const toTop=()=>{const box=scroller();if(box)box.scrollTop=Math.max(0,box.scrollTop+(host.getBoundingClientRect().top-(box.getBoundingClientRect?.().top||0))-8);};
   /* the sticky editor header and footer need the colour of the surface they scroll over (a sheet or the page) */
   const surface=()=>{let node=host.parentElement||host.getRootNode()?.host;while(node){const c=getComputedStyle(node).backgroundColor;if(c&&c!=='transparent'&&!/rgba\(.*,\s*0\)$/.test(c))return c;node=node.parentElement||node.getRootNode?.()?.host||null;}return '';};
-  function openEditor(ed){const bg=surface();if(bg)host.style.setProperty('--mt-bg',bg);back=view;editor=ed;flash='';draw(true);toTop();root.querySelector('.ed input,.ed select,.ed button[data-act=ed-back]')?.focus({preventScroll:true});}
+  function openEditor(ed){const bg=surface();if(bg)host.style.setProperty('--mt-bg',bg);back=view;editor=ed;flash='';draw(true);toTop();root.querySelector('.ed')?.focus({preventScroll:true});}
   function closeEditor(message){editor=null;flash=message||'';if(embedded&&options.head)options.head(null);draw(true);toTop();}
   const edErr=text=>{const e=root.querySelector('[data-err]');if(e)e.textContent=text||'';};
   function startRecord(existing){
@@ -379,8 +288,7 @@ export async function mountMaintenance(panel,stage,options={}){
     editor.date=q('[name=date]').value;editor.km=q('[name=km]').value;editor.workshop=q('[name=workshop]').value;editor.cost=q('[name=cost]').value;editor.notes=q('[name=notes]').value;
   }
   function syncPicks(){
-    for(const row of root.querySelectorAll('[data-pick]')){const id=row.dataset.pick,on=editor.items.has(id);row.classList.toggle('on',on);const box=row.querySelector('[data-it]');if(box)box.checked=on;
-      for(const b of row.querySelectorAll('[data-action]'))b.setAttribute('aria-pressed',String(on&&editor.items.get(id)===b.dataset.action));}
+    for(const row of root.querySelectorAll('[data-pick]')){const on=editor.items.has(row.dataset.pick),box=row.querySelector('[data-it]');row.classList.toggle('on',on);if(box)box.checked=on;}
     const c=root.querySelector('[data-count]');if(c)c.textContent=t('{0} selected',nfNow().format(editor.items.size));
   }
   const defaultAction=id=>{const i=itemOf(id);return KIND_ACTION[i?.kinds?.[0]]||'serviced';};
@@ -413,12 +321,8 @@ export async function mountMaintenance(panel,stage,options={}){
 
   /* ----- events ----- */
   async function onClick(e){
-    if(editor&&editor.kind==='record'){
-      const act=e.target.closest('[data-action]');
-      if(act){readRecord();editor.items.set(act.dataset.for,act.dataset.action);syncPicks();return;}
-    }
     const tab=e.target.closest('[data-tab]');
-    if(tab){view=tab.dataset.tab;flash='';note='';draw(true);root.querySelector('[data-tab="'+view+'"]')?.focus({preventScroll:true});return;}
+    if(tab){view=tab.dataset.tab;flash='';note='';draft=null;draw(true);root.querySelector('[data-tab="'+view+'"]')?.focus({preventScroll:true});return;}
     const mtAdd=e.target.closest('[data-mt-add]'),mtRemove=e.target.closest('[data-mt-remove]'),mtDevice=e.target.closest('[data-mt-device]');
     if((mtAdd||mtRemove||mtDevice)&&admin&&data&&!busy){
       const cur=structuredClone(data.config.notify||{});cur.days=cur.days||[];cur.km=cur.km||[];cur.devices=cur.devices||[];
@@ -437,46 +341,53 @@ export async function mountMaintenance(panel,stage,options={}){
     if(act==='ed-back'||act==='ed-cancel'||act==='ed-close'){view=back;closeEditor('');return;}
     if(act==='ed-save'){if(editor?.kind==='record')return saveRecord();if(editor?.kind==='item')return saveItem(false);return;}
     if(act==='pick-next'){readRecord();for(const x of data.next_items||[])if(!editor.items.has(x.id))editor.items.set(x.id,defaultAction(x.id));syncPicks();return;}
+    if(act==='history'||act==='schedule'){view=act;flash='';note='';draft=null;draw(true);toTop();root.querySelector('[data-tab="'+view+'"]')?.focus({preventScroll:true});return;}
     if(act==='alerts'){if(options.open)options.open('alerts');else panel.navigateMode?.('notifications');return;}
     if(act==='hist-more'){try{const more=await panel.request('maintenance_get',{offset:data.history.length+historyExtra.length},owner);historyExtra=[...historyExtra,...more.history];draw(true);}catch(error){note=String(error?.message||error);draw(true);}return;}
     if(!admin)return;
     if(act==='record')return startRecord(null);
+    if(act==='fresh')return startNew();
     if(act==='hist-edit'){const rec=[...data.history,...historyExtra].find(r=>r.id===id);if(rec)startRecord(rec);return;}
     if(act==='hist-delete'){if(await panel.confirmDialog(t('Delete this service record?'),t('The deadlines of the items it covered are recalculated.'),t('Delete'))){historyExtra=[];if(await call('maintenance_record_remove',{id}))flash=t('Service record deleted');draw(true);}return;}
     if(act==='item-clear'){if(await panel.confirmDialog(t('Clear last service'),t('The date and mileage you entered for this item are removed. The service history stays.'),t('Clear'))){const ok=await call('maintenance_patch',{items:{[editor.id]:{clear_base:true}}});if(ok)closeEditor(t('Saved'));else{edErr(t(note));note='';}}return;}
     if(act==='item-reset'){if(await panel.confirmDialog(t('Restore factory defaults'),t('The interval returns to the manual. The service history stays.'),t('Restore')))return saveItem(true);return;}
     if(act==='all-on'){await call('maintenance_patch',{all_items:'enable'});draw(true);return;}
     if(act==='all-off'){if(await panel.confirmDialog(t('Disable all'),t('Every item is switched off. Settings and history stay.'),t('Disable all'))){await call('maintenance_patch',{all_items:'disable'});draw(true);}return;}
-    if(act==='use-km'){const input=root.querySelector('[data-s=km]');if(input&&has(data.mileage)&&await panel.confirmDialog(t('Use current mileage'),t('Use {0} as the mileage of this service date?',km(Math.floor(data.mileage))),t('Use')))input.value=Math.floor(data.mileage);return;}
+    if(act==='use-km'){const input=root.querySelector('[data-s=km]');if(input&&has(data.mileage)&&await panel.confirmDialog(t('Use current mileage'),t('Use {0} as the mileage of this service date?',km(Math.floor(data.mileage))),t('Use'))){input.value=Math.floor(data.mileage);typed({km:input.value});}return;}
     if(act==='setup-save'){
-      const s=name=>root.querySelector('[data-s="'+name+'"]'),mode=s('mode').value;
-      const payload={driving:s('driving').value};
-      payload.initial=mode?{mode,date:s('date').value,km:numOrNull(s('km').value),completed:[...root.querySelectorAll('[data-done]')].filter(c=>c.checked).map(c=>c.dataset.done)}:{mode:null};
-      button.disabled=true;const ok=await call('maintenance_patch',payload);flash=ok?t('Saved'):'';draw(true);return;
+      const f=baseline();edErr('');button.disabled=true;
+      const ok=await call('maintenance_patch',{driving:f.driving,initial:f.mode?{mode:f.mode,date:f.date,km:numOrNull(f.km),completed:[...f.completed]}:{mode:null}});
+      if(dead)return;
+      if(ok){draft=null;flash=t('Saved');draw(true);toTop();}else{button.disabled=false;edErr(t(note));note='';}
+      return;
     }
   }
   root.addEventListener('click',onClick);
+  /* the baseline form: what is typed goes to the draft; only a choice that changes the form writes it again */
+  function typed(change){draft={...baseline(),...change};root.querySelector('[data-act=setup-save]')?.removeAttribute('data-quiet');}
+  function startNew(){view='setup';flash='';note='';draft=null;if(baseline().mode!=='new')draft={...baseline(),mode:'new',date:'',km:'',completed:[]};draw(true);toTop();root.querySelector('[role=tab][data-tab=setup]')?.focus({preventScroll:true});}
+  root.addEventListener('input',e=>{const el=e.target;if(!editor&&el.matches('[data-s=date],[data-s=km]'))typed({[el.dataset.s]:el.value});});
   root.addEventListener('change',async e=>{
     const el=e.target;
-    if(el.classList.contains('sw'))el.classList.toggle('on',el.checked);
+    if(el.matches('.dk-time>input'))el.previousElementSibling.textContent=el.value?date(el.value):t('Choose');
     if(el.matches('[data-mt-switch]')&&admin&&data&&!busy){const cur=structuredClone(data.config.notify||{});cur[el.dataset.mtSwitch]=el.checked;return saveNotify(cur);}
-    if(el.matches('[data-act=master]')&&admin){const ok=await call('maintenance_patch',{enabled:el.checked});draw(true);if(!ok)return;return;}
+    if(el.matches('[data-act=master]')&&admin){await call('maintenance_patch',{enabled:el.checked});draw(true);return;}
     if(editor?.kind==='record'){
       if(el.matches('[data-it]')){readRecord();const id=el.dataset.it;if(el.checked)editor.items.set(id,editor.items.get(id)||root.querySelector('[data-action-sel="'+id+'"]')?.value||defaultAction(id));else editor.items.delete(id);syncPicks();return;}
-      if(el.matches('[data-action-sel]')){readRecord();editor.items.set(el.dataset.actionSel,el.value);syncPicks();return;}
+      if(el.matches('[data-action-sel]')){readRecord();editor.items.set(el.dataset.actionSel,el.value);el.parentElement.querySelector('[data-do]').textContent=t(ACTION_NAME[el.value]);syncPicks();return;}
     }
-    /* changing "Vehicle history" redraws the baseline form so its labels and the "completed items" list follow; typed values stay */
-    if(el.matches('[data-s=mode]')&&!editor){
-      const val=n=>root.querySelector('[data-s='+n+']')?.value,saved={date:val('date'),km:val('km'),driving:val('driving')},keep=data.config.initial;
-      data.config.initial={...keep,mode:el.value||null};draw(true);data.config.initial=keep;
-      for(const [n,v] of Object.entries(saved)){const node=root.querySelector('[data-s='+n+']');if(node&&v!=null)node.value=v;}
-      root.querySelector('[data-s=mode]')?.focus({preventScroll:true});
-    }
-    if(el.matches('[data-done]'))el.closest('.pick')?.classList.toggle('on',el.checked);
+    if(editor)return;
+    /* "Vehicle history" changes the labels, the fields and the list of completed items */
+    if(el.matches('[data-s=mode],[data-s=driving]')){typed({[el.dataset.s]:el.value});draw(true);root.querySelector('[data-s='+el.dataset.s+']')?.focus({preventScroll:true});return;}
+    if(el.matches('[data-done]')){const done=new Set(baseline().completed);done[el.checked?'add':'delete'](el.dataset.done);typed({completed:[...done]});el.closest('.pick')?.classList.toggle('on',el.checked);}
   });
-  host.addEventListener('keydown',e=>{if(e.key==='Escape'&&editor){e.stopPropagation();view=back;closeEditor('');}});
+  host.addEventListener('keydown',e=>{
+    const tab=e.target.closest?.('[role=tab]'),step=tab&&{ArrowRight:1,ArrowLeft:-1}[e.key];
+    if(step){e.preventDefault();const tabs=[...root.querySelectorAll('[role=tab]')];tabs[(tabs.indexOf(tab)+step+tabs.length)%tabs.length].click();return;}
+    if(e.key==='Escape'&&editor){e.stopPropagation();view=back;closeEditor('');}});
   draw();await load();
   if(options.view==='record'&&data&&admin&&data.enabled)startRecord(null);
+  if(options.view==='new'&&data&&admin&&data.enabled)startNew();
   /* The backend tells the page when the result changes; no polling beyond a slow safety refresh. */
   timer=setInterval(()=>{if(!document.hidden&&!editor)load();},120000);
   const queueRefresh=()=>{if(dead||editor)return;clearTimeout(coalesce);coalesce=setTimeout(()=>{if(!dead&&!editor)load();},300);};  // one refresh per burst of updates

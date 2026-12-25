@@ -24,7 +24,7 @@ module.exports=async page=>{
   const chips=kind=>wrap.locator('[data-mt-list='+kind+'] .mtr-chip').allTextContents().then(rows=>rows.map(text=>text.trim()));
   const sets=()=>page.evaluate(()=>window.calls.filter(c=>c.op==='notifications_set').length),setsBefore=await sets();
   assert.equal(await wrap.locator('[data-mt-switch=enabled]').isChecked(),true,'The reminder switch shows the saved on state');
-  assert.deepEqual(await chips('days'),['30 days','10 days']);assert.deepEqual(await chips('km'),['1000 km','500 km']);
+  assert.deepEqual(await chips('days'),['30 days','10 days']);assert.deepEqual(await chips('km'),['1,000 km','500 km'],'kilometres in the Home Assistant number format');
   assert.equal(await wrap.locator('[data-mt-switch=due]').isChecked(),true);assert.equal(await wrap.locator('[data-mt-switch=complete]').isChecked(),false);
   /* add and remove day and kilometre reminders: each change is saved at once, the backend answer is shown */
   await wrap.locator('[data-mt-new=days]').fill('14');await wrap.locator('[data-mt-add=days]').click();await waitPatches(1);

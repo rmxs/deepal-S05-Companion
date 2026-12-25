@@ -30,25 +30,8 @@ def json_state(engine):
     return json.dumps([engine.state, engine.history], sort_keys=True)
 
 
-class Notifications(unittest.IsolatedAsyncioTestCase):
-    async def test_combined_live_activity(self):
-        await self.engine.record(rule(id="live_open"), "live_started", trigger={"items": ["Trunk"]})
-        ident = self.engine.history[0]["id"]
-        self.time.return_value = 10100
-        await self.engine.record(rule(id="live_open"), "live_ended", trigger={"reason": "Condition cleared"})
-        page = self.engine.history_page()
-        self.assertEqual(page["total"], 1)
-        row = page["rows"][0]
-        self.assertEqual(row["id"], ident)
-        self.assertEqual((row["start_time"], row["end_time"]), (10000, 10100))
-        self.assertEqual(row["trigger"]["items"], ["Trunk"])
-        self.assertEqual(row["end_trigger"]["reason"], "Condition cleared")
-        self.engine.combine_live_history()
-        self.assertEqual(len(self.engine.history), 1)
-        self.engine.history = [{"id": "e" * 32, "time": 10200, "rule_id": "live_open", "status": "live_ended"}, {"id": "s" * 32, "time": 10100, "rule_id": "live_open", "status": "live_started"}]
-        self.assertEqual(self.engine.history_page()["total"], 1)
-        self.assertEqual(self.engine.history[0]["start_time"], 10100)
-
+class NotificationCase(unittest.IsolatedAsyncioTestCase):
+    """The engine with its doubles. It holds no test, so a class that needs the same setup does not repeat the tests of another one."""
     async def asyncSetUp(self):
         self.store, self.calls = {}, []
         async def db(method, vehicle, key, value=None):
@@ -95,6 +78,26 @@ class Notifications(unittest.IsolatedAsyncioTestCase):
 
     async def enable(self, **changes):
         await self.engine.save({"enabled": True, "rules": [rule(**changes)]})
+
+
+class Notifications(NotificationCase):
+    async def test_combined_live_activity(self):
+        await self.engine.record(rule(id="live_open"), "live_started", trigger={"items": ["Trunk"]})
+        ident = self.engine.history[0]["id"]
+        self.time.return_value = 10100
+        await self.engine.record(rule(id="live_open"), "live_ended", trigger={"reason": "Condition cleared"})
+        page = self.engine.history_page()
+        self.assertEqual(page["total"], 1)
+        row = page["rows"][0]
+        self.assertEqual(row["id"], ident)
+        self.assertEqual((row["start_time"], row["end_time"]), (10000, 10100))
+        self.assertEqual(row["trigger"]["items"], ["Trunk"])
+        self.assertEqual(row["end_trigger"]["reason"], "Condition cleared")
+        self.engine.combine_live_history()
+        self.assertEqual(len(self.engine.history), 1)
+        self.engine.history = [{"id": "e" * 32, "time": 10200, "rule_id": "live_open", "status": "live_ended"}, {"id": "s" * 32, "time": 10100, "rule_id": "live_open", "status": "live_started"}]
+        self.assertEqual(self.engine.history_page()["total"], 1)
+        self.assertEqual(self.engine.history[0]["start_time"], 10100)
 
     async def test_disabled_default_and_preview_have_no_side_effects(self):
         await self.engine.tick()
@@ -350,6 +353,12 @@ class Notifications(unittest.IsolatedAsyncioTestCase):
         await self.engine.send_to_recipient("mobile_app_same_phone",{"message":"test"})
         self.assertEqual(self.push_calls[0]["target"],["test_registration_current"])
 
+    async def test_a_phone_is_found_by_its_registration(self):
+        self.install_mobile_registry()
+        self.assertEqual(self.engine.phone_names("test_registration_current"), ["notify.current_phone", "mobile_app_same_phone"])
+        self.assertEqual(self.engine.phone_names("test_registration_old"), [], "switched off")
+        self.assertEqual(self.engine.phone_names("unknown"), [])
+
     async def test_ambiguous_legacy_phone_never_sends_to_arbitrary_registration(self):
         self.install_mobile_registry(old_disabled=False)
         with self.assertRaisesRegex(ValueError,"Multiple Mobile App"):
@@ -429,6 +438,19 @@ class Notifications(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.enable(condition="invalid")
         self.assertFalse(self.engine.config["enabled"])
+
+    async def test_a_saved_change_is_never_reported_as_failed_by_what_follows_it(self):
+        await self.enable(delay=0)
+        await self.engine.tick()
+
+        async def broken(*_args, **_kwargs):
+            raise RuntimeError("phone offline")
+        self.engine.clear_rule = self.engine.persist = broken
+        self.engine.live = self.engine.live_status = types.SimpleNamespace(tick=broken)
+        with self.assertLogs(mod._LOGGER, "WARNING"):
+            self.assertFalse(await self.engine.save({"enabled": False, "rules": [rule()]}))
+        self.assertFalse(self.engine.config["enabled"])
+        self.assertFalse(self.store["local_notifications"]["enabled"])
 
     async def test_error_is_bounded_and_deduplicated(self):
         await self.enable()
@@ -888,6 +910,71 @@ class SavedDelayIsKept(unittest.TestCase):
             self.assertEqual(config["live_open"]["start_delay"], value)
 
 
+class ClimateAlertMigration(unittest.TestCase):
+    """"Climate left on" became a part of "Comfort functions left on"."""
+    LOOP = ("{%- set ns = namespace(l=[]) -%}\n{%- for e, nm, t in [[\"number.s05_seat\", \"Driver seat heating\", \"num\"]] -%}\n"
+            "{%- if (t == 'bin' and is_state(e, 'on')) or (t == 'num' and states(e) | float(0) > 0) -%}\n{%- set ns.l = ns.l + [nm] -%}\n{%- endif -%}\n{%- endfor -%}\n")
+    CONDITION = LOOP + "{{ (ns.l | count > 0 and is_state('lock.s05_doors', 'locked')) }}"
+
+    def config(self, comfort=True, climate=True):
+        return {"enabled": True, "ui": {"events": {"comfort": {"on": comfort, "delay": 10}, "climate": {"on": climate}}},
+                "rules": [rule(id="climate", preset="climate", enabled=climate, condition="{{ is_state('binary_sensor.s05_climate_on', 'on') }}"),
+                          rule(id="comfort", preset="comfort", enabled=comfort, delay=600, title="My text", devices=[] if not comfort else ["mobile_app_mine"], condition=self.CONDITION,
+                               preset_options={"delay": 10}, variables={"items": self.LOOP + "{{ ns.l | join(', ') }}"}, checks=[{"label": "On", "test": self.CONDITION, "show": "", "help": ""}])]}
+
+    def migrate(self, config, has=lambda entity: True, name="Climate"):
+        return mod.migrate_climate_alert(config, {"prefix": "s05"}, has, None, name)
+
+    def render(self, text, minutes=None, seat="0", lock="locked"):
+        from datetime import timedelta, timezone
+        from jinja2.sandbox import SandboxedEnvironment
+        now = datetime(2026, 12, 25, 12, tzinfo=timezone.utc)
+        values = {"number.s05_seat": seat, "lock.s05_doors": lock, "binary_sensor.s05_climate_on": "off" if minutes is None else "on"}
+
+        class States:
+            def __call__(self, entity):
+                return values.get(entity, "unknown")
+            binary_sensor = types.SimpleNamespace(s05_climate_on=types.SimpleNamespace(last_changed=now - timedelta(minutes=minutes or 0)))
+        return SandboxedEnvironment().from_string(text).render(states=States(), is_state=lambda e, v: values.get(e) == v, now=lambda: now).strip()
+
+    def test_the_saved_comfort_alert_also_watches_the_climate(self):
+        config = self.config()
+        self.assertTrue(self.migrate(config, name="Κλιματισμός"))
+        self.assertEqual([r["id"] for r in config["rules"]], ["comfort"])
+        self.assertNotIn("climate", config["ui"]["events"])
+        saved = config["rules"][0]
+        self.assertEqual((saved["title"], saved["delay"], saved["devices"]), ("My text", 600, ["mobile_app_mine"]), "the user's choices stay")
+        for text in (saved["condition"], saved["checks"][0]["test"]):
+            self.assertEqual(self.render(text, 9), "False", "a remote start: with the 10 minutes of the alert nothing is sent before 20")
+            self.assertEqual(self.render(text, 10), "True", "left on: true from minute 10, so it is sent at minute 20")
+            self.assertEqual(self.render(text, 60, lock="unlocked"), "False", "unlocked has its own alert")
+            self.assertEqual(self.render(text), "False")
+            self.assertEqual(self.render(text, seat="2"), "True", "seat heating as before")
+        self.assertEqual(self.render(saved["variables"]["items"], 60, "2"), "Κλιματισμός, Driver seat heating")
+        mod.validate(config)
+        before = deepcopy(config)
+        self.assertFalse(self.migrate(config), "nothing to do again")
+        self.assertEqual(config, before)
+
+    def test_nobody_loses_a_warning(self):
+        config = self.config(comfort=False)
+        self.assertTrue(self.migrate(config))
+        self.assertTrue(config["rules"][0]["enabled"])
+        self.assertTrue(config["ui"]["events"]["comfort"]["on"])
+        self.assertEqual(config["rules"][0]["devices"], ["mobile_app_phone"], "the phones of the climate alert")
+        config = self.config(comfort=False, climate=False)
+        self.assertTrue(self.migrate(config))
+        self.assertFalse(config["rules"][0]["enabled"], "both off stays off")
+        config = self.config()
+        del config["rules"][1]
+        before = deepcopy(config)
+        self.assertFalse(self.migrate(config), "an active alert without a comfort alert beside it stays")
+        self.assertEqual(config, before)
+        config = self.config()
+        self.assertFalse(self.migrate(config, lambda entity: False), "the car is not loaded yet: wait for the next start")
+        self.assertEqual(len(config["rules"]), 2)
+
+
 class ChargeDoneMigration(unittest.TestCase):
     plug = "binary_sensor.s05_charger_plugged"
 
@@ -942,9 +1029,8 @@ class ChargeDoneMigration(unittest.TestCase):
         self.assertFalse(mod.migrate_charge_done(config, {"prefix": "s05"}, lambda entity: True))
         self.assertEqual(config["rules"][0]["condition"], kept)
 
-class RenamedEntity(Notifications):
+class RenamedEntity(NotificationCase):
     """A renamed car entity: saved alert conditions follow the new id (exact ids only)."""
-    test_combined_live_activity = None  # inherited setUp only
 
     def cond(self, entity):
         return f"{{{{ is_state('{entity}', 'off') and states.{entity}.last_changed is not none }}}}"

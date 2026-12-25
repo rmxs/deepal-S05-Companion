@@ -554,6 +554,37 @@ class OpenOrUnlocked(Base):
         await self.live.tick()
         self.assertEqual(len(self.calls), 4, "then it stops")
 
+    async def test_a_notification_the_iphone_reports_late_is_cleared_but_not_a_new_one(self):
+        tokens = {}
+        self.live.hass.data = {"mobile_app": {"live_activity_tokens": {"hook": tokens}}}
+        self.owner.phone_names = lambda webhook: ["notify.phone", "mobile_app_phone"]
+        self.config["live_open"].update(start_delay=0, end_delay=0, include_unlocked=True, only_parked=False)
+        tag = self.live.tag("open")
+        self.doors((), unlocked=True)
+        await self.live.tick()
+        self.now += 31
+        self.doors((), unlocked=False)
+        for wait in (0, 31, 31):
+            self.now += wait
+            self.doors((), unlocked=False)
+            await self.live.tick()
+        self.assertEqual(len(self.calls), 4)
+        tokens[tag] = {"token": "secret", "expires_at": self.now + 3600}
+        tokens["dc_live_open_" + "0" * 20] = tokens[self.live.tag("open", test=True)] = tokens[tag]
+        self.live = status.LiveStatus(self.owner)  # also after a restart
+        await self.live.start()
+        self.now += 60
+        self.doors((), unlocked=False)
+        await self.live.tick()
+        self.assertEqual(self.calls[4:], [("notify.phone", {"message": "clear_notification", "data": {"tag": tag}})])
+        self.now += 60
+        self.doors((), unlocked=True)  # the same tag is used again
+        await self.live.tick()
+        self.now += 60
+        await self.live.tick()
+        self.assertNotIn("clear_notification", [call[1]["message"] for call in self.calls[5:]], "the new one stays")
+        self.assertEqual(len(self.calls), 6)
+
     async def test_a_new_notification_is_not_cleared_by_the_repeats(self):
         self.live.owner.recipient_os = lambda device: "ios"
         self.config["live_open"].update(start_delay=0, end_delay=0, include_unlocked=True, only_parked=False)

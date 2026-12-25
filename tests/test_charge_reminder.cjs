@@ -37,6 +37,10 @@ module.exports=async page=>{
   await ping(41);await ping(41);assert.equal(await fetches(),base,'The same revision is not fetched again');
   await ping(42);assert.equal(await fetches(),base+1,'A new revision is fetched once');
   await ping();assert.equal(await fetches(),base+2,'A signal without a revision (older backend) still fetches');
+  // A signal of another vehicle is not this card's business: nothing is asked, and it does not hide this vehicle's own next signal.
+  await page.evaluate(()=>window.subscribers.forEach(fn=>fn({vehicle_id:'van',revision:43})));await page.waitForTimeout(150);
+  assert.equal(await fetches(),base+2,'A signal of another vehicle is ignored');
+  await ping(43);assert.equal(await fetches(),base+3,'The same revision number of this vehicle is still fetched');
   await page.evaluate(()=>{const c=document.getElementById('mobile');delete c._loadRemote;});
   assert.equal(await page.evaluate(()=>window.serviceCalls.length),0,'Prompt actions must not call vehicle services');
   console.log('PASS: charge reminder, dismiss until next session, quick profile assignment and clearing after an assignment on another surface.');

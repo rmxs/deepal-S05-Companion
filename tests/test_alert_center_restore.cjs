@@ -178,7 +178,7 @@ module.exports=async page=>{
   assert.equal(await has('[data-ac-phone]'),true,'Delivery keeps the recipients');
   await click('[data-ac-tab="rules"]');await view('rules');
   assert.equal(await has('[data-ac-cat="live"]'),true,'Rules has the Live notifications category');
-  assert.equal(await page.evaluate(()=>window.__dqa('[data-ac-cat-list="live"] [data-ac-live]').length),3,'charging, climate and doors and windows');
+  assert.equal(await page.evaluate(()=>window.__dqa('[data-ac-cat="live"] [data-ac-live]').length),3,'charging, climate and doors and windows');
   await click('[data-ac-live="charging"]');await view('live');
   assert.equal(await has('input[data-ac-field="battery_step"]'),true,'Charging has its own options');
   await click('[data-ac="draft-cancel"]');await view('rules');

@@ -10,11 +10,17 @@ import time
 from uuid import uuid4
 
 from .const import DEFAULT_HIDDEN, DEFAULT_PROFILES, DEFAULT_PROMPT_MIN_GAIN, DEFAULT_PROMPT_RECENT, FLAG_SECTIONS, RANGES, SHARED_KEYS, VIEW_LOOK_KEYS
+from .names import NameStorage, in_unit, same_unit
 from .refuel import RefuelStorage
 from .storage import HOUR, HistoryStorage
+from .trips import TripStorage
 
 UNDO_DAYS = 30  # a deleted charge can be restored for this long
 HISTORY_POINT_BUDGET = 5000  # max points per entity returned by history(); longer windows are thinned
+
+
+class NewerArchive(RuntimeError):
+    """The archive was written by a later Companion version. It is never opened for writing."""
 
 
 def encode(value):
@@ -80,8 +86,8 @@ class _Snapshot:
     def refuel_summary(self, vehicle, start, end):
         return self._archive.refuel_summary(vehicle, start, end, db=self._db)
 
-    def fuel_average(self, vehicle, odometer_entity):
-        return self._archive.fuel_average(vehicle, odometer_entity, db=self._db)
+    def fuel_average(self, vehicle, odometer_entity, missing=None, measured=None):
+        return self._archive.fuel_average(vehicle, odometer_entity, db=self._db, missing=missing, measured=measured)
 
     def last_fuel_volumes(self, vehicle, entity, before, capacity=None):
         return self._archive.last_fuel_volumes(vehicle, entity, before, capacity, db=self._db)
@@ -92,11 +98,32 @@ class _Snapshot:
     def fuel_volume_series(self, vehicle, entity):
         return self._archive.fuel_volume_series(vehicle, entity, db=self._db)
 
-    def history(self, vehicle, entities, start, end):
-        return self._archive.history(vehicle, entities, start, end, db=self._db)
+    def history(self, vehicle, entities, start, end, units=None, paired=None):
+        return self._archive.history(vehicle, entities, start, end, db=self._db, units=units, paired=paired)
+
+    def odometer_rows(self, vehicle, names, start, end):
+        return self._archive.odometer_rows(vehicle, names, start, end, db=self._db)
+
+    def entity_names(self, vehicle, entity):
+        return self._archive.entity_names(vehicle, entity, db=self._db)
+
+    def older_odometers(self, vehicle, entity, alive):
+        return self._archive.older_odometers(vehicle, entity, alive, db=self._db)
 
     def damaged_blocks(self, vehicle):
         return self._archive.damaged_blocks(vehicle, db=self._db)
+
+    def trip_sources(self, vehicle, entities):
+        return self._archive.trip_sources(vehicle, entities, db=self._db)
+
+    def trip_readings(self, vehicle, sources, start, end):
+        return self._archive.trip_readings(vehicle, sources, start, end, db=self._db)
+
+    def line(self, vehicle, start, end):
+        return self._archive.line(vehicle, start, end, db=self._db)
+
+    def lines_in(self, vehicle, spans):
+        return self._archive.lines_in(vehicle, spans, db=self._db)
 
     def summary(self, vehicle):
         return self._archive.summary(vehicle, db=self._db)
@@ -120,7 +147,7 @@ def normalise_view(local):
     return local
 
 
-class Database(RefuelStorage, HistoryStorage):
+class Database(RefuelStorage, TripStorage, NameStorage, HistoryStorage):
     """Connections are short-lived; the caller serializes operations with an async lock."""
 
     def __init__(self, path: str):
@@ -167,12 +194,12 @@ class Database(RefuelStorage, HistoryStorage):
     def initialize(self):
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version > 4:  # before anything is written
+                raise NewerArchive("Archive was created by a newer Companion version")
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
                 db.execute("PRAGMA auto_vacuum=INCREMENTAL")
             db.execute("PRAGMA journal_mode=WAL")
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 3:
-                raise RuntimeError("Archive was created by a newer Companion version")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS vehicles (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, config TEXT NOT NULL,
@@ -224,7 +251,17 @@ class Database(RefuelStorage, HistoryStorage):
                     PRIMARY KEY(vehicle,id)  -- ids come from the refuel time, so two cars can share one
                 );
                 CREATE INDEX IF NOT EXISTS refuels_time ON refuels(vehicle,t);
-                PRAGMA user_version=3;
+                -- version 4: positions of the car's own tracker while driving, only with the switch on (trips.py); private
+                CREATE TABLE IF NOT EXISTS positions (
+                    vehicle TEXT NOT NULL REFERENCES vehicles(id), t REAL NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,
+                    PRIMARY KEY(vehicle,t)
+                ) WITHOUT ROWID;
+                -- version 4: the names each sensor had, by its stable key (names.py)
+                CREATE TABLE IF NOT EXISTS entity_names (
+                    vehicle TEXT NOT NULL REFERENCES vehicles(id), key TEXT NOT NULL, name TEXT NOT NULL, since REAL NOT NULL,
+                    PRIMARY KEY(vehicle,key,since)
+                );
+                PRAGMA user_version=4;
             """)
             if "deleted" not in {r["name"] for r in db.execute("PRAGMA table_info(sessions)")}:
                 db.execute("ALTER TABLE sessions ADD COLUMN deleted REAL")  # when a user removed the charge; NULL = kept
@@ -250,7 +287,11 @@ class Database(RefuelStorage, HistoryStorage):
             else:
                 # Options update the source entity, without overwriting appearance/settings.
                 row = db.execute("SELECT config FROM vehicles WHERE id=?", (vehicle,)).fetchone()
-                current = json.loads(row["config"])
+                current, damaged = decode_config(row["config"])
+                if damaged:  # the row may still be repaired by hand: only the name follows, the damaged text stays
+                    db.execute("UPDATE vehicles SET name=? WHERE id=?", (name, vehicle))
+                    self._flush_user_flags(db, vehicle)
+                    return
                 if current.get("_configured_prefix") != config["_configured_prefix"]:
                     current["prefix"] = config["prefix"]
                 if current.get("_configured_battery") != config["_configured_battery"]:
@@ -302,7 +343,7 @@ class Database(RefuelStorage, HistoryStorage):
             for key in (*VIEW_LOOK_KEYS, "charge_target"):  # the charging target is vehicle-wide too (the limiter reads it)
                 if key not in shared:
                     for row in db.execute("SELECT config FROM views WHERE vehicle=? ORDER BY rowid", (vehicle,)):
-                        local = json.loads(row["config"])
+                        local = decode_config(row["config"])[0]
                         if key in local:
                             shared[key] = local[key]
                             break
@@ -352,7 +393,7 @@ class Database(RefuelStorage, HistoryStorage):
                     row = db.execute("SELECT config FROM views WHERE vehicle=? AND id=?", (vehicle, source)).fetchone()
                     if not row:
                         raise ValueError("Unknown source profile")
-                    cfg = json.loads(row["config"])
+                    cfg = decode_config(row["config"])[0]
                 view = uuid4().hex
                 db.execute("INSERT INTO views(id,vehicle,name,config) VALUES(?,?,?,?)",
                            (view, vehicle, name or "New view", encode(cfg)))
@@ -480,10 +521,12 @@ class Database(RefuelStorage, HistoryStorage):
         result = {}
         with self.connect() as db:
             for entity in entities:
-                row = db.execute("SELECT state FROM readings WHERE vehicle=? AND entity=? AND state!='unavailable' ORDER BY t DESC LIMIT 1",
-                                 (vehicle, entity)).fetchone()
-                if row:
-                    result[entity] = row["state"]
+                for name, since, until in self.entity_names(vehicle, entity, db=db):
+                    row = db.execute("SELECT state FROM readings WHERE vehicle=? AND entity=? AND state!='unavailable' AND t>=? AND t<? ORDER BY t DESC LIMIT 1",
+                                     (vehicle, name, since, until)).fetchone()
+                    if row:
+                        result[entity] = row["state"]
+                        break
         return result
 
     def save_costs(self, vehicle, value, expected=None):
@@ -569,21 +612,51 @@ class Database(RefuelStorage, HistoryStorage):
         result = {}
         with self._use(db) as db:
             for key, entity, start, end in requests:
+                end += 1e-6  # a charge ends in milliseconds: back in seconds it can round to just before its own last reading
                 bad = []
-                rows = self._history_rows(db, vehicle, entity, start, end, apply_exclusions=False, damaged=bad)  # billing ignores curve edits
-                unit = self._prior_reading(db, vehicle, entity, end, unit_only=True, damaged=[])
+                names = self.entity_names(vehicle, entity, db=db)  # an old receipt keeps the id it stored and is read by that alone
+                rows = self.named_rows(db, vehicle, names, start, end, apply_exclusions=False, damaged=bad)  # billing ignores curve edits
+                unit = self.named_unit(db, vehicle, names, end)
                 # Part of a meter history is never integrated: the charge is priced as one without meter readings (estimated).
-                result[key] = {"readings": [] if bad else [[r["t"] * 1000, r["state"]] for r in rows], "unit": unit["unit"] if unit else ""}
+                # The same when a renamed meter also counts in another unit since.
+                partly = bad or any(row.get("older") and not same_unit(row["unit"], unit) for row in rows)
+                result[key] = {"readings": [] if partly else [[r["t"] * 1000, r["state"]] for r in rows], "unit": unit}
         return result
 
-    def history(self, vehicle, entities, start, end, db=None, budget=HISTORY_POINT_BUDGET, strict=False):
-        """Chart readings per entity. Hours that cannot be read are left out, each run of them marked with an
-        "unavailable" point and listed under "_damaged"; strict (exports) raises DamagedBlock instead."""
+    def odometer_rows(self, vehicle, names, start, end, db=None):
+        """[(t, state, unit)] of the odometer under all its names, with the reading before the start. Damaged hours are left out."""
+        with self._use(db) as conn:
+            return [(r["t"], r["state"], r["unit"]) for r in self.named_rows(conn, vehicle, names, start, end, damaged=[])]
+
+    def _recorded_battery(self, conn, vehicle, battery, before, start, end):
+        """True when the battery level was being recorded in the part of the window before `before`: it has a reading outside
+        the charges, whose curves alone can come from the recorder."""
+        end = min(end, before)
+        charges = [(row["s"] / 1000 - 600, end if row.get("live") else row["e"] / 1000 + 600) for row in self.sessions(vehicle, start - 86400, end, db=conn)]
+        rows = self.named_rows(conn, vehicle, self.entity_names(vehicle, battery, db=conn), start, end, damaged=[])
+        return any(start < row["t"] < end and not any(s <= row["t"] <= e for s, e in charges) for row in rows)
+
+    def history(self, vehicle, entities, start, end, db=None, budget=HISTORY_POINT_BUDGET, strict=False, units=None, paired=None, at=None):
+        """Chart readings per entity, each with those saved under its earlier names. Hours that cannot be read are left out,
+        each run of them marked with an "unavailable" point and listed under "_damaged"; strict (exports) raises DamagedBlock
+        instead. `units` {entity: unit} is what the reader takes the values for: a distance saved in another unit is converted.
+        `paired` (odometer, battery): kilometres under an earlier name are left out where the battery level was not recorded,
+        because a day's consumption is worked out from both. `at`: see entity_names()."""
         result, damaged = {}, []
         with self._use(db) as conn:
             for entity in entities:
                 bad = None if strict else []
-                rows = self._history_rows(conn, vehicle, entity, start, end, damaged=bad)
+                names = self.entity_names(vehicle, entity, at, db=conn)
+                rows = self.named_rows(conn, vehicle, names, start, end, damaged=bad)
+                if paired and entity == paired[0] and any(r.get("older") for r in rows):
+                    changed = min((r["t"] for r in rows if not r.get("older")), default=end)
+                    if not self._recorded_battery(conn, vehicle, paired[1], changed, start, end):
+                        rows = [r for r in rows if not r.get("older")]
+                wanted = (units or {}).get(entity) or (self.named_unit(conn, vehicle, names, end) if len(names) > 1 else "")
+                if wanted:
+                    values = [(r, in_unit(r["state"], r["unit"], wanted)) for r in rows]
+                    # A unit that cannot be converted: readings under the present name stay as they always were shown.
+                    rows = [{**r, "state": r["state"] if state is None else state} for r, state in values if state is not None or not r.get("older")]
                 gaps = []
                 for hour in sorted(bad or ()):
                     if gaps and hour <= gaps[-1][1]:
@@ -619,10 +692,10 @@ class Database(RefuelStorage, HistoryStorage):
                 for role, samples in row.get("curve", {}).items():
                     entity = (entities or {}).get(role)
                     if entity and samples:
-                        prior = {r["t"] for r in self._history_rows(db, vehicle, entity, samples[0][0]/1000, samples[-1][0]/1000)}
+                        names = self.entity_names(vehicle, entity, db=db)
+                        prior = {r["t"] for r in self.named_rows(db, vehicle, names, samples[0][0]/1000, samples[-1][0]/1000)}
                         # Use the unit the live sensor already reports, so pricing reads the curve in the same unit.
-                        known = self._prior_reading(db, vehicle, entity, samples[-1][0]/1000, unit_only=True)
-                        unit = known["unit"] if known else ("%" if role == "battery" else "A")
+                        unit = self.named_unit(db, vehicle, names, samples[-1][0]/1000) or ("%" if role == "battery" else "A")
                         db.executemany("INSERT OR IGNORE INTO readings VALUES(?,?,?,?,?)",
                                        [(vehicle, entity, t/1000, str(value) if value is not None else "unavailable", unit) for t, value in samples if t/1000 not in prior])
                 existing = db.execute("SELECT id,data FROM sessions WHERE vehicle=? AND start<=? AND end>=? LIMIT 1", (vehicle, end, start)).fetchone()
@@ -706,11 +779,17 @@ class Database(RefuelStorage, HistoryStorage):
             return session
 
     def exclude_readings(self, vehicle, entities, start, end, now=None):
-        """Hide current readings in a time range from every curve. Battery readings are never excluded."""
-        entities = [e for e in entities if e]
-        if not entities:
-            raise ValueError("No charging current sensor to edit")
+        """Hide current readings in a time range from every curve, under every name the sensors had and under those the charges
+        in that range were recorded with. Battery readings are never excluded."""
         with self.connect() as db:
+            wanted = [name for entity in entities if entity for name, _, _ in self.entity_names(vehicle, entity, db=db)]
+            for session in self.sessions(vehicle, start, end, db=db):
+                recorded = session.get("curve_entities") or {}
+                wanted += [name for role in ("ac", "dc") if recorded.get(role)
+                           for name, _, _ in self.entity_names(vehicle, recorded[role], session["s"] / 1000, db=db)]
+            entities = list(dict.fromkeys(wanted))
+            if not entities:
+                raise ValueError("No charging current sensor to edit")
             created = now if now is not None else time.time()
             for entity in entities:
                 db.execute("INSERT INTO reading_exclusions VALUES(?,?,?,?,?)", (vehicle, entity, start, end, created))  # raw readings are kept
@@ -724,7 +803,9 @@ class Database(RefuelStorage, HistoryStorage):
             series, damaged = {}, False
             for role, entity in session.get("curve_entities", entities).items():
                 if entity:
-                    found = self.history(vehicle, [entity], session["s"]/1000, session["e"]/1000, db=conn, budget=budget, strict=strict)
+                    # The charge keeps the id it started with; the sensor can have been renamed while it ran.
+                    at = session["s"] / 1000 if "curve_entities" in session else None
+                    found = self.history(vehicle, [entity], session["s"]/1000, session["e"]/1000, db=conn, budget=budget, strict=strict, at=at)
                     series[role], damaged = found.get(entity, []), damaged or "_damaged" in found
         for role, readings in session.get("curve", {}).items():
             if readings:

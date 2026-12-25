@@ -205,53 +205,11 @@ function locCarElement() {
   return el;
 }
 
-/* The shared window's own rules. It is one window in three hosts (the card, the Control Center and anything
- * else that mounts it), so its styles travel with the markup instead of depending on the host's stylesheet. */
-/* Map first: one continuous surface with a floating header and a floating line of information. The map keeps its own
- * controls and attribution; the gradients and the text sit outside it, in the curve's own surface colours, so they
- * follow the light and the dark theme and never block a map gesture. */
-const LOCATION_WINDOW_CSS = `
-.locw{position:relative;flex:1 1 auto;width:100%;height:min(70vh,540px);min-height:280px;overflow:hidden;border-radius:var(--ds-tr,18px);background:var(--ds-soft,rgba(127,127,127,.08));isolation:isolate}
-/* With its own header the map starts below the header band, so the native zoom control never sits under our title; a
-   host that brings its own header (the Control Center sheet) gets the whole box. */
-.locw-map{position:absolute;inset:0}
-.locw.with-hd .locw-map{top:56px}
-.locw-map > *{display:block;width:100%;height:100%}
-.locw-map .loc-map{position:absolute;inset:0;height:auto;border-radius:0;background:transparent}
-/* One map surface: the engine fills the box, and the fallback card is stripped of its frame with Home Assistant's
-   own card variables (no shadow DOM is touched). */
-.locw-map .loc-map > ha-map{display:block;width:100%;height:100%;border:0;background:transparent}
-.locw-map .loc-map > hui-map-card,.locw-map .loc-map > ha-map-card{--ha-card-border-width:0;--ha-card-border-radius:0;--ha-card-border-color:transparent;--ha-card-box-shadow:none;--ha-card-background:transparent}
-.locw-empty{display:grid;place-items:center;height:100%;padding:16px;color:var(--ds-fg2,var(--secondary-text-color));font-size:13px;text-align:center}
-.locw-hd{position:absolute;top:0;left:0;right:0;height:56px;z-index:3;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 14px;background:var(--card-background-color);pointer-events:none}
-.locw-hd > *{pointer-events:auto}
-.locw-ttl{display:flex;flex-direction:column;gap:1px;min-width:0;color:var(--primary-text-color)}
-.locw-ttl small{font-size:10px;letter-spacing:.16em;text-transform:uppercase;font-weight:800;color:var(--ds-fg2,var(--secondary-text-color));overflow-wrap:anywhere}
-.locw-ttl span{font-size:16px;font-weight:700;line-height:1.2}
-.locw-tools{display:flex;align-items:center;gap:8px}
-.locw-x{display:grid;place-items:center;flex:none;width:34px;height:34px;padding:0;border:1px solid var(--ds-line,var(--divider-color));border-radius:50%;background:color-mix(in srgb,var(--card-background-color) 82%,transparent);color:inherit;cursor:pointer}
-.locw-x ha-icon{--mdc-icon-size:18px;width:18px;height:18px}
-.locw-x:focus-visible,.locw .loc-center:focus-visible{outline:2px solid rgb(var(--ds-info,121,173,255));outline-offset:2px}
-.locw-ft{position:absolute;left:0;right:0;bottom:0;z-index:2;display:grid;gap:2px;padding:34px 16px 12px;background:linear-gradient(to top,color-mix(in srgb,var(--card-background-color) 94%,transparent) 0%,color-mix(in srgb,var(--card-background-color) 78%,transparent) 56%,transparent 100%);color:var(--primary-text-color)}
-.locw-k{font-size:10px;letter-spacing:.16em;text-transform:uppercase;font-weight:800;color:rgb(var(--ds-info,121,173,255))}
-.locw-k:empty,.locw-s:empty,.locw-m:empty{display:none}
-.locw-ft b{font-size:clamp(20px,6vw,27px);font-weight:750;line-height:1.1;overflow-wrap:anywhere}
-.locw-s{font-size:13px;color:var(--ds-fg2,var(--secondary-text-color))}
-.locw-m{font-size:12px;color:var(--ds-fg2,var(--secondary-text-color))}
-.loc-center{display:flex;align-items:center;justify-content:center;gap:6px;justify-self:start;min-height:36px;margin-top:8px;padding:0 12px;border:1px solid var(--ds-line,var(--divider-color));border-radius:999px;background:color-mix(in srgb,var(--card-background-color) 72%,transparent);color:inherit;font:inherit;font-size:12.5px;cursor:pointer}
-.loc-center ha-icon{--mdc-icon-size:17px;width:17px;height:17px}
-.loc-nomap{display:grid;place-items:center;margin:0;min-height:120px;padding:12px;border-radius:14px;background:var(--ds-soft,rgba(127,127,127,.08));color:var(--ds-fg2,var(--secondary-text-color));font-size:13px;text-align:center}
-.loc-map-demo{display:grid;place-items:center;background:repeating-linear-gradient(45deg,var(--ds-soft,rgba(127,127,127,.08)),var(--ds-soft,rgba(127,127,127,.08)) 10px,transparent 10px,transparent 20px)}
-.loc-map-tag{display:inline-flex;align-items:center;min-height:28px;padding:0 10px;border:1px dashed var(--ds-line,var(--divider-color));border-radius:999px;background:var(--card-background-color);color:var(--ds-fg2,var(--secondary-text-color));font-size:11.5px;font-weight:600}
-@media (min-width:640px){.locw{height:min(66vh,620px)}}
-@media (prefers-reduced-motion: reduce){.locw *{transition:none !important;animation:none !important}}
-`;
-
 /* The shared part of every surface. State: the section node, the expanded choice, the open maps and the
  * generation of each host (a map that arrives after its host closed is thrown away). */
 class CompanionLocationPart {
   constructor(deps) {
-    this.d = deps; this.node = null; this.expanded = false; this.shape = ""; this.sheetShape = ""; this.last = null; this.maps = new Map();
+    this.d = deps; this.node = null; this.expanded = false; this.shape = ""; this.last = null; this.maps = new Map();
     this.tokens = new WeakMap(); this.onClick = (event) => this.tap(event); this.car = null;
   }
   /* ── direction: kept in memory only, never stored ── */
@@ -278,12 +236,14 @@ class CompanionLocationPart {
   }
   /* Place, turn and mark the car on one map. Nothing is written when nothing changed. */
   paintCar(record) {
-    const map = record.el, m = record.m;
+    const map = record.el, m = record.m, view = record.view;
+    if (view) this.paintView(record);
     if (!map || !m || !("editableLocations" in map)) return;
     const at = m.mapped ? m.coord : m.home;
+    if (view && !(view.car && m.mapped)) { this.placeMarks(record); return; }
     if (!at) return;
     const url = carMarkerUrl(this.d.config()?.car_color), heading = (m.mapped && this.car && this.car.entity === m.entity && this.car.track && this.car.track.heading) || 0;
-    const sig = [at.lat, at.lon, heading, m.mapped, m.accuracy, url].join("|");
+    const sig = [at.lat, at.lon, heading, m.mapped, m.accuracy, url, view ? view.sig : ""].join("|");
     if (record.sig === sig) return;
     const first = !record.car;
     if (first) { record.car = locCarElement(); record.angle = heading; }
@@ -298,8 +258,36 @@ class CompanionLocationPart {
     const entry = { id: "deepal-car", location: [at.lat, at.lon], element: record.car, elementSize: LOCATION_CAR_SIZE };
     if (m.mapped && m.accuracy > 0) entry.radius = m.accuracy;
     if (first) map.entities = [];
-    map.editableLocations = [entry];
+    map.editableLocations = view ? [...view.marks, entry] : [entry];
   }
+  /* ── lines of saved trips (companion-trips.js) ──
+   * view = { sig, fit, car, paths, marks, bounds }: `paths` is the engine's own property, `marks` are fixed elements like the
+   * car. `fit` names what the map shows: the map is fitted when it changes and the user's zoom and pan stay otherwise. */
+  paintView(record) {
+    const map = record.el, view = record.view;
+    if (!map || record.viewSig === view.sig) return;
+    record.viewSig = view.sig;
+    if ("paths" in map) map.paths = view.paths;
+    if (record.fitted !== view.fit) { record.fitted = view.fit; this.fit(record); }
+  }
+  placeMarks(record) {
+    if (record.sig === "marks|" + record.view.sig) return;
+    record.sig = "marks|" + record.view.sig;
+    record.el.entities = [];
+    record.el.editableLocations = [...record.view.marks];
+  }
+  /* Current engines keep a fit that comes before they are ready; an older one (it has no editableLocations) forgets it, so it is
+   * asked again for a few seconds. */
+  fit(record, tries = 0) {
+    clearTimeout(record.fitTimer);
+    const map = record.el, view = record.view, m = record.m;
+    const points = view && view.bounds.length ? view.bounds : m && m.mapped ? [[m.coord.lat, m.coord.lon]] : [];
+    if (!map || !points.length || typeof map.fitBounds !== "function") return;
+    try { map.fitBounds(points, { zoom: LOCATION_ZOOM, pad: 0.15 }); } catch (_) { /* a fit must never block the card */ }
+    if (!("editableLocations" in map) && !map.leafletMap && tries < 20) record.fitTimer = setTimeout(() => this.fit(record, tries + 1), 250);
+  }
+  /* The centre button of a map that is already drawn: back to the car or to the lines, without building a new map. */
+  center(host) { const have = this.maps.get(host); if (have && have.el) this.fit(have); }
   /* Cost nothing while the feature is off: no node, no map, no listener. */
   update() {
     const c = this.d.config(), hass = this.d.hass(), el = this.d.el();
@@ -311,7 +299,7 @@ class CompanionLocationPart {
     const mode = locMode(c), hidden = (c.hidden || []).includes("location");
     if (mode === "hero") { this.hero(el, m, c, hidden); this.prune(el); return; }
     this.heroOff(el);
-    const show = !!m.configured && mode !== "popup" && !hidden && (m.status === "ok" || !m.hide);
+    const show = !!m.configured && mode !== "popup" && mode !== "trips" && !hidden && (m.status === "ok" || !m.hide);
     if (!show) { if (this.node) { this.node.remove(); this.node = null; this.shape = ""; } this.prune(el); return; }
     const node = this.ensure(el);
     if (!node) return;
@@ -357,7 +345,7 @@ class CompanionLocationPart {
     /* The vehicle identity is part of the map header: the hero title leaves this corner to the native zoom control,
      * so the name and the configured identifier carry the identity here, in both views. */
     const id = this.d.identity ? this.d.identity() : null;
-    const kicker = id && id.name ? id.name + (id.plate ? " · " + id.plate : "") : T("Vehicle location");
+    const kicker = id && id.name ? id.name + (id.plate ? " · " + id.plate : "") : T("Map and trips");
     this.text(hm, "[data-loc-kicker]", kicker);
     this.text(hm, "[data-loc-name]", v.text);
     this.mountHost(host, m);
@@ -386,7 +374,7 @@ class CompanionLocationPart {
     if (host) this.drop(host);
   }
   /* One map host, one rule: the synthetic preview shows a labelled placeholder, a real card gets the native map. */
-  mountHost(host, m) {
+  mountHost(host, m, view) {
     if (!host) return;
     if (this.d.preview()) {
       this.drop(host);
@@ -395,23 +383,7 @@ class CompanionLocationPart {
     }
     host.classList.remove("loc-map-demo");
     if (host.querySelector(".loc-map-tag")) host.innerHTML = "";
-    if (this.want(m)) this.mount(host, m); else this.drop(host);
-  }
-  /* The shared window: same model, same map, same wording as the section, in any host. A host that brings its own
-   * header and close button (the Control Center sheet) asks for `head: false`. */
-  sheet(box) {
-    const c = this.d.config(), hass = this.d.hass();
-    if (!box || !c || !hass) return;
-    const el = this.d.el();
-    if (el) this.bind(el);
-    const m = locRead(hass, c), v = locView(m), head = this.d.head() !== false;
-    this.track(m);
-    const shape = `${m.status}|${m.mapped ? "map" : m.home ? "home" : "note"}|${m.lastKnown ? "last" : "now"}|${head ? "head" : "bare"}|${this.gear() ? "gear" : "nogear"}|${this.d.preview() ? "demo" : "real"}`;
-    if (shape !== this.sheetShape) { this.sheetShape = shape; box.innerHTML = this.sheetMarkup(m, v, head); }
-    this.paintSheet(box, m, v);
-    const host = box.querySelector("[data-loc-map]");
-    if (host && this.want(m)) this.mount(host, m); else if (host) this.drop(host);
-    if (el) this.prune(el);
+    if (view || this.want(m)) this.mount(host, m, view); else this.drop(host);
   }
   /* ── markup ── */
   /* The map host, or the note that stands in for it. The Appearance Studio shows a labelled placeholder: a
@@ -433,30 +405,11 @@ class CompanionLocationPart {
     if (mode === "embed") {
       const map = canMap ? this.mapMarkup(demo, !m.mapped) : "";
       return `<div class="locamb">${map}<div class="locamb-g" aria-hidden="true"></div>
-        <button class="locamb-b" data-loc-open type="button" aria-label="${esc(T("Open map"))}"><span class="locamb-k">${esc(T("Vehicle location"))}</span>${head}<small class="locamb-c" data-loc-cap hidden></small></button></div>`;
+        <button class="locamb-b" data-loc-open type="button" aria-label="${esc(T("Open map"))}"><span class="locamb-k">${esc(T("Map and trips"))}</span>${head}<small class="locamb-c" data-loc-cap hidden></small></button></div>`;
     }
     const body = canMap ? this.mapMarkup(demo, !m.mapped) : `<p class="loc-note">${esc(T("Map unavailable"))}</p>`;
     return `<div class="loc-strip-w"><button class="loc-strip" data-loc-toggle type="button" aria-expanded="${this.expanded}" aria-label="${esc(T("Show the map"))}">${head}<i class="loc-chev" aria-hidden="true"></i></button>${this.expanded ? `<div class="loc-body">${body}<small class="loc-cap" data-loc-cap hidden></small><button class="loc-go wide" data-loc-open type="button" aria-label="${esc(T("Open map"))}">${ico("pin")}<span>${esc(T("Open map"))}</span></button></div>` : ""}</div>`;
   }
-  /* The shared window: the map is the whole surface, one compact header floats on top and one line of information
-   * floats at the bottom. No second header, no zone row, no nested frame, no empty space below the map. */
-  sheetMarkup(m, v, head) {
-    const vehicle = this.d.vehicle(), demo = this.d.preview(), ok = m.status === "ok";
-    const map = m.mapped || m.home ? this.mapMarkup(demo, !m.mapped) : `<div class="locw-empty">${esc(T("Map unavailable"))}</div>`;
-    return `<style>${LOCATION_WINDOW_CSS}</style><div class="locw${ok ? " live" : ""}${head ? " with-hd" : ""}">
-      <div class="locw-map">${map}</div>
-      ${head ? `<div class="locw-hd"><div class="locw-ttl">${vehicle ? `<small>${esc(vehicle)}</small>` : ""}<span>${esc(T("Vehicle location"))}</span></div><span class="locw-tools">${this.gear() ? `<button class="locw-x" type="button" data-loc-settings aria-label="${esc(T("Location settings"))}" title="${esc(T("Location settings"))}">${ico("sliders")}</button>` : ""}<button class="locw-x" type="button" data-close aria-label="${esc(T("Close"))}">${ico("close")}</button></span></div>` : ""}
-      <div class="locw-ft">
-        <small class="locw-k" data-loc-kicker>${ok ? esc(T("GPS available")) : ""}</small>
-        <b data-loc-name>${esc(v.text)}</b>
-        <small class="locw-s" data-loc-sub>${ok ? "" : esc(v.sub)}</small>
-        <small class="locw-m" data-loc-meta></small>
-        ${ok && m.mapped && !demo ? `<button class="loc-center" type="button" data-loc-center>${ico("pin")}<span>${esc(T("Center vehicle"))}</span></button>` : ""}
-      </div></div>`;
-  }
-  /* The settings gear of the window: only where the host can open the one canonical editor (Appearance Studio, Layout, Vehicle
-   * location) and the user may change it. Never in the preview. */
-  gear() { return !this.d.preview() && !!(this.d.canSettings && this.d.canSettings()); }
   /* ── painting: text only, so the native map keeps its zoom and pan ── */
   paint(node, m, v) {
     const icon = node.querySelector("[data-loc-ic]");
@@ -477,22 +430,6 @@ class CompanionLocationPart {
     node.classList.toggle("live", m.status === "ok");
     node.classList.toggle("muted", m.status !== "ok");
   }
-  paintSheet(box, m, v) {
-    const ok = m.status === "ok";
-    const host = box.querySelector("[data-loc-map]"), failed = !!host && host.dataset.map === "failed";
-    this.text(box, "[data-loc-kicker]", ok ? T("GPS available") : "");
-    this.text(box, "[data-loc-name]", v.text);
-    this.text(box, "[data-loc-sub]", ok || failed ? "" : v.sub);
-    /* One line, and it says what its time measures: a GPS fix time or the tracker's own update. A reading without a
-     * vehicle position shows neither, only what the map itself shows. */
-    let meta = "";
-    if (ok) {
-      const when = m.observed || m.updated, age = when ? Date.now() - Date.parse(when) : NaN;
-      if (Number.isFinite(age) && age >= 0) meta = (m.observed ? T("Last GPS fix") : T("Last tracker update")) + " · " + locAgo(age);
-      if (m.accuracy !== null) meta = (meta ? meta + " · " : "") + `±${Math.round(m.accuracy)} ${m.accuracyUnit}`;
-    } else if (m.home && !failed) meta = T("Map shows your home zone");
-    this.text(box, "[data-loc-meta]", meta);
-  }
   text(root, selector, value) {
     const node = root.querySelector(selector);
     if (node && node.textContent !== String(value || "")) node.textContent = String(value || "");
@@ -500,10 +437,6 @@ class CompanionLocationPart {
   /* ── nodes and maps ── */
   bind(el) {
     if (el.card && !el.card._locBound) { el.card._locBound = true; el.card.addEventListener("click", this.onClick, true); }
-    if (el.box && !el.box._locBound) { el.box._locBound = true; el.box.addEventListener("click", (event) => {
-      if (event.target.closest("[data-loc-center]")) this.remount(event.target.closest(".locw")?.querySelector("[data-loc-map]"));
-      if (event.target.closest("[data-loc-settings]")) { event.stopPropagation(); this.d.openSettings(); }
-    }); }
   }
   tap(event) {
     const target = event.target;
@@ -523,12 +456,13 @@ class CompanionLocationPart {
   want(m) { return m.mapped ? m.entity : m.home ? "zone.home" : ""; }
   /* One map per host, created once and kept while its tracker stays the same. A creation that finishes after the
    * host was closed, emptied or asked for another map is thrown away (the host generation says so). */
-  mount(host, m) {
-    const key = this.want(m);
+  mount(host, m, view) {
+    /* a map of trips stays the same map when the car's position comes or goes */
+    const key = view ? m.entity || "zone.home" : this.want(m);
     if (!key) return this.drop(host);
     const have = this.maps.get(host);
     if (have && have.key === key) {
-      have.m = m;
+      have.m = m; have.view = view;
       /* Same tracker, same map: only the connection and the theme are passed on, so the zoom, pan and marker stay. */
       if (have.el) {
         const hass = this.d.hass();
@@ -547,7 +481,7 @@ class CompanionLocationPart {
     /* Any other record (another tracker, or a map still being created for the previous one) is thrown away here:
      * drop() bumps the generation, so a creation that finishes later is discarded instead of landing in the box. */
     this.drop(host);
-    const record = { el: null, key, m, car: null, sig: "", angle: 0, pending: true, timer: 0, retry: 0, fails: 0, at: 0 };
+    const record = { el: null, key, m, view, car: null, sig: "", angle: 0, pending: true, timer: 0, retry: 0, fails: 0, at: 0 };
     this.maps.set(host, record);
     this.start(host, record);
   }
@@ -636,12 +570,13 @@ class CompanionLocationPart {
     this.tokens.set(host, (this.tokens.get(host) || 0) + 1);
     if (have && have.timer) clearTimeout(have.timer);
     if (have && have.retry) clearTimeout(have.retry);
+    if (have && have.fitTimer) clearTimeout(have.fitTimer);
     delete host.dataset.map;
     host.querySelector(".loc-nomap")?.remove();
     host.removeAttribute("data-nomap");
     if (!have) return;
     /* Empty the entity list first: the engine releases its marker, accuracy circle and tile listeners with it. */
-    try { if (have.el) { if ("entities" in have.el) have.el.entities = []; if ("nodes" in have.el) have.el.nodes = []; if ("editableLocations" in have.el) have.el.editableLocations = []; if ("hass" in have.el) have.el.hass = undefined; have.el.remove(); } } catch (_) { /* a removed map must never block the card */ }
+    try { if (have.el) { if ("entities" in have.el) have.el.entities = []; if ("nodes" in have.el) have.el.nodes = []; if ("editableLocations" in have.el) have.el.editableLocations = []; if (have.view && "paths" in have.el) have.el.paths = []; if ("hass" in have.el) have.el.hass = undefined; have.el.remove(); } } catch (_) { /* a removed map must never block the card */ }
     host.querySelector(".loc-native")?.remove();
     host.removeAttribute("data-nomap");
   }
@@ -658,7 +593,7 @@ class CompanionLocationPart {
     for (const host of [...this.maps.keys()]) this.drop(host);
     this.maps.clear();
     if (this.node) { this.node.remove(); this.node = null; }
-    this.shape = ""; this.sheetShape = ""; this.expanded = false; this.car = null;
+    this.shape = ""; this.expanded = false; this.car = null;
   }
 }
 
@@ -673,8 +608,8 @@ DeepalS05Card.prototype._locationPart = function () {
     dark: () => this._hass?.themes?.darkMode !== false, vehicle: () => this._devName() || this._c?.name || "", force: () => this._force(),
     /* The identity the hero already shows: the configured name and the plate, read from the hero itself. */
     identity: () => { const el = this._el; return el && el.nm ? { name: (el.nm.textContent || "").trim(), plate: el.plate ? (el.plate.textContent || "").trim() : "" } : null; },
-    open: () => { if (!locRead(this._hass, this._c).configured) return; this._locSheet = true; this._force(); },
-    sheetOpen: () => !!this._locSheet,
+    open: () => { if (!locRead(this._hass, this._c).configured) return; if (this._isCompanionPreview) return; this._tripTab = "now"; this._tripSheet = true; this._force(); },
+    sheetOpen: () => false,
     /* The window's settings gear: the dashboard opens at Control Center -> Vehicle location settings (Appearance Studio, Layout).
        Administrators only, and only while the card shows its own Settings button, exactly like that button. */
     canSettings: () => !!(this._rawHass || this._hass)?.user?.is_admin && this._c?.show_customize !== false,

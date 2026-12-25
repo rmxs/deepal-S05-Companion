@@ -31,9 +31,13 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
  await q(()=>{const s=card._hass.states["binary_sensor.s05_climate_on"];s.state="on";card._hass=Object.assign({},card._hass);card._force()});await page.waitForTimeout(600);
  ok("one climate instance per card, owning the wheel", await q(()=>card._climate===card._climate&&card._climate.pk&&card._climate.pk.vals.length===33));
  ok("temperature wheel shows the entity target", await q(()=>{const pk=card.shadowRoot.querySelector("#pk")||card._el.pk;return !pk.hidden&&card._el.pkv.textContent==="22.0"}));
+ const wheel=(fmt)=>page.evaluate(async(fmt)=>{const h=card._rawHass||card._hass;card.hass={...h,locale:{...(h.locale||{}),number_format:fmt}};await new Promise(r=>setTimeout(r,150));card._force();await new Promise(r=>setTimeout(r,150));return [card._el.pkv.textContent,[...card._el.pkp.querySelectorAll("span")].slice(0,2).map(x=>x.textContent).join(" ")]},fmt);
+ const comma=await wheel("decimal_comma"),dot=await wheel("comma_decimal");
+ ok("the temperature wheel follows the number format "+JSON.stringify([comma,dot]),comma[0]==="22,0"&&/^\d+,\d \d+,\d$/.test(comma[1])&&dot[0]==="22.0"&&/^\d+\.\d \d+\.\d$/.test(dot[1]));
  ok("render sends no command", await q(()=>window.calls.length===0));
  await q(()=>card._tempStep(1));await page.waitForTimeout(1100);
  ok("step sends the unchanged set_temperature payload once", await q(()=>JSON.stringify(window.calls)===JSON.stringify([["climate","set_temperature",{entity_id:"climate.s05_cabin_climate",temperature:22.5}]])));
+ ok("a new target while the climate is off also asks it to turn on", await q(async()=>{const calls=window.calls,s=card._hass.states["binary_sensor.s05_climate_on"];window.calls=[];s.state="off";await card._climate.setTarget(23);s.state="on";const got=JSON.stringify(window.calls);window.calls=calls;return got===JSON.stringify([["climate","set_temperature",{entity_id:"climate.s05_cabin_climate",temperature:23,hvac_mode:"heat_cool"}]])}));
  ok("pending target is shown until confirmed", await q(()=>card._tpend===22.5));
  ok("power button payload unchanged", await q(()=>JSON.stringify(card._climateCall(false))==='["climate","turn_off","climate.cabin_climate"]'&&JSON.stringify(card._climateCall(true))==='["climate","turn_on","climate.cabin_climate"]'));
  /* detach while a precondition_get is in flight: the late answer is dropped, timers end, no new request while detached */

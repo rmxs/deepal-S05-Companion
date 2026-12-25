@@ -37,6 +37,16 @@ Images of a black Deepal S05 used as the hero and dashboard images. They were cr
 AI image generator and are released under the same GPLv3 licence as the project’s own artwork.
 They depict a real vehicle model; Deepal and Changan names and designs remain the property of their owners.
 
+## Car View backgrounds and top view scene (`images/sky`, `images/top/scene`)
+
+The four time-of-day backgrounds, the parking bay, and the charger and plug pictures were created by the project author with
+an AI image generator and are released under the same GPLv3 licence as the project’s own artwork.
+
+## Window backgrounds (`images/control-center`)
+
+The window backgrounds `battery-protection-bg`, `charge-plan-bg`, `climate-bg`, `departure-bg`, `fuel-bg`, `maintenance-bg`, `quiet-hours-bg`
+and `schedule-bg` were supplied by the project author and are released under the same GPLv3 licence as the project’s own artwork.
+
 ## Drag and drop (SortableJS)
 
 - **SortableJS 1.15.7**, All contributors to Sortable: `custom_components/deepal_companion/frontend/sortable.min.js` is the unmodified minified library, distributed under the **MIT** licence. The copyright and licence notice is in `custom_components/deepal_companion/licenses/Sortable-MIT.txt` and is shipped inside the integration folder. It is used for the drag-and-drop order of card sections, buttons, tiles and Overview widgets.
@@ -48,7 +58,7 @@ unaffiliated.
 
 ## Brand artwork
 
-The Companion car-and-remote icon was generated for this project and is distributed under GPL-3.0-only.
+The Companion car-and-house icon was generated for this project and is distributed under GPL-3.0-only.
 
 ## Interface styles
 

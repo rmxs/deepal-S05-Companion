@@ -47,7 +47,7 @@ const assert=require('assert'),fs=require('fs'),path=require('path');
  assert.deepEqual(missingIntervals(silent,15*60000,[{t:0,battery:79},{t:7*H,battery:100}]).map(g=>g.index),[0],'A rise that only shows in the reading ending the silence is the car coming back: the interval is missing data (the 2026-12-17 charge)');
  assert.deepEqual(missingIntervals(silent,15*60000,[{t:0,battery:79},{t:3*H,battery:90},{t:7*H,battery:100}]),[],'A rise seen inside the interval still means charging was seen');
  assert.equal(stepPath([[0,10],[5,20],[9,0]]),'M0,10H5V20H9V0','Step line holds each reading until the next change');
- assert.deepEqual(displayFlags([{a:10},{a:10.1},{a:10.3},{a:12},{a:0},{a:0.1}]),[true,false,true,true,true,true],'Changes under 0.2 A are hidden; zeros and the last reading stay');
+ assert.deepEqual(displayFlags([{a:10},{a:10.1},{a:10.3},{a:12},{a:0},{a:0.1}]),[true,false,false,true,true,true],'Changes under 1 A get no dot; zeros and the last reading stay');
  assert.deepEqual(displayFlags([{a:10},{a:10.15},{a:10.25}]),[true,false,true],'Each hidden step is compared with the last drawn value');
  console.log('PASS: missing intervals (single, multiple, zero reading, segment change, empty).');
  console.log('PASS: changed readings, gap separation, no interpolation overshoot, trimmed charge time, active low/high, DC stop mode and stop/restart charges.');

@@ -1,6 +1,13 @@
+/* One formatter per zone: building an Intl.DateTimeFormat is slow (milliseconds on a phone) and day starts are asked for hundreds of times. */
+const calendarZoneFormats=new Map();
+function calendarZoneFields(timezone,stamp,withTime=false){
+  const key=(withTime?'t':'d')+timezone;let format=calendarZoneFormats.get(key);
+  if(!format){format=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,...(withTime?{hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'}:{}),year:'numeric',month:'2-digit',day:'2-digit'});calendarZoneFormats.set(key,format);}
+  return Object.fromEntries(format.formatToParts(new Date(stamp)).map(part=>[part.type,part.value]));
+}
 function haCalendarDay(now, timezone, offset=0) {
   if(!timezone)return NaN;
-  const fields=(stamp,withTime=false)=>Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:timezone,...(withTime?{hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'}:{}),year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(stamp)).map(part=>[part.type,part.value]));
+  const fields=(stamp,withTime=false)=>calendarZoneFields(timezone,stamp,withTime);
   const today=fields(now),date=new Date(Date.UTC(+today.year,+today.month-1,+today.day+offset)),target=Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),date.getUTCDate());
   let guess=target;for(let i=0;i<3;i++){const local=fields(guess,true);guess+=target-Date.UTC(+local.year,+local.month-1,+local.day,+local.hour,+local.minute,+local.second);}
   return guess;
@@ -156,6 +163,15 @@ function haDisplayZone(hass) {
   if (choice === "local") return undefined;
   try { new Intl.DateTimeFormat("en", { timeZone: choice }); return choice; } catch (_) { return server; }
 }
+/* The first day of the week chosen in Home Assistant, 0 = Monday ... 6 = Sunday. "language" follows the language, as Home Assistant does;
+   without the setting (an older Home Assistant) weeks start on Monday. For totals and calendars only: a schedule's days are stored values. */
+function haFirstWeekday(hass) {
+  const choice = hass?.locale?.first_weekday, at = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].indexOf(choice);
+  if (at >= 0 || choice !== "language") return Math.max(0, at);
+  const lang = hass?.locale?.language || hass?.language || "en";
+  try { const own = new Intl.Locale(lang), info = own.getWeekInfo?.() || own.weekInfo; if (info?.firstDay) return (info.firstDay + 6) % 7; } catch (_) { /* the plain answer below */ }
+  return /^en(-US)?$/i.test(lang) ? 6 : 0;
+}
 function haFmt(hass) {
   const { locale: langLocale } = haLocaleInfo(hass), df = haDateFormat(hass), tf = haTimeFormat(hass), ampm = haUseAmPm(hass);
   /* Home Assistant's configured (operational) time zone drives daily aggregation and day boundaries; the effective
@@ -169,6 +185,7 @@ function haFmt(hass) {
   /* Regional presentation that does not depend on the operational time zone: a calendar date, a number and money. */
   const regional = { symbol, numberLocale: haNumberLocale(hass), dateOnly: (iso, long) => haDateOnly(iso, hass, long),
     dateLabel: (iso, opts) => haDateLabel(iso, hass, opts), clock: (hhmm) => haClock(hhmm, hass), dayIso: (t, offset) => haDayIso(t, hass, offset),
+    weekOffset: (weekday) => (weekday - haFirstWeekday(hass) + 7) % 7, /* days since the week began; weekday: 0 = Monday */
     weekdayShort: (t) => { const d = valid(t); if (!d) return ""; try { return new Intl.DateTimeFormat(dl, { weekday: "short", ...zone }).format(d); } catch (_) { return ""; } },
     weekdayLong: (t) => { const d = valid(t); if (!d) return ""; try { return new Intl.DateTimeFormat(dl, { weekday: "long", ...zone }).format(d); } catch (_) { return ""; } },
     monthShort: (t) => { const d = valid(t); if (!d) return ""; try { return new Intl.DateTimeFormat(dl, { month: "short", ...zone }).format(d); } catch (_) { return ""; } },

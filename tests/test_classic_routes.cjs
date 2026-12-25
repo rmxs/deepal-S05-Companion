@@ -47,7 +47,7 @@ module.exports = async page => {
   await ev(`(${C}).closeSheet(false,false,true)`);
   /* Notification language moved into the Alert Center (Delivery) with its own save */
   await ev(`window.notificationLanguage='auto';window.testHass.user.is_admin=true;(${C}).open('alerts')`);
-  await page.waitForFunction(`!!(${C}).shadowRoot.querySelector('.cc-sheet [data-ac-tab="delivery"], .cc-sheet [data-ac-set="tab"]')||true`);
+  await page.waitForFunction(`!!(${C}).shadowRoot.querySelector('.cc-sheet [data-ac-tab="delivery"]')`, null, { timeout: 8000 });
   await ev(`(()=>{const b=[...(${C}).shadowRoot.querySelectorAll('.cc-sheet [data-ac-tab]')].find(x=>x.dataset.acTab==='delivery');b?.click();})()`);
   await page.waitForFunction(`!!(${C}).shadowRoot.querySelector('.cc-sheet select[data-ac-lang]')`, null, { timeout: 8000 });
   await ev(`(()=>{window.calls.length=0;const s=(${C}).shadowRoot.querySelector('.cc-sheet select[data-ac-lang]');s.value='de';s.dispatchEvent(new Event('change',{bubbles:true}));})()`);

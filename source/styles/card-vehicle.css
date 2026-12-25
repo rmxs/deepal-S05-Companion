@@ -15,10 +15,33 @@
 .sky > svg, .sky > img.mn { position:absolute; left:0; right:0; bottom: calc(100cqw * var(--ds-fx, 0)); width:100%; height: calc(100% - 100cqw * (var(--ds-hx, 0) + var(--ds-fx, 0))); animation: ds-skyin .8s ease; }
 .sky > svg { overflow:visible; }
 .sky > img.mn { object-fit:cover; object-position:60% 100%; transform:scale(1.2); transform-origin:60% 100%; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 calc(min(1, var(--ds-hx, 0) * 1000) * 20%), #000 calc(100% - min(1, var(--ds-fx, 0) * 1000) * 12%), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 calc(min(1, var(--ds-hx, 0) * 1000) * 20%), #000 calc(100% - min(1, var(--ds-fx, 0) * 1000) * 12%), transparent 100%); }
+/* time-of-day photos: photo and light ring are one layer tied to the car (centre of .hbox, image zoom), not to the hero box, so the ring stays around the wheels at
+   every hero height. In the car's own 750x500 pixels the ring centre is 91.1 below the car centre and its outer radius 322: the front wheel (y 385) stands inside the
+   dark groove. --pw is the photo width; it never gets narrower than the card. Above and below the photo its own edge
+   colours (left, middle, right; measured in each photo) continue the sky and the floor. */
+.sky { --cy: calc(50% + 50cqw * (var(--ds-hx, 0) - var(--ds-fx, 0))); --pw: max(101cqw, var(--ds-cvs, 1.08) * 98.44cqw); }
+.sky[data-p="morning"] { background: linear-gradient(90deg, rgb(239,232,228), rgb(195,203,213), rgb(163,183,203)) 0 0 / 100% var(--cy) no-repeat, linear-gradient(90deg, rgb(81,80,84), rgb(67,73,80), rgb(61,67,76)); }
+.sky[data-p="afternoon"] { background: linear-gradient(90deg, rgb(86,144,199), rgb(126,167,209), rgb(49,120,184)) 0 0 / 100% var(--cy) no-repeat, linear-gradient(90deg, rgb(138,137,135), rgb(183,178,171), rgb(120,120,122)); }
+.sky[data-p="evening"] { background: linear-gradient(90deg, rgb(107,110,129), rgb(144,129,140), rgb(148,129,135)) 0 0 / 100% var(--cy) no-repeat, linear-gradient(90deg, rgb(53,50,56), rgb(83,64,59), rgb(81,63,57)); }
+.sky[data-p="night"] { background: linear-gradient(90deg, rgb(5,11,22), rgb(7,13,27), rgb(13,23,37)) 0 0 / 100% var(--cy) no-repeat, linear-gradient(90deg, rgb(36,43,51), rgb(67,67,70), rgb(30,39,48)); }
+.sky > img.mn.sk, .sky > svg.lkring { right:auto; bottom:auto; left: calc(50% - var(--pw) * .4994); top: calc(var(--cy) + var(--ds-cvs, 1.08) * 12.15cqw - var(--pw) * .53443); width: var(--pw); height: calc(var(--pw) * .70389); }
+.sky > img.mn.sk { object-fit:fill; transform:none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16%, #000 90%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 16%, #000 90%, transparent 100%); }
+/* lock state circle on the time-of-day photos: the theme colour when locked (like the lock button), orange when unlocked, nothing when unknown */
+.sky > svg.lkring { display:none; }
+.hero[data-lock="locked"] .sky > svg.lkring { display:block; --lk: var(--ds-ac, var(--ds-ok)); } .hero[data-lock="unlocked"] .sky > svg.lkring { display:block; --lk: var(--ds-warnlock); }
+/* no blend mode: the circle on the floor is white, and a screen blend would wash the colour out by day */
+.lkring stop { stop-color: rgb(var(--lk)); transition: stop-color .4s ease; } .lkring path { transition: fill .4s ease; }
+.lkring .rim { fill: rgb(var(--lk)); opacity:.5; } .lkring .line { fill: rgb(var(--lk)); opacity:.95; } .lkring .core { fill: color-mix(in srgb, rgb(var(--lk)) 72%, white); opacity:.8; }
 .sky > img.bg { position:absolute; inset:-6%; width:112%; height:112%; object-fit:cover; object-position:60% 100%; filter: blur(26px) brightness(.85) saturate(1.1); display: var(--ds-bgd, none); }
 .sky[data-p="morning"] { --sk: 120,170,230; } .sky[data-p="afternoon"] { --sk: 90,150,220; } .sky[data-p="evening"] { --sk: 150,90,130; } .sky[data-p="night"] { --sk: 24,34,78; }
 .sky[data-p]:not([data-p^="neon"])::before { content:""; position:absolute; left:0; right:0; top:0; height: calc(100cqw * var(--ds-hx, 0) + 10%); background: linear-gradient(to bottom, rgba(var(--sk, 0,0,0), .38), transparent); opacity: calc(min(1, var(--ds-hx, 0) * 1000)); }
 @keyframes ds-skyin { from { opacity:0 } }
+/* Top view road: tied to the car (centre of .hbox, car zoom), not to the hero box */
+.sky > svg.road { bottom:auto; height:78cqw; top: calc(50% + 50cqw * (var(--ds-hx, 0) - var(--ds-fx, 0))); transform: translateY(-50%) scale(calc(var(--ds-tvs, .96) / .96)); }
+.hero[data-lamps] :is(.rd-h, .rd-t) { display:none; } /* the car reports its lamps: they are drawn on the car (.lmp) as they are, not by the road */
+/* Top view parking bay: same anchor as the road; the charger layer lies over the car */
+.sky > svg.bay, .bayover > svg.bay { position:absolute; left:0; width:100%; height:76.39cqw; top: calc(50% + 50cqw * (var(--ds-hx, 0) - var(--ds-fx, 0))); bottom:auto; overflow:visible; transform: translateY(-50%) scale(calc(var(--ds-tvs, .96) / .96 * 1.05)); }
+.bayover { position:absolute; inset:0; z-index:1; pointer-events:none; overflow:hidden; } .hero:not([data-style="carview"]) .bayover { display:none; }
 .hero[data-style="carview"] .shade-left { width:46%; background: linear-gradient(90deg, rgba(0,0,0,.6), rgba(0,0,0,.28) 60%, transparent); }
 .hero[data-style="carview"] { background: radial-gradient(ellipse 72% calc(.6 * 100cqw / var(--ds-ar0, 1.4)) at 56% calc(100% - .24 * 100cqw / var(--ds-ar0, 1.4)), #3b4654 0%, #1a1e25 58%, #0e0f13 100%); }
 .cva::before, .cvb::before { content:""; position:absolute; pointer-events:none; background: radial-gradient(ellipse at center, rgba(0,0,0,.72), rgba(0,0,0,.3) 45%, transparent 72%); filter: blur(6px); }
@@ -62,27 +85,44 @@
 /* Unlocked: the door handles light up (amber, with a soft pulsing glow) */
 .hdl { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; opacity:0; transition: opacity .4s ease; filter: drop-shadow(0 0 2px rgba(var(--ds-warn), .95)) drop-shadow(0 0 7px rgba(var(--ds-warn), .6)); }
 .hero.unlocked .hdl { opacity:1; }
-.hdl rect { fill: rgb(var(--ds-warn)); animation: ds-hdl 2.4s ease-in-out infinite; } .hdl rect.off { display:none; }
+.hdl rect { fill: rgb(var(--ds-warnlock)); animation: ds-hdl 2.4s ease-in-out infinite; } .hdl rect.off { display:none; }
 @keyframes ds-hdl { 0%, 100% { opacity:.72; } 50% { opacity:1; } }
 /* Turn signals: the lamp strips blink like the car's LEDs (soft glow, tapered ends, semi-transparent), only while the sensor is on */
+/* lamp artwork, the same in every theme: the one amber of every signal lamp, the red of the tail lamps, the white of the light on the floor */
+.cva, .cvt { --lamp-amber: 255,150,24; --lamp-red: 255,64,52; --lamp-white: 247,248,246; }
+/* lamps drawn in code (companion-vehicle-view.js): data-l = the lamp, .on = lit, .sg = a signal, on the beat of the others */
+.lmp, .hlo { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
+.lmp [data-l] { opacity:0; transition: opacity .35s ease; } .lmp [data-l].on { opacity:1; } .lmp .sg { transition:none; }
+.cva.flip .lmp :is([data-l="beam"], [data-l="high"]).on { opacity:.7; } /* the mirrored car lights the clear side of the picture; on the left the light lies under the shade behind the writing */
+.lmp path, .hlo path { fill:none; stroke: rgb(255,255,255); stroke-linecap:round; } .lmp path.lr { stroke: rgb(var(--lamp-red)); } .lmp path.la { stroke: rgb(var(--lamp-amber)); }
+.lmp stop { stop-color: rgb(var(--lamp-white)); } .hlo stop { stop-color: rgb(255,240,214); } :is(.lmp, .hlo) stop.lr { stop-color: rgb(var(--lamp-red)); } .lmp stop.la { stop-color: rgb(var(--lamp-amber)); }
+.lmp .sg.on { animation: ds-trn .7s linear infinite; } @media (prefers-reduced-motion: reduce) { .lmp [data-l] { transition:none; } .lmp .sg.on { animation:none; opacity:.9; } }
+/* Welcome light: once, when the lock opens. Nothing of it exists before or after, so it never looks like a lamp that stays on. */
+.hlo { display:none; } :is(.cva, .cvt).hello .hlo { display:block; } .hlo.hw { left:31.333%; top:43%; width:14.667%; height:9%; background: rgb(255,255,255); -webkit-mask-size:100% 100%; mask-size:100% 100%; }
+.hello .hp { animation: ds-hello-p 1.6s ease-in-out both; } .hello .hl { animation: ds-hello-l 1.6s ease-in-out both; } .hello .hw { animation: ds-hello-w 1.6s ease-in-out both; }
+@keyframes ds-hello-p { 0% { opacity:0; transform: scale(.47); } 35% { opacity:1; transform:none; } 80% { opacity:1; } 100% { opacity:0; transform:none; } }
+@keyframes ds-hello-l { 0%, 15% { opacity:0; } 65%, 80% { opacity:1; } 100% { opacity:0; } }
+@keyframes ds-hello-w { 0%, 15% { opacity:.95; clip-path: inset(-40% 100% -40% -10%); } 65%, 80% { opacity:.95; clip-path: inset(-40% -15% -40% -10%); } 100% { opacity:0; clip-path: inset(-40% -15% -40% -10%); } }
 .trn { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
 .trn g { fill:none; stroke-linecap:round; opacity:0; }
 .trn g.on { animation: ds-trn .7s linear infinite; }
 .trn .gl { stroke-width:7; stroke-opacity:.5; filter: blur(2.6px); }
-.trn .cr { stroke-opacity:.9; filter: drop-shadow(0 0 1.2px rgba(var(--ds-warn), .8)); }
+.trn .cr { stroke-opacity:.9; filter: drop-shadow(0 0 1.2px rgba(var(--lamp-amber), .8)); }
 @keyframes ds-trn { 0%, 46% { opacity:1; } 52%, 96% { opacity:.03; } 100% { opacity:1; } }
-@media (prefers-reduced-motion: reduce) { .trn g.on { animation:none; opacity:.9; } .amb.on { animation:none; opacity:.9; } }
+@media (prefers-reduced-motion: reduce) { .trn g.on { animation:none; opacity:.9; } }
 /* Position lamp (DRL): the daylight line and the triangle are tinted (dim = off, bright = on); on top the turn signal flashes amber on the line only. High beam = the low beam layer twice as strong. */
 .tnt, .amb { position:absolute; left:31.333%; top:43%; width:14.667%; height:9%; pointer-events:none; -webkit-mask-size:100% 100%; mask-size:100% 100%; }
 .tnt { background: rgb(28,32,40); opacity:.6; transition: opacity .25s; }
 .tnt.lit { background: linear-gradient(rgb(255,255,255), rgb(238,240,242)); opacity:.85; filter: drop-shadow(0 0 3px rgba(255,255,255,.85)); }
 .amb { background: linear-gradient(rgb(255,176,40), rgb(255,128,0)); opacity:0; filter: drop-shadow(0 0 2px rgba(255,150,20,.9)) drop-shadow(0 0 6px rgba(255,120,0,.55)); }
-.amb.on { animation: ds-trn .7s linear infinite; }
+.amb.on { animation: ds-trn .7s linear infinite; } @media (prefers-reduced-motion: reduce) { .amb.on { animation:none; opacity:.9; } } /* after the rule it switches off */
 .trn g.drlc { opacity:0; transition: opacity .25s; }
 .trn g.drlc.lit { opacity:1; }
 .trn .dgw { stroke:rgb(255,255,255); stroke-width:5; stroke-opacity:.5; filter: blur(2.2px); }
 .trn .dcw { stroke:#fff; stroke-width:1.8; filter: drop-shadow(0 0 1.5px rgba(255,255,255,.9)); }
 .cva img.hb { mix-blend-mode: screen; filter: brightness(1.5); }
+/* the beam picture keeps the glow at the two headlamps and what lies outside the car: no white haze over the bumper; the light on the floor is .lmp */
+.cva img[data-n="low_beam_on"] { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 750 500' preserveAspectRatio='none'%3E%3Cdefs%3E%3CradialGradient id='g'%3E%3Cstop offset='.35' stop-color='white'/%3E%3Cstop offset='1' stop-color='white' stop-opacity='0'/%3E%3C/radialGradient%3E%3ClinearGradient id='d' x1='0' x2='1' y1='0' y2='0'%3E%3Cstop offset='.2' stop-color='white' stop-opacity='.9'/%3E%3Cstop offset='.55' stop-color='white' stop-opacity='.24'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M-20 0H106V318L112 331L150 342L250 346H420V520H-20Z' fill='url(%23d)' stroke='white' stroke-width='6' stroke-opacity='.1'/%3E%3Cellipse cx='270' cy='298' rx='54' ry='30' fill='url(%23g)'/%3E%3Cellipse cx='112' cy='278' rx='26' ry='22' fill='url(%23g)'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 750 500' preserveAspectRatio='none'%3E%3Cdefs%3E%3CradialGradient id='g'%3E%3Cstop offset='.35' stop-color='white'/%3E%3Cstop offset='1' stop-color='white' stop-opacity='0'/%3E%3C/radialGradient%3E%3ClinearGradient id='d' x1='0' x2='1' y1='0' y2='0'%3E%3Cstop offset='.2' stop-color='white' stop-opacity='.9'/%3E%3Cstop offset='.55' stop-color='white' stop-opacity='.24'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M-20 0H106V318L112 331L150 342L250 346H420V520H-20Z' fill='url(%23d)' stroke='white' stroke-width='6' stroke-opacity='.1'/%3E%3Cellipse cx='270' cy='298' rx='54' ry='30' fill='url(%23g)'/%3E%3Cellipse cx='112' cy='278' rx='26' ry='22' fill='url(%23g)'/%3E%3C/svg%3E"); -webkit-mask-size:100% 100%; mask-size:100% 100%; }
 .cva.flip { transform: scaleX(-1); }
 .cva .pl { position:absolute; display:none; pointer-events:none; background-repeat:no-repeat; transform: scaleX(-1) rotate(-14deg); -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent), linear-gradient(0deg, transparent, #000 22%, #000 78%, transparent); -webkit-mask-composite: source-in; mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent), linear-gradient(0deg, transparent, #000 22%, #000 78%, transparent); mask-composite: intersect; }
 .cva.flip .pl { display:block; }
@@ -91,7 +131,7 @@
 .chs { position:absolute; left:0; right:0; top:50%; transform: translateY(-50%); aspect-ratio: 1344 / 756; }
 .chs img, .chs-fx { position:absolute; inset:0; width:100%; height:100%; }
 .chs img { opacity:0; transition: opacity .35s ease; } .chs img.on { opacity:1; }
-.chs .chs-bg { -webkit-mask-image: linear-gradient(transparent, #000 22%); mask-image: linear-gradient(transparent, #000 22%); }
+.chs .chs-bg { -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 72%, transparent); mask-image: linear-gradient(transparent, #000 22%, #000 72%, transparent); } /* fades at both ends: a hero taller than the picture must not show a cut edge */
 .chs-fx path { fill:none; stroke-linecap:round; }
 /* the charger's light strip: the picture's own strip is covered with dark glass, then drawn in the theme colour (steady while plugged in, pulsing with the light pulse) */
 .chs-ledbg { stroke:#0a0b0d; stroke-width:7; filter: blur(.8px); }
@@ -99,25 +139,33 @@
 .chs-ledc { stroke: rgb(var(--ds-ac)); stroke-width:3.2; }
 .hero[data-fx~="port"] .chs-ledl { animation: chs-led 1.6s ease-in-out infinite; }
 @keyframes chs-led { 0%,100% { opacity:.3; } 50% { opacity:1; } }
-/* cable flow: the cable breathes in the theme colour and a light with a fading tail travels from the charger to the car (the path is 868 units long) */
+/* cable flow (drawn twice as thick as the photo's cable so it reads on small screens): the cable breathes in the theme colour and a light with a fading tail travels from the charger to the car (the path is 868 units long) */
 .chs-cab, .chs-sw { display:none; }
 .hero[data-fx~="flow"] .chs-cab, .hero[data-fx~="sweep"] .chs-sw { display:inline; }
 .chs-cab path { stroke: rgb(var(--ds-ac)); }
-.chs-br { stroke-width:12; filter: blur(4px); animation: chs-br 2.6s ease-in-out infinite; }
-.chs-brc { stroke-width:3; animation: chs-brc 2.6s ease-in-out infinite; }
+.chs-br { stroke-width:24; filter: blur(6px); animation: chs-br 2.6s ease-in-out infinite; }
+.chs-brc { stroke-width:6; animation: chs-brc 2.6s ease-in-out infinite; }
 @keyframes chs-br { 0%,100% { opacity:.05; } 50% { opacity:.22; } }
 @keyframes chs-brc { 0%,100% { opacity:.2; } 50% { opacity:.5; } }
 .chs-fx .chs-c { stroke-linecap:butt; animation: chs-cm 2.4s cubic-bezier(.45,0,.55,1) infinite; }
-.chs-c1 { stroke-width:14.4; opacity:.14; stroke-dasharray: 0 0 180 1088; filter: blur(3px); }
-.chs-c2 { stroke-width:9.9; opacity:.26; stroke-dasharray: 0 60 120 1088; filter: blur(3px); }
-.chs-c3 { stroke-width:6.3; opacity:.5; stroke-dasharray: 0 115 65 1088; filter: drop-shadow(0 0 3px rgb(var(--ds-ac))); }
-.chs-c4 { stroke-width:3.8; opacity:1; stroke-dasharray: 0 156 24 1088; filter: drop-shadow(0 0 3px rgb(var(--ds-ac))); }
+.chs-c1 { stroke-width:28.8; opacity:.14; stroke-dasharray: 0 0 180 1088; filter: blur(3px); }
+.chs-c2 { stroke-width:19.8; opacity:.26; stroke-dasharray: 0 60 120 1088; filter: blur(3px); }
+.chs-c3 { stroke-width:12.6; opacity:.5; stroke-dasharray: 0 115 65 1088; filter: drop-shadow(0 0 3px rgb(var(--ds-ac))); }
+.chs-c4 { stroke-width:7.6; opacity:1; stroke-dasharray: 0 156 24 1088; filter: drop-shadow(0 0 3px rgb(var(--ds-ac))); }
 @keyframes chs-cm { from { stroke-dashoffset:180; } to { stroke-dashoffset:-868; } }
 /* light sweep: a band in the theme colour that passes over the car only */
 .chs-sw { mix-blend-mode: screen; } .chs-bandg stop { stop-color: rgb(var(--ds-ac)); }
 .chs-band { animation: chs-band 3.4s ease-in-out infinite; }
 @keyframes chs-band { from { transform: translateX(0); } to { transform: translateX(980px); } }
 @media (prefers-reduced-motion: reduce) { .chs-fx *, .hero[data-fx~="port"] .chs-ledl { animation:none !important; } .chs-c, .chs-sw { display:none !important; } .chs-br { opacity:.15; } .chs-brc { opacity:.4; } }
+/* top view: the same cable flow along the drawn cable (only while charging, when the chosen effect includes it) */
+.by-flow { display:none; } .hero[data-fx~="flow"] .by-flow { display:inline; }
+.by-flow path { fill:none; stroke: rgb(var(--ds-ac)); stroke-linecap:round; }
+.by-flow .br { stroke-width:18; filter: blur(5px); animation: chs-br 2.6s ease-in-out infinite; } .by-flow .brc { stroke-width:5; animation: chs-brc 2.6s ease-in-out infinite; }
+.by-flow .c { stroke-linecap:butt; animation: chs-cm 2.4s cubic-bezier(.45,0,.55,1) infinite; }
+.by-flow .c1 { stroke-width:22; opacity:.16; stroke-dasharray: 0 0 180 1088; filter: blur(3px); } .by-flow .c2 { stroke-width:15; opacity:.3; stroke-dasharray: 0 60 120 1088; filter: blur(3px); }
+.by-flow .c3 { stroke-width:10; opacity:.6; stroke-dasharray: 0 115 65 1088; filter: drop-shadow(0 0 3px rgb(var(--ds-ac))); } .by-flow .c4 { stroke-width:6; stroke-dasharray: 0 156 24 1088; filter: drop-shadow(0 0 3px rgb(var(--ds-ac))); }
+@media (prefers-reduced-motion: reduce) { .by-flow path { animation:none !important; } .by-flow .c { display:none; } .by-flow .br { opacity:.15; } .by-flow .brc { opacity:.4; } }
 .shade-top, .shade-bot { position:absolute; left:0; right:0; pointer-events:none; z-index:5; }
 .shade-top { top:0; height:38%; background: linear-gradient(180deg, rgba(0,0,0,.72), transparent); }
 .shade-left { position:absolute; left:0; top:0; bottom:0; width:62%; pointer-events:none; z-index:5; background: linear-gradient(90deg, rgba(0,0,0,.78), rgba(0,0,0,.45) 55%, transparent); }
@@ -146,6 +194,7 @@
 /* the buttons at the top right are grouped into ONE glass capsule: same height/alignment, readable over the moon, clouds or a white car */
 .meta { display:flex; align-items:center; gap:2px; margin: -4px -6px 0 0; padding:3px; border-radius:999px; background: rgba(10,11,15,.08); border:1px solid rgba(255,255,255,.18); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); box-shadow: 0 2px 10px rgba(0,0,0,.35); }
 .meta .rfs { width:30px; height:30px; background:transparent !important; border:0 !important; box-shadow:none !important; backdrop-filter:none; -webkit-backdrop-filter:none; }
+.meta .rfs::before { content:""; position:absolute; inset:-7px -1px; border-radius:12px; } /* 44px high touch area around the 30px button */
 .meta .rfs:not(:last-child)::after { content:""; position:absolute; right:-1px; top:8px; bottom:8px; width:1px; background: rgba(255,255,255,.14); }
 .meta .rfs:not(:last-child)[hidden]::after { display:none; }
 .meta .rfs.ok { background: rgba(var(--ds-ok), .16) !important; } .meta .rfs.bad { background: rgba(var(--ds-bad), .16) !important; }
@@ -183,7 +232,7 @@
 @keyframes ds-glow { 0%,100% { opacity:.30 } 50% { opacity:1 } }
 @keyframes ds-core { 0%,100% { opacity:.25 } 55% { opacity:1 } }
 /* Notification: a small glass capsule in the centre (bottom or top), with an icon, a colour per type and a timeline; tap to close. It does not span the full width so it does not cover the buttons and information. */
-.toast { --tc: 255,255,255; position:absolute; left:50%; right:auto; bottom:12px; top:auto; z-index:40; display:flex; align-items:center; gap:9px; width:max-content; max-width:calc(100% - 28px); box-sizing:border-box; padding:8px 15px 8px 12px; overflow:hidden; font-size:13px; font-weight:500; line-height:1.3; color:#fff;
+.toast { --tc: 255,255,255; position:absolute; left:50%; right:auto; bottom:58px; top:auto; /* above the status line */ z-index:40; display:flex; align-items:center; gap:9px; width:max-content; max-width:calc(100% - 28px); box-sizing:border-box; padding:8px 15px 8px 12px; overflow:hidden; font-size:13px; font-weight:500; line-height:1.3; color:#fff;
   border-radius:999px; border:1px solid rgba(var(--tc), .6); background: linear-gradient(0deg, rgba(var(--tc), .16), rgba(var(--tc), .16)), rgba(10,11,15,.9); box-shadow: 0 6px 20px rgba(0,0,0,.5);
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); opacity:0; transform: translate(-50%, 14px) scale(.96); pointer-events:none; transition: opacity .22s ease, transform .26s cubic-bezier(.2,.8,.2,1); }
 .toast .i { --is:18px; flex:none; color: rgb(var(--tc)); } .toast .tm { min-width:0; overflow-wrap:anywhere; }
@@ -191,6 +240,6 @@
 @keyframes ds-toast { to { transform: scaleX(0); } }
 .toast.pos-top { top:12px; bottom:auto; transform: translate(-50%, -14px) scale(.96); }
 .toast.show { opacity:1; transform: translate(-50%, 0) scale(1); pointer-events:none; }
-.toast.ok { --tc: var(--ds-ok); } .toast.warn { --tc: var(--ds-warn); } .toast.error { --tc: var(--ds-bad); } .toast.info { --tc: var(--ds-info); }
+.toast.ok { --tc: var(--ds-ok); } .toast.warn { --tc: var(--ds-warn); } .toast.error { --tc: var(--ds-bad); } .toast.info { --tc: var(--ds-info); } .toast.warn[data-k="unlock"] { --tc: var(--ds-warnlock); }
 @media (prefers-reduced-motion: reduce) { .toast { transition: opacity .01s; } .toast .tp { animation:none; display:none; } }
 

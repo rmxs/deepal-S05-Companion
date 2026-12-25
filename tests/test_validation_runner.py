@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -129,6 +130,28 @@ class RegistryTests(unittest.TestCase):
         pkg["scripts"]["test:plan"] += " && node tests/test_curve_math.cjs && node tests/test_unregistered.cjs"
         (tmp / "package.json").write_text(json.dumps(pkg), encoding="utf-8")
         self.assertTrue(any("test_unregistered.cjs" in p for p in V.check_registry(tmp, reg)))
+
+    def test_coverage_mistakes_are_reported(self):
+        """The faults found in the 2026-12-25 review of the tests cannot come back unseen."""
+        tmp, reg = self._copy()
+        write = lambda name, text: (tmp / "tests" / name).write_text(text, encoding="utf-8")
+        V.by_id(reg)["test_next_service"].update(covered_by="browser_default", mandatory=False)
+        reg["groups"]["frontend_all"].remove("test_trips_window")
+        case = "    def test_x(self): pass\n"
+        write("test_car_log.py", "import unittest\nclass A(unittest.TestCase):\n" + case + "class A(unittest.TestCase):\n" + case
+              + "class B(unittest.TestCase):\n" + case + "class C(B):\n    pass\n")
+        write("test_curve_math.cjs", "ok(rows.length >= 0);\nok(found || true, 'x');\nok(rows.length >= 0.5);\n")
+        write("new_data.json", "{}")
+        write("new_notes.txt", "x")
+        problems = V.check_registry(tmp, reg)
+        for text in ("test_next_service says browser_default runs it, but that run never starts tests/test_next_service.cjs",
+                     "test_trips_window is mandatory but not in the group frontend_all", "class A is defined 2 times",
+                     "class C inherits the tests of B", "tests/test_curve_math.cjs:1: this condition can never fail",
+                     "tests/test_curve_math.cjs:2: this condition can never fail", "harness module, helper or fixture): tests/new_data.json",
+                     "no area rule names tests/new_notes.txt"):
+            with self.subTest(text):
+                self.assertTrue(any(text in p for p in problems), problems)
+        self.assertFalse(any("test_curve_math.cjs:3" in p for p in problems), problems)
 
     def test_deleted_python_test_file_is_reported(self):
         tmp, reg = self._copy()
@@ -256,6 +279,33 @@ class SelectionTests(unittest.TestCase):
                 V.git = original
         self.assertFalse(V.revision_only_change(ROOT, "custom_components/deepal_companion/manifest.json"))
 
+    def test_constants_that_already_passed_everything_do_not_run_it_all_again(self):
+        """const.py differs from git for a whole development round; what counts is what the last passes saw."""
+        rel, now = V.CONST_REL, V.current_constants(ROOT)
+        everything = [t["id"] for t in REGISTRY["tests"] if t["mandatory"] and t["scope"] == "local" and t["kind"] not in V.NEVER_REUSED]
+        ledger = lambda ids, const: {"passed": {i: {"const": const} for i in ids}}
+        self.assertTrue(V.constants_validated(ROOT, REGISTRY, ledger(everything, now)))
+        everyday = ["py_backend" if i == "py_unittest" else i for i in everything]
+        self.assertTrue(V.constants_validated(ROOT, REGISTRY, ledger(everyday, now)))
+        self.assertFalse(V.constants_validated(ROOT, REGISTRY, ledger(everything[:-1], now)), "one check has not seen these constants")
+        self.assertFalse(V.constants_validated(ROOT, REGISTRY, ledger(everything, "older")), "another constant changed since")
+        self.assertFalse(V.constants_validated(ROOT, REGISTRY, {"passed": {i: {} for i in everything}}), "an old record proves nothing")
+        one, two = "VERSION = '1'\nFRONTEND_REVISION = 'a'\n", "VERSION = '1'\nFRONTEND_REVISION = 'b'\n"
+        self.assertEqual(V.constants_id(one), V.constants_id(two))
+        self.assertNotEqual(V.constants_id(one), V.constants_id(two.replace("VERSION = '1'", "VERSION = '2'")), "a version change stays broad")
+        with mock.patch.object(V, "revision_only_change", return_value=False):
+            for seen, change, broad in ((True, "modified", False), (False, "modified", True), (True, "deleted", True)):
+                plan = V.Plan("affected")
+                plan.constants_validated = seen
+                V.select(ROOT, REGISTRY, [{"path": rel, "change": change, "source": "test"}], plan)
+                with self.subTest(seen=seen, change=change):
+                    self.assertEqual("browser_CONTROL_CENTER_ONLY" in plan.ids and "py_backend" in plan.ids, broad, sorted(plan.ids))
+                    self.assertIn("browser_default", plan.ids)
+            plan = V.Plan("affected")
+            plan.constants_validated = True
+            V.select(ROOT, REGISTRY, [{"path": "custom_components/deepal_companion/manifest.json", "change": "modified", "source": "test"}], plan)
+            self.assertIn("py_backend", plan.ids, "the manifest is never narrowed")
+
     def test_isolated_backend_module(self):
         plan, ids = plan_for("custom_components/deepal_companion/car_log.py")
         self.assertIn("py:test_car_log", ids)
@@ -272,7 +322,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_translation_change(self):
         plan, ids = plan_for("custom_components/deepal_companion/frontend/lang/de.js")
-        for tid in ("test_language", "browser_LANG_ONLY", "session_strings", "build"):
+        for tid in ("test_language", "browser_LANG_ONLY", "build"):
             self.assertIn(tid, ids)
         plan, ids = plan_for("custom_components/deepal_companion/frontend/lang/el.js")
         self.assertNotIn("browser_ENERGY_COST_ONLY", ids, "el.js must not match inside companion-panel.js")
@@ -328,7 +378,10 @@ class SelectionTests(unittest.TestCase):
 
     def test_affected_python_suite_skips_only_the_tooling_tests(self):
         entry = V.by_id(REGISTRY)["py_backend"]
-        self.assertEqual(entry["cmd"][1:], ["scripts/run_python_tests.py", "--skip-tooling"])
+        self.assertEqual(entry["cmd"][1:], ["scripts/run_python_tests.py", "--skip-tooling", "--plain-asyncio"])
+        full = V.by_id(REGISTRY)["py_unittest"]
+        self.assertNotIn("--plain-asyncio", full["cmd"], "--full, --release and CI keep asyncio debug mode")
+        self.assertTrue(full["mandatory"] and full["ci"])
         self.assertEqual(entry["covered_by"], "py_unittest", "--full and --release run every module once")
         self.assertEqual(REGISTRY["affected_python_suite"], "py_backend")
         self.assertEqual(set(REGISTRY["python_tooling_tests"]),
@@ -344,6 +397,20 @@ class SelectionTests(unittest.TestCase):
         (repo / "tests" / "test_tool_one.py").write_text("raise ImportError('never imported')\n", encoding="utf-8")
         suite, names = runner.build_suite(repo, {"test_tool_one"})
         self.assertEqual((names, suite.countTestCases()), (["test_kept_one"], 1))
+        # Everyday runs: async tests without debug mode, same tests and same verdict (in a process of its own).
+        (repo / "scripts").mkdir()
+        (repo / "scripts" / "test-registry.json").write_text(json.dumps({"python_tooling_tests": ["test_tool_one"]}), encoding="utf-8")
+        (repo / "tests" / "test_kept_one.py").write_text(
+            "import asyncio, unittest\nclass T(unittest.IsolatedAsyncioTestCase):\n"
+            "    async def test_mode(self): print('DEBUG', asyncio.get_running_loop().get_debug())\n"
+            "    async def test_fails(self): self.fail('still a failure')\n", encoding="utf-8")
+        for extra, debug in ((["--plain-asyncio"], "DEBUG False"), ([], "DEBUG True")):
+            done = subprocess.run([PY, str(ROOT / "scripts" / "run_python_tests.py"), "--skip-tooling", *extra, "--repo", str(repo)],
+                                  capture_output=True, text=True, timeout=120)
+            with self.subTest(debug):
+                self.assertIn(debug, done.stdout)
+                self.assertIn("Ran 2 tests", done.stderr)
+                self.assertEqual(done.returncode, 1, "a failing async test still fails the run")
         for path, expected in (("scripts/validate.py", "py:test_task_workflow"), (".claude/release.py", "py:test_release_engine"),
                                (".claude/sync_ha.py", "py:test_deploy_sync"), (".claude/task.py", "py:test_task_workflow"),
                                ("scripts/run_python_tests.py", "py:test_validation_runner")):
@@ -360,7 +427,50 @@ class SelectionTests(unittest.TestCase):
         plan, ids = plan_for("custom_components/deepal_companion/brand_new_file.yaml")
         self.assertEqual(plan.risk, "high")
         self.assertTrue(plan.fallback)
-        self.assertLessEqual(set(V.full_ids(REGISTRY)), set(ids))
+        self.assertLessEqual(set(V.full_ids(REGISTRY)) - {"py_unittest"}, set(ids))
+        self.assertIn("py_backend", ids, "every backend test; the tests of the unchanged development tools stay out")
+        self.assertNotIn("py_unittest", ids)
+        self.assertIn("py_unittest", plan_for("custom_components/deepal_companion/brand_new_file.yaml", "scripts/validate.py")[1],
+                      "a changed development tool brings its tests back")
+        self.assertIn("py_unittest", plan_for("package.json")[1])
+
+    def test_test_data_and_helpers_select_the_tests_that_use_them(self):
+        for path, wanted, unwanted in (
+                ("tests/intelligent_cases.json", {"py:test_preconditioning", "browser_CONTROL_CENTER_ONLY"}, {"browser_default", "py_unittest", "py_backend"}),
+                ("tests/ha_fixtures.py", {"py:test_api", "py:test_notifications", "py:test_preconditioning"}, {"browser_default", "py_unittest"}),
+                ("tests/sheet_page.cjs", {"test_ensheet", "test_nfpopup", "test_range", "test_turn"}, {"browser_default", "py_unittest"}),
+                ("scripts/check-colours.cjs", {"check_colours"}, {"browser_default", "py_unittest"})):
+            with self.subTest(path):
+                plan, ids = plan_for(path)
+                self.assertFalse(plan.fallback)
+                self.assertLessEqual(wanted, set(ids))
+                self.assertFalse(unwanted & set(ids), ids)
+        plan, ids = plan_for("tests/brand_new_data.json")
+        self.assertIn("browser_default", ids, "a data file no test names runs every check")
+        self.assertIn("py_backend", ids)
+
+    def test_tests_that_share_a_helper_are_selected_for_the_card(self):
+        ids = set(plan_for("source/card.js")[1])
+        self.assertLessEqual({"test_ensheet", "test_nfpopup", "test_range", "test_turn"}, ids)
+        texts = V.test_file_texts(ROOT, tuple(REGISTRY["reference_scan_exclude"]))
+        self.assertEqual({"test_ensheet", "test_nfpopup", "test_range", "test_turn"},
+                         set(V.naming_test_ids("tests/sheet_page.cjs", REGISTRY, V.harness_scan(ROOT, REGISTRY)[1], texts)))
+
+    def test_every_mandatory_frontend_check_follows_a_shared_change(self):
+        frontend = {t["id"] for t in REGISTRY["tests"] if t["mandatory"] and t["scope"] == "local"
+                    and t["kind"] in ("node", "browser_harness", "browser_mode", "browser_standalone")} - {"test_runner_exit", "build_incremental"}
+        for path in ("source/companion-ui.js", "source/styles/card-base.css", "source/colour-tokens.json"):
+            with self.subTest(path):
+                self.assertLessEqual(frontend, set(plan_for(path)[1]))
+
+    def test_the_preconditioning_page_keeps_its_own_run(self):
+        """The default run no longer repeats this page, so every change that can affect it must select its own mode."""
+        for path in ("custom_components/deepal_companion/frontend/companion-precondition.js",
+                     "custom_components/deepal_companion/frontend/precondition-controls.js",
+                     "custom_components/deepal_companion/frontend/companion-panel.js", "source/companion-ui.js", "source/card.js",
+                     "tests/test_preconditioning_ui.cjs", "tests/test_browser.cjs"):
+            with self.subTest(path):
+                self.assertIn("browser_PRECOND_UI_ONLY", plan_for(path)[1])
 
     def test_multiple_files_union_and_highest_risk(self):
         plan, ids = plan_for("docs/USAGE.md", "custom_components/deepal_companion/car_log.py",
@@ -581,6 +691,24 @@ class GitAndSnapshotTests(unittest.TestCase):
         self.assertIn("other outstanding change", text)
         self.assertIn("TESTS_SELECTED: 0", text)
 
+    def test_task_files_use_the_real_kind_of_change(self):
+        """An edited tracked file may use the checks of its own component; a new or renamed one stays broad."""
+        scaffold(self.repo)
+        self.write("docs/a.md", "edited")
+        self.write("docs/new.md", "new")
+        self.git("mv", "docs/b.md", "docs/moved.md")
+        seen = {}
+
+        def select(_repo, _registry, changes, plan):
+            seen.update({c["path"]: c["change"] for c in changes})
+            return plan
+
+        with mock.patch.object(V, "select", select):
+            run_main(["--repo", str(self.repo), "--affected", "--plan", "--files", "docs/a.md", "docs/new.md", "docs/moved.md", "keep.txt",
+                      "--output-dir", str(self.repo / "out")], runner=never_run)
+        self.assertEqual(seen, {"docs/a.md": "modified", "docs/new.md": "named by the task", "docs/moved.md": "named by the task",
+                                "keep.txt": "named by the task"})
+
 
 def scaffold(repo: pathlib.Path, registry: dict | None = None):
     """Minimal tree the runner needs to plan: registry, harness file and backend folder."""
@@ -627,7 +755,7 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(results["build"]["status"], "FAILED")
         self.assertEqual(results["needs_build"]["status"], "BLOCKED")
         self.assertIsNone(results["needs_build"]["exit_code"])
-        self.assertEqual(results["plain"]["status"], "PASSED")
+        self.assertEqual((results["plain"]["status"], results["plain"]["exit_code"]), ("NOT_EXECUTED", None), "nothing else starts after a failed build")
 
     def test_failure_timeout_missing_program_and_missing_evidence(self):
         reg = fixture_registry([
@@ -713,6 +841,170 @@ def dead_pid():
     proc = subprocess.Popen([PY, "-c", "pass"])
     proc.wait()
     return proc.pid
+
+
+class SideBySideTests(unittest.TestCase):
+    """The registry's parallel_checks run beside the others; a failure among them counts only when it repeats alone."""
+    WAIT = ("import pathlib, sys, time\n"
+            "me, other = map(pathlib.Path, sys.argv[1:3])\nme.write_text('here')\nuntil = time.time() + 20\n"
+            "while not other.exists():\n    time.sleep(0.05)\n    assert time.time() < until, 'the other check never ran'\n")
+
+    setUp, entries = ExecutionTests.setUp, ExecutionTests.entries
+
+    def registry(self, tests, side):
+        return {**fixture_registry(tests), "parallel_checks": side}
+
+    def go(self, reg, ids, runner=V.subprocess_runner, free=64.0, **more):
+        run_dir = self.out / "run"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(V, "free_memory_gb", lambda: free):
+            return V.execute(self.repo, reg, self.entries(reg, ids), run_dir, runner, parallel=True, **more)
+
+    def recorder(self, fail=lambda name, go: False):
+        """A runner that notes the order and how many checks were alive; `fail(name, go)` says which attempt fails."""
+        self.ran, self.limits, self.alive, self.most, guard = [], {}, 0, 0, threading.Lock()
+
+        def runner(args, cwd, env, timeout, log):
+            name = args[-1]
+            with guard:
+                self.ran.append(name)
+                attempt = self.ran.count(name)
+                self.limits[name, attempt] = timeout
+                self.alive += 1
+                self.most = max(self.most, self.alive)
+            time.sleep(0.15)
+            with guard:
+                self.alive -= 1
+            bad = fail(name, attempt)
+            log.write_text(f"{name} {attempt}", encoding="utf-8")
+            return {"rc": 1 if bad else 0, "output": "AssertionError" if bad else "ok", "error": None, "ms": 150}
+        return runner
+
+    def rows(self, *names, **extra):
+        return [{"id": n, "kind": "node", "order": 50 + i, "cmd": [PY, n], **extra.get(n, {})} for i, n in enumerate(names)]
+
+    def test_listed_checks_really_run_at_the_same_time(self):
+        a, b = str(self.repo / "a"), str(self.repo / "b")
+        reg = self.registry([{"id": "long", "kind": "node", "cmd": [PY, "-c", self.WAIT, a, b]},
+                             {"id": "short", "kind": "node", "cmd": [PY, "-c", self.WAIT, b, a]}], ["long"])
+        self.assertEqual({r["id"]: r["status"] for r in self.go(reg, ["long", "short"])}, {"long": "PASSED", "short": "PASSED"})
+
+    def test_the_other_checks_still_run_one_by_one(self):
+        self.assertEqual(len(self.go(self.registry(self.rows("s1", "a", "b", "c"), ["s1"]), ["s1", "a", "b", "c"], self.recorder())), 4)
+        self.assertEqual(self.most, 2)
+        self.assertEqual([n for n in self.ran if n != "s1"], ["a", "b", "c"])
+
+    def test_the_build_ends_before_anything_runs_beside_it(self):
+        reg = self.registry(self.rows("s1", "build", "a", build={"kind": "build"}), ["s1"])
+        self.go(reg, ["s1", "a", "build"], self.recorder())
+        self.assertEqual(self.ran[0], "build")
+
+    def test_a_failed_build_blocks_a_listed_check_too(self):
+        reg = self.registry(self.rows("s1", "build", "a", build={"kind": "build"}, s1={"requires_build": True}), ["s1"])
+        results = {r["id"]: r["status"] for r in self.go(reg, ["s1", "a", "build"], self.recorder(lambda n, go: n == "build"))}
+        self.assertEqual(results, {"build": "FAILED", "s1": "BLOCKED", "a": "NOT_EXECUTED"})
+        self.assertEqual(self.ran, ["build"], "nothing starts after a failed build")
+
+    def test_a_check_that_only_fails_beside_others_passes_alone_and_says_so(self):
+        for name in ("s1", "a"):
+            with self.subTest(name):
+                results = self.go(self.registry(self.rows("s1", "a"), ["s1"]), ["s1", "a"], self.recorder(lambda n, go: n == name and go == 1))
+                rec = {r["id"]: r for r in results}[name]
+                self.assertEqual((rec["status"], rec["repeated"], len(results)), ("PASSED", True, 2))
+                self.assertIn("passed alone", rec["detail"])
+                self.assertEqual((self.out / "run" / f"{name}.beside.log").read_text(encoding="utf-8"), f"{name} 1")
+                self.assertEqual(self.limits[name, 1], 2 * self.limits[name, 2], "more time beside others, the normal limit alone")
+
+    def test_a_failed_quick_check_stops_the_run_before_the_long_checks(self):
+        extra = {"q": {"kind": "internal", "internal": "registry"}, "r": {"kind": "internal", "internal": "revision"}}
+        reg = self.registry(self.rows("s1", "a", "q", "r", **extra), ["s1"])
+        with mock.patch.object(V, "check_registry", lambda *a: ["a test is not registered"]), mock.patch.object(V, "revision_mismatches", lambda *a: []):
+            results = {r["id"]: r for r in self.go(reg, ["s1", "a", "q", "r"], self.recorder())}
+        self.assertEqual({k: r["status"] for k, r in results.items()}, {"q": "FAILED", "r": "PASSED", "s1": "NOT_EXECUTED", "a": "NOT_EXECUTED"})
+        self.assertIn("q failed first", results["a"]["detail"])
+        self.assertEqual(self.ran, [], "every quick check reports, no long one starts")
+
+    def test_nothing_is_repeated_once_a_check_has_failed_on_its_own(self):
+        rows = self.rows("s1", "a", "b")
+        results = {r["id"]: r for r in self.go(self.registry(rows, ["s1"]), ["s1", "a", "b"], self.recorder(lambda n, go: n in ("s1", "a")))}
+        self.assertEqual(sorted(self.ran.count(n) for n in ("s1", "a")), [1, 2], "the first repeat fails alone, so the second is left out")
+        self.assertEqual((results["s1"]["status"], results["a"]["status"], results["b"]["status"]), ("FAILED", "FAILED", "PASSED"))
+        self.assertTrue(any("not repeated" in (results[n]["detail"] or "") for n in ("s1", "a")))
+
+    def test_a_real_failure_stays_a_failure(self):
+        results = {r["id"]: r for r in self.go(self.registry(self.rows("s1", "a"), ["s1"]), ["s1", "a"], self.recorder(lambda n, go: n == "s1"))}
+        self.assertEqual((results["s1"]["status"], results["s1"]["repeated"], self.ran.count("s1")), ("FAILED", True, 2))
+        self.assertEqual((results["a"]["status"], self.ran.count("a")), ("PASSED", 1))
+
+    def test_little_or_unknown_memory_means_one_by_one(self):
+        for free, most in ((None, 1), (0.5, 1), (V.PARALLEL_MEMORY_GB, 2), (2 * V.PARALLEL_MEMORY_GB, 3)):
+            with self.subTest(free=free):
+                results = self.go(self.registry(self.rows("s1", "s2", "a"), ["s1", "s2"]), ["s1", "s2", "a"], self.recorder(), free)
+                self.assertEqual((self.most, sorted(r["id"] for r in results)), (most, ["a", "s1", "s2"]))
+
+    def test_one_listed_check_alone_and_reused_ones_start_nothing_extra(self):
+        self.go(self.registry(self.rows("s1"), ["s1"]), ["s1"], self.recorder())
+        self.assertEqual((self.ran, self.limits["s1", 1]), (["s1"], 60))
+        self.go(self.registry(self.rows("s1", "a"), ["s1"]), ["s1", "a"], self.recorder(), reuse={"s1": {"run_id": "r", "at": "t"}})
+        self.assertEqual(self.ran, ["a"])
+
+    def test_a_crash_inside_the_thread_is_a_failure_not_a_lost_check(self):
+        def runner(args, cwd, env, timeout, log):
+            if args[-1] == "s1":
+                raise RuntimeError("no result")
+            log.write_text("ok", encoding="utf-8")
+            return {"rc": 0, "output": "ok", "error": None, "ms": 1}
+        with self.assertRaises(RuntimeError):  # it crashes alone as well: the run stops, as it always did
+            self.go(self.registry(self.rows("s1", "a"), ["s1"]), ["s1", "a"], runner)
+
+    def test_an_interruption_stops_every_running_check(self):
+        lock = self.repo / "x.lock"
+        reg = self.registry([{"id": n, "kind": "node", "cmd": [PY, "-c", "import time; time.sleep(60)", n]} for n in ("s1", "s2", "a")], ["s1", "s2"])
+        pids = []
+
+        def runner(args, cwd, env, timeout, log):
+            if args[-1] != "a":
+                return V.subprocess_runner(args, cwd, env, timeout, log)
+            until = time.time() + 20
+            while len(pids) < 2 and time.time() < until:
+                pids[:] = [json.loads(p.read_text(encoding="utf-8") or "{}").get("pid") for p in self.repo.glob("x.lock.*" + V.CHILD_SUFFIX)]
+                time.sleep(0.05)
+            raise KeyboardInterrupt
+
+        with mock.patch.dict(os.environ, {V.CHILD_ENV: str(lock) + V.CHILD_SUFFIX}), self.assertRaises(KeyboardInterrupt):
+            self.go(reg, ["s1", "s2", "a"], runner)
+        self.assertEqual(len(set(pids)), 2, "each check keeps its own record")
+        self.assertFalse(any(V.pid_alive(pid) for pid in pids))
+        self.assertEqual(list(self.repo.glob("x.lock*")), [])
+
+    def test_a_killed_run_leaves_records_for_every_check(self):
+        lock, kids = self.repo / "x.lock", [subprocess.Popen([PY, "-c", "import time; time.sleep(60)"]) for _ in range(2)]
+        for number, kid in enumerate(kids):
+            self.addCleanup(lambda k=kid: (k.poll() is None and k.kill(), k.wait(30)))
+            lock.with_name(f"x.lock.s{number}" + V.CHILD_SUFFIX).write_text(json.dumps({"pid": kid.pid, "pid_created": V.process_start_time(kid.pid)}), encoding="utf-8")
+        self.assertIn(V.stop_orphan_child(lock), [k.pid for k in kids])
+        for kid in kids:
+            kid.wait(30)
+        self.assertEqual(list(self.repo.glob("x.lock*")), [])
+
+    def test_free_memory_is_read_on_this_computer(self):
+        self.assertGreater(V.free_memory_gb(), 0)
+
+    def test_release_full_and_the_option_run_one_by_one(self):
+        seen = []
+
+        def fake(*args, **kwargs):
+            seen.append(kwargs["parallel"])
+            raise V.UsageError("stop here")
+        for extra in (["--full"], ["--release"], ["--tests", "test_language", "--one-at-a-time"], ["--tests", "test_language"]):
+            with mock.patch.object(V, "execute", fake), mock.patch.object(V, "lock_dir", lambda repo: self.out / "lock"):
+                run_main(["--output-dir", str(self.out), *extra])
+        self.assertEqual(seen, [False, False, False, True])
+
+    def test_the_real_list_names_long_checks_that_exist(self):
+        known = V.by_id(REGISTRY)
+        for tid in REGISTRY["parallel_checks"]:
+            self.assertNotIn(known[tid]["kind"], ("build", "internal", "ci_only"))
 
 
 class VisualClassificationTests(unittest.TestCase):
@@ -944,7 +1236,7 @@ class StyleFragmentSelectionTests(unittest.TestCase):
     JavaScript fragments, mixed or unproven changes and invalid maps keep the broad selection."""
 
     OWNED = {"source/styles/statistics.css": "statistics", "source/styles/info-tiles.css": "information-tiles",
-             "source/styles/settings.css": "settings"}
+             "source/styles/settings.css": "settings", "source/styles/card-trips.css": "trips", "source/styles/card-departure.css": "departure", "source/styles/card-xmas.css": "xmas"}
 
     def ids(self, changes, registry=REGISTRY):
         return ComponentSelectionTests.ids(self, changes, registry)
@@ -1126,13 +1418,14 @@ class ComponentProvenanceTests(unittest.TestCase):
 class ToolingIsolationTests(unittest.TestCase):
     """An application change selects application checks; development-tooling tests stay with their own files."""
 
-    TOOLING = {"py:test_validation_runner", "py:test_task_workflow", "py:test_release_engine", "py:test_deploy_sync"}
+    TOOLING = {"py:test_validation_runner", "py:test_validation_reuse", "py:test_task_workflow", "py:test_release_engine", "py:test_deploy_sync"}
 
     def test_application_changes_never_select_tooling_tests(self):
         for path in ("custom_components/deepal_companion/car_log.py",
                      "custom_components/deepal_companion/frontend/lang/de.js",
                      "source/card.js",
                      "tests/test_charger_page.cjs",
+                     "custom_components/deepal_companion/frontend/companion-health.js",
                      "custom_components/deepal_companion/frontend/companion-panel.js"):
             plan, ids = plan_for(path)
             self.assertFalse(set(ids) & self.TOOLING, f"{path} must not run tooling tests: {sorted(set(ids) & self.TOOLING)}")
@@ -1296,6 +1589,44 @@ class FailedRetryTests(unittest.TestCase):
         child.wait(30)
         self.assertFalse(V.pid_alive(child.pid), "the leftover test process is stopped with the stale lock")
         self.assertFalse((lockdir / (V.LOCK_NAME + V.CHILD_SUFFIX)).exists())
+
+    def test_leftover_process_is_handled_before_the_lock_name_is_free(self):
+        """Measured before the fix: a run that starts the moment a stale lock is removed records its own test process, and the
+        reclaimer then stopped that live process. The clean-up must therefore finish while the old lock is still in place."""
+        lockdir = self.out / "lock"
+        lockdir.mkdir(parents=True)
+        lock = lockdir / V.LOCK_NAME
+        real, blocked = V.stop_orphan_child, []
+
+        def another_run_starts_first(path):
+            with self.assertRaises(V.UsageError):
+                V.acquire_lock(lockdir, "C", [])
+            blocked.append(json.loads(lock.read_text(encoding="utf-8"))["run_id"])
+            return real(path)
+        for start in ("run", "manual"):
+            lock.write_text(json.dumps({"pid": dead_pid(), "run_id": "killed-run"}), encoding="utf-8")
+            with mock.patch.object(V, "stop_orphan_child", another_run_starts_first):
+                if start == "run":
+                    V.acquire_lock(lockdir, "A", [])
+                    V.release_lock(lockdir, "A")
+                else:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(V.lock_command(lock, True), 0)
+            self.assertFalse(lock.exists())
+        self.assertEqual(blocked, ["killed-run", "killed-run"], "nobody can take the lock before the clean-up is done")
+
+    def test_release_removes_the_child_record_before_the_lock(self):
+        lockdir = self.out / "lock"
+        V.acquire_lock(lockdir, "A", [])
+        (lockdir / (V.LOCK_NAME + V.CHILD_SUFFIX)).write_text("{}", encoding="utf-8")
+        removed, real = [], pathlib.Path.unlink
+
+        def unlink(path, *a, **k):
+            removed.append(path.name)
+            return real(path, *a, **k)
+        with mock.patch.object(pathlib.Path, "unlink", unlink):
+            self.assertTrue(V.release_lock(lockdir, "A"))
+        self.assertEqual(removed, [V.LOCK_NAME + V.CHILD_SUFFIX, V.LOCK_NAME])
 
     def test_a_reused_child_pid_is_never_stopped(self):
         lockdir = self.out / "lock"

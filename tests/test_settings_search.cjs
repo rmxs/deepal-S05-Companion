@@ -1,7 +1,7 @@
 // Settings search: the registry and the ranking (plain node, no browser). Run: node tests/test_settings_search.cjs
 // The browser half (results in the real Settings page, navigation, keyboard, Studio coverage) runs inside
 // tests/test_control_center.cjs (CONTROL_CENTER_ONLY).
-// 1) Ranking: an exact name beats a description match ("Location" puts Vehicle location before Charging profiles & tariffs),
+// 1) Ranking: an exact name beats a description match ("Location" puts Map and trips before Charging profiles & tariffs),
 //    partial words, case, accents and synonyms all match, every query word must match.
 // 2) Every nested setting names a workspace that opens, and a label that exists in the app and in all four languages.
 // 3) Every destination of the Settings page (and the ones added to the search) is searchable.
@@ -39,15 +39,15 @@ function dictionaries() {
     ["plan", "mdi:clock-outline", "Charge Plan", "Scheduled charging (vehicle)", "open:plan"],
     ["energy", "mdi:lightning-bolt", "Energy", "Charging, costs and session history", "open:energy"],
     ["activity", "mdi:history", "Car logs", "Vehicle activity timeline", "open:activity"],
-    ["location-setup", "mdi:map-marker-radius", "Vehicle location", "Turn it on, choose the tracker and the map", "open:location-setup"],
-    ["location", "mdi:map", "Location map", "Where the car is now, on a map", "open:location"],
+    ["location-setup", "mdi:map-marker-radius", "Map and trips", "Turn it on, choose the tracker and the map", "open:location-setup"],
+    ["location", "mdi:map", "Map and trips", "Where the car is now, and its trips", "open:location"],
     ["fuel", "mdi:gas-station-outline", "Fuel & Refuelling", "Refuelling, costs and consumption", "open:fuel"],
     ["sessions", "mdi:ev-station", "Charging Sessions", "All charges, prices and costs", "open:sessions"],
     ["battery-history", "mdi:chart-line", "Battery history", "Battery level and activity over time", "open:battery-history"],
   ];
   const studio = [
-    { tab: "layout", tabName: "Layout", group: "", section: "Vehicle location", label: "Vehicle location", note: "", keys: [], head: true },
-    { tab: "layout", tabName: "Layout", group: "", section: "Vehicle location", label: "Display mode", note: "Embedded, expandable, popup or hero map", keys: ["location_mode"], head: false },
+    { tab: "layout", tabName: "Layout", group: "", section: "Map and trips", label: "Map and trips", note: "", keys: [], head: true },
+    { tab: "layout", tabName: "Layout", group: "", section: "Map and trips", label: "Display mode", note: "Embedded, expandable, popup or hero map", keys: ["location_mode"], head: false },
     { tab: "look", tabName: "Appearance", group: "", section: "Colours", label: "Accent colour", note: "", keys: ["accent"], head: false },
     { tab: "vehicle", tabName: "Vehicle", group: "", section: "Tyres", label: "Pressure check", note: "", keys: ["tire_check"], head: false },
     { tab: "advanced", tabName: "Advanced", group: "Look", section: "Colours", label: "Battery colours", note: "Thresholds", keys: ["battery_low"], head: false },
@@ -57,11 +57,11 @@ function dictionaries() {
   const first = (query, list = registry) => ids(query, list)[0];
 
   // 1) ranking
-  assert.equal(first("Location"), "ws:location-setup", "Location: the Vehicle location destination comes first");
+  assert.equal(first("Location"), "ws:location-setup", "Location: the Map and trips destination comes first");
   const location = ids("Location");
   assert.ok(location.includes("ws:tariffs"), "the tariffs destination still matches through its description");
   assert.ok(location.indexOf("ws:location-setup") < location.indexOf("ws:tariffs"), "an exact name ranks above a description match");
-  assert.ok(location.indexOf("card:layout:Vehicle location:") < location.indexOf("ws:tariffs"), "a section named Vehicle location ranks above a description match");
+  assert.ok(location.indexOf("card:layout:Map and trips:") < location.indexOf("ws:tariffs"), "a section named Map and trips ranks above a description match");
   for (const query of ["gps", "map", "GPS", "position"]) assert.equal(first(query), "ws:location-setup", query + " finds the vehicle location");
   assert.equal(first("tariff"), "ws:tariffs", "tariff");
   assert.equal(first("quiet hours"), "ws:quiet", "an exact name wins over the Alert Center description");
@@ -94,11 +94,11 @@ function dictionaries() {
   assert.deepEqual(ids("zzqx"), [], "no match is an empty list");
   assert.deepEqual(ids("   "), [], "a blank query matches nothing");
   assert.deepEqual(ids("location zzqx"), [], "every word must match");
-  assert.ok(ids("display mode").includes("card:layout:Vehicle location:Display mode"), "a Studio row is found by its own name, with its path");
-  const row = registry.find(entry => entry.id === "card:layout:Vehicle location:Display mode");
-  assert.deepEqual(row.path, ["Settings", "Card & appearance", "Layout", "Vehicle location"], "the path shows where the setting lives");
-  assert.deepEqual(row.focus, { tab: "layout", section: "Vehicle location", keys: ["location_mode"], label: "Display mode", head: false }, "the focus target the Studio reveals");
-  assert.ok(ids("location_mode").length === 0 || true, "keys are only keywords");
+  assert.ok(ids("display mode").includes("card:layout:Map and trips:Display mode"), "a Studio row is found by its own name, with its path");
+  const row = registry.find(entry => entry.id === "card:layout:Map and trips:Display mode");
+  assert.deepEqual(row.path, ["Settings", "Card & appearance", "Layout", "Map and trips"], "the path shows where the setting lives");
+  assert.deepEqual(row.focus, { tab: "layout", section: "Map and trips", keys: ["location_mode"], label: "Display mode", head: false }, "the focus target the Studio reveals");
+  assert.deepEqual(ids("location_mode"), [], "a technical key is no search result by itself");
 
   // notifications: every part of the Alert Center is reachable by name and opens a real tab
   const nested = id => registry.find(entry => entry.id === "nested:" + id);
@@ -115,7 +115,7 @@ function dictionaries() {
   assert.ok(!ids("record service", bev).includes("nested:maintenance-record"), "a non-administrator does not");
 
   // translated labels: the search reads the translated title as well as the English one
-  const german = key => ({ "Vehicle location": "Fahrzeugstandort", "Charging profiles & tariffs": "Ladeprofile & Tarife", "Locations and prices": "Orte und Preise" }[key] || key);
+  const german = key => ({ "Map and trips": "Fahrzeugstandort", "Charging profiles & tariffs": "Ladeprofile & Tarife", "Locations and prices": "Orte und Preise" }[key] || key);
   assert.equal(searchRegistry(registry, "Fahrzeugstandort", german)[0].id, "ws:location-setup", "a translated name finds its setting first");
   assert.equal(searchRegistry(registry, "standort", german)[0].id, "ws:location-setup", "a partial translated word matches");
   assert.equal(searchRegistry(registry, "vehicle location", german)[0].id, "ws:location-setup", "the English name still works in another language");
@@ -124,10 +124,10 @@ function dictionaries() {
   const real = dictionaries();
   for (const code of CODES) {
     const tr = key => real[code][key] || key;
-    assert.equal(searchRegistry(registry, tr("Vehicle location"), tr)[0].id, "ws:location-setup", code + ": the translated Vehicle location finds the destination first");
+    assert.equal(searchRegistry(registry, tr("Map and trips"), tr)[0].id, "ws:location-setup", code + ": the translated Map and trips finds the destination first");
     assert.equal(searchRegistry(registry, tr("Quiet hours"), tr)[0].id, "ws:quiet", code + ": the translated Quiet hours finds the destination first");
     assert.equal(searchRegistry(registry, tr("Charging profiles & tariffs"), tr)[0].id, "ws:tariffs", code + ": the translated tariffs destination is found first");
-    assert.equal(searchRegistry(registry, "Vehicle location", tr)[0].id, "ws:location-setup", code + ": the English name still finds it");
+    assert.equal(searchRegistry(registry, "Map and trips", tr)[0].id, "ws:location-setup", code + ": the English name still finds it");
     assert.equal(searchRegistry(registry, tr("Battery protection"), tr)[0].id, "nested:protection-battery", code + ": a nested setting is found by its translated name");
     assert.ok(searchRegistry(registry, "gps", tr).some(entry => entry.id === "ws:location-setup"), code + ": the English technical term GPS still works");
     /* D-01: the Charge target (the desired percentage) is found by its name, its previous name and its translation, and

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
@@ -117,6 +118,46 @@ async def end_live(send, device, tag):
     return await send(device, {"message": "clear_notification", "data": {"tag": tag}})
 
 
+LATE_GAP, LATE_TRIES = 30, 10  # seconds between late clears of one notification on one phone, and how many at most
+
+
+def waiting_tags(hass, now):
+    """[(phone registration, tag)] of the live notifications that Home Assistant can still end on an iPhone.
+
+    An iPhone tells Home Assistant about a live notification some time after it appears. A clear that was sent earlier
+    does nothing, so the notification would stay. Android has no such list: there a clear works by its tag alone.
+    This is an internal list of the Mobile App integration: when it is missing or looks different, nothing is done."""
+    data = getattr(hass, "data", None)
+    app = data.get("mobile_app") if isinstance(data, Mapping) else None
+    phones = app.get("live_activity_tokens") if isinstance(app, Mapping) else None
+    found = []
+    for webhook, tags in (list(phones.items()) if isinstance(phones, Mapping) else ()):
+        for tag, record in (list(tags.items()) if isinstance(tags, Mapping) else ()):
+            until = record.get("expires_at") if isinstance(record, Mapping) else None
+            if isinstance(tag, str) and isinstance(until, (int, float)) and until > now:
+                found.append((webhook, tag))
+    return found
+
+
+async def end_late(engine, now, ended):
+    """Clear our ended live notifications that an iPhone reported too late for the earlier clears, also after a restart.
+    `ended(tag, names)` says whether the tag is ours and must not show on the phone with these names."""
+    tries = engine.late
+    engine.late = {}
+    for webhook, tag in waiting_tags(engine.hass, now):
+        if not tag.startswith(("dc_charge_", "dc_live_")):
+            continue
+        names = engine.owner.phone_names(webhook)
+        if not names or not ended(tag, names):
+            continue
+        last, count = tries.get((webhook, tag), (None, 0))
+        pending = any(item[0] in names and item[1] == tag for item in engine.repeats)  # the normal repeats come first
+        if not pending and count < LATE_TRIES and (last is None or now - last >= LATE_GAP):
+            await end_live(engine.send, names[0], tag)
+            last, count = now, count + 1
+        engine.late[(webhook, tag)] = (last, count)
+
+
 class LiveCharging:
     def __init__(self, owner):
         self.owner, self.runtime, self.hass = owner, owner.runtime, owner.hass
@@ -124,6 +165,7 @@ class LiveCharging:
         self.last_attempt = {}
         self.last_errors = {}
         self.repeats = []
+        self.late = {}
 
     async def start(self):
         self.state = await self.owner.db("get", self.runtime.vehicle, "live_charging_state", {})
@@ -200,6 +242,13 @@ class LiveCharging:
         key = hashlib.sha256(self.runtime.vehicle.encode()).hexdigest()[:20]
         return "dc_test_" + key if test else "dc_charge_" + key + "_" + uuid.uuid4().hex[:16]
 
+    def over(self, tag, names, options):
+        """True for a notification of this car's earlier charge, or of this charge on a phone that no longer gets it."""
+        mine = "dc_charge_" + hashlib.sha256(self.runtime.vehicle.encode()).hexdigest()[:20] + "_"
+        if not tag.startswith(mine):
+            return False
+        return tag != self.state.get("tag") or not any(name in self.state.get("active", {}) or name in options["devices"] for name in names)
+
     def payload(self, snapshot, options, tag, test=False, now=None):
         updated = local_time(snapshot["updated"], "%H:%M", self.hass)
         status = tr(self.hass, "Charging" if snapshot["charging"] else "Not charging")
@@ -236,6 +285,7 @@ class LiveCharging:
         enabled = self.owner.config["enabled"] and options["enabled"] and supported()
         before = deepcopy(self.state)
         await self.repeat_ends(now)  # housekeeping first, so a new activity this tick is still the last thing sent
+        await end_late(self, now, lambda tag, names: self.over(tag, names, options))
         active = self.state.setdefault("active", {})
         snap = self.snapshot(now, options) if enabled else None
         # A fresh stop must be observed twice; mixed sensor updates do not end an activity.

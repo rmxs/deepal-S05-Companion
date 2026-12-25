@@ -2,6 +2,7 @@
    end of test_real_device_round.cjs (CONTROL_CENTER_ONLY). Every backend answer is mocked; no vehicle command, charger
    command or notification is sent. All failures are collected, so one run names every defect that is back. */
 const assert = require('assert');
+const settled = require('./settled.cjs');
 
 /* Every visible text, icon-only control and switch inside the open Control Center sheet (all shadow roots), measured
    against the composited backgrounds behind it. Runs in the page. */
@@ -58,8 +59,8 @@ module.exports = async page => {
     finally { clearTimeout(timer); }
     await ev(`${C}.closeSheet(false,false,true)`); await page.waitForTimeout(120);
   };
-  const size = async (width, height = 844) => { await page.setViewportSize({ width, height }); await page.waitForTimeout(300); };
-  const open = async (kind, ready) => { await ev(`void ${C}.open('${kind}')`); await page.waitForFunction(`!!${q(ready)}`, null, { timeout: 8000 }); await page.waitForTimeout(250); };
+  const size = async (width, height = 844) => { await page.setViewportSize({ width, height }); await settled(page, 300); };
+  const open = async (kind, ready) => { await ev(`void ${C}.open('${kind}')`); await page.waitForFunction(`!!${q(ready)}`, null, { timeout: 8000 }); await settled(page, 250); };
   const click = async sel => { await ev(`${q(sel)}.click()`); await page.waitForTimeout(150); };
   const commands0 = await ev('(window.serviceCalls||[]).length');
   const saved = await ev(`structuredClone(window.localNotifications)`);
@@ -147,14 +148,21 @@ module.exports = async page => {
   await check('BF-007', async () => {
     await size(390);
     await ev(`(()=>{const c=${C};window.__keep={health:c.data.health,charger:c.data.charger};const row={id:'charger_limit',status:'warning',title:'Charger limit',detail:'The charger control is unavailable, so the limit cannot work.',dismiss_key:'unavailable|switch.wallbox|100|warning',occurrence:true};
-      c.data.charger={...c.data.charger,phase:'unavailable'};c.data.health={status:'warning',can_dismiss:true,checked:1,version:'x',counts:{ok:0,warning:1,error:0},checks:[row]};
-      window.pageMocks.health_dismiss=d=>({status:'ok',can_dismiss:true,checked:2,version:'x',counts:{ok:1,warning:0,error:0},checks:[{...row,status:'ok',dismissed:'warning'}]});c.paint();})()`);
+      const m=window.pageMocks;window.__keepMocks={health_get:m.health_get,charger_limit_get:m.charger_limit_get};const charger={...c.data.charger,phase:'unavailable'},health={status:'warning',can_dismiss:true,checked:1,version:'x',counts:{ok:0,warning:1,error:0},checks:[row]};
+      /* the backend says the same: closing a window reads everything again, and that answer must not undo this situation */
+      m.charger_limit_get=()=>charger;m.health_get=()=>health;c.page.healthShared=null;c.data.charger=charger;c.data.health=health;
+      m.health_dismiss=d=>({status:'ok',can_dismiss:true,checked:2,version:'x',counts:{ok:1,warning:0,error:0},checks:[{...row,status:'ok',dismissed:'warning'}]});c.paint();return c.load({silent:true});})()`);
     try {
       await open('attention', '.cc-sheet .at');
       assert.equal(await ev(`${R}.querySelectorAll('.at-card').length`), 1);
       assert.equal(await ev(`!!${q('.at-card .at-go')}`), true, 'the contextual action stays');
+      /* a refresh that began before the tap and answers after it (it still knows the outage as new) does not bring the card back */
+      await ev(`(()=>{const c=${C},m=window.pageMocks,old=m.health_get();m.health_get=()=>new Promise(done=>{window.__lateHealth=()=>done(old);});c.page.healthShared=null;window.__lateLoad=c.load({silent:true});window.__lateBadge=c.page.refreshHealthBadge();})()`);
+      await page.waitForFunction(`!!window.__lateHealth`);
       await click('.at-ack');
       await page.waitForFunction(`!${q('.at-card')}`);
+      await ev(`(()=>{window.__lateHealth();return Promise.all([window.__lateLoad,window.__lateBadge]);})()`); await page.waitForTimeout(100);
+      assert.equal(await ev(`${R}.querySelectorAll('.at-card').length`), 0, 'an older answer does not undo the acknowledgement');
       const call = await ev(`window.calls.filter(c => c.op === 'health_dismiss').map(c => c.data).pop()`);
       assert.deepEqual(call, { id: 'charger_limit', key: 'unavailable|switch.wallbox|100|warning' });
       assert.equal(await ev(`${q('[data-attn]')}.hidden`), true, 'and it leaves the count');
@@ -162,7 +170,7 @@ module.exports = async page => {
       /* a failed stop has no acknowledgement */
       await ev(`(()=>{const c=${C};c.data.charger={...c.data.charger,phase:'failed'};c.paintHead();})()`); await page.waitForTimeout(100);
       assert.equal(await ev(`!!${q('.at-card')} && !${q('.at-ack')}`), true, 'a failed stop cannot be acknowledged');
-    } finally { await ev(`(()=>{const c=${C};Object.assign(c.data,window.__keep);delete window.pageMocks.health_dismiss;c.paint();})()`); }
+    } finally { await ev(`(()=>{const c=${C};Object.assign(c.data,window.__keep);Object.assign(window.pageMocks,window.__keepMocks);c.page.healthShared=null;delete window.pageMocks.health_dismiss;c.paint();})()`); }
   });
 
   await check('BF-008', async () => {
@@ -170,12 +178,13 @@ module.exports = async page => {
     await page.evaluate(ids => { const s = window.testHass.states; ['on', '23:00:00', '07:00:00', 'off'].forEach((value, i) => { s[ids[i]] = { entity_id: ids[i], state: value, attributes: {}, last_changed: '', last_updated: '' }; }); document.querySelector('deepal-companion-panel').hass = window.testHass; }, planIds);
     for (const width of [320, 390, 1280]) {
       await size(width);
-      await open('plan', '.cc-sheet .pe-end');
+      await open('plan', '.cc-sheet [data-ed-set=pl-full]');
       for (const state of ['fixed', 'full']) {
-        const full = await ev(`!!${q('.pe-full')}`);
-        if ((state === 'full') !== full && await ev(`!!${q('.pe-fullbtn:not(:disabled)')}`)) await click('.pe-fullbtn');
-        const box = await ev(`(()=>{const t=${q('.pe-end')},l=t.querySelector('small').getBoundingClientRect(),v=t.querySelector('.pe-endrow>input,.pe-endrow>.pe-full').getBoundingClientRect(),b=t.querySelector('.pe-fullbtn').getBoundingClientRect();return {above:l.bottom<=v.top+1&&l.bottom<=b.top+1,mid:Math.abs((v.top+v.bottom)/2-(b.top+b.bottom)/2),side:v.right<=b.left+1,inside:b.right<=t.getBoundingClientRect().right+1}})()`);
-        assert(box.above && box.mid <= 2 && box.side && box.inside, state + ' ' + width + ' ' + JSON.stringify(box));
+        const full = await ev(`${q('.cc-sheet [data-ed-set=pl-full]')}.getAttribute('aria-checked') === 'true'`);
+        if ((state === 'full') !== full && await ev(`!${q('.cc-sheet [data-ed-set=pl-full]')}.disabled`)) await click('.cc-sheet [data-ed-set=pl-full]');
+        const box = await ev(`(()=>{const sheet=${q('.cc-sheet')}.getBoundingClientRect(),tiles=[...(${R}).querySelectorAll('.cc-sheet .dk-two>.dk-tile')].map(t=>({r:t.getBoundingClientRect(),l:t.querySelector('small').getBoundingClientRect(),v:t.querySelector('b').getBoundingClientRect()})),row=${q('.cc-sheet [data-ed-set=pl-full]')}.closest('.dk-row')||${q('.cc-sheet [data-ed-set=pl-full]')},x=row.querySelector('.dk-x').getBoundingClientRect(),w=row.querySelector('.dk-sw').getBoundingClientRect(),r=row.getBoundingClientRect();
+          return {tiles:tiles.length,above:tiles.every(t=>t.l.bottom<=t.v.top+1),fit:tiles.every(t=>t.v.right<=t.r.right+1&&t.r.left>=sheet.left&&t.r.right<=sheet.right+1),beside:tiles.length===2&&tiles[0].r.right<=tiles[1].r.left+1&&Math.abs(tiles[0].r.height-tiles[1].r.height)<=1,mid:Math.abs((r.top+r.bottom)/2-(w.top+w.bottom)/2),side:x.right<=w.left+1,inside:w.right<=r.right+1}})()`);
+        assert(box.tiles === 2 && box.above && box.fit && box.beside && box.mid <= 2 && box.side && box.inside, state + ' ' + width + ' ' + JSON.stringify(box));
       }
       await ev(`${C}.closeSheet(false,false,true)`);
     }
@@ -215,9 +224,13 @@ module.exports = async page => {
       await size(width);
       await open('charger-setup', '.cc-sheet .canon');
       await page.waitForFunction(`!!${q('.cc-sheet .canon')}.shadowRoot.querySelector('.cl-lh')`);
+      for (const step of ['charger', 'sensors']) { /* the two steps with a label and a live value on one line */
+      await ev(`(()=>{const h=${q('.cc-sheet .canon')}.shadowRoot.querySelector('[data-open=${step}]');if(h.getAttribute('aria-expanded')!=='true')h.click();})()`); await page.waitForTimeout(150);
+      assert(await ev(`[...${q('.cc-sheet .canon')}.shadowRoot.querySelectorAll('.cl-lh')].some(n => n.offsetWidth)`), step + ' at ' + width + ' shows its fields');
       const bad = await ev(`(()=>{const r=${q('.cc-sheet .canon')}.shadowRoot;r.querySelectorAll('.cl-val').forEach(v=>v.textContent='Wallbox Pulsar Plus Garage-Ladeleistungssensor αισθητήρας φόρτισης');r.querySelectorAll('.cl-lh>label').forEach(l=>l.textContent='Ladeleistungssensor der Wallbox');
         const out=[];for(const h of r.querySelectorAll('.cl-lh')){const b=h.getBoundingClientRect();if(!b.width)continue;const kids=[...h.children].filter(n=>n.offsetWidth).map(n=>({n,r:n.getBoundingClientRect()}));for(const k of kids)if(k.r.right>b.right+1||k.n.scrollWidth>k.n.clientWidth+1)out.push('cut');if(kids.length===2){const [x,y]=kids;if(x.r.right>y.r.left+1&&x.r.left<y.r.right-1&&x.r.bottom>y.r.top+1&&x.r.top<y.r.bottom-1)out.push('overlap');}const next=h.nextElementSibling?.getBoundingClientRect();if(next&&b.bottom>next.top+1)out.push('onto the field');}return out})()`);
-      assert.deepEqual(bad, [], 'charger setup at ' + width);
+      assert.deepEqual(bad, [], 'charger setup at ' + width + ', ' + step);
+      }
       await ev(`${C}.closeSheet(false,false,true)`);
     }
   });
@@ -229,7 +242,7 @@ module.exports = async page => {
       await open(entry, entry === 'quiet' ? '.cc-sheet [data-ac-field=from]' : '.cc-sheet [data-ac-tab=quiet]');
       if (entry === 'alerts') await click('.cc-sheet [data-ac-tab=quiet]');
       await ev('window.calls.length = 0');
-      const out = await ev(`(()=>{const i=${q('.cc-sheet [data-ac-field=from]')};i.focus();i.value='23:15';i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));return {same:i===${q('.cc-sheet [data-ac-field=from]')},focus:${R}.activeElement===i,range:${q('[data-qh-range]')}.textContent}})()`);
+      const out = await ev(`(()=>{const i=${q('.cc-sheet [data-ac-field=from]')};i.focus();i.value='23:15';i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));return {same:i===${q('.cc-sheet [data-ac-field=from]')},focus:${R}.activeElement===i,range:${q('.qh .dk-ring')}.getAttribute('aria-label')}})()`);
       assert.equal(out.same && out.focus, true, entry + ': the time field is not replaced ' + JSON.stringify(out));
       const shown = await ev(`window.__DEEPAL_COMPANION_UI.format(window.testHass).clock('23:15')`);
       assert(shown && out.range.startsWith(shown), entry + ': the summary follows the Home Assistant time format ' + shown + ' (' + out.range + ')');
@@ -249,7 +262,7 @@ module.exports = async page => {
     assert.equal(await ev(`${nav}.value`), '/deepal-companion-card', 'the card page');
     await ev(`${nav}.dispatchEvent(new CustomEvent('value-changed',{detail:{value:'/my/page'},bubbles:true,composed:true}))`);
     assert.equal(await ev(`${q('.rp-drop')}.hidden`), true, 'the device list is closed');
-    assert.equal(await ev(`${q('.rp-pill[data-unavailable]')}?.textContent.includes('notify.gone_phone')`), true, 'an unavailable recipient is kept and marked');
+    assert.deepEqual(await ev(`(()=>{const n=${q('.rp-pill[data-unavailable]')};return n&&[n.querySelector('[data-rp-swap]')?.dataset.rpSwap,/Gone phone/.test(n.textContent),/No longer in Home Assistant/.test(n.textContent)]})()`), ['notify.gone_phone', true, true], 'an unavailable recipient is kept, named and marked');
     await click('.cc-sheet [data-rp-toggle]');
     assert.equal(await ev(`${R}.activeElement?.dataset.rpSearch !== undefined`), true, 'the search is focused');
     await page.keyboard.type('replacement');
@@ -288,14 +301,16 @@ module.exports = async page => {
     for (const width of [320, 390]) {
       await size(width);
       await open('charger-setup', '.cc-sheet .canon-note');
-      await page.waitForFunction(`!!${q('.cc-sheet .canon')}.shadowRoot.querySelector('.cl-mode')`); await page.waitForTimeout(400);
+      await page.waitForFunction(`!!${q('.cc-sheet .canon')}.shadowRoot.querySelector('.cl-mode')`); await settled(page, 400);
+      await ev(`(()=>{const h=${q('.cc-sheet .canon')}.shadowRoot.querySelector('[data-open=mode]');if(h.getAttribute('aria-expanded')!=='true')h.click();})()`); await page.waitForTimeout(150);
+      assert(await ev(`${q('.cc-sheet .canon')}.shadowRoot.querySelector('[data-f=mode]').offsetWidth > 0`), 'the mode step is open at ' + width);
       const box = await ev(`(()=>{const c=${q('.cc-sheet .canon')},r=c.shadowRoot,b=r.querySelector('.cl-box').getBoundingClientRect(),n=${q('.cc-sheet .canon-note')}.getBoundingClientRect();r.querySelectorAll('[data-f=mode] button').forEach((x,i)=>x.textContent=['Ανενεργό','Δοκιμαστική λειτουργία','Ζωντανά'][i]);
         const edge=r.querySelector('.cl-box').getBoundingClientRect().right;return {squeezed:Math.round(r.querySelector('.stage').getBoundingClientRect().bottom-c.getBoundingClientRect().bottom),over:Math.round(b.bottom-n.top),past:[...r.querySelectorAll('[data-f=mode] button')].filter(x=>x.getBoundingClientRect().right>edge+1||x.scrollWidth>x.clientWidth+1).length}})()`);
       assert(box.squeezed <= 1 && box.over <= 0 && box.past === 0, width + ' ' + JSON.stringify(box));
       await ev(`${C}.closeSheet(false,false,true)`);
     }
     for (const kind of ['maintenance', 'activity', 'tariffs', 'data', 'sessions', 'battery-history']) {
-      await open(kind, '.cc-sheet .canon'); await page.waitForTimeout(500);
+      await open(kind, '.cc-sheet .canon'); await settled(page, 500);
       const squeezed = await ev(`(()=>{const c=${q('.cc-sheet .canon')};return Math.round(c.shadowRoot.querySelector('.stage').getBoundingClientRect().height-c.getBoundingClientRect().height)})()`);
       assert(squeezed <= 1, kind + ' is squeezed by ' + squeezed);
       await ev(`${C}.closeSheet(false,false,true)`);
@@ -355,7 +370,7 @@ module.exports = async page => {
       const over = (f, b) => [0, 1, 2].map(i => f[i] * f[3] + b[i] * (1 - f[3])).concat(1);
       const lum = c => { const v = c.slice(0, 3).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
       const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot, bad = [];
-      for (const n of root.querySelectorAll('.lnk span,.chip,.chip-health span,.chip-attn span,.dock button,.cc-sheet .seg button,.cc-sheet .banner span,.hz-b,.ac-open small,.ac-open strong,.rp-add span,.ss-lnum small,.hz-mid b')) {
+      for (const n of root.querySelectorAll('.lnk span,.chip,.chip-health span,.chip-attn span,.dock button,.cc-sheet .seg button,.cc-sheet .banner span,.hz-b,.ac-open small,.ac-open strong,.rp-add span,.ss-lnum small,.hz-ring b,.hz-ring small,.dk-seg>button,.dk-chip,.dk-pill,.dk-x small')) {
         if (!n.offsetWidth || !n.textContent.trim() || n.closest(':disabled')) continue;
         let e = n, layers = [], alpha = 1; while (e) { const s = getComputedStyle(e), bg = parse(s.backgroundColor); if (bg[3]) layers.push(bg); alpha *= Number(s.opacity); e = e.parentElement || e.getRootNode().host || null; }
         let back = [255, 255, 255, 1]; for (const layer of layers.reverse()) back = over(layer, back);
@@ -367,25 +382,24 @@ module.exports = async page => {
     await ev(`window.localNotifications = { enabled: true, rules: [], ui: { on: true, devices: ['notify.gone_phone'] } }`);
     try {
       for (const accent of ['green', 'blue', 'coral']) {
-        await theme(accent, false); await page.waitForTimeout(400);
+        await theme(accent, false); await settled(page, 400);
         assert.deepEqual(await worst(), [], accent + ' overview');
         await open('alerts', '.cc-sheet [data-ac-tab=rules]');
-        for (const tab of ['rules', 'delivery', 'quiet']) { await click('.cc-sheet [data-ac-tab=' + tab + ']'); await page.waitForTimeout(250); assert.deepEqual(await worst(), [], accent + ' ' + tab); }
-        const cut = await ev(`[...${R}.querySelectorAll('.cc-sheet .seg button')].filter(b => b.offsetWidth && b.scrollWidth > b.clientWidth + 1).map(b => b.textContent)`);
+        for (const tab of ['rules', 'delivery', 'quiet']) { await click('.cc-sheet [data-ac-tab=' + tab + ']'); await settled(page, 250); assert.deepEqual(await worst(), [], accent + ' ' + tab); }
+        const cut = await ev(`[...${R}.querySelectorAll('.cc-sheet .dk-seg>button, .cc-sheet .seg button')].filter(b => b.offsetWidth && b.scrollWidth > b.clientWidth + 1).map(b => b.textContent)`);
         assert.deepEqual(cut, [], 'no choice is cut');
         await ev(`${C}.closeSheet(false,false,true)`);
-        await open('diagnostics', '.cc-sheet .hz-mid'); assert.deepEqual(await worst(), [], accent + ' health'); await ev(`${C}.closeSheet(false,false,true)`);
+        await open('diagnostics', '.cc-sheet .hz-ring'); assert.deepEqual(await worst(), [], accent + ' health'); await ev(`${C}.closeSheet(false,false,true)`);
       }
-    } finally { await theme('green', true); await page.waitForTimeout(300); }
+    } finally { await theme('green', true); await settled(page, 300); }
   });
 
   await check('BF-016', async () => {
     for (const width of [320, 390]) {
       await size(width);
-      await open('comfort', '.cc-sheet .cd-scope .chip');
-      const chip = await ev(`(()=>{const c=${q('.cd-scope .chip')};return {text:c.textContent,italic:getComputedStyle(c).fontStyle,h:Math.round(c.getBoundingClientRect().height)}})()`);
-      assert.equal(chip.text, '1 schedule');
-      assert(chip.italic === 'normal' && chip.h < 30, 'one upright line: ' + JSON.stringify(chip));
+      await open('comfort', '.cc-sheet .se .dk-note');
+      const note = await ev(`(()=>{const n=${q('.cc-sheet .se .dk-note')},b=n.getBoundingClientRect(),s=${q('.cc-sheet')}.getBoundingClientRect();return {text:n.textContent,style:getComputedStyle(n).fontStyle,inside:b.left>=s.left&&b.right<=s.right}})()`);
+      assert.deepEqual(note, { text: 'Every new schedule starts from these values. Existing schedules do not change.', style: 'normal', inside: true }, 'the scope of the defaults is said in one upright line');
       await ev(`${C}.closeSheet(false,false,true)`);
     }
   });
@@ -405,7 +419,7 @@ module.exports = async page => {
       window.pageMocks.sessions_page = d => { const out = window.__keepPages(d); out.rows = out.rows.concat({ s: Date.now() - 3 * 86400000, dc: false, kwh: 7, pricing: { energy: 7.1, cost: null, free: false, source: 'charger' }, assignment: {} }, { s: Date.now() - 4 * 86400000, dc: true, kwh: 9, pricing: { energy: 9.1, cost: 4.5, free: false, source: 'charger' }, assignment: {} }); return out; };`);
     await ev(`window.pageMocks.maintenance_get = d => { const out = window.__keepMaint(d), base = out.items[0]; out.config = { ...out.config, notify: { ...out.config.notify, days: [30], km: [1000] } }; out.items = [base, ...['due_soon', 'overdue', 'setup_required'].map(status => ({ ...base, id: status, name: status, status }))]; return out; };`);
     const found = new Set();
-    const note = async where => { await page.waitForTimeout(350); for (const row of await scan()) found.add(where + ' | ' + row); };
+    const note = async where => { await settled(page, 350); for (const row of await scan()) found.add(where + ' | ' + row); };
     const canon = `${q('.cc-sheet .canon')}.shadowRoot`;
     try {
       await size(390);
@@ -415,13 +429,13 @@ module.exports = async page => {
         await open('sessions', '.cc-sheet[data-kind=sessions] .canon');
         await page.waitForFunction(`!!${canon}.querySelector('.charge-session')`, null, { timeout: 10000 });
         await note(tag + ' sessions');
-        await ev(`${canon}.querySelector('[data-period="30"]')?.click()`); await note(tag + ' sessions month');
+        await ev(`${canon}.querySelector('[data-period="month"]')?.click()`); await note(tag + ' sessions month');
         await ev(`${canon}.querySelector('[data-session-view=table], #view-list-btn, [data-action="view-table"]')?.click()`); await note(tag + ' sessions table');
         await ev(`${canon}.querySelector('[data-action="edit-session"]')?.click()`); await note(tag + ' sessions editor');
         await ev(`${C}.closeSheet(false,false,true)`);
         for (const kind of ['maintenance', 'record', 'schedules', 'schedule-new', 'comfort', 'protection']) {
           await open(kind, '.cc-sheet');
-          await page.waitForTimeout(500);
+          await settled(page, 500);
           await note(tag + ' ' + kind);
           if (kind === 'maintenance') for (const tab of [1, 2, 3]) { await ev(`${q('.cc-sheet .canon')}.shadowRoot.querySelectorAll('.mt .tabs button')[${tab}]?.click()`); await note(tag + ' maintenance tab ' + tab); }
           await ev(`${C}.closeSheet(false,false,true)`);
@@ -472,7 +486,7 @@ module.exports = async page => {
       await page.evaluate(code => { const panel = document.querySelector('deepal-companion-panel'); panel.hass = { ...window.testHass, language: code, locale: { ...window.testHass.locale, language: code } }; }, code);
       const word = { el: 'Ρυθμίσεις', de: 'Einstellungen', en: 'Settings' }[code];
       await page.waitForFunction(word => window.__DEEPAL_COMPANION_UI.t('Settings') === word, word);
-      await page.waitForTimeout(400);
+      await settled(page, 400);
     };
     const chrome = () => ev(`[...${R}.querySelectorAll('.dock button,.cc-tabs button')].map(b => b.textContent.trim())`);
     const wanted = () => ev(`(()=>{const t=window.__DEEPAL_COMPANION_UI.t;return ['Overview','Settings','Health','Overview','Settings','Health'].map(k=>t(k))})()`);

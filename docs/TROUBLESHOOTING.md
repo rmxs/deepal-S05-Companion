@@ -23,7 +23,7 @@
 
 ## Settings are missing after an update
 
-After an update, an already open page can keep running the older Companion files until it is reloaded, and the old settings editor then lacks newer groups such as **Vehicle location**. Companion registers its files under an address that carries the version and revision, and on every start it updates its own dashboard resource to that address, so a normal reload loads the new files.
+After an update, an already open page can keep running the older Companion files until it is reloaded, and the old settings editor then lacks newer groups such as **Map and trips**. Companion registers its files under an address that carries the version and revision, and on every start it updates its own dashboard resource to that address, so a normal reload loads the new files.
 
 1. Reload the browser page (Ctrl+F5, or Cmd+Shift+R on a Mac). In the Home Assistant app use **Settings → Companion app → Debugging → Reset frontend cache**.
 2. If the group is still missing, open **Settings → Dashboards → the three-dot menu → Resources**. Keep one `/deepal_companion/frontend/loader.js`; remove old or duplicate Deepal Companion entries, such as a second card from an earlier install. Companion updates its own entry but never deletes a resource.
@@ -179,7 +179,7 @@ The history combines Home Assistant's recorder with Companion's own archive. A c
 
 ## The vehicle location is missing
 
-Check that **Enable Vehicle location** is on and that a tracker is chosen in **Card & appearance → Layout → Vehicle location**, then see [Vehicle location](VEHICLE_LOCATION.md). With no position the map shows the car at Home with a red mark.
+Check that **Enable Map and trips** is on and that a tracker is chosen in **Card & appearance → Layout → Map and trips**, then see [Map and trips](VEHICLE_LOCATION.md). With no position the map shows the car at Home with a red mark.
 
 ## Home Assistant shows two update entries, and one is unavailable
 

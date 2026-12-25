@@ -3,7 +3,7 @@
    quiet hours, live notifications, saved custom alerts); compile() turns that state back into the value that
    notifications_set stores. Both editors therefore write the same rules: a rule is enabled when its preference is on
    and a phone is chosen; the master switch (value.enabled) never changes a rule's own preference. */
-import {LIVE_DEFAULTS} from './companion-live.js?v=2.1.3&rev=20261219-02';
+import {LIVE_DEFAULTS} from './companion-live.js?v=2.1.4&rev=20261225-13';
 
 export function readNotifications(NF,value,recipients=[]){
   const expected=value||{},rules=expected.rules||[];

@@ -71,6 +71,16 @@ class Capability(unittest.TestCase):
         with patch.object(module, "er", SimpleNamespace(async_get=lambda hass: registry(set()))):
             self.assertEqual(explicit.capacity(), 60)
 
+    def test_a_range_extender_keeps_its_fuel_and_its_own_larger_battery(self):
+        # There is no separate type for it: found by its fuel sensor, with the battery size written in Settings.
+        entities = {"registered": {"sensor.fuel"}, "battery_kwh": 27.28}
+        for states in ({"sensor.fuel": "60"}, {"sensor.fuel": "unavailable"}):
+            with self.subTest(states=states):
+                self.assertTrue(self.view(states=states, **entities)["has_fuel"])
+                car = capability(states=states, **entities)
+                with patch.object(module, "er", SimpleNamespace(async_get=lambda hass: registry({"sensor.fuel"}))):
+                    self.assertEqual((car.has_fuel(), car.capacity()), (True, 27.28))
+
     def test_a_runtime_without_an_entity_registry_still_answers_from_telemetry(self):
         # A very early or synthetic runtime may not have Home Assistant's registry yet. The answer must not fail.
         runtime, _ = make_runtime({"sensor.fuel": "55"})

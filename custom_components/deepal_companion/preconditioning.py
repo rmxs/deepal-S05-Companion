@@ -1,7 +1,8 @@
 """Remote cabin climate preconditioning: one controller for manual, scheduled and notification START/STOP.
 
 Verified behaviour of the Deepal Alternative climate entity (custom_components/deepal/climate.py):
-- explicit commands, not a toggle: climate.turn_off sends OFF; climate.set_temperature sends ON with the target;
+- explicit commands, not a toggle: climate.turn_off sends OFF; climate.set_temperature with hvac_mode heat_cool sends ON
+  with the target. Since 1.10.0 a temperature alone is only stored while the A/C is off; older versions ignore the mode;
 - a blocking service call returns after the gateway reports the command result and raises on failure;
 - the coordinator keeps an optimistic value for about 120 s, so Home Assistant state right after a command is
   not proof. A START/STOP is confirmed only when the call succeeded AND a vehicle report newer than the command
@@ -25,6 +26,7 @@ from .phone_text import tr
 _LOGGER = logging.getLogger(__name__)
 
 MAX_SESSION_MIN = 15
+ON_MODE = "heat_cool"       # the only "on" mode of the Deepal Alternative climate entity
 HOLD_SECONDS = 130          # optimistic hold in the coordinator (120 s) plus margin
 START_GRACE = 300           # a scheduled START older than this is marked missed, never run late
 POLL = 5
@@ -563,7 +565,7 @@ class Preconditioning:
         return value.timestamp() if isinstance(value, datetime) else None
 
     def climate(self):
-        """{'on': True/False/None, 'report': ts, 'car_report': ts from the car only (no HA fallback), 'current', 'target', 'available'}"""
+        """{'on': True/False/None, 'report': ts, 'car_report': ts from the car only (no HA fallback), 'current' and 'target' in degrees C, 'available'}"""
         flag, main = self.get("binary_sensor.climate_on"), self.get("climate.cabin_climate")
         on = None
         if flag is not None and str(flag.state).lower() in ("on", "off"):
@@ -573,13 +575,11 @@ class Preconditioning:
         cloud = self.get("binary_sensor.cloud_connection")
         available = main is not None and str(main.state).lower() != "unavailable" and not (cloud is not None and cloud.state == "off")
 
-        def num(state):
-            try:
-                return float(state.state)
-            except (AttributeError, TypeError, ValueError):
-                return None
-        current = num(self.get("sensor.inside_temperature"))
-        target = (main.attributes or {}).get("temperature") if main is not None else None
+        # Both are degrees C, whatever the home uses: the sensor carries its own unit, a climate entity's attributes are in the system unit.
+        cabin = self.get("sensor.inside_temperature")
+        current = None if cabin is None else to_celsius(cabin.state, (getattr(cabin, "attributes", None) or {}).get("unit_of_measurement"))
+        target = to_celsius((main.attributes or {}).get("temperature"), self.system_unit()) if main is not None else None
+        current, target = (None if value is None else round(value, 2) for value in (current, target))
         return {"on": on, "report": self.report_time(), "car_report": self.car_report_time(), "current": current, "target": target,
                 "available": available}
 
@@ -785,6 +785,12 @@ class Preconditioning:
     def current(self, gen):
         return gen == self.gen and not self.stopped
 
+    async def _pause(self, gen, seconds):
+        """Wait before a retry in short steps: it ends as soon as the command is replaced or Companion stops."""
+        end = self.clock() + seconds
+        while self.current(gen) and self.clock() < end:
+            await self.sleep(min(POLL, end - self.clock()))
+
     async def _send(self, service, data, context=None):
         entity = self.entity("climate.cabin_climate")
         if context is not None and not await self._permitted_now(context, entity):
@@ -930,6 +936,13 @@ class Preconditioning:
             await self.sleep(POLL)
         return None
 
+    def _start_data(self, temperature):
+        """The start command: the target together with the mode that turns the A/C on. Home Assistant refuses a mode the entity
+        does not list, so an entity with other modes gets the temperature alone."""
+        modes = (getattr(self.get("climate.cabin_climate"), "attributes", None) or {}).get("hvac_modes")
+        mode = {"hvac_mode": ON_MODE} if not modes or ON_MODE in modes else {}
+        return {"temperature": system_temperature(temperature, self.system_unit()), **mode}
+
     async def _run_start(self, gen, op, temperature, duration, context=None):
         async with self.lock:
             if not self.current(gen):
@@ -986,7 +999,7 @@ class Preconditioning:
                 await self.persist()
                 sent = self.state["last_command"]
                 try:
-                    await self._send("set_temperature", {"temperature": system_temperature(temperature, self.system_unit())}, context)  # Deepal: sets target AND turns on
+                    await self._send("set_temperature", self._start_data(temperature), context)  # sets the target AND turns on
                 except CommandError as error:
                     if not self.current(gen):
                         return
@@ -995,7 +1008,7 @@ class Preconditioning:
                     if not error.retry:
                         return await self._fail(gen, str(error), "start")
                     if attempt < max_attempts:
-                        await self.sleep(self.config["retry_delay"])
+                        await self._pause(gen, self.config["retry_delay"])
                         continue
                     return await self._fail(gen, str(error), "start")
                 if not self.current(gen):
@@ -1008,7 +1021,7 @@ class Preconditioning:
                 if result:
                     return await self._confirmed_start(gen, op, temperature, duration, attempt, context)
                 if attempt < max_attempts:
-                    await self.sleep(self.config["retry_delay"])
+                    await self._pause(gen, self.config["retry_delay"])
             if self.current(gen):
                 await self._unknown(gen, "Climate ON could not be confirmed by the vehicle", "start")
 
@@ -1254,7 +1267,7 @@ class Preconditioning:
                         return await self._handed_over(gen, op)
                     if not error.retry or attempt == max_attempts:
                         return await self._fail(gen, str(error), "stop")
-                    await self.sleep(self.config["retry_delay"])
+                    await self._pause(gen, self.config["retry_delay"])
                     continue
                 self.state["status"] = "VERIFYING_STOP"
                 await self.persist()
@@ -1264,7 +1277,7 @@ class Preconditioning:
                 if result:
                     return await self._confirmed_stop(gen, op, attempt, sent=True, context=context)
                 if attempt < max_attempts:
-                    await self.sleep(self.config["retry_delay"])
+                    await self._pause(gen, self.config["retry_delay"])
             if self.current(gen):
                 await self._unknown(gen, "Climate OFF could not be confirmed by the vehicle", "stop")
 

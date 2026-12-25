@@ -1,6 +1,6 @@
 # Feature showcase images
 
-Banners are 1920 × 1080 WebP files in `docs/images/`, generated from the built 2.1.0 frontend with synthetic data.
+Banners are 1920 × 1080 WebP files in `docs/images/`, generated from the built 2.1.4 frontend (revision `20261224-03`) with synthetic data. All of them were remade for 2.1.4. Every screen in them is taken at the size of a phone (390 × 844).
 
 ## Rebuild
 
@@ -18,7 +18,9 @@ node docs/showcase/build.cjs banners
 node docs/showcase/build.cjs animate
 ```
 
-Texts, colours and layouts are in `banners.json`, the design in `template.html`, the demonstration data in `data.js`.
+`SHOTS` is the folder of the screenshots, `OUT` the folder of the banners (default `docs/images`), and `ONLY` a comma-separated list of shot names (`capture`) or banner ids (`banners`) to redo just those.
+
+Texts, colours and layouts are in `banners.json`, the design in `template.html`, the demonstration data in `data.js`. The Maintenance data has the shape of the real backend (`tests/fixtures/maintenance_contract.json`). After a change in a backend answer, look at every new screenshot: an old demonstration answer shows an empty or wrong window.
 
 ## Replaced (2.1.0)
 
@@ -53,6 +55,6 @@ New subjects with no old image: feature-card-energy, feature-maintenance, featur
 
 The old iPhone and Android lock-screen pictures were drawings, not screenshots, so they were not remade. The saved charging curve, the charge-cost reminder and custom sensors and buttons have their own banners (feature-charging-curve, feature-cost-reminder and feature-custom-tiles).
 
-## Outdated in 2.1.3
+## New in 2.1.4
 
-`feature-maintenance` shows the Maintenance window of 2.1.0 (tabs Overview, Schedule, History, Setup). 2.1.3 replaced it with the summary and the Service timeline, so the banner is no longer used in the README until it is rebuilt from the current frontend with synthetic data. Other banners still show an accurate interface; the chart banners and the preconditioning schedule banner predate the 2.1.3 chart style and Intelligent Climate but remain correct.
+`feature-departure`, `feature-trips` and `feature-top-view` show the new features. `feature-trips` shows a car without a position, so no place or map is in any picture. `feature-maintenance` shows the current window and is back in the README.

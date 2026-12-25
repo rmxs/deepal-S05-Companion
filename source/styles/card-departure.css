@@ -1,0 +1,46 @@
+/* Departure (companion-departure.js): what the design kit does not have. Every tone is a design token. */
+.dpbox [data-s] { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; min-width:0; }
+.dpbox [data-s]:empty, .dpbox [data-dp-parts][hidden] { display:none; }
+.dpbox [data-s]:focus, .dpbox .hd h3:focus { outline:0; }
+.dpbox .dk-clock { width:max-content; max-width:100%; margin:6px auto 4px; }
+.dp-time { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:2px 0; }
+.dpbox .dp-time > .dk-clock { flex:0 1 auto; min-width:0; margin:0; }
+.dpbox [data-s$="-set"] { border-top:0; }
+.dp-x { margin:0; padding:0; border:0; background:none; color:inherit; font-family:inherit; text-align:start; cursor:pointer; }
+.dp-more { flex:none; margin:0 -6px; pointer-events:none; }
+.dp-more > .dk-chev { width:18px; height:18px; }
+.dp-x[aria-expanded="true"] + .dp-more > .dk-chev { transform:rotate(180deg); }
+.dpbox .dk-row { position:relative; }
+/* the whole line opens its setting, not only the words; the switch stays above it */
+.dp-x::after { content:""; position:absolute; inset:0; }
+.dpbox .dk-tg { z-index:1; }
+.dpbox [data-dp-notes] { display:grid; gap:4px; }
+.dpbox [data-dp-notes]:empty { display:none; }
+/* while a new estimate is on its way the old one steps back a little, only when it takes long enough to see */
+.dpbox [data-s="line"] { transition:opacity .2s ease; }
+.dpbox [data-soon] [data-s="line"] { opacity:.45; transition-delay:.5s; }
+.dpbox .dk-go.dp-soon:disabled { opacity:.82; }
+.dp-st { display:grid; place-items:center; flex:none; width:26px; height:26px; border-radius:50%; background:rgba(var(--dk-t), .16); color:color-mix(in srgb, rgb(var(--dk-t)) var(--cp-ink-keep, 100%), var(--primary-text-color)); }
+.dp-st > svg { --is:16px; width:16px; height:16px; }
+.dpbox .dp-line { gap:9px; padding:16px 14px 12px; }
+.dp-bar { position:relative; height:12px; overflow:hidden; border-radius:6px; background:color-mix(in srgb, var(--primary-text-color) 12%, transparent); }
+.dp-bar > i { position:absolute; top:0; bottom:0; border-radius:6px; background:rgb(var(--dk-t)); }
+.dp-bar[data-open] > i:first-child { background:linear-gradient(90deg, rgb(var(--dk-t)), rgba(var(--dk-t), .15)); }
+.dp-lab { position:relative; height:34px; font-size:12px; line-height:1.35; color:var(--cp-muted-text, var(--secondary-text-color)); }
+.dp-lab > span { position:absolute; top:0; text-align:center; white-space:nowrap; transform:translateX(-50%); }
+.dp-lab b { display:block; font-size:13px; color:var(--primary-text-color); font-variant-numeric:tabular-nums; }
+[data-dep-entry] { margin-top:12px; }
+[data-dep-entry]:empty { display:none; }
+@media (max-width:360px) { .dp-lab { font-size:11px; } .dp-lab b { font-size:12px; } .dp-time { gap:4px; } }
+@media (min-width:640px) { .box.wide.dpbox { max-width:560px; } }
+@media (prefers-reduced-motion:reduce) { .dpbox [data-s="line"] { transition:none; } }
+@media (max-width:330px) {
+  .dpbox .dk-row { gap:8px; padding-inline:9px; }
+  .dpbox .dk-x { font-size:12.8px; letter-spacing:-.01em; }
+  .dpbox .dk-x small { letter-spacing:0; }
+  .dpbox .dk-g { width:28px; height:28px; }
+  .dpbox .dk-g > svg { --is:17px; }
+  .dp-more { margin:0 -7px 0 -8px; }
+  .dp-more > .dk-chev { width:15px; height:15px; }
+  .dpbox .dk-go { padding-inline:8px; font-size:14px; }
+}

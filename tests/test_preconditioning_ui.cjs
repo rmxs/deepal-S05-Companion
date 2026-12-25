@@ -135,23 +135,20 @@ window.ready=true;
     // compact popup: the new layout, same settings and commands as the other places
     {const quick=page.locator('#quick');
       await quick.locator('.q-live,.q-go').first().waitFor();
-      assert.equal(await quick.locator('.q-tele > div').count(),3,'Cabin, target and battery strip');
+      assert.deepEqual(await quick.locator('.q-man .dk-chips .dk-chip').evaluateAll(cs=>cs.map(c=>['q-state','q-bpill','q-rep'].find(k=>c.classList.contains(k)))),['q-state','q-bpill','q-rep'],'state, battery and report under the ring');
+      assert.match(await quick.locator('.se-temp .dk-ring').textContent(),/^Target22\.0°CCabin [\d.]+ °C$/,'the ring shows the temperature Start will send and the cabin now');
       assert.equal(await quick.locator('[data-qset^="temperature:"]').count(),3,'Cool, comfort and warm presets');
       assert.deepEqual(await quick.locator('[data-qset^="duration:"]').allTextContents(),['5 min','10 min','15 min']);
       await quick.locator('[data-qset="temperature:24"]').click();
       assert.equal(await quick.locator('.se-temp').getAttribute('data-tone'),'warm');
-      {const colours=await page.evaluate(()=>{const q=document.querySelector('#quick'),c=n=>getComputedStyle(q.querySelector(n)).color,b=n=>getComputedStyle(q.querySelector(n)).backgroundColor;
-        /* a color-mix at 100 % is reported as color(srgb ...): the same colour */
-          const rgb=v=>v.startsWith('color(srgb')?'rgb('+v.slice(11,-1).split(' ').slice(0,3).map(x=>Math.round(x*255)).join(', ')+')':v;
-          return {big:rgb(c('.se-temp [data-pcc-val=temperature]')),go:q.querySelector('.q-go')?b('.q-go'):''};});
-        assert.equal(colours.big,'rgb(251, 146, 60)','the warm preset colours the temperature readout with the fixed heating colour');
-        assert.notEqual(colours.go,'rgb(251, 146, 60)','the warm preset must not repaint the Start button');}
+      assert.deepEqual(await quick.locator('[data-pcc-preset=temperature]').evaluateAll(bs=>bs.map(b=>b.getAttribute('aria-pressed'))),['false','false','true'],'the warm preset is the chosen one');
+      assert.equal(await quick.locator('.se-temp input[type=range]').getAttribute('aria-valuetext'),'24.0 °C','the slider for the keyboard says the same');
       await page.waitForFunction(()=>backend.config.default_temperature===24);
       assert.equal(await quick.locator('[data-qstep]').count(),2,'the shared temperature control has its − and + buttons');
       assert.equal(await quick.locator('.q-head').count(),0,'the popup shows its title only once');
       await quick.locator('[data-qset="temperature:21"]').click();
       await page.waitForFunction(()=>backend.config.default_temperature===21);
-      assert.equal((await quick.locator('.se-temp [data-pcc-val=temperature]').textContent()).trim(),'21.0 °C');
+      assert.equal((await quick.locator('.se-temp [data-dk-val]').textContent()).trim(),'21.0°C');
       await quick.locator('[data-qset="duration:10"]').click();
       await page.waitForFunction(()=>backend.config.default_duration===10);
       assert.equal(await quick.locator('[data-qset="duration:10"]').getAttribute('aria-pressed'),'true');
@@ -159,9 +156,12 @@ window.ready=true;
       {await page.addStyleTag({content:'.cmf{position:relative;z-index:2}.cmf::before{content:"";position:absolute;inset:-8px}.ct{display:flex}.cc{width:54px;height:54px}.sbtn{position:absolute}'});  /* the card's own rules for these old class names, which share the popup's shadow root: they hid every button under a layer */
         await page.evaluate(()=>{backend.comfort={steering_wheel:true,driver_seat:{heat:3,vent:3},passenger_seat:{heat:3,vent:3}};return views.quick.refresh();});
         const box=quick.locator('[data-comfort-start]');
+        assert.equal(await box.count(),0,'one closed line until it is opened');
+        assert.equal(await quick.locator('[data-act=cmf-toggle]').getAttribute('aria-expanded'),'false');
+        await quick.locator('[data-act=cmf-toggle]').click();
         await box.locator('[data-cm="passenger_seat:vent"]').waitFor();
         assert.equal(await quick.locator('[data-comfort-now],[data-cn]').count(),0,'no separate live box');
-        assert.equal(await box.evaluate(n=>!!n.closest('section').querySelector('[data-cmd=precondition_start]')),true,'inside the Start box, with the Start button');
+        assert.equal(await box.evaluate(n=>!!n.closest('.q-man').querySelector('[data-cmd=precondition_start]')),true,'inside the Start box, with the Start button');
         assert.doesNotMatch(await box.textContent(),/Seats & steering wheel/,'no title');
         assert.deepEqual(await box.locator('.cmf-g>span').allTextContents(),['Driver','Steering wheel','Passenger']);
         assert.equal(await box.locator('[data-cm]').count(),5);
@@ -177,12 +177,13 @@ window.ready=true;
         assert.equal(await box.locator('[data-cm=steering_wheel]').getAttribute('aria-pressed'),'true');
         const choice={driver_seat:'heat2',steering_wheel:'on',passenger_seat:'heat1'};
         await page.waitForFunction(c=>JSON.stringify(backend.config.manual_comfort)===JSON.stringify(c),choice);  // remembered for next time
+        assert.equal(await quick.locator('[data-act=cmf-toggle] .dk-v').textContent(),'Driver, Passenger, Steering wheel','the line sums up what is chosen');
         for(const width of [320,390]){
           await page.setViewportSize({width,height:900});await page.evaluate(w=>{document.getElementById('quick').style.width=w+'px';},width);
           const g=await page.evaluate(()=>comfortGeometry('#quick [data-comfort-start]'));
           for(const [k,v] of [['left',g.left],['right',g.right],['wheel',g.wheel],...g.labels.map((v,i)=>['label '+i,v])])assert(Math.abs(v)<=1,width+' px: '+k+' off by '+v.toFixed(2)+' px '+JSON.stringify(g));
           assert.equal(g.hit,true,width+' px: every button takes the tap');
-          if(width===390&&process.env.PC_SHOT)await quick.locator('section:has([data-comfort-start])').screenshot({path:process.env.PC_SHOT+'-start-390.png'});}
+          if(width===390&&process.env.PC_SHOT)await quick.locator('.q-man').screenshot({path:process.env.PC_SHOT+'-start-390.png'});}
         await page.setViewportSize({width:1280,height:900});await page.evaluate(()=>{document.getElementById('quick').style.width='440px';});
         await page.evaluate(()=>{backend.lastStart=null;backend.comfortCalls=[];});
         await quick.locator('[data-cmd=precondition_start]').click();
@@ -202,6 +203,11 @@ window.ready=true;
         await quick.locator('[data-cmd=precondition_stop]').click();
         await quick.locator('.q-go').waitFor();
         await page.evaluate(()=>{backend.comfort=undefined;return views.quick.refresh();});}
+      /* the last start failed: the popup says why, as text; the reason leaves with the next state */
+      for(const status of ['FAILED','UNKNOWN']){await page.evaluate(status=>{backend.state={status,owner:null,last_error:'The car <b>did not</b> answer'};return views.quick.refresh();},status);
+        assert.deepEqual(await quick.locator('.q-why').evaluateAll(ns=>ns.map(n=>[n.textContent,n.children.length,n.getAttribute('role')])),[['The car <b>did not</b> answer',0,'status']],status+': the reason is shown');}
+      await page.evaluate(()=>{backend.state={status:'IDLE',owner:null,last_error:'old'};return views.quick.refresh();});
+      assert.equal(await quick.locator('.q-why').count(),0,'no reason without a failure');
       await quick.locator('[data-cmd=precondition_start]').click();
       await page.waitForFunction(()=>/^\d\d:\d\d$/.test(document.querySelector('#quick .q-live [data-clock]')?.textContent||''));
       assert.equal(await quick.locator('.q-go').count(),0,'The start button is replaced by the countdown');
@@ -217,30 +223,30 @@ window.ready=true;
       assert.equal(await quick.locator('input[data-k="notify.enabled"]').count(),1,'the switch itself stays a switch');
       assert.equal(await quick.locator('input[data-k="notify.enabled"]').count(),1);
       assert.equal(await page.evaluate(()=>document.getElementById('quick').scrollWidth<=document.getElementById('quick').clientWidth+1),true,'No horizontal overflow');
-      // battery cell: one status pill (age, Low or No data) instead of the date line and the note under Start; a tap shows why
+      // battery chip: the level, and beside it why it needs attention (its age, Low or No data); a tap explains it
       {const pill=async(want)=>{await page.evaluate(()=>views.quick.refresh());
-          await page.waitForFunction(w=>{const p=document.querySelector('#quick .q-bpill');return p&&p.classList.contains(w[0])&&p.textContent.trim()===w[1];},want,{timeout:3000}).catch(()=>{});
-          return page.evaluate(()=>{const p=document.querySelector('#quick .q-bpill');return p?[['ok','warn','bad'].find(c=>p.classList.contains(c)),p.textContent.trim()]:null;});};
+          await page.waitForFunction(w=>{const p=document.querySelector('#quick .q-bpill');return p&&p.dataset.state===w[0]&&p.textContent.trim()===w[1];},want,{timeout:3000}).catch(()=>{});
+          return page.evaluate(()=>{const p=document.querySelector('#quick .q-bpill');return p?[p.dataset.state,p.textContent.trim()]:null;});};
         const saved=await page.evaluate(()=>JSON.stringify({battery:backend.config.battery,soc:backend.soc}));
         await page.evaluate(()=>{backend.config.battery.enabled=true;backend.soc=52;backend.bat={report:Date.now()/1000-12*60,fresh:true};});
-        assert.deepEqual(await pill(['ok','12 min']),['ok','12 min'],'fresh reading above the start level: green age');
+        assert.deepEqual(await pill(['ok','Battery 52%']),['ok','Battery 52%'],'fresh reading above the start level: just the level');
         await page.evaluate(()=>{backend.bat={report:Date.now()/1000-83*60,fresh:false};});
-        {const got=await pill(['warn','83 min']);assert.deepEqual(got,['warn','83 min'],'older than the validity time: yellow age '+JSON.stringify(got));}
+        {const got=await pill(['warn','Battery 52% · 83 min']);assert.deepEqual(got,['warn','Battery 52% · 83 min'],'older than the validity time: yellow age '+JSON.stringify(got));}
         assert.equal(await quick.locator('.q-go').isDisabled(),false,'an old reading does not block Start (it is refreshed first)');
         assert.doesNotMatch(await quick.textContent(),/Last battery reading/,'no battery note under Start');
-        assert.equal(await quick.locator('.q-tele [data-act=reload]').count(),1,'the refresh button stays');
+        assert.equal(await quick.locator('.dk-chips [data-act=reload]').count(),1,'the refresh button stays');
         await quick.locator('.q-bpill').click();
         assert.match(await quick.locator('.q-btip').textContent(),/Last battery reading is 83 min old\..*Older than 30 min/,'the tap explains the colour');
         await quick.locator('.q-bpill').click();assert.equal(await quick.locator('.q-btip').count(),0,'a second tap closes it');
         await page.evaluate(()=>{backend.bat={report:Date.now()/1000-3*3600-60,fresh:false};});
-        assert.deepEqual(await pill(['warn','3 h']),['warn','3 h'],'hours');
+        assert.deepEqual(await pill(['warn','Battery 52% · 3 h']),['warn','Battery 52% · 3 h'],'hours');
         await page.evaluate(()=>{backend.bat={report:Date.now()/1000-2*86400-60,fresh:false};});
-        assert.deepEqual(await pill(['warn','2 d']),['warn','2 d'],'days');
+        assert.deepEqual(await pill(['warn','Battery 52% · 2 d']),['warn','Battery 52% · 2 d'],'days');
         await page.evaluate(()=>{backend.soc=15;backend.bat={report:Date.now()/1000-120,fresh:true};});
-        assert.deepEqual(await pill(['bad','Low']),['bad','Low'],'below the minimum start level: red Low');
+        assert.deepEqual(await pill(['bad','Battery 15% · Low']),['bad','Battery 15% · Low'],'below the minimum start level: red Low');
         assert.equal(await quick.locator('.q-go').isDisabled(),true,'a fresh low reading blocks Start');
         await page.evaluate(()=>{backend.soc=null;backend.bat={report:null,fresh:false};});
-        assert.deepEqual(await pill(['bad','No data']),['bad','No data'],'no reading: red No data');
+        assert.deepEqual(await pill(['bad','Battery: No data']),['bad','Battery: No data'],'no reading: red No data');
         await page.evaluate(s=>{const o=JSON.parse(s);backend.config.battery=o.battery;backend.soc=o.soc;backend.bat=null;},saved);await page.evaluate(()=>views.quick.refresh());}
       // schedules: the main switch heads the drawer; while it is off the row shows a yellow Off and every plan is greyed and Paused
       {await page.evaluate(()=>{backend.config.schedules=[{id:'pz',name:'Work',enabled:false,repeat:'daily',days:[],time:'07:30',duration:10,temperature:21,mode:'start'}];backend.config.scheduling_enabled=false;return views.quick.refresh();});

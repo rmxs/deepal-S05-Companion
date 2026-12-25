@@ -27,6 +27,10 @@ module.exports = async page => {
     r = await range('UTC', '2026-12-07T01:00:00Z', 'week', 0); assert.equal(r.start, '2026-12-07T00:00:00.000Z', 'Monday 01:00 UTC is the first day of its week');
     r = await range('America/New_York', '2026-12-07T01:00:00Z', 'week', 0); assert.equal(r.start, '2026-11-30T05:00:00.000Z', 'but still Sunday evening in New York: the week began on 30 November');
     r = await range('UTC', '2026-12-10T12:00:00Z', 'week', -1); assert.equal(r.start, '2026-11-30T00:00:00.000Z'); assert.equal(r.end, '2026-12-06T23:59:59.999Z', 'the previous week is its whole seven days'); assert.equal(r.days, 7);
+    /* a home whose weeks start on Sunday */
+    await ev(`(()=>{const h=${C}.hass;window.__keepLocale=h.locale;h.locale={...h.locale,first_weekday:'sunday'}})()`);
+    try { r = await range('UTC', '2026-12-10T12:00:00Z', 'week', 0); assert.equal(r.start, '2026-12-06T00:00:00.000Z', 'the week starts on Sunday'); assert.equal(r.days, 5, 'Sunday to today, Thursday'); r = await range('UTC', '2026-12-06T12:00:00Z', 'week', 0); assert.equal(r.start, '2026-12-06T00:00:00.000Z', 'Sunday itself is the first day'); }
+    finally { await ev(`(()=>{${C}.hass.locale=window.__keepLocale})()`); }
     r = await range('America/New_York', '2026-03-12T12:00:00Z', 'week', -1); assert.equal(r.days, 7, 'the week of the spring-forward change still has seven day bins'); assert.equal(r.start, '2026-03-02T05:00:00.000Z');
     r = await range('UTC', '2026-12-06T10:00:00Z', 'd30', 0); assert.equal(r.start, '2026-11-07T00:00:00.000Z', 'last 30 days = 30 whole calendar days including today');
 

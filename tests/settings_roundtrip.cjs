@@ -55,7 +55,7 @@ module.exports=async function settingsRoundtrip(page){
   });
   if(process.env.SETTING_FILTER)cases=cases.filter(item=>process.env.SETTING_FILTER.split(",").includes(item.key));
   const report={settings:keys.length,flows:["companion settings"],checks:[],ui_controls:0,structured_setting_events:0};
-  const output=process.env.SETTINGS_REPORT_PATH||path.resolve(__dirname,"../SETTINGS_VALIDATION.json");
+  const output=process.env.SETTINGS_REPORT_PATH||(process.env.TEST_PICTURES?path.resolve(__dirname,"../SETTINGS_VALIDATION.json"):null);
   try{
     /* The card no longer has its own settings popup: every setting is saved and checked through the Companion dashboard. */
     for(const flow of ["backend"]){
@@ -114,7 +114,7 @@ module.exports=async function settingsRoundtrip(page){
     report.passed=true;
   }catch(error){report.passed=false;report.error=error.message;throw error;}
   finally{
-    fs.writeFileSync(output,JSON.stringify(report,null,2)+"\n");
+    if(output)fs.writeFileSync(output,JSON.stringify(report,null,2)+"\n");
     await page.evaluate(async()=>{
       const card=document.getElementById("settings-validation-card");card?._closeSheet();document.getElementById("settings-validation-host")?.remove();
       const panel=document.querySelector("deepal-companion-panel");await panel.select(window.roundtripPrevious.vehicle_id,window.roundtripPrevious.view_id);delete window.views.__settings_validation;await panel.refresh();

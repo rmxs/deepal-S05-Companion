@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/header.webp" alt="Deepal Companion 2.1.3: unified vehicle control for Deepal S05, a Home Assistant integration" width="100%"></p>
+<p align="center"><img src="docs/images/header.webp" alt="Deepal Companion 2.1.4: unified vehicle control for Deepal S05, a Home Assistant integration" width="100%"></p>
 
 
 
@@ -17,19 +17,25 @@ Deepal Companion works with [**Deepal Alternative**](https://github.com/Sunek0/h
 
 [Installation](docs/INSTALLATION.md) · [User guide](docs/USAGE.md) · [All settings](docs/SETTINGS.md) · [Preconditioning](docs/PRECONDITIONING.md) · [Notifications and Live notifications](docs/NOTIFICATIONS.md) · [Changelog](CHANGELOG.md)
 
-## What’s new in 2.1.3
+## What’s new in 2.1.4
 
 > [!IMPORTANT]
-> **Coming from 2.0.0 or a 2.0.1 beta?** Make a backup first. Since 2.1.0 your saved data uses a database format that 2.0.0 cannot open, so going back needs a backup made before the update. Use [Deepal Alternative v1.9.0](https://github.com/Sunek0/ha-deepal-alternative/releases/tag/v1.9.0) or newer. Updating from 2.1.x needs no special steps.
+> **Coming from 2.0.0 or a 2.0.1 beta?** Make a backup first. Since 2.1.0 your saved data uses a database format that 2.0.0 cannot open, so going back needs a backup made before the update. Use [Deepal Alternative v1.9.0](https://github.com/Sunek0/ha-deepal-alternative/releases/tag/v1.9.0) or newer. Updating from 2.1.x needs no special steps, but 2.1.4 upgrades the Companion database too: make a backup first if you may want to go back.
 
-- **Intelligent Climate for schedules:** warm or cool the car only when it is needed, based on the cabin temperature you choose and an activation range.
-- **Maintenance timeline:** the next service, its status and what is left, with services that fall due together grouped.
-- **A charging scene in Car View** and four new ways to show charging on the card (Above, Beside, Split, Icons).
-- **Settings search finds every setting** and opens it for you.
-- **Your Home Assistant formats everywhere:** dates, times and numbers follow your date, time and number-format preferences, independent of the language.
-- **Consistent popups and charts,** with Card margins and Popup margins starting at None for new profiles (saved choices are kept).
-- **Clearer charging:** Charge target, Charger limit and Charge plan are named and explained the same way everywhere, and a charge that happened while the car was silent is now recorded.
-- **Fixes:** no repeated “Charging complete” after a reload, Energy charts count each reading once, Car Log counts match the tiles, and the tablet card no longer overlaps at medium widths.
+- **Departure:** say once when you leave, and the car is charged and the cabin ready at that time. Your normal charge plan returns afterwards.
+- **Map and trips:** where the car is, and the trips of each day with distance, time, battery and petrol. Optional, and it also works for cars without a position.
+- **Always one active charge plan (S05):** after you save a plan from Home Assistant and the car confirms it, Companion deletes older plans that are still on, so the car does not charge at both times. Plans that are off stay. Not tried on a real car yet.
+- **One look for every window:** the windows of the card and the Control Center share the same rings, lists and buttons, in light and dark themes.
+- **Renamed sensors keep their history,** and the cost per km also uses Home Assistant's own long-term statistics.
+- **New Car View scenes:** morning, afternoon, evening and night pictures with a light circle under the car, in your theme colour when locked and orange when unlocked.
+- **A new top view:** the car stands in a parking bay, or on a day or night road while it is on, with a wall charger and cable while it is plugged in.
+- **A clearer information strip:** larger values, smaller units and smoother sideways navigation.
+- **Move through zoomed charts** with one finger, or by dragging with the mouse.
+- **Better daily petrol estimates** on plug-in hybrids, corrected when a new fuel reading arrives.
+- **Clearer charging session editor:** the same words everywhere, and clear messages after saving.
+- **Live notifications on iPhone** no longer stay on the phone after they ended, when the phone reported them late.
+- **New icon** in Home Assistant, and the **Modern Cockpit** design is removed. A card that used it shows the usual layout of its profile.
+- **Fixes:** fuel warnings appear only for the days they concern, petrol used after refuelling is counted on its day, and the charging curve shows the whole new charge again after a zoom.
 
 After updating, restart Home Assistant and refresh the dashboard (Ctrl+F5). Your settings and history are kept. See the [changelog](CHANGELOG.md) for every change and [Installation and updates](docs/INSTALLATION.md).
 
@@ -39,13 +45,14 @@ After updating, restart Home Assistant and refresh the dashboard (Ctrl+F5). Your
 
 <p align="center"><img src="docs/images/feature-vehicle-card.webp" alt="Vehicle card: range, security, climate and energy" width="100%"></p>
 
-<p align="center"><img src="docs/images/feature-mobile-experience.webp" alt="Control Center on a phone" width="100%"></p>
+<p align="center"><img src="docs/images/feature-mobile-experience.webp" alt="The card and preconditioning on a phone" width="100%"></p>
 
-<p align="center"><img src="docs/images/feature-control-center.webp" alt="Control Center overview on desktop" width="100%"></p>
+<p align="center"><img src="docs/images/feature-control-center.webp" alt="Control Center: Overview and Settings" width="100%"></p>
 
 <table>
 <tr><td width="50%"><img src="docs/images/feature-safe-commands.webp" alt="Confirmation before a command"></td><td width="50%"><img src="docs/images/feature-tyres-warnings.webp" alt="Tyre pressure and vehicle warnings"></td></tr>
 <tr><td width="50%"><img src="docs/images/feature-statistics.webp" alt="Statistics and range windows"></td><td width="50%"><img src="docs/images/feature-card-energy.webp" alt="Energy window on the card"></td></tr>
+<tr><td width="50%"><img src="docs/images/feature-top-view.webp" alt="The car from above"></td><td width="50%"><img src="docs/images/feature-trips.webp" alt="Trips of the week"></td></tr>
 </table>
 
 ### Energy, charging and costs
@@ -72,12 +79,14 @@ After updating, restart Home Assistant and refresh the dashboard (Ctrl+F5). Your
 
 ### Climate and comfort
 
+<p align="center"><img src="docs/images/feature-departure.webp" alt="Departure: charged and ready when you leave" width="100%"></p>
+
 <p align="center"><img src="docs/images/feature-preconditioning.webp" alt="Preconditioning and schedules" width="100%"></p>
 
 <p align="center"><img src="docs/images/feature-comfort-controls.webp" alt="Cabin temperature and comfort defaults" width="100%"></p>
 
 <table>
-<tr><td width="50%"><img src="docs/images/feature-battery-protection.webp" alt="Battery protection for preconditioning"></td></tr>
+<tr><td width="50%"><img src="docs/images/feature-battery-protection.webp" alt="Battery protection for preconditioning"></td><td width="50%"><img src="docs/images/feature-seats.webp" alt="Seat heating, ventilation and steering wheel"></td></tr>
 </table>
 
 ### Alerts, service and health
@@ -87,6 +96,8 @@ After updating, restart Home Assistant and refresh the dashboard (Ctrl+F5). Your
 <p align="center"><img src="docs/images/feature-quiet-hours.webp" alt="Quiet hours" width="100%"></p>
 
 <p align="center"><img src="docs/images/feature-vehicle-activity.webp" alt="Vehicle activity timeline" width="100%"></p>
+
+<p align="center"><img src="docs/images/feature-maintenance.webp" alt="Maintenance: next service, history and timeline" width="100%"></p>
 
 <p align="center"><img src="docs/images/feature-health.webp" alt="Health and diagnostics" width="100%"></p>
 
@@ -99,9 +110,8 @@ After updating, restart Home Assistant and refresh the dashboard (Ctrl+F5). Your
 <p align="center"><img src="docs/images/feature-appearance-studio.webp" alt="Card and appearance studio" width="100%"></p>
 
 <table>
-<tr><td width="50%"><img src="docs/images/feature-car-colours.webp" alt="Car paint colours"></td><td width="50%"><img src="docs/images/feature-car-skies.webp" alt="Sky and neon city backgrounds"></td></tr>
-<tr><td width="50%"><img src="docs/images/feature-themes.webp" alt="Light theme and accent colour"></td></tr>
-<tr><td width="50%"><img src="docs/images/feature-button-layouts.webp" alt="Button layouts"></td><td width="50%"><img src="docs/images/feature-seats.webp" alt="Seat heating, ventilation and steering wheel"></td></tr>
+<tr><td width="50%"><img src="docs/images/feature-car-colours.webp" alt="Car paint colours"></td><td width="50%"><img src="docs/images/feature-car-skies.webp" alt="Scenes from morning to night and the neon city"></td></tr>
+<tr><td width="50%"><img src="docs/images/feature-themes.webp" alt="Light theme and accent colour"></td><td width="50%"><img src="docs/images/feature-button-layouts.webp" alt="Button layouts"></td></tr>
 <tr><td width="50%"><img src="docs/images/feature-custom-tiles.webp" alt="Your own sensors and buttons"></td><td width="50%"><img src="docs/images/feature-data-management.webp" alt="Export, backup and restore"></td></tr>
 </table>
 
@@ -139,11 +149,13 @@ A change in either place is saved once and seen in the other, per Home Assistant
 - Vehicle diagnostics, selectable warning indicators and custom sensor tiles.
 - **Range window:** tap the range number for your real range on a full battery, kilometres per 1 % of battery and energy per 100 km, with a 7 day, 30 day or 12 month chart.
 - Statistics window for number tiles: chart for 7 days, 30 days or 12 months, with distance, fuel used, last refuel and temperature range.
-- **Charge plan:** set the charging schedule (start, end or **Until full**) from the Energy tile or a Charge plan tile, with a check in **Health**.
-- **Car logs:** plain-language list of locks, doors, windows, charging, warnings and preconditioning, grouped by day, with filters.
-- Car View with five paint colours, three wheel choices, 3/4 or top views, a **Car side** setting that mirrors the 3/4 picture, and a neon city background that follows the time of day.
+- **Charge plan:** set the charging schedule (start, end or **Until full**) from the Energy tile or a Charge plan tile, with a check in **Health**. One plan is active at a time.
+- **Departure:** one time for your next trip; Companion plans the charge, the cabin and the driver seat for it, then your usual plan returns.
+- **Trips:** every trip with its time, distance, battery and petrol, by day and week, with or without a position.
+- **Car logs:** one day at a glance: a row for each part of the car (unlocked, doors, windows, trunk, driving, charging, warnings), and a tap on a time says what happened there.
+- Car View with five paint colours, three wheel choices, 3/4 or top views, a **Car side** setting that mirrors the 3/4 picture, and a background that stays plain black, shows one fixed scene, or follows the time of day (morning, afternoon, evening and night, or the neon city).
 - Vehicle images that reflect doors, windows, bonnet, tailgate, lights and charging state.
-- **Vehicle location:** the car on Home Assistant's own map, either embedded on the Overview, expandable, as a popup button or inside the vehicle image. It needs a location source that supplies coordinates (the Deepal Alternative `device_tracker`, or another `device_tracker` you point it at), and Home Assistant zones for Home, Work and your own places. No address lookup and no outside service. See [Vehicle location](docs/VEHICLE_LOCATION.md) for the limits.
+- **Map and trips, the map:** the car on Home Assistant's own map, either embedded on the Overview, expandable, as a popup button or inside the vehicle image. It needs a location source that supplies coordinates (the Deepal Alternative `device_tracker`, or another `device_tracker` you point it at), and Home Assistant zones for Home, Work and your own places. No address lookup and no outside service. See [Map and trips](docs/VEHICLE_LOCATION.md) for the limits.
 
 ### Make the card your own
 
@@ -167,7 +179,8 @@ A change in either place is saved once and seen in the other, per Home Assistant
 - **Charge target** (the level you want), **Charger limit** (Companion stops your own charger at that target) and **Charge plan** (when the car may charge). They are three different controls and each has its own window.
 - Automatic charging-session recording while dashboards are closed.
 - A permanent charging archive containing sessions, saved prices and available charging curves.
-- Weekly (default) and monthly battery history, with fuel history on plug-in hybrids, and previous-period navigation.
+- **Today** at a glance: battery, range in days of your usual driving, charges that need a price, this month's cost and the last 7 days.
+- History by week, month or your own dates, with fuel history on plug-in hybrids.
 - Refuelling detection on plug-in hybrids: detected from the fuel-volume sensor and confirmed on the card with litres and the amount paid, plus a fuel history and average price per litre. Estimates only; no car requests are sent.
 - Daily distance, charged energy, estimated battery use and petrol use in litres from recorded fuel-volume decreases. Before the fuel volume sensor had readings, litres are worked out from the fuel level (%) times the tank size (the Fuel tank capacity setting, 51 L when not set).
 - Smooth charging-current curves with changed-reading dots, touch/keyboard inspection, Low/High current and battery percentages when recorded.
@@ -317,7 +330,7 @@ Use **Settings → Data management** to import available Recorder charges, expor
 - [Step-by-step user guide](docs/USAGE.md)
 - [Complete settings reference](docs/SETTINGS.md)
 - [Preconditioning](docs/PRECONDITIONING.md)
-- [Vehicle location](docs/VEHICLE_LOCATION.md)
+- [Map and trips](docs/VEHICLE_LOCATION.md)
 - [Phone alerts and Live notifications](docs/NOTIFICATIONS.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Backend manual: integration and vehicle settings](docs/BACKEND_MANUAL.md)

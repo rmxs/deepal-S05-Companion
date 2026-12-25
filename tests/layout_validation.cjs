@@ -34,6 +34,6 @@ module.exports=async page=>{
     }
   }
   await cc.close(page).catch(()=>{});
-  fs.writeFileSync(path.resolve(__dirname,"../LAYOUT_VALIDATION.json"),JSON.stringify(report,null,2)+"\n");
+  if(process.env.TEST_PICTURES)fs.writeFileSync(path.resolve(__dirname,"../LAYOUT_VALIDATION.json"),JSON.stringify(report,null,2)+"\n");
   console.log("PASS: 18 responsive layouts, including 360/390/430 px mobile widths.");
 };

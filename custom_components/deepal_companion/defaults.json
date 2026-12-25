@@ -44,9 +44,14 @@
     "flash",
     "honk",
     "find",
-    "location"
+    "location",
+    "departure",
+    "trips"
   ],
-  "buttons_hidden": [],
+  "buttons_hidden": [
+    "departure",
+    "trips"
+  ],
   "top_buttons": [
     "bell",
     "view",

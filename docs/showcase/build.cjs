@@ -42,8 +42,8 @@ async function banners() {
       /* the hero's car is the app's own layered artwork, read in place */
       /* the far-side doors sit behind the body (the card clips them), so only the near side is stacked over the base */
       const iso = path.join(root, 'custom_components', 'deepal_companion', 'frontend', 'images', 'iso');
-      const car = banner.car && ['base', 'trunk_closed', 'hood_closed', '~window_rear_left_closed', 'door_rear_left_closed', '~window_front_left_closed', 'door_front_left_closed']
-        .map(layer => pathToFileURL(path.join(iso, layer[0] === '~' ? 'common' : banner.car, layer.replace('~', '') + '.webp')).href);
+      const car = banner.car && JSON.parse(fs.readFileSync(path.join(SHOTS, 'car-layers.json'), 'utf8')) /* the card's own layers, in its own order */
+        .map(layer => pathToFileURL(path.join(iso, layer)).href);
       await page.evaluate(b => window.render(b), { ...banner, car, shots: banner.shots.map(s => ({ ...s, src: pathToFileURL(path.join(SHOTS, s.src + '.png')).href })) });
       const file = path.join(OUT, (banner.file || 'feature-' + banner.id) + '.webp');
       fs.writeFileSync(file, await toWebp(page, await page.screenshot(), 0.92));

@@ -12,7 +12,7 @@ has no such table, so a BEV never uses the severe one: `severe_supported()` keep
 never borrow a PHEV severe interval. Every interval, normal or severe, is measured on the total odometer (the owner's
 established policy), never on fuel kilometres.
 
-User-approved interpretation (NOT a manufacturer clarification): the manual's warning box says the gear oils, cabin air filter,
+Owner decision (NOT a manufacturer clarification): the manual's warning box says the gear oils, cabin air filter,
 condenser and evaporator are decided by distance alone, while the tables and the oil texts give years as well. The owner chose
 time only for them: rear reduction gear oil 60 months (BEV), front reduction gear oil of an AWD BEV 36 months, front electric
 transmission oil of a PHEV 36 months, cabin air filter 12 months, A/C condenser and evaporator cleaning 12 months. Their
@@ -67,11 +67,11 @@ PRESETS = [
     _item("electric_drivetrain", "Electric drivetrain", "drivetrain", [_I], BOTH, _STD,
           note="Drive system connections, earthing and mounting bolts, cooling system, gearbox surface and breather."),
     _item("rear_reducer_oil", "Rear reduction gear oil", "drivetrain", [_R], [BEV], _s(None, 60), time_only=True,
-          note="Manual: every 5 years or 100,000 km. User-approved time-only interpretation: 60 months."),
+          note="Manual: every 5 years or 100,000 km. Counted by time only: 60 months."),
     _item("front_reducer_oil_awd", "Front reduction gear oil (AWD)", "drivetrain", [_R], [BEV], _s(None, 36), time_only=True, awd=True,
-          note="Manual: every 3 years or 60,000 km, four-wheel-drive models only. User-approved time-only interpretation: 36 months."),
+          note="Manual: every 3 years or 60,000 km, four-wheel-drive models only. Counted by time only: 36 months."),
     _item("front_em_transmission_oil", "Front electric transmission oil", "drivetrain", [_R], [PHEV], _s(None, 36), time_only=True,
-          note="Manual: every 3 years or 60,000 km. User-approved time-only interpretation: 36 months."),
+          note="Manual: every 3 years or 60,000 km. Counted by time only: 36 months."),
     # High-voltage system
     _item("hv_wiring", "High-voltage wiring", "high_voltage", [_I], BOTH, _STD,
           note="Connection bolts and terminals, harness surface."),
@@ -101,11 +101,11 @@ PRESETS = [
     _item("electrical_lighting", "Electrical connections and lighting", "electrical", [_I], BOTH, _s(40000, 24)),
     # Air conditioning
     _item("cabin_filter", "Cabin air filter", "climate", [_I, _R], BOTH, _s(None, 12), time_only=True, resets=["replaced"],
-          note="Manual table: inspect or replace at every service. User-approved time-only interpretation: 12 months."),
+          note="Manual table: inspect or replace at every service. Counted by time only: 12 months."),
     _item("ac_condenser", "A/C condenser", "climate", [_C], BOTH, _s(None, 12), time_only=True,
-          note="Manual: cleaning recommended every 12 months or 20,000 km. User-approved time-only interpretation: 12 months."),
+          note="Manual: cleaning recommended every 12 months or 20,000 km. Counted by time only: 12 months."),
     _item("ac_evaporator", "A/C evaporator", "climate", [_C], BOTH, _s(None, 12), time_only=True,
-          note="Manual: cleaning recommended every 12 months or 20,000 km. User-approved time-only interpretation: 12 months."),
+          note="Manual: cleaning recommended every 12 months or 20,000 km. Counted by time only: 12 months."),
     _item("ac_system", "Air conditioning system", "climate", [_I], BOTH, _s(40000, 24),
           note="Refrigerant quantity, compressor, dryer, refrigerant pipes and connections."),
     # Cooling

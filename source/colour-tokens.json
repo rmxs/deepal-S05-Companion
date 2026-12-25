@@ -1,5 +1,5 @@
 {
-  "_note": "Single source of the colours. Status colours: [R,G,B]. accents: the card's theme colour options (dark/light shade, text colour on it, hue shift and optional saturation for the baked green charging images). product: the fixed identity tone of a feature family ([dark R,G,B], [light R,G,B]); it never follows the selected accent. series: data-series colours as [light, dark] CSS colours (light-dark pairs). Edit here, then run npm run build; scripts/build-tokens.cjs writes them into the card, the panel, the Costs page and the Control Center.",
+  "_note": "Single source of the colours. Status colours: [R,G,B]. accents: the card's theme colour options (dark/light shade, text colour on it, hue shift and optional saturation for the baked green charging images). product: the fixed identity tone of a feature family ([dark R,G,B], [light R,G,B]); it never follows the selected accent. series: data-series colours as [light, dark] CSS colours (light-dark pairs). onLight: the status shades (and the green theme colour) for text in the card's windows on a light theme, at least 4.5:1 on white. Edit here, then run npm run build; scripts/build-tokens.cjs writes them into the card, the panel, the Costs page and the Control Center.",
   "ok": [
     52,
     211,
@@ -9,6 +9,11 @@
     250,
     204,
     21
+  ],
+  "warnlock": [
+    249,
+    115,
+    22
   ],
   "bad": [
     248,
@@ -20,6 +25,13 @@
     173,
     255
   ],
+  "onLight": {
+    "ok": [4, 120, 87],
+    "warn": [146, 84, 0],
+    "warnlock": [178, 70, 8],
+    "bad": [190, 32, 46],
+    "info": [37, 88, 200]
+  },
   "product": {
     "charge": [
       [45, 212, 170],
@@ -56,6 +68,7 @@
   },
   "series": {
     "drive": ["#2457c5", "#82acff"],
+    "trip": ["#8a3fb0", "#c792ea"],
     "parked": ["#768391", "#8693a5"],
     "fuel": ["#6d3fd1", "#b79cff"],
     "free": ["#087f5b", "#34e5a4"],

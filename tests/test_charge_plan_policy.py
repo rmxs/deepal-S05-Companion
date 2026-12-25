@@ -92,36 +92,25 @@ class PlanPolicy(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, [("deepal", "set_charge_schedule",
                                   {"start_time": "23:30", "end_time": "07:30", "enabled": False})])
 
-    async def test_a_fixed_window_never_uses_the_fallback(self):
-        calls = await save({"start_time": "07:00", "end_time": "09:00", "enabled": True})
-        self.assertEqual(calls[0][2]["end_time"], "09:00")
+    async def test_valid_windows_are_sent_as_chosen(self):
+        """A fixed window never uses the fallback end, whatever its length or side of midnight."""
+        for name, start, end in (("inside one day", "07:00", "09:00"), ("overnight", "23:50", "00:20"), ("the longest, 1435 minutes", "00:00", "23:55")):
+            with self.subTest(name):
+                calls = await save({"start_time": start, "end_time": end, "enabled": True})
+                self.assertEqual(calls[0][2]["end_time"], end)
 
-    async def test_a_five_minute_plan_is_valid(self):
-        calls = await save({"start_time": "07:00", "end_time": "07:05", "enabled": True})
-        self.assertEqual(calls[0][2], {"start_time": "07:00", "end_time": "07:05", "enabled": True})
+    async def test_a_thirty_minute_plan_is_valid(self):
+        calls = await save({"start_time": "23:45", "end_time": "00:15", "enabled": True})
+        self.assertEqual(calls[0][2], {"start_time": "23:45", "end_time": "00:15", "enabled": True})
 
-    async def test_four_minutes_is_refused_with_the_minimum_message(self):
-        with self.assertRaises(ValueError) as raised:
-            await save({"start_time": "07:00", "end_time": "07:04", "enabled": True})
-        self.assertIn("at least 5 minutes", str(raised.exception))
-
-    async def test_equal_times_have_their_own_message(self):
-        with self.assertRaises(ValueError) as raised:
-            await save({"start_time": "07:00", "end_time": "07:00", "enabled": True})
-        self.assertIn("different from the start time", str(raised.exception))
-
-    async def test_an_overnight_window_is_valid(self):
-        calls = await save({"start_time": "23:50", "end_time": "00:20", "enabled": True})
-        self.assertEqual(calls[0][2]["end_time"], "00:20")
-
-    async def test_the_longest_window_is_1435_minutes(self):
-        calls = await save({"start_time": "00:00", "end_time": "23:55", "enabled": True})
-        self.assertEqual(calls[0][2]["end_time"], "23:55")
-
-    async def test_1436_minutes_is_refused(self):
-        with self.assertRaises(ValueError) as raised:
-            await save({"start_time": "00:00", "end_time": "23:56", "enabled": True})
-        self.assertIn("at most 1435 minutes", str(raised.exception))
+    async def test_refused_windows_have_their_own_message(self):
+        """The Deepal app and Deepal Alternative refuse them too, so nothing is sent."""
+        for name, start, end, message in (("29 minutes", "07:00", "07:29", "at least 30 minutes"), ("equal times", "07:00", "07:00", "different from the start time"),
+                                          ("1436 minutes", "00:00", "23:56", "at most 1435 minutes")):
+            with self.subTest(name):
+                with self.assertRaises(ValueError) as raised:
+                    await save({"start_time": start, "end_time": end, "enabled": True})
+                self.assertIn(message, str(raised.exception))
 
     async def test_until_full_needs_no_end_and_no_duration_check(self):
         calls = await save({"start_time": "07:00", "end_time": "07:01", "enabled": True, "until_full": True})
@@ -151,7 +140,7 @@ class ClockText(unittest.TestCase):
     def test_real_times_still_work(self):
         self.assertEqual(plan_health.plan_gap("23:50", "00:20"), 30)
         self.assertEqual(plan_health.plan_gap("07:00", "07:05"), 5)
-        self.assertEqual(plan_health.plan_window_error("07:00", "07:05"), "")
+        self.assertEqual(plan_health.plan_window_error("07:00", "07:30"), "")
 
     def test_the_transport_end_is_never_a_shown_end(self):
         described = plan_health.describe_plan("on", "07:00", None, "on", [], True)

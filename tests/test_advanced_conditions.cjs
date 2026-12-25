@@ -44,5 +44,12 @@ const assert = require("assert"), path = require("path"), {pathToFileURL} = requ
   assert(def.checks.find((c) => c.label === "Power status is off").show.includes("changed"), "values say when the sensor last changed");
   const unparked = NF.localRules(hass, {prefix: "s05", notify: {events: {unlocked: {parked: false}}}}).find((r) => r.preset === "unlocked");
   assert.equal(unparked.checks.length, 1, "not parked: only the situation");
+  /* climate is a part of the comfort alert, also on a car without seat or wheel heating, and never because of a remote start (15 minutes) */
+  assert(!NF.EV.climate, "no separate climate alert");
+  const comfort = (list, delay) => NF.localRules({states: Object.fromEntries(list.map((e) => [e, {state: "off"}]))}, {prefix: "s05", notify: {events: {comfort: {delay}}}}).find((r) => r.preset === "comfort");
+  assert(comfort(["binary_sensor.s05_climate_on"], 10).condition.includes("is_state('binary_sensor.s05_climate_on', 'on') and (states.binary_sensor.s05_climate_on is not none and (now() - states.binary_sensor.s05_climate_on.last_changed).total_seconds() >= 600)"), "10 minutes before the alert's own 10: 20 in all");
+  assert(comfort(["climate.s05_cabin_climate"], 30).condition.includes("states('climate.s05_cabin_climate') not in ['off', 'unavailable', 'unknown'] and (states.climate.s05_cabin_climate is not none and (now() - states.climate.s05_cabin_climate.last_changed).total_seconds() >= 0)"), "a car without the running sensor");
+  assert(!comfort(["number.s05_front_left_seat_heating_level"], 10).condition.includes("climate"), "a car without climate readings");
+  assert(!comfort(["sensor.s05_power_status"], 10), "a car with none of them has no such alert");
   console.log("advanced conditions: ok");
 })().catch((e) => { console.error(e); process.exit(1); });

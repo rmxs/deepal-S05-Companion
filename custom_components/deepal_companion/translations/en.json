@@ -108,5 +108,30 @@
         "awd": "Four-wheel drive (AWD)"
       }
     }
+  },
+  "issues": {
+    "archive_damaged": {
+      "title": "Companion database cannot be read",
+      "description": "The Companion database file cannot be read, so Companion did not start. The file was not changed. Restore a Home Assistant backup that contains it, then restart Home Assistant."
+    },
+    "archive_newer": {
+      "title": "Companion database is from a newer version",
+      "description": "The Companion database was written by a newer Companion version, so Companion did not start. The file was not changed. Install the newer version again, or restore an older backup."
+    },
+    "archive_busy": {
+      "title": "Companion database cannot be opened now",
+      "description": "The Companion database is in use or cannot be reached. Home Assistant tries again by itself. If this stays, check the free disk space and restart Home Assistant."
+    }
+  },
+  "exceptions": {
+    "archive_damaged": {
+      "message": "The Companion database file cannot be read, so Companion did not start. The file was not changed. Restore a Home Assistant backup that contains it, then restart Home Assistant."
+    },
+    "archive_newer": {
+      "message": "The Companion database was written by a newer Companion version, so Companion did not start. The file was not changed. Install the newer version again, or restore an older backup."
+    },
+    "archive_busy": {
+      "message": "The Companion database is in use or cannot be reached. Home Assistant tries again by itself. If this stays, check the free disk space and restart Home Assistant."
+    }
   }
 }

@@ -1,112 +1,52 @@
+  let todayView=false;
   if(get()?.companionRequest&&!options.chartOnly){
+    const MODES=[["today",T("Today")],["energy",T("History")],["costs",T("Costs")]];
     const tabs=document.createElement("div");tabs.className="en-cost-tabs";
-    tabs.innerHTML='<button data-en-mode="energy" aria-pressed="true">'+esc(T("Energy"))+'</button><button data-en-mode="costs" aria-pressed="false">'+esc(T("Costs"))+'</button>';
+    todayView=true;costs.ownTab=true; /* prices and their profiles have their own tab: History shows no second cost summary */
+    if(card._compOpenCosts){card._compOpenCosts=false;costView=true;todayView=false;}
+    const now=()=>costView?"costs":todayView?"today":"energy";
+    tabs.innerHTML=MODES.map(([key,label])=>'<button data-en-mode="'+key+'" aria-pressed="'+(key===now())+'">'+esc(label)+'</button>').join("");
     d.insertBefore(tabs,body());
-    if(card._compOpenCosts){card._compOpenCosts=false;costView=true;tabs.querySelectorAll("button").forEach(n=>n.setAttribute("aria-pressed",String(n.dataset.enMode==="costs")));}
-    /* The Costs tab ends with Charging profiles & tariffs. That editor belongs to the Energy tab, so the panel switches
-       there first and opens it in place. */
-    d.addEventListener("click",async event=>{
-      if(!costView||!event.target.closest?.('[data-cc="profiles"][data-cc-tab="energy"]'))return;
-      event.preventDefault();
-      if(costs.dirty||costs.saving){
-        costs.message=T("Save or close the location editor first.");const status=costs.editorNode?.querySelector("[role=status]");
-        if(status){status.hidden=false;status.textContent=costs.message;}return;
-      }
-      /* where to come back to: the same tab, the same period and the same place in the list */
-      costs.returnTo={scroll:body()?.scrollTop||0};
-      costView=false;
-      tabs.querySelectorAll("button").forEach(n=>n.setAttribute("aria-pressed",String(n.dataset.enMode==="energy")));
-      body().innerHTML=LOAD();
-      await run(true,true);
-      if(costView||!d.isConnected||costs.disposed)return;
-      costs.editor="profiles";costs.renderEditor();
-    });
-    tabs.addEventListener("click",event=>{
-      const button=event.target.closest("[data-en-mode]");if(!button)return;
-      if(costs.dirty||(button.dataset.enMode==="costs"&&costs.editor==="profiles"&&(costs.autoTimer||costs.saving))){costs.message=T("Save or close the location editor first.");const status=costs.editorNode?.querySelector("[role=status]");if(status){status.hidden=false;status.textContent=costs.message;}return;}
-      costView=button.dataset.enMode==="costs";
-      if(costView&&costs.editor==="profiles")costs.editor=null; /* Charging profiles live on the Energy tab only */
-      if(!costView)costs.returnTo=null;
-      tabs.querySelectorAll("button").forEach(n=>n.setAttribute("aria-pressed",String(n===button)));
-      body().innerHTML=LOAD();run(true,true);
-    });
-    /* Closing the profiles editor that the Costs tab opened returns there, at the period and place it was left */
-    costs.onEditorClosed=what=>{
-      const back=costs.returnTo;if(what!=="profiles"||!back)return;
-      costs.returnTo=null;costView=true;costs.editor=null;
-      tabs.querySelectorAll("button").forEach(n=>n.setAttribute("aria-pressed",String(n.dataset.enMode==="costs")));
-      body().innerHTML=LOAD();
-      run(true,true).then(()=>{if(d.isConnected&&!costs.disposed)requestAnimationFrame(()=>{const box=body();if(box&&!costs.disposed)box.scrollTop=back.scroll||0;});});
+    const busySay=()=>{costs.message=T("Save or close the location editor first.");const status=costs.editorNode?.querySelector("[role=status]");if(status){status.hidden=false;status.textContent=costs.message;}};
+    /* false while something typed would be lost: the tab stays and says so */
+    const show=mode=>{
+      if(costs.dirty||costs.saving||(costs.editor==="profiles"&&costs.autoTimer)){busySay();return false;}
+      if(costView&&mode!=="costs"&&refuelTyped())return false;
+      costView=mode==="costs";todayView=mode==="today";
+      costs.editor=null;costs.message="";drOpen=false;drEditor?.destroy();drEditor=null;selT=null;
+      tabs.querySelectorAll("button").forEach(n=>n.setAttribute("aria-pressed",String(n.dataset.enMode===mode)));
+      dropZooms(body());body().innerHTML=LOAD();run(true,true);return true;
     };
+    tabs.addEventListener("click",event=>{const button=event.target.closest("[data-en-mode]");if(button)show(button.dataset.enMode);});
+    /* Today's shortcuts: a tab, one price editor in Costs, the Add refuelling form, or one of the user's profiles on a charge */
+    d.addEventListener("click",async event=>{
+      if(!todayView)return;
+      const b=event.target.closest?.("[data-td-go],[data-td-price],[data-td-add],[data-td-assign]");if(!b||b.disabled)return;
+      event.preventDefault();
+      if(b.dataset.tdGo){if(b.dataset.tdGo==="costs"){costs.pending={kind:"list"};custom=null;period=b.dataset.tdPeriod||"month";off=0;}show(b.dataset.tdGo);return;}
+      if(b.dataset.tdPrice){costs.pending={kind:b.dataset.tdPrice,id:b.dataset.id};showDay(Number(b.dataset.t));show("costs");return;}
+      if("tdAdd" in b.dataset){costs.pending={kind:"add"};show("costs");return;}
+      const box=b.closest(".td-price"),say=text=>{const p=box?.querySelector(".td-say");if(p){p.hidden=!text;p.textContent=text||"";}};
+      if(box?._busy)return;box._busy=true;say("");
+      const buttons=[...box.querySelectorAll("button")];buttons.forEach(n=>n.disabled=true);b.setAttribute("aria-busy","true");
+      try{
+        await get().companionRequest("charge_profile_assign",{session_id:b.dataset.id,profile_id:b.dataset.tdAssign});
+        await costs.load();card._loadRemote?.(); /* the card's own reminder follows at once */
+        if(d.isConnected&&todayView)await run(false,true);
+      }catch(error){say(tError(error?.message||String(error)));}
+      finally{box._busy=false;b.removeAttribute("aria-busy");buttons.forEach(n=>n.disabled=false);}
+    });
   }
-  /* costs tab timeline: month navigator and the tap/keyboard read-out of the cost-per-week chart */
+  /* costs tab timeline: the tap/keyboard read-out of the cost chart */
   const cctShow=(g)=>{const tip=g?.closest('.cct-chart')?.querySelector('.cct-tip');if(!tip)return;tip.textContent=g.dataset.tip||'';tip.hidden=!g.dataset.tip;g.closest('svg').querySelectorAll('[data-cct-week]').forEach(n=>n.classList.toggle('on',n===g));};
   d.addEventListener("click",event=>{
     const week=event.target.closest?.('[data-cct-week]');if(week){cctShow(week);return;}
-    const button=event.target.closest?.('[data-cct-month]');if(!button||button.disabled||!costView)return;
-    if(costs.dirty){const status=d.querySelector(".cc-editor [role=status]");if(status){status.hidden=false;status.textContent=T("Save or close the editor before changing dates.");}return;}
-    /* an open refuelling editor or Add form with typed values keeps the month: changing it would drop what was typed */
-    if([...d.querySelectorAll(".fh-x .fh-edit input")].some(input=>input.value!==input.defaultValue)){const status=d.querySelector(".fh-x [data-fh-status]");if(status){status.hidden=false;status.setAttribute("role","status");status.textContent=T("Save or close the editor before changing dates.");}return;}
-    const view=window.__DEEPAL_COMPANION_FUEL?.view(card);if(view)view.month=Number(button.dataset.cctMonth);
-    startPeriodLoading();run(true,true);
+    /* anywhere on a charge row opens what its pencil opens */
+    const row=costView&&event.target.closest?.('.cct-c[data-charge]');if(row&&!event.target.closest("button"))row.querySelector('[data-cc="session"]')?.click();
   });
   d.addEventListener("keydown",event=>{
     const week=event.target.closest?.('[data-cct-week]');if(!week)return;
     if(event.key==="Enter"||event.key===" "){event.preventDefault();cctShow(week);return;}
     if(!["ArrowLeft","ArrowRight"].includes(event.key))return;event.preventDefault();
     const all=[...week.closest('svg').querySelectorAll('[data-cct-week]')],i=Math.max(0,Math.min(all.length-1,all.indexOf(week)+(event.key==="ArrowRight"?1:-1)));all[i].focus();cctShow(all[i]);
-  });
-  /* ── Costs tab: the shared custom date range (frontend/date-range.js) ──
-     Custom opens the same calendar as the Energy popup. The applied window drives every number of the tab and is saved in
-     its own place per user, vehicle and workspace (`cardcosts`), apart from the month of All sessions. */
-  const costVehKey=()=>card._c?.prefix||"s05";
-  const costDrReady=()=>window.__DEEPAL_COMPANION_DATE_RANGE?Promise.resolve(window.__DEEPAL_COMPANION_DATE_RANGE):import("/deepal_companion/frontend/date-range.js?v=2.1.2&rev=20261212-07").then(()=>window.__DEEPAL_COMPANION_DATE_RANGE).catch(()=>null);
-  const costDrCss=()=>{const M=window.__DEEPAL_COMPANION_DATE_RANGE;if(!M||d.querySelector("style[data-dr]"))return;const s=document.createElement("style");s.dataset.dr="1";s.textContent=M.CSS;d.append(s);};
-  const costLang=()=>get()?.locale?.language||get()?.language||"en";
-  const costSay=text=>{const status=d.querySelector(".cc-editor [role=status]")||d.querySelector("[data-cct-status]");if(status){status.hidden=false;status.textContent=text;}};
-  const costPaintNav=()=>{const nav=body()?.querySelector(".cct-nav"),tl=costs.tl;if(!nav||!tl)return;nav.innerHTML=costNav(tl,{...(costs.ctx||{}),lang:costLang()});costMountRange();};
-  /* mounted after every render of the tab while the editor is open; nothing is requested until Apply */
-  const costMountRange=()=>{
-    const tl=costs.tl,host=body()?.querySelector("[data-dr-host]");
-    costs.drEditor?.destroy();costs.drEditor=null;
-    if(!costs.drOpen||!host||!tl)return false;
-    const M=window.__DEEPAL_COMPANION_DATE_RANGE;if(!M){costs.drOpen=false;return false;}
-    costDrCss();
-    const cur=costs.range;
-    costs.drEditor=M.editor(host,{t:T,lang:costLang(),tz:K.haFmt(get()).timeZone,fmt:K.haFmt(get()),from:(cur||costs.lastRange)?.from||"",to:(cur||costs.lastRange)?.to||"",
-      onCancel:()=>{costs.drOpen=false;costs.drEditor=null;if(tl)tl.editor=false;costPaintNav();},
-      onApply:async(from,to)=>{
-        try{
-          const w=await M.resolve(get(),from,to);if(!d.isConnected||costs.disposed)return false;
-          costs.range={from:w.from,to:w.to,start:w.start*1000,end:w.end*1000,days:w.days};
-          costs.lastRange={from:w.from,to:w.to}; /* Custom opens these dates again after Monthly */
-          costs.drOpen=false;costs.drEditor=null;if(tl)tl.editor=false;
-          M.save(get(),costVehKey(),"cardcosts",{mode:"custom",from:w.from,to:w.to});
-          startPeriodLoading();run(true,true);return true;
-        }catch(error){return {error:tError(error?.message||String(error))};}
-      }});
-    costs.drEditor?.focus();
-    return true;
-  };
-  d.addEventListener("click",event=>{
-    if(!costView)return;
-    const mode=event.target.closest?.("[data-cct-mode]");
-    if(mode){
-      event.stopImmediatePropagation(); /* the Energy tab's own date handler never sees this click */
-      if(costs.dirty||costs.saving){costSay(T("Save or close the location editor first."));return;}
-      const want=mode.dataset.cctMode;
-      if(want==="custom"&&costs.drOpen)return;
-      costDrReady().then(M=>{
-        if(!M||!d.isConnected||costs.disposed)return;
-        if(want==="custom"){costs.drOpen=true;if(costs.tl)costs.tl.editor=true;costPaintNav();return;}
-        costs.drOpen=false;costs.drEditor?.destroy();costs.drEditor=null;if(costs.tl)costs.tl.editor=false;
-        if(costs.range){costs.range=null;M.save(get(),costVehKey(),"cardcosts",M.withLast({mode:"month"},costs.lastRange));startPeriodLoading();run(true,true);}
-        else costPaintNav();
-      });
-      return;
-    }
-    if(event.target.closest?.("[data-dr-edit]")){
-      event.stopImmediatePropagation();
-      costDrReady().then(()=>{if(costs.disposed)return;costs.drOpen=true;if(costs.tl)costs.tl.editor=true;costPaintNav();});
-    }
   });

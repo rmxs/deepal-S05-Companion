@@ -18,7 +18,10 @@ class DeepalS05Settings extends HTMLElement {
   }
   get cfg() { return this._cfg; }
   /* readOnly: a user who cannot change the shared card profile (the backend allows config_patch to administrators only) sees the settings but never sends a change. */
-  _emit(p) { if (this.readOnly) return; this.onPatch && this.onPatch(p); }
+  _emit(p) {
+    if (this.readOnly) return;
+    if ("buttons" in p !== "buttons_hidden" in p) p = { buttons: [...this._cfg.buttons], buttons_hidden: [...this._cfg.buttons_hidden], ...p }; /* saved together: the list says which buttons it knows (OPTIONAL_BUTTONS) */
+    this.onPatch && this.onPatch(p); }
   _setTab(t) { this._tabRequest=(this._tabRequest||0)+1;this._tabLoading=false;this.tab=t;this.onTab&&this.onTab(t);this._render(); }
   async _navigateTab(t){
     if(t===this.tab&&!this._tabLoading)return;
@@ -56,7 +59,7 @@ class DeepalS05Settings extends HTMLElement {
     return `<div class="tabbar"><button class="tn l" data-tn="-1" aria-label="Previous tabs" hidden>${ico("chevr")}</button><div class="tabs">${T.map(([k, l, i]) => `<button data-tab="${k}" class="${this.tab === k ? "on" : ""}">${ico(i)}<span>${l}</span></button>`).join("")}</div><button class="tn r" data-tn="1" aria-label="Next tabs" hidden>${ico("chevr")}</button></div>`;
   }
   _sortKey(kind) { return {sec:'order',top:'top_buttons',info:'info_order',info_custom:'info_custom'}[kind]||'buttons'; }
-  _orderList(all, order, hidden, labelOf, kind, unused = []) {
+  _orderList(all, order, hidden, labelOf, kind, unused = [], why = "Not used by this card design") {
     let pos = 0;
     /* Sections: Status is its own tile right after the Vehicle image tile (no number, no handle, no arrows). It follows the image and is greyed out, with its switch disabled, while the image is off; its saved value is kept. */
     const sec = kind === "sec", items = sec ? order.filter((x) => x !== "status") : order;
@@ -65,7 +68,7 @@ class DeepalS05Settings extends HTMLElement {
     return `<div class="list cols">${items.map((id, i) => {
       const off = hidden.includes(id), un = unused.includes(id);
       pos++;
-      return `<div class="row ${off ? "off" : ""} ${un ? "unused" : ""}" data-dk="${kind}" data-id="${esc(id)}"${un ? ` title="${esc(T("Not used by this card design"))}"` : ""}><i class="grip" aria-hidden="true" title="${T("Drag to reorder")}"></i><b class="pos" aria-hidden="true">${pos}</b><span>${esc(labelOf(id))}</span>
+      return `<div class="row ${off ? "off" : ""} ${un ? "unused" : ""}" data-dk="${kind}" data-id="${esc(id)}"${un ? ` title="${esc(T(why))}"` : ""}><i class="grip" aria-hidden="true" title="${T("Drag to reorder")}"></i><b class="pos" aria-hidden="true">${pos}</b><span>${esc(labelOf(id))}</span>
         <button class="mv" data-mv="${kind}|${id}|-1" ${i === 0 ? "disabled" : ""} aria-label="Up">${ico("up")}</button>
         <button class="mv" data-mv="${kind}|${id}|1" ${i === items.length - 1 ? "disabled" : ""} aria-label="Down">${ico("down")}</button>
         <button class="swb" data-vis="${kind}|${id}" aria-label="${T("Show")} ${esc(labelOf(id))}" aria-pressed="${!off}"><i class="sw ${off ? "" : "on"}"></i></button></div>${sec && id === "hero" ? statusTile() : ""}`;
@@ -137,22 +140,22 @@ class DeepalS05Settings extends HTMLElement {
       ${this._orderList(TOP_BTN_IDS, c.top_buttons, c.top_buttons_hidden, (i) => TOP_BTN_LABELS[i], "top")}
       <h4>Control buttons</h4>
       <p class="hint">Order and visibility of the control buttons.</p>
-      ${this._orderList(BUTTON_IDS, c.buttons, c.buttons_hidden, (i) => BUTTON_LABELS[i], "btn")}
+      ${this._orderList(BUTTON_IDS, c.buttons, c.buttons_hidden, (i) => BUTTON_LABELS[i], "btn", c.location_on ? [] : ["location"], "Enable Map and trips")}
       <h4>Button style</h4>
       <label class="field inline">Layout ${this._sel("button_layout", c.button_layout, [["split", "Main buttons + “More”"], ["image", "Main buttons + “More” on the image"], ["imageall", "All buttons in “More” on the image"], ["swipe", "Swipe pages"], ["grid", "Rows (5 per row)"]])}</label>
       <label class="field inline">Labels ${this._sel("button_labels", c.button_labels, [["none", "No labels"], ["status", "Status only"], ["title", "Title only"], ["both", "Title + status (2 lines)"]])}</label>
       ${c.button_layout === "image" || c.button_layout === "swipe" ? this._opt(c.button_layout === "swipe" ? "Buttons per page" : "Main buttons", this._seg("button_primary", String(c.button_primary || 4), [["3", "3"], ["4", "4"], ["5", "5"]]), c.button_layout === "swipe" ? "Swipe left for the next buttons." : "The first buttons in the list go in the main row, the rest under “More”.") : ""}${c.button_layout === "split" || !c.button_layout ? `${this._opt("Main buttons", this._seg("button_primary", String(c.button_primary || 4), [["3", "3"], ["4", "4"], ["5", "5"]]), "The first buttons in the list go in the main row, the rest under “More”.")}${this._opt("The rest", this._seg("buttons_more", c.buttons_more || "collapse", [["collapse", "Hidden"], ["show", "Always visible"]]))}` : ""}
       ${this._opt("Size", this._seg("button_size", c.button_size, [["s", "Small"], ["m", "Medium"], ["l", "Large"]]))}
       ${this._infoHtml(c)}
-      <h4>Vehicle location</h4>
+      <h4>Map and trips</h4>
       <p class="hint">${esc(T("Native Home Assistant map — no API key or subscription needed."))}</p>
-      ${this._tg("location_on", !!c.location_on, esc(T("Enable Vehicle location")), esc(T("Off: nothing is added to the card. The Location section in Sections only shows or hides its place on the card; it never turns the feature on.")))}
-      ${c.location_on && (c.hidden || []).includes("location") ? `<p class="hint">${esc(T("The location section is hidden in Sections above. The feature stays on and the map stays in the Control Center."))}</p>` : ""}
+      ${this._tg("location_on", !!c.location_on, esc(T("Enable Map and trips")), esc(T("Off: nothing is added to the card. Map and trips in Sections only shows or hides its place on the card; it never turns the feature on.")))}
+      ${c.location_on && (c.hidden || []).includes("location") ? `<p class="hint">${esc(T("Map and trips is hidden in Sections above. The feature stays on, also in the Control Center."))}</p>` : ""}
       ${c.location_on ? `<label class="field">${esc(T("Location entity"))}<input type="text" ${ENTITY_FIELD_ATTRS} data-set="location_entity" data-text value="${esc(c.location_entity || "")}" placeholder="${esc(locEntity(this._hass, c) || T("Automatic"))}"></label>
       <p class="hint">${esc(T("Empty = automatic discovery of the vehicle's own tracker. A tracker that is unknown or unavailable today can still be chosen."))}</p>
-      ${this._opt(T("Display mode"), this._seg("location_mode", locMode(c), [["embed", T("Embedded")], ["expand", T("Expandable")], ["popup", T("Popup")], ["hero", T("Hero map")]]), T("Embedded: a compact ambient map. Expandable: a compact location strip. Popup: a Quick Action that opens the window. Hero map: a button in the vehicle image switches it between the vehicle and the map."))}
-      ${this._tg("location_hide", c.location_hide === true, esc(T("Hide when the location is unavailable")), esc(T("On: no empty place and no map. Off: a short note stays.")))}
-      ${locMode(c) === "popup" ? `<p class="hint">${esc(T("The Location button follows Control buttons above."))}</p>` : ""}` : ""}`;
+      ${this._opt(T("Display mode"), this._seg("location_mode", locMode(c), [["embed", T("Embedded")], ["expand", T("Expandable")], ["popup", T("Popup")], ["hero", T("Hero map")], ["trips", T("Summary")]]), T("Embedded: a compact ambient map. Expandable: a compact location strip. Popup: a Quick Action that opens the window. Hero map: a button in the vehicle image switches it between the vehicle and the map.") + " " + T("Summary: where the car is, since when, and the trips of the day, also for a car without a position."))}
+      ${locMode(c) === "trips" ? "" : this._tg("location_hide", c.location_hide === true, esc(T("Hide when the location is unavailable")), esc(T("On: no empty place and no map. Off: a short note stays.")))}
+      ${locMode(c) === "popup" ? `<p class="hint">${esc(T("The Map and trips button follows Control buttons above."))}</p>` : ""}` : ""}`;
   }
   _tiles(items) { return `<div class="tgrid">${items.map(([attr, k, l, on, ic]) => `<button class="tile ${on ? "on" : ""}" ${attr}="${esc(k)}" aria-pressed="${!!on}">${ic || ""}<span>${l}</span><i class="tk"></i></button>`).join("")}</div>`; }
   _tileWide(attr, k, l, sub, on, ic) { return `<button class="tile wide ${on ? "on" : ""}" ${attr}="${esc(k)}" aria-pressed="${!!on}">${ic || ""}<span><b>${l}</b><small>${sub}</small></span><i class="tk"></i></button>`; }
@@ -187,7 +190,16 @@ class DeepalS05Settings extends HTMLElement {
     return [
       ["ring", "Ring", `<span class="pt en"><em class="et">Energy</em>${lines()}<span class="pr"><svg viewBox="0 0 100 100" aria-hidden="true">${ring(44, 84, "")}${ring(31, 53, "f")}</svg><span class="pc"><b>84<small>%</small></b><span class="pf">${ico("fuel")}53<small>%</small></span></span></span></span>`],
       ["gauge", "Half gauge", `<span class="pt en g"><em class="et">Energy</em><svg class="phg" viewBox="0 0 200 106" aria-hidden="true">${hg(88, 84)}<g class="in">${hg(66, 53)}</g></svg><span class="pc"><b>84<small>%</small></b><span class="pf">${ico("fuel")}53<small>%</small></span></span><span class="pbo"><span class="ei">${ico("bolt")}<b>101</b><small>km</small></span><span class="ei">${ico("fuel")}<b>495</b><small>km</small></span></span></span>`],
-      ["liquid", "Liquid", `<span class="pt en l"><em class="et">Energy</em>${lines()}<span class="pr"><svg viewBox="0 0 100 100" aria-hidden="true"><clipPath id="pvlq"><path clip-rule="evenodd" d="${energyLiquidRing()}"/></clipPath><path class="lm-t" fill-rule="evenodd" d="${energyLiquidRing()}"/><g clip-path="url(#pvlq)"><path class="lm-w" transform="translate(0 ${energyLiquidY(68).toFixed(1)})" d="M0 0q6 -3 12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0V100H0Z"/></g><circle class="lm-f lm-ft" cx="50" cy="50" r="33.4"/><circle class="lm-f" cx="50" cy="50" r="33.4" pathLength="100" stroke-dasharray="53 100" transform="rotate(-90 50 50)"/></svg><span class="pc"><b>68<small>%</small></b></span></span></span>`]
+      ["liquid", "Liquid", `<span class="pt en l"><em class="et">Energy</em>${lines()}<span class="pr"><svg viewBox="0 0 100 100" aria-hidden="true"><clipPath id="pvlq"><path clip-rule="evenodd" d="${energyLiquidRing()}"/></clipPath><path class="lm-t" fill-rule="evenodd" d="${energyLiquidRing()}"/><g clip-path="url(#pvlq)"><path class="lm-w" transform="translate(0 ${energyLiquidY(68).toFixed(1)})" d="M0 0q6 -3 12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0V100H0Z"/></g><circle class="lm-f lm-ft" cx="50" cy="50" r="33.4"/><circle class="lm-f" cx="50" cy="50" r="33.4" pathLength="100" stroke-dasharray="53 100" transform="rotate(-90 50 50)"/></svg><span class="pc"><b>68<small>%</small></b></span></span></span>`],
+      ["rings", "Two rings", `<span class="pt en r2"><em class="et">Energy</em>${[["bolt", 84, 101, `<svg viewBox="0 0 240 240" aria-hidden="true">${KIT.segments({ n: 24, bar: [19.2, 26.4], to: 0.84 })}</svg>`], ["fuel", 53, 495, `<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle class="v" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="51 100" transform="rotate(-86 50 50)"/></svg>`]].map(([icon, pct, km, art]) => `<span class="rc"><span class="rg">${art}<b>${pct}<small>%</small></b></span><span class="ei">${ico(icon)}<b>${km}</b><small>km</small></span></span>`).join("")}</span>`]
+    ];
+  }
+  _climatePreviews() { /* mini copies of the real Climate tile */
+    const temp = (sub) => `<span class="ct"><small>Inside</small><b>20°</b>${sub ? "<em>22°</em>" : ""}</span>`, power = ico("power"), now = KIT.heatPart(20), goal = KIT.heatPart(22);
+    return [
+      ["steps", "Target with − / +", `<span class="pt en cl"><em class="et">Climate</em>${temp()}<span class="cp">${power}</span><span class="cs"><i>−</i><b>22°</b><i>+</i></span></span>`],
+      ["circle", "Large circle", `<span class="pt en cl"><em class="et">Temperature</em>${temp(true)}<span class="cp big">${power}</span></span>`],
+      ["dial", "Temperature ring", `<span class="pt en cl"><em class="et">Climate</em>${temp(true)}<span class="pr"><svg viewBox="0 0 240 240">${KIT.segments({ n: 40, bar: [12, 24], to: now, at: KIT.heat, mark: goal, run: { from: now, to: goal, at: KIT.heat } })}</svg><span class="cp on">${power}</span></span></span>`]
     ];
   }
   _stp(name, val, step, unit) { const fb = DEFAULTS[name], cur = val == null ? fb : val; return `<div class="stp"><button class="mv" data-stp="${name}|-${step}" aria-label="−">${ico("minus")}</button><input type="number" step="${step}" data-set="${name}" data-num data-default="${esc(fb ?? 0)}" value="${esc(cur)}" aria-label="${esc(name)}"><b>${unit}</b><button class="mv" data-stp="${name}|${step}" aria-label="+">${ico("plus")}</button></div>`; }
@@ -201,7 +213,7 @@ class DeepalS05Settings extends HTMLElement {
   _tabControls(c) {
     const conf = [["lock", "Lock"], ["unlock", "Unlock"], ["windows", "Open windows"], ["trunk", "Open trunk"], ["climate", "Climate"], ["flash", "Lights"], ["honk", "Horn"], ["find", "Locate"], ["refresh", "Refresh data"]];
     return `<h4>Climate</h4>
-      ${this._opt("Climate tile", this._seg("climate_ui", c.climate_ui === "circle" ? "circle" : "steps", [["steps", "Target with − / +"], ["circle", "Large circle"]]), "Target with − / +: shows and adjusts the target temperature. Large circle: the classic tile with a big on/off button.")}
+      ${this._opt("Climate tile", this._pick("climate_ui", c.climate_ui === "circle" || c.climate_ui === "dial" ? c.climate_ui : "steps", this._climatePreviews()), "Target with − / +: shows and adjusts the target temperature. Large circle: the classic tile with a big on/off button. Temperature ring: the inside temperature on a ring from cool to warm, with the on/off button in the middle.")}
       ${this._opt("Temperature selector", this._seg("target_style", c.target_style === "bar" ? "bar" : "wheel", [["wheel", "Wheel"], ["bar", "Bar"]]), "How to set the temperature on the Climate page: a wheel or a slider.")}
       <h4>Climate on-mode</h4>
       <label class="field">Climate on-mode<input type="text" data-set="climate_on_mode" data-text value="${esc(c.climate_on_mode || "")}" placeholder="auto"></label>
@@ -226,7 +238,7 @@ class DeepalS05Settings extends HTMLElement {
     const opts = [["", T("Automatic (last profile used in this browser)")], ...rows.map((r) => [r.vehicle_id + "|" + r.view_id, r.label])];
     const cur = pin.view_id ? pin.vehicle_id + "|" + pin.view_id : "";
     const mk = (attr, val, list) => `<select ${attr}${admin ? "" : " disabled"}>${list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(val) ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
-    const designs = [["", T("Use profile design")], ["mobile", T("Mobile")], ["tablet", T("Tablet")], ["energy", T("Energy")], ["minimal", T("Minimal")], ["cockpit", T("Modern Cockpit")], ["ultra", T("Ultra minimal")]];
+    const designs = [["", T("Use profile design")], ["mobile", T("Mobile")], ["tablet", T("Tablet")], ["energy", T("Energy")], ["minimal", T("Minimal")], ["ultra", T("Ultra minimal")]];
     return `<h4>${T("Card page")}</h4><p class="hint">${T("This page always uses the profile and design chosen here, whatever is chosen elsewhere.")}</p>
       <label class="field inline">${T("Card profile")} ${mk("data-card-page-view", cur, opts)}</label>
       <label class="field inline">${T("Design")} ${mk("data-card-page-design", dsg, designs)}</label>
@@ -416,7 +428,7 @@ class DeepalS05Settings extends HTMLElement {
       <h4>Charging effect</h4>
       <div class="field">Charging effect on the car${this._fxCards(c.charge_fx || "flow_port")}</div>
       <h4>Energy tile</h4>
-      ${this._opt("Energy tile", this._pick("energy_ui", c.energy_ui === "gauge" || c.energy_ui === "liquid" ? c.energy_ui : "ring", this._tilePreviews()), "Ring: the classic rings in the tile corner. Half gauge: battery percentage with both ranges. Liquid: a glass reservoir with moving liquid that follows the charge.")}
+      ${this._opt("Energy tile", this._pick("energy_ui", ["gauge", "liquid", "rings"].includes(c.energy_ui) ? c.energy_ui : "ring", this._tilePreviews()), "Ring: the classic rings in the tile corner. Half gauge: battery percentage with both ranges. Liquid: a glass reservoir with moving liquid that follows the charge. Two rings: one whole ring for the battery and one for petrol, each with its range.")}
       <div class="wtiles">
         ${this._tileWide("data-tgl", "plan_button", "Charge plan button on the Energy tile", "A clock button that opens the charge plan. The dot pulses while a plan is on. Shown only if the car has charge schedule entities.", c.plan_button !== false, ico("plan"))}
         ${this._tileWide("data-tgl", "energy_sheet", "“Energy” sheet on the tile", "Tap the Energy tile for battery, charging and driving history; long press opens the sensor. Off: a tap always opens the sensor.", c.energy_sheet !== false, ico("battery"))}
@@ -695,7 +707,7 @@ class DeepalS05Settings extends HTMLElement {
         return this._emit({ [key]: [...s] });
       }
       if (d.stp) { const [key, dl] = d.stp.split("|"), r = NUM_RANGE[key] || [0, 1e9], cur = Number(c[key] ?? DEFAULTS[key]) || 0, dir = Number(dl); let v = Math.round((cur + dir) * 100) / 100; if (key === "charge_target") { const ui = window.__DEEPAL_COMPANION_UI, policy = c.constraints?.charge_target, now = ui?.chargeTargetValue?.(cur, policy) ?? 0; v = ui?.chargeTargetStep ? ui.chargeTargetStep(now, dir, policy) : now; } return this._emit({ [key]: Math.min(r[1], Math.max(r[0], v)) }); }
-      if (d.sset) { const i = d.sset.indexOf("|"), key = d.sset.slice(0, i), value = d.sset.slice(i + 1); return this._emit({ [key]: typeof DEFAULTS[key] === "number" ? Number(value) : value }); }
+      if (d.sset) { const i = d.sset.indexOf("|"), key = d.sset.slice(0, i), value = d.sset.slice(i + 1); if (key === "location_mode" && value === "trips") return this._emit({ location_mode: value, ...tripsPlace(c.order) }); return this._emit({ [key]: typeof DEFAULTS[key] === "number" ? Number(value) : value }); }
       if (d.tgl) return this._emit({ [d.tgl]: c[d.tgl] === false });
       if (d.hs) { const x = new Set(c.hero_show || []); x.has(d.hs) ? x.delete(d.hs) : x.add(d.hs); return this._emit({ hero_show: HERO_SHOW_OPTS.map((o) => o[0]).filter((k) => x.has(k)) }); }
       if (d.conf) { const s = new Set(c.confirm); s.has(d.conf) ? s.delete(d.conf) : s.add(d.conf); return this._emit({ confirm: [...s] }); }

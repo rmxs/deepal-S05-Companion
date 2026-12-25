@@ -1,6 +1,7 @@
 """Integration lifecycle/flow tests against explicit HA API doubles, not a live HA core."""
 import asyncio
 import json
+import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -36,6 +37,7 @@ module("homeassistant.components.lovelace")
 module("homeassistant.components.lovelace.const", LOVELACE_DATA="lovelace")
 module("homeassistant.helpers.entity_registry", async_get=lambda hass: hass.registry, EVENT_ENTITY_REGISTRY_UPDATED="entity_registry_updated",
        async_entries_for_device=lambda registry, device_id, include_disabled_entities=False: [e for e in registry.entities.values() if e.device_id == device_id])
+module("homeassistant.helpers.issue_registry", IssueSeverity=types.SimpleNamespace(ERROR="error"), async_create_issue=lambda *args, **values: None, async_delete_issue=lambda *args: None)
 module("homeassistant.helpers.config_validation", config_entry_only_config_schema=lambda domain: {"config_entry_only": domain})
 module("homeassistant.helpers.device_registry", DeviceInfo=lambda **kwargs: kwargs, async_get=lambda hass: getattr(
     hass, "device_registry", types.SimpleNamespace(async_get=lambda ident: None)))
@@ -164,6 +166,117 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.runtime.config["charge_spike_jump"] = bad
             self.assertEqual(self.runtime.spike_jump(), 20)
 
+    async def test_trip_lines_follow_the_switch_a_restart_and_the_removal_of_the_vehicle(self):
+        """The real runtime: nothing is saved by default, a drive with the switch on is, and removing the vehicle removes it."""
+        def entry(entity, key, ident=""):
+            return types.SimpleNamespace(id=ident, entity_id=entity, domain=entity.split(".")[0], device_id="car", platform="deepal", translation_key=key,
+                                         unique_id="deepal_x_" + key, disabled_by=None, hidden_by=None, name=None, original_name=None)
+        odometer, tracker = "sensor.s05_total_odometer", "device_tracker.s05_location"
+        entries = {e.entity_id: e for e in (entry("sensor.s05_battery_level", "battery_level", "vehicle"), entry(odometer, "total_odometer"), entry(tracker, "location"))}
+        self.hass.registry = types.SimpleNamespace(entities=entries, async_get=entries.get)
+        self.hass.values[odometer] = self.hass.state(odometer, "1000.0", "km")
+        event_module, followed = sys.modules["homeassistant.helpers.event"], []
+        original = event_module.async_track_state_change_event
+        event_module.async_track_state_change_event = lambda hass, ids, action: followed.append((set(ids), action)) or (lambda: None)
+        try:
+            self.assertTrue(await integration.async_setup(self.hass, {}))
+            self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+            self.runtime = self.entry.runtime_data
+            hub, positions = self.hass.data["deepal_companion"], self.runtime.trips.positions
+            self.assertEqual((positions.on, positions.find()), (False, tracker))
+            self.assertFalse([ids for ids, _ in followed if tracker in ids], "the tracker is not even listened to while the switch is off")
+            await positions.switch(True)
+            report = [action for ids, action in followed if tracker in ids][-1]
+
+            def tell(entity, value, **attributes):
+                state = self.hass.state(entity, value, "km")
+                state.attributes.update(attributes)
+                report(types.SimpleNamespace(data={"entity_id": entity, "new_state": state}))
+            for i in range(1, 4):
+                tell(odometer, str(1000 + i * .3))
+                tell(tracker, "not_home", latitude=41 + i * .003, longitude=23.5, gps_updated=(datetime.now(timezone.utc) - timedelta(seconds=40 - i * 10)).isoformat())
+            await self.runtime.refresh()  # a new entity mapping keeps the drive in progress
+            self.assertTrue(await integration.async_unload_entry(self.hass, self.entry))
+            self.runtime = None
+            self.assertTrue(await hub.db("has_positions", "vehicle"), "unloading saved what was still in memory")
+            self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+            self.assertTrue(self.entry.runtime_data.trips.positions.on, "the switch survives a restart")
+            self.assertTrue(await integration.async_unload_entry(self.hass, self.entry))
+            await integration.async_remove_entry(self.hass, self.entry)
+            self.assertFalse(await hub.db("has_positions", "vehicle"))
+            self.assertFalse((await hub.db("position_switch", "vehicle"))["on"])
+            self.assertEqual(len(await hub.db("list_vehicles")), 1, "the archive of the vehicle stays, as before")
+            await hub.db("put", "vehicle", "trip_positions", {"on": True})
+            await hub.db("add_positions", "vehicle", [(1.0, 41.0, 23.5)])
+            self.hass.data.pop("deepal_companion")
+            await integration.async_remove_entry(self.hass, self.entry)  # removed while it was not loaded
+            self.assertFalse(await hub.db("has_positions", "vehicle"))
+        finally:
+            event_module.async_track_state_change_event = original
+
+    async def test_an_archive_that_cannot_be_opened_is_reported_and_left_alone(self):
+        """Damaged, from a newer version or in use: a clear reason, an entry in Repairs, no change to the file, and a normal start afterwards."""
+        class NotReady(Exception):
+            def __init__(self, text, **values):
+                super().__init__(text)
+                self.values = values
+        class Refused(NotReady):
+            pass
+        issues = {}
+        module("homeassistant.exceptions", ConfigEntryNotReady=NotReady, ConfigEntryError=Refused)
+        registry = types.SimpleNamespace(IssueSeverity=types.SimpleNamespace(ERROR="error"),
+                                         async_create_issue=lambda hass, domain, key, **values: issues.update({key: values}),
+                                         async_delete_issue=lambda hass, domain, key: issues.pop(key, None))
+        helpers = sys.modules["homeassistant.helpers"]
+        self.addCleanup(setattr, helpers, "issue_registry", sys.modules["homeassistant.helpers.issue_registry"])
+        helpers.issue_registry = registry
+        exceptions = sys.modules["homeassistant.exceptions"]
+        texts = json.loads((ROOT / "custom_components/deepal_companion/strings.json").read_text(encoding="utf-8"))
+        path = Path(self.hass.config.path(".storage", "deepal_companion.sqlite"))
+        path.parent.mkdir(parents=True)
+        for fault, kind in (("archive_damaged", exceptions.ConfigEntryError), ("archive_newer", exceptions.ConfigEntryError), ("archive_busy", exceptions.ConfigEntryNotReady)):
+            with self.subTest(fault=fault), self.assertLogs("companion_lifecycle", "ERROR"):
+                path.unlink(missing_ok=True)
+                self.hass.data.pop("deepal_companion", None)
+                if fault == "archive_damaged":
+                    path.write_bytes(b"This is not a database. " * 200)
+                elif fault == "archive_newer":
+                    db = sqlite3.connect(path)
+                    db.execute("CREATE TABLE later (x)")
+                    db.execute("PRAGMA user_version=99")
+                    db.commit()
+                    db.close()
+                before = path.read_bytes() if path.exists() else None
+                self.assertTrue(await integration.async_setup(self.hass, {}), "the panel still opens and can say why")
+                hub = self.hass.data["deepal_companion"]
+                if fault == "archive_busy":
+                    opened, hub.archive_opened = hub.archive.initialize, False
+                    def locked():
+                        raise sqlite3.OperationalError("database is locked")
+                    hub.archive.initialize = locked
+                with self.assertRaises(kind) as caught:
+                    await integration.async_setup_entry(self.hass, self.entry)
+                self.assertEqual(caught.exception.values["translation_key"], fault)
+                self.assertEqual(list(issues), [fault])
+                self.assertTrue(texts["issues"][fault]["description"] and texts["exceptions"][fault]["message"])
+                for use in (hub.db("list_vehicles"), hub.read_db(lambda db: db.list_vehicles())):
+                    with self.assertRaises(RuntimeError):
+                        await use
+                if before is not None:
+                    self.assertEqual(path.read_bytes(), before, "the file is not changed")
+        hub.archive.initialize = opened
+        self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+        self.runtime = self.entry.runtime_data
+        self.assertEqual((issues, hub.archive_fault), ({}, None), "it starts again and the entry in Repairs is gone")
+        hub.archive.initialize = locked
+        with self.assertLogs("companion_lifecycle", "ERROR"):
+            self.assertEqual(await hub.open_archive(), "archive_busy")
+        self.assertEqual(len(await hub.db("list_vehicles")), 1, "a short lock does not stop a vehicle that already runs")
+
+    async def test_removing_a_vehicle_that_never_had_an_archive_does_nothing(self):
+        await integration.async_remove_entry(self.hass, self.entry)
+        self.assertFalse(Path(self.hass.config.path(".storage", "deepal_companion.sqlite")).exists())
+
     async def test_frontend_files_are_registered_with_cache_headers(self):
         """Versioned frontend URLs may be cached; the static path must ask Home Assistant for the cache header."""
         self.assertTrue(await integration.async_setup(self.hass, {}))
@@ -214,6 +327,25 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.runtime.capacity(), 18.4, "registered but not loaded yet: plug-in hybrid")
         finally:
             self.hass.states.get = states
+
+    async def test_phev_archive_selects_fuel_range(self):
+        """A plug-in hybrid archives its petrol range through the existing entity selection."""
+        self.hass.values["sensor.s05_fuel_range"] = self.hass.state("sensor.s05_fuel_range", "401", "km")
+        self.assertTrue(await integration.async_setup(self.hass, {}))
+        self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+        self.runtime = self.entry.runtime_data
+        self.assertTrue(self.runtime.has_fuel())
+        self.assertEqual(self.runtime.entities.get("fuel_range"), "sensor.s05_fuel_range")
+
+    async def test_bev_archive_does_not_select_fuel_range(self):
+        """An electric car does not archive petrol-range data."""
+        self.hass.values["sensor.s05_fuel_range"] = self.hass.state("sensor.s05_fuel_range", "401", "km")
+        self.entry.options = {"powertrain": "ev"}
+        self.assertTrue(await integration.async_setup(self.hass, {}))
+        self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+        self.runtime = self.entry.runtime_data
+        self.assertFalse(self.runtime.has_fuel())
+        self.assertNotIn("fuel_range", self.runtime.entities)
 
     async def feed_volume(self, readings):
         entity = self.runtime.entities["volume"]
@@ -486,6 +618,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.runtime._registry_event(renamed)  # a second event in the same quiet period adds no refresh
         await self.settle_refresh()
         self.assertEqual(len(calls), 1)
+        self.assertEqual(self.runtime.names.renamed, set())  # the refresh compared the names
         await asyncio.wait_for(self.runtime.stop(), 3)
         self.runtime = None
 

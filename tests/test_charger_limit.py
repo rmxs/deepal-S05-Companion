@@ -345,6 +345,84 @@ class ManualRestartTests(Base):
         await self.tick(900)
         self.assertEqual(len(self.world.calls), 2, "lock then unlock, nothing more")
 
+    async def during_the_stop(self, after, act):
+        """The charger does not answer the stop; `act` runs once, `after` seconds into it."""
+        self.world.stuck, real, begin, seen = True, self.cl.sleep, [], []
+
+        async def sleep(seconds):
+            await real(seconds)
+            await asyncio.sleep(0)
+            begin.append(self.now - seconds) if not begin else None
+            if not seen and self.now - begin[0] >= after:
+                seen.append(self.now)
+                self.other = asyncio.ensure_future(act())
+                await asyncio.sleep(0)
+        self.cl.sleep = sleep
+        await self.reach()
+        await self.other
+        return seen[0]
+
+    async def test_charge_anyway_does_not_wait_for_a_stop_that_is_being_checked(self):
+        for after in (10, cl.VERIFY + 1, 400):  # the first check, the wait before the second try, the long watch
+            with self.subTest(after=after):
+                self.setUp()
+                ended = []
+
+                async def act():
+                    self.world.stuck = False
+                    self.world.control = "locked"  # the stop lands late
+                    self.cl.reads_stopped = lambda: False
+                    await self.cl.resume()
+                    ended.append(self.now)
+                began = await self.during_the_stop(after, act)
+                self.assertLessEqual(ended[0] - began, 2 * cl.POLL)
+                self.assertEqual((self.world.control, self.cl.phase(), self.cl.state["engaged"]), ("unlocked", "paused", False))
+                self.assertEqual(self.cl.state["last_attempt"]["result"], "cancelled")
+                self.assertNotIn("Charger limit could not stop the charger", [r[2]["title"] for r in self.engine.records])
+                sent = len(self.world.calls)
+                await self.tick(900)
+                self.assertEqual(len(self.world.calls), sent, "nothing more")
+
+    async def test_charge_anyway_allows_charging_again_even_when_the_stop_has_not_shown_yet(self):
+        await self.during_the_stop(10, self.cl.resume)
+        self.assertEqual([c[1] for c in self.world.calls][-1], "unlock", "a stop that lands late is undone too")
+        self.assertEqual(self.cl.phase(), "paused")
+
+    async def test_nothing_is_sent_after_unload(self):
+        for after in (10, cl.VERIFY + 1, 400):
+            with self.subTest(after=after):
+                self.setUp()
+                counts = []
+
+                async def act():
+                    counts.append(len(self.world.calls))
+                    await self.cl.stop()
+                await self.during_the_stop(after, act)
+                self.assertEqual(len(self.world.calls), counts[0])
+                self.assertEqual(self.cl.state["engaged"], after != cl.VERIFY + 1, "only a stop without an answer is released by the next start")
+                await self.cl._tick_cb()
+                await self.settle_tasks()
+                self.assertEqual(len(self.world.calls), counts[0])
+
+    async def settle_tasks(self):
+        for task in list(self.cl._background):
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_the_regular_check_is_a_task_that_unload_cancels(self):
+        started = []
+
+        async def evaluate():
+            started.append(1)
+            await asyncio.sleep(60)
+        self.cl.evaluate = evaluate
+        await asyncio.wait_for(self.cl._tick_cb(), 1)
+        await asyncio.sleep(0)
+        self.assertEqual((started, len(self.cl._background)), ([1], 1))
+        task = next(iter(self.cl._background))
+        await self.cl.stop()
+        await asyncio.gather(task, return_exceptions=True)
+        self.assertTrue(task.cancelled())
+
 
 class ReleaseTests(Base):
     async def test_a_higher_target_lets_charging_continue(self):
@@ -671,6 +749,7 @@ class HealthTests(Base):
             check = health.charger_limit_checks(self.cl)[0]
             self.assertEqual(check["status"], "ok")
             self.assertIn("offline", str(check.get("detail") or check))
+            self.assertEqual((check["status"], check["chip"]), ("ok", "Not connected"), "not a problem, but it does not say OK")
         self.world.plugged = True
         self.assertEqual(health.charger_limit_checks(self.cl)[0]["status"], "warning")
         self.world.plugged = False
@@ -974,7 +1053,7 @@ class PowerUnitTests(UnitBase):
         return get
 
 
-class EnergyReadingTests(UnitBase):
+class ChargeEnergyReadingTests(UnitBase):
     def test_wh_and_kwh_are_read_as_kwh(self):
         self.cl.config["energy"] = "sensor.charge_energy_once"
         for value, unit, kwh in (("12400", "Wh", 12.4), ("12.4", "kWh", 12.4), ("12.4", None, 12.4)):

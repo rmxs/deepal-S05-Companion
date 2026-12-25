@@ -1,6 +1,6 @@
 /* ───────────────────────── Defaults ───────────────────────── */
-/* sections the Minimal / Cockpit designs do not draw: shown greyed out in the Sections list, saved order and visibility stay untouched */
-const DESIGN_UNUSED = { minimal: ["hero", "actions", "status", "stats", "costs"], ultra: ["hero", "actions", "status", "stats", "costs"], cockpit: ["stats"] };
+/* sections the Minimal / Ultra designs do not draw: shown greyed out in the Sections list, saved order and visibility stay untouched */
+const DESIGN_UNUSED = { minimal: ["hero", "actions", "status", "stats", "costs"], ultra: ["hero", "actions", "status", "stats", "costs"] };
 const SECTIONS = ["hero", "actions", "status", "charge", "curve", "stats", "location", "info", "costs", "reminder", "refuel"]; /* refuel: the refuelling strip of a plug-in hybrid (companion-refuel.js) */ /* diagnostics is no longer a section: warnings live on the top Diagnostics button */
 /* Status is drawn on the vehicle image. In the Sections list it is its own tile, always directly after the Vehicle image tile: it is never dragged alone and moves with the image. */
 const keepStatus = (list) => { const rest = list.filter((x) => x !== "status"), h = rest.indexOf("hero"); rest.splice(h < 0 ? rest.length : h + 1, 0, "status"); return rest; };
@@ -9,7 +9,7 @@ const SECTION_LABELS = {
   actions: "Control buttons",
   status: "Status (on the image)",
   stats: "Temperature & battery",
-  location: "Location section",
+  location: "Map and trips",
   info: "Info",
   charge: "Charging (when plugged in)",
   costs: "Charging costs",
@@ -21,7 +21,9 @@ const HERO_SHOW_OPTS = [["name", "Name"], ["plate", "Plate"], ["range", "Total r
 const HERO_SPACE = { compact: [0, 0], standard: [8, 2.5], airy: [16, 5] }; // [top, bottom] as % of the card width
 const TOP_BTN_IDS = ["bell", "view", "diag", "refresh"]; // the small buttons at the top right of the hero (left to right)
 const TOP_BTN_LABELS = { diag: "Diagnostics", bell: "Notifications (bell)", view: "View switch (Car View)", refresh: "Refresh" };
-const BUTTON_IDS = ["lock", "windows", "trunk", "climate", "precondition", "tires", "cabin", "flash", "honk", "find", "location"];
+const BUTTON_IDS = ["lock", "windows", "trunk", "climate", "precondition", "tires", "cabin", "flash", "honk", "find", "location", "departure", "trips"];
+/* Optional buttons are off until the user switches them on. A list saved before a button existed does not name it, so it stays off there too. */
+const OPTIONAL_BUTTONS = ["departure", "trips"];
 const BUTTON_LABELS = {
   lock: "Lock",
   windows: "Windows",
@@ -33,7 +35,9 @@ const BUTTON_LABELS = {
   flash: "Lights",
   honk: "Horn",
   find: "Lights + horn",
-  location: "Vehicle location",
+  location: "Map and trips",
+  departure: "Departure",
+  trips: "Trips",
   refresh: "Refresh",
 };
 
@@ -56,12 +60,12 @@ const DEFAULTS = {
   order: SECTIONS.slice(),
   hidden: ["charge", "costs"],
   buttons: BUTTON_IDS.slice(),
-  buttons_hidden: [],
+  buttons_hidden: OPTIONAL_BUTTONS.slice(),
   top_buttons: ["bell", "view", "diag", "refresh"], // order of the small buttons at the top right
   top_buttons_hidden: [],
   button_layout: "split", // split (main buttons + "More") | image (main buttons, "More" on the image) | imageall (all buttons in "More" on the image) | swipe (pages with dots) | grid (rows)
-  climate_ui: "circle", // climate tile: steps (target with − / + and a small power button) | circle (classic: one big on/off circle)
-  energy_ui: "ring", // Energy tile: ring (classic: two arcs in the corner) | gauge (half gauge) | liquid (reservoir with moving liquid)
+  climate_ui: "circle", // climate tile: steps (target with − / + and a small power button) | circle (classic: one big on/off circle) | dial (temperature ring around the on/off button)
+  energy_ui: "ring", // Energy tile: ring (classic: two arcs in the corner) | gauge (half gauge) | liquid (reservoir with moving liquid) | rings (a whole ring each for battery and petrol)
   button_primary: 5, // split: how many buttons (from the start of the list) go in the main row
   buttons_more: "collapse", // split: collapse (hidden behind "More") | show
   button_labels: "status", // none | status | title | both
@@ -72,9 +76,9 @@ const DEFAULTS = {
   info: ["odometer", "humidity", "charger_limit"],
   charge_cost_selector: true, // charging with the curve hidden: show the cost location selector until a location is saved
   info_order: ["odometer","outside_temp","inside_temp","humidity","fuel_level","fuel_volume","power_status","charge_status","charge_plan","charger_limit","next_service"],
-  location_on: false, // Vehicle location: off by default, so an existing card never changes
+  location_on: false, // Map and trips: off by default, so an existing card never changes
   location_entity: "", // device_tracker of the car; empty = automatic discovery of the vehicle's own tracker
-  location_mode: "expand", // embed (compact ambient map) | expand (compact location strip) | popup (Quick Action + window) | hero (the map replaces the vehicle in the hero)
+  location_mode: "expand", // embed (compact ambient map) | expand (compact location strip) | popup (Quick Action + window) | hero (the map replaces the vehicle in the hero) | trips (place, time and the trips of the day; opens Map and trips)
   location_hide: false, // hide the section or the Quick Action while there is no usable position
   info_custom: [], // [{entity, label, icon, unit, tap_action}]; long press always opens more-info
   entities: {},
@@ -87,7 +91,7 @@ const DEFAULTS = {
   hero_style: "carview", // hero image: photo (your black photos) | carview (3/4 render in colour; translucent view with cable while charging)
   hero_view: "iso", // Car View hero view: iso (3/4) | top (from above); the button in the hero changes it per device
   car_color: "black", // car colour in the Car View images: black · blue · grey · silver · white
-  hero_sky: "off", // Car View background: off (plain black) · auto (sun/moon/clouds by time of day; sun.sun if present) · neon (automatic Neon city photo) · neon-day · neon-afternoon · neon-night · morning · afternoon · evening · night
+  hero_sky: "off", // Car View background: off (plain black) · auto (photo by time of day; sun.sun if present) · neon (automatic Neon city photo) · neon-day · neon-afternoon · neon-night · morning · afternoon · evening · night
   car_side: "auto", // Car View 3/4 side: auto (shows the passenger side while only passenger-side doors/windows are open) | driver | passenger
   iso_wheels: "cover", // wheels in Car View: cover (20" with caps) · open (20" without caps) · pro (18")
   charge_style: "split", // above · beside · split · icons

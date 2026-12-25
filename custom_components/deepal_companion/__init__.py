@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import sqlite3
 from pathlib import Path
 
 from homeassistant.components.frontend import add_extra_js_url
@@ -15,7 +16,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .api import register
 from .const import CARD_PANEL_URL, DOMAIN, FRONTEND_URL, PANEL_URL, SIGNAL, FRONTEND_QUERY
-from .database import Database
+from .database import Database, NewerArchive
 from .runtime import VehicleRuntime
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -23,6 +24,25 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.SENSOR]
 _LOGGER = logging.getLogger(__name__)
 HISTORY_READERS = 2
+# The same words as "issues" and "exceptions" in strings.json; the panel shows them translated.
+ARCHIVE_FAULTS = {
+    "archive_damaged": "The Companion database file cannot be read. Restore a Home Assistant backup.",
+    "archive_newer": "Archive was created by a newer Companion version",
+    "archive_busy": "The Companion database cannot be opened now. Home Assistant tries again by itself.",
+}
+
+
+def _archive_issue(hass, fault):
+    """One entry in Settings, Repairs while the archive cannot be opened; it goes away when it opens."""
+    try:
+        from homeassistant.helpers import issue_registry as ir
+        for key in ARCHIVE_FAULTS:
+            if key != fault:
+                ir.async_delete_issue(hass, DOMAIN, key)
+        if fault:
+            ir.async_create_issue(hass, DOMAIN, fault, is_fixable=False, severity=ir.IssueSeverity.ERROR, translation_key=fault)
+    except Exception:  # noqa: BLE001 - the log and the integration page still say it
+        _LOGGER.exception("Could not update the Companion entry in Repairs")
 
 
 class Hub:
@@ -32,6 +52,8 @@ class Hub:
         self.hass = hass
         self.archive = Database(hass.config.path(".storage", "deepal_companion.sqlite"))
         self.lock = asyncio.Lock()
+        self.archive_fault = None  # why the archive could not be opened: until it opens, nothing reads or writes it
+        self.archive_opened = False
         self.vehicles = {}
         self.setting_keys = set()
         self.card_panel_in_sidebar = False  # default off; an admin can turn it on in Card Settings > Advanced
@@ -81,17 +103,45 @@ class Hub:
         await self._save_settings()
         await _register_card_panel(self.hass, self)
 
+    async def open_archive(self):
+        """Open the archive, or remember why it cannot be opened (None = open). The file itself is never repaired, moved or replaced."""
+        async with self.lock:
+            try:
+                await self.hass.async_add_executor_job(self.archive.initialize)
+            except NewerArchive as error:
+                fault, reason = "archive_newer", error
+            except (sqlite3.OperationalError, OSError) as error:  # locked, no access, disk trouble: may pass by itself
+                fault, reason = "archive_busy", error
+            except sqlite3.DatabaseError as error:
+                fault, reason = "archive_damaged", error
+            else:
+                fault = reason = None
+            self.archive_opened = self.archive_opened or not fault
+            # a short lock while another vehicle starts does not stop the vehicles that already run
+            self.archive_fault = None if fault == "archive_busy" and self.archive_opened else fault
+        if fault:
+            _LOGGER.error("%s (%s)", ARCHIVE_FAULTS[fault], type(reason).__name__)
+        _archive_issue(self.hass, fault)
+        return fault
+
+    def _need_archive(self):
+        if self.archive_fault:
+            raise RuntimeError(ARCHIVE_FAULTS[self.archive_fault])
+
     async def db(self, method, *args):
+        self._need_archive()
         async with self.lock:
             return await self.hass.async_add_executor_job(getattr(self.archive, method), *args)
 
     async def read_db(self, load):
         """Read-only queries in one SQLite snapshot. hub.lock is not taken, so archive writes proceed while this runs."""
+        self._need_archive()
         return await self.hass.async_add_executor_job(self.archive.read_snapshot, load)
 
     async def read_history(self, load):
         """read_db for a long history, with a limit on how many run at once. A cancelled request keeps its place until
         its thread has finished, because the thread cannot be stopped."""
+        self._need_archive()
         await self.history_slots.acquire()
         try:
             job = asyncio.ensure_future(self.hass.async_add_executor_job(self.archive.read_snapshot, load))
@@ -178,7 +228,7 @@ async def _update_lovelace_resources(hass):
 
 async def async_setup(hass, config):
     hub = Hub(hass)
-    await hub.db("initialize")
+    await hub.open_archive()  # a file that cannot be opened is reported here; each vehicle then says so and does not start
     keys = await hass.async_add_executor_job(
         lambda: json.loads((Path(__file__).parent / "setting_keys.json").read_text(encoding="utf-8")))
     hub.setting_keys = set(keys)
@@ -226,7 +276,11 @@ async def async_setup_entry(hass, entry):
     hub = hass.data[DOMAIN]
     # A reload does not rerun async_setup. Recheck the idempotent schema here
     # in case the archive file was removed/replaced while HA was running.
-    await hub.db("initialize")
+    fault = await hub.open_archive()
+    if fault:
+        from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+        kind = ConfigEntryNotReady if fault == "archive_busy" else ConfigEntryError  # NotReady: Home Assistant tries again
+        raise kind(ARCHIVE_FAULTS[fault], translation_domain=DOMAIN, translation_key=fault)
     runtime = VehicleRuntime(hub, entry)
     hub.vehicles[entry.unique_id] = runtime
     try:
@@ -260,3 +314,22 @@ async def async_unload_entry(hass, entry):
         await runtime.stop()
     entry.runtime_data = None
     return True
+
+
+async def async_remove_entry(hass, entry):
+    """The vehicle was removed: its saved positions are removed with it. Charges, receipts and settings stay in the archive, as
+    before, so adding the vehicle again finds them."""
+    hub = hass.data.get(DOMAIN)
+    try:
+        if hub is not None:
+            await hub.db("forget_positions", entry.unique_id)
+            return
+        archive = Database(hass.config.path(".storage", "deepal_companion.sqlite"))  # removed while it was not loaded
+
+        def forget():
+            if Path(archive.path).exists():
+                archive.initialize()
+                archive.forget_positions(entry.unique_id)
+        await hass.async_add_executor_job(forget)
+    except Exception as error:  # noqa: BLE001 - the vehicle is removed all the same; the error's text stays out of the log
+        _LOGGER.error("The saved trip lines of a removed vehicle could not be deleted (%s)", type(error).__name__)

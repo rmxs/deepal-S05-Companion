@@ -26,7 +26,7 @@
     linear-gradient(to top, color-mix(in srgb, var(--card-background-color) 92%, transparent) 0%, color-mix(in srgb, var(--card-background-color) 60%, transparent) 24%, transparent 48%); }
 .locamb-b { position:absolute; left:0; right:0; bottom:0; z-index:2; display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; padding:0 12px 12px; border:0; background:none; color:var(--primary-text-color); font:inherit; text-align:start; cursor:pointer; }
 .locamb-b:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:-2px; }
-.locamb-k { flex-basis:100%; font-size:9.5px; letter-spacing:.16em; text-transform:uppercase; font-weight:800; color:var(--ds-fg2); }
+.locamb-k { flex-basis:100%; font-size:10.5px; font-weight:800; color:var(--ds-fg2); }
 .locamb-c { flex-basis:100%; margin:0; font-size:11px; color:var(--ds-fg2); }
 .locamb-c:empty, .locamb-c[hidden] { display:none; }
 
@@ -80,7 +80,7 @@
     linear-gradient(to top, color-mix(in srgb, var(--card-background-color) 94%, transparent) 0%, color-mix(in srgb, var(--card-background-color) 82%, transparent) 32%, transparent 52%); }
 .hmap-info { position:absolute; left:18px; right:62px; bottom:14px; z-index:4; display:grid; gap:2px; color:var(--primary-text-color); }
 /* The label sits over map tiles: the primary token, slightly soft, stays readable on light and on dark tiles. */
-.hmap-k { font-size:10px; letter-spacing:.16em; text-transform:uppercase; font-weight:800; color:color-mix(in srgb, var(--primary-text-color) 82%, transparent); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hmap-k { font-size:11px; font-weight:800; color:color-mix(in srgb, var(--primary-text-color) 82%, transparent); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .hmap-info b { font-size:clamp(18px, 4.8vw, 22px); font-weight:750; line-height:1.15; overflow-wrap:anywhere; }
 .hmap.muted .hmap-info b { font-size:clamp(16px, 4.2vw, 19px); font-weight:650; }
 .hmap-info small { font-size:12px; line-height:1.35; color:var(--ds-fg2); overflow-wrap:anywhere; }
@@ -96,7 +96,7 @@
    control sits in the top-left corner, and a white title over a bright map has no contrast. */
 .hero[data-hmap="1"] .hbox, .hero[data-hmap="1"] .status, .hero[data-hmap="1"] .tells, .hero[data-hmap="1"] .fxs,
 .hero[data-hmap="1"] .shade-left, .hero[data-hmap="1"] .shade-top, .hero[data-hmap="1"] .shade-bot,
-.hero[data-hmap="1"] .sky, .hero[data-hmap="1"] .fx, .hero[data-hmap="1"] .title, .hero[data-hmap="1"] .plate { visibility:hidden; opacity:0; }
+.hero[data-hmap="1"] .sky, .hero[data-hmap="1"] .bayover, .hero[data-hmap="1"] .fx, .hero[data-hmap="1"] .title, .hero[data-hmap="1"] .plate { visibility:hidden; opacity:0; }
 .hero[data-hmap="1"] .foot { display:none; }
 .hero[data-hmap="1"] .total { display:none; }
 @media (prefers-reduced-motion: reduce) { .hmap { transition:none; } .loc-chev { transition:none; } }
@@ -109,7 +109,5 @@
 
 /* ── The shared window in the card's own box ──
  * The map is the surface, so the box gives it every pixel: no padding, no gap, no separate card around it. */
-.box.loc { padding:0; gap:0; }
-.box.loc.wide { max-width:720px; }
 /* A section on the card follows the same width and edges as the other sections. */
 ha-card[data-pad="none"] > .locsec { margin-inline:3px; }

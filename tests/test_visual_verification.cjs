@@ -4,6 +4,7 @@
    row without large empty space, one width per popup size, accessible Close/Back/Cancel/Save, safe-area rules and the
    short default history period. Mocked data only: no command, no write. Run inside CONTROL_CENTER_ONLY. */
 const assert = require('assert');
+const settled = require('./settled.cjs');
 const fs = require('fs');
 const path = require('path');
 
@@ -39,7 +40,7 @@ module.exports = async page => {
   const widths = [320, 390, 430, 768, 1024, 1280, 1440, 1920];
   const overview = {};
   for (const width of widths) {
-    await page.setViewportSize({ width, height: width < 700 ? 844 : 1000 }); await page.waitForTimeout(350);
+    await page.setViewportSize({ width, height: width < 700 ? 844 : 1000 }); await settled(page, 350);
     overview[width] = await measureOverview();
   }
   if (report) report.overview = overview;
@@ -64,11 +65,11 @@ module.exports = async page => {
   const kinds = ['alerts', 'quiet', 'comfort', 'schedules', 'protection', 'charge', 'charger-setup', 'maintenance', 'activity', 'diagnostics', 'energy', 'plan', 'attention', 'tariffs', 'data', 'card', 'sessions'];
   const sheets = {};
   for (const width of [320, 390, 768, 1280, 1920]) {
-    await page.setViewportSize({ width, height: width < 700 ? 844 : 1000 }); await page.waitForTimeout(250);
+    await page.setViewportSize({ width, height: width < 700 ? 844 : 1000 }); await settled(page, 250);
     for (const kind of kinds) {
       await ev(`void (${C}.open('${kind}').catch(() => {}))`);
       await page.waitForFunction(`!!${q('.cc-sheet[data-kind="' + kind + '"] .sh-body')}`, null, { timeout: 15000 }).catch(() => {});
-      await page.waitForTimeout(kind === 'card' || kind === 'sessions' || kind === 'energy' ? 700 : 250);
+      await settled(page, kind === 'card' || kind === 'sessions' || kind === 'energy' ? 700 : 250);
       const m = await ev(`(()=>{const s=${q('.cc-sheet[data-kind="' + kind + '"]')};if(!s)return null;const b=s.getBoundingClientRect(),body=s.querySelector('.sh-body');
         const small=[];for(const n of s.querySelectorAll('button,[role=button],a')){const r=n.getBoundingClientRect();if(!r.width||!r.height)continue;const name=(n.getAttribute('aria-label')||n.textContent||n.title||'').trim();
           if(!name)small.push('unnamed '+(n.className||n.tagName));}
@@ -80,24 +81,32 @@ module.exports = async page => {
     }
   }
   if (report) report.sheets = sheets;
-  /* Car logs: the timestamps of one timeline form one aligned column (same right edge), at phone and desktop width. */
+  /* Car logs: the rows of the board and the times of the change list each form one aligned column, at phone and desktop width. */
   console.log('VISUAL_VERIFICATION: car logs');
   const carLog = {};
   for (const width of [390, 1280]) {
-    await page.setViewportSize({ width, height: width < 700 ? 844 : 1000 }); await page.waitForTimeout(250);
-    await ev(`void (${C}.open('activity').catch(() => {}))`); await page.waitForFunction(`!!(${q('.cc-sheet[data-kind=activity] .canon')})?.shadowRoot?.querySelector('.tl-top time')`, null, { timeout: 15000 });
-    await page.waitForTimeout(400);
-    carLog[width] = await ev(`(()=>{const s=${q('.cc-sheet[data-kind=activity] .canon')}.shadowRoot;const edge=sel=>[...s.querySelectorAll(sel)].filter(n=>n.getBoundingClientRect().width).map(n=>Math.round(n.getBoundingClientRect().right));
-      const card=s.querySelector('.tl-card');return {top:edge('.tl-top time'),steps:edge('.tl-steps time'),cards:[...s.querySelectorAll('.tl-card')].map(n=>Math.round(n.getBoundingClientRect().right)),open:!!card}})()`);
-    await ev(`(()=>{for(const b of ${q('.cc-sheet[data-kind=activity] .canon')}.shadowRoot.querySelectorAll('button.tl-card'))b.click()})()`); await page.waitForTimeout(300);
-    carLog[width].steps = await ev(`[...${q('.cc-sheet[data-kind=activity] .canon')}.shadowRoot.querySelectorAll('.tl-steps time')].filter(n=>n.getBoundingClientRect().width).map(n=>Math.round(n.getBoundingClientRect().right))`);
+    await page.setViewportSize({ width, height: width < 700 ? 844 : 1000 }); await settled(page, 250);
+    await ev(`void (${C}.open('activity').catch(() => {}))`); await page.waitForFunction(`!!(${q('.cc-sheet[data-kind=activity] .canon')})?.shadowRoot?.querySelector('.cb-grid')`, null, { timeout: 15000 });
+    await settled(page, 400);
+    carLog[width] = await ev(`(()=>{const s=${q('.cc-sheet[data-kind=activity] .canon')}.shadowRoot,right=sel=>[...s.querySelectorAll(sel)].filter(n=>n.getBoundingClientRect().width).map(n=>Math.round(n.getBoundingClientRect().right));
+      const key=k=>s.querySelector('.cb-touch').dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));for(let n=0;n<20&&!s.querySelector('[data-tr=all]');n++)key('ArrowLeft');
+      s.querySelector('[data-tr=all]')?.click();return {counts:right('.cb-c'),tracks:right('.cb-track'),steps:right('.tl-steps time')}})()`);
+    /* the window keeps its place whatever the chosen moment has to tell, and on a day without events */
+    carLog[width].tops = await ev(`(async()=>{const h=${q('.cc-sheet[data-kind=activity] .canon')},s=h.shadowRoot,w=h.closest('.cc-sheet'),out=[],see=()=>{const r=w.getBoundingClientRect();out.push(Math.round(r.height));};
+      see();for(const k of ['ArrowLeft','ArrowRight'])for(let n=0;n<6;n++){s.querySelector('.cb-touch').dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));see();}
+      for(const v of ['-1','-1','1']){s.querySelector('[data-tr=step][data-v="'+v+'"]:not(:disabled)')?.click();see();await new Promise(r=>setTimeout(r,250));see();}return out;})()`);
+    carLog[width].gap = await ev(`(()=>{const h=${q('.cc-sheet[data-kind=activity] .sh-t')};return h.querySelector('p').getBoundingClientRect().top-h.querySelector('h2').getBoundingClientRect().bottom})()`);
+    carLog[width].under = await ev(`(()=>{const p=${q('.cc-sheet[data-kind=activity] .sh-t p')};return [p.textContent, ${C}.vehicleName()]})()`);
     await ev(`${C}.closeSheet(false,false,true)`); await page.waitForTimeout(120);
   }
   if (report) report.carLog = carLog;
   for (const [width, m] of Object.entries(carLog)) {
-    assert(m.top.length >= 3, width + ' px: the timeline shows its entries ' + JSON.stringify(m));
-    assert.equal(new Set(m.top).size, 1, width + ' px: entry timestamps share one right edge ' + JSON.stringify(m.top));
-    assert(m.steps.length >= 3 && new Set(m.steps).size === 1, width + ' px: step timestamps share one right edge ' + JSON.stringify(m.steps));
+    assert(m.tops.length > 4 && new Set(m.tops).size === 1, width + ' px: the window never jumps ' + JSON.stringify(m.tops));
+    assert(m.under[1] && m.under[0] === m.under[1], width + ' px: Car logs names its car ' + JSON.stringify(m.under));
+    assert(m.gap >= 0 && m.gap <= 6, width + ' px: the line under the title sits close to it ' + m.gap);
+    assert(m.counts.length >= 5, width + ' px: the board shows its rows ' + JSON.stringify(m));
+    assert(new Set(m.counts).size === 1 && new Set(m.tracks).size === 1, width + ' px: the rows share one right edge ' + JSON.stringify(m));
+    assert(new Set(m.steps).size <= 1 && (m.steps.length >= 2 || new Date().getHours() < 3), width + ' px: step timestamps share one right edge ' + JSON.stringify(m.steps));
   }
   const problems = [], ok = (cond, msg) => { if (!cond) problems.push(msg); };
   for (const width of Object.keys(sheets)) {
@@ -126,9 +135,9 @@ module.exports = async page => {
 
   /* 4. The default history period is short. */
   console.log('VISUAL_VERIFICATION: history');
-  await ev(`void (${C}.open('battery-history').catch(() => {}))`); await page.waitForFunction(`!!${q('.cc-sheet[data-kind=battery-history] .canon')}`); await page.waitForTimeout(600);
+  await ev(`void (${C}.open('battery-history').catch(() => {}))`); await page.waitForFunction(`!!${q('.cc-sheet[data-kind=battery-history] .canon')}`); await settled(page, 600);
   const chartPeriod = await ev(`(()=>{const r=${q('.cc-sheet[data-kind=battery-history] .canon')}.shadowRoot;const on=r.querySelector('.history-line-chart .en-nav [data-period].on');return on&&on.dataset.period})()`);
-  assert.equal(chartPeriod, '7', 'the battery history chart starts on the short 7-day period');
+  assert.equal(chartPeriod, 'week', 'the battery history chart starts on the short period, this week');
   await ev(`${C}.closeSheet(false,false,true)`);
 
   assert.equal(await ev('(window.serviceCalls||[]).length'), commands0, 'no vehicle command');

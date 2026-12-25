@@ -190,15 +190,17 @@ assert.strictEqual(M.locHistoryHeading([]), null, "no history, no direction");
 assert.strictEqual(M.locAction(hassFixture({ "device_tracker.s05_location": tracker("home", { latitude: 1, longitude: 2 }) }, {}), { ...base, location_mode: "popup" }), true, "Popup mode shows the Quick Action");
 assert.strictEqual(M.locAction(hassFixture({}, {}), { ...base, location_mode: "popup" }), false, "hiding on removes the Quick Action");
 assert.strictEqual(M.locAction(hassFixture({}, {}), { ...base, location_mode: "popup", location_hide: false }), true, "hiding off keeps a compact Quick Action");
-assert.strictEqual(M.locAction(hassFixture({ "device_tracker.s05_location": tracker("home", { latitude: 1, longitude: 2 }) }, {}), base), false, "the Quick Action belongs to Popup mode only");
+assert.strictEqual(M.locAction(hassFixture({ "device_tracker.s05_location": tracker("home", { latitude: 1, longitude: 2 }) }, {}), base), true, "the button follows its own switch in every display mode");
+assert.strictEqual(M.locAction(hassFixture({}, {}), { ...base, location_mode: "trips" }), true, "Trips: the button opens the trips also without a position");
+assert.strictEqual(M.locAction(hassFixture({}, {}), { ...base, location_on: false }), false, "no button while Map and trips is off");
 assert.strictEqual(M.locActionView(hassFixture({ "device_tracker.s05_location": tracker("work", { latitude: 37.99, longitude: 23.73 }), ...zoneStates }, {}), { ...base, location_mode: "popup" }).text, "Work", "the Quick Action follows the current zone");
 assert.strictEqual(M.locMode({}), "expand", "Expandable is the default");
 assert.strictEqual(M.locMode({ location_mode: "nonsense" }), "expand", "an unknown mode falls back to Expandable");
-assert.deepEqual(M.LOCATION_MODES, ["embed", "expand", "popup", "hero"], "four display modes, one new");
+assert.deepEqual(M.LOCATION_MODES, ["embed", "expand", "popup", "hero", "trips"], "five display modes; trips is drawn by companion-trips.js");
 assert.strictEqual(M.locMode({ location_mode: "hero" }), "hero", "Hero Map is its own display mode");
 assert.strictEqual(M.locView(ok).sub, "GPS available", "a real fix says GPS available");
 assert.strictEqual(M.locView(noFix).sub, "Waiting for vehicle GPS data", "no fix waits, and names no position");
-assert.strictEqual(M.locAction(hassFixture({ "device_tracker.s05_location": tracker("home", { latitude: 1, longitude: 2 }) }, {}), { ...base, location_mode: "hero" }), false, "Hero Map adds no Quick Action");
+assert.strictEqual(M.locAction(hassFixture({ "device_tracker.s05_location": tracker("home", { latitude: 1, longitude: 2 }) }, {}), { ...base, location_mode: "hero" }), true, "Hero Map keeps the button too");
 
 // ── zone keys: the tracker state is authoritative ───────────────────────────
 assert.strictEqual(M.locZoneNamed(zones, "zone.work").name, "Work", "a state holding the full entity id still resolves");
@@ -221,7 +223,7 @@ assert.strictEqual(placeName.zone.name, "Work", "a state that names no Home Assi
 // ── the native map adapter: no reliance on an element that is already defined ─
 (async () => {
   const source = fs.readFileSync(path.join(ROOT, "source/companion-location.js"), "utf8");
-  const cut = source.indexOf("/* The shared window's own rules");
+  const cut = source.indexOf("/* The shared part of every surface");
   assert.ok(cut > 0, "the adapter block is found in the source");
   const adapter = source.slice(0, cut);
   /* The element factory: it carries the properties the adapter feature-detects, and nothing else. */
@@ -302,7 +304,7 @@ assert.strictEqual(placeName.zone.name, "Work", "a state that names no Home Assi
   const bundle = fs.readFileSync(path.join(ROOT, "custom_components/deepal_companion/frontend/companion-card.js"), "utf8");
 assert.ok(/registerCardComponent\(\{\s*id:\s*"location"/.test(bundle), "the card registers the location component");
 assert.ok(/const CARD_COMPONENT_ORDER = \[[^\]]*"location"/.test(bundle), "the component order includes location");
-assert.ok(bundle.includes('location: "Vehicle location"'), "the section and the button carry one label");
+assert.ok(bundle.split('location: "Map and trips"').length === 3 && !/Vehicle location"|Location section|Location map/.test(bundle), "the section and the button carry one label");
 assert.ok(bundle.includes('location_mode: "expand"'), "Expandable is the default mode in the built card");
 assert.ok(bundle.includes("locMapBuild") && bundle.includes("loadCardHelpers"), "the native map adapter is inside the card bundle");
 assert.ok(bundle.includes("this._heroMap") && bundle.includes("data-hmap") && bundle.includes("id=\"locbtn\""), "the hero switches between the vehicle and the map through its own toolbar button");
@@ -315,7 +317,7 @@ assert.ok(bundle.includes('T("Map shows your home zone")') && bundle.includes("d
 assert.ok(/want\(m\) \{ return m\.mapped \? m\.entity : m\.home \? "zone\.home" : ""; \}/.test(bundle), "the home map is drawn for zone.home, never for the car");
 assert.ok(bundle.includes('theme_mode: "auto"'), "the bundle asks the native map to follow the theme");
 assert.ok(!/locMapBuild[\s\S]{0,200}googleapis/.test(bundle), "no external map provider is called");
-assert.ok(bundle.includes("LOCATION_WINDOW_CSS") && bundle.includes("locw-ft") && bundle.includes("locw-hd"), "the shared window carries its own map-first styles");
+assert.ok(!bundle.includes("LOCATION_WINDOW_CSS") && !bundle.includes("_locSheet"), "there is one window, Map and trips: the older map window is gone");
 assert.ok(bundle.includes("data-loc-kicker") && bundle.includes('T("GPS available")'), "the window states the GPS status once");
 assert.ok(bundle.includes("locamb-b") && bundle.includes("loc-strip") && bundle.includes("loc-map-demo"), "the ambient map and the location strip are the two card surfaces");
 assert.ok(bundle.includes('T("Last GPS fix")') && bundle.includes('T("Last tracker update")'), "each time row says what it measures");
@@ -340,7 +342,7 @@ assert.ok(bundle.includes('node.style.order = String(Math.max(0, (c.order || [])
 assert.ok(bundle.includes("location_hide: false"), "hiding is off by default: the car stays on the map");
 assert.ok(bundle.includes("editableLocations") && bundle.includes("images/marker/"), "the car is drawn with its own top view");
 /* Settings Accessibility: the window's gear opens the one editor, only for an administrator, never in the preview; the section list never writes location_on. */
-assert.ok(bundle.includes("data-loc-settings") && bundle.includes("canSettings:") && bundle.includes("#control-center/location-setup"), "the card's location window has a settings gear that opens the Vehicle location settings");
+assert.ok(bundle.includes('"data-tr": "settings"') && bundle.includes("canSettings:") && bundle.includes("#control-center/location-setup"), "the window has a line that opens the Map and trips settings");
 assert.ok(/canSettings: \(\) => !!\(this\._rawHass \|\| this\._hass\)\?\.user\?\.is_admin/.test(bundle), "the gear is for administrators, like the card's Settings button");
 assert.ok(!/hidden:[^;]*location_on/.test(bundle.slice(bundle.indexOf("if (d.vis)"), bundle.indexOf("if (d.vis)") + 900)), "showing or hiding a section never changes location_on");
 
@@ -368,7 +370,6 @@ assert.ok(/\.hmap-veil \{[^}]*pointer-events:none/.test(locCss) && /\.locamb-g \
 assert.ok(!/\.hmap[^,{]*\{[^}]*(brightness|contrast|saturate|hue-rotate)\(/.test(locCss) && !/\.loc-map[^,{]*\{[^}]*(brightness|contrast|saturate)\(/.test(locCss), "no brightness, contrast or saturation filter on map tiles");
 assert.ok(locCss.includes(".hmap.muted .hmap-info b"), "a missing GPS reading gets a smaller, neutral heading");
 assert.ok(/linear-gradient\(to top[^;]*transparent 52%\)/.test(locCss) && !/linear-gradient\(90deg/.test(locCss.slice(locCss.indexOf(".hmap-veil"), locCss.indexOf(".hmap-info"))), "the fade is local to the bottom text, with no side gradients and no vignette");
-assert.ok(bundle.includes(".locw.with-hd .locw-map{top:56px}") && bundle.includes('${head ? " with-hd" : ""}'), "the shared window keeps its own header band clear of the native controls");
 
 console.log("PASS: vehicle location model, discovery, zones, readings, freshness, Quick Action gating, native map adapter, Hero Map layering and studio/Control Center reuse");
 })().catch((error) => { console.error(error); process.exit(1); });

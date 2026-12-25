@@ -163,7 +163,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(self.db.config("two", view)["config"]["powertrain"], "auto")
 
     def test_schema_version_is_read_from_the_database(self):
-        self.assertEqual(self.db.schema_version(), 3)
+        self.assertEqual(self.db.schema_version(), 4)
 
     def test_clone_rename_and_delete(self):
         view = self.views[0]["id"]
@@ -220,7 +220,7 @@ class ArchiveTests(unittest.TestCase):
         reopened.initialize()
         self.assertEqual(reopened.config("one")["config"]["charge_target"], 97,
                          "the upgrade never rewrites the stored limit")
-        self.assertEqual(reopened.schema_version(), 3)
+        self.assertEqual(reopened.schema_version(), 4)
 
     def test_sqlite_backup_is_complete(self):
         self.db.put("one", "example", {"unicode": "\u0394\u03bf\u03ba\u03b9\u03bc\u03ae", "color": "#22cc99"})
@@ -240,6 +240,25 @@ class ArchiveTests(unittest.TestCase):
             self.db.record_update("one", [("sensor.ac", 100, "8", "A")], [{}], {"new": "checkpoint"})
         self.assertEqual(self.db.history("one", ["sensor.ac"], 0, 200)["sensor.ac"], [])
         self.assertIsNone(self.db.get("one", "engine"))
+
+    def test_fuel_range_archive_is_vehicle_scoped_without_schema_change(self):
+        with closing(sqlite3.connect(self.path)) as sql:
+            tables_before = sorted(row[0] for row in sql.execute("SELECT name FROM sqlite_master WHERE type='table'"))
+            columns_before = [row[1] for row in sql.execute("PRAGMA table_info(readings)")]
+        version_before = self.db.schema_version()
+        self.db.ensure_vehicle("two", "Other", self.source)
+        for stamp, state in ((100, 498), (200, 497)):
+            self.db.sample("one", "sensor.s05_fuel_range", stamp, state, "km")
+        self.db.sample("two", "sensor.s05_fuel_range", 100, 600, "km")
+        rows = self.db.history("one", ["sensor.s05_fuel_range"], 50, 250)["sensor.s05_fuel_range"]
+        self.assertEqual([(r["lu"], r["s"]) for r in rows], [(100, "498"), (200, "497")])
+        self.assertEqual(self.db.history("two", ["sensor.s05_fuel_range"], 50, 250)["sensor.s05_fuel_range"],
+                         [{"lu": 100, "s": "600"}])
+        self.assertEqual(self.db.reading_unit("one", "sensor.s05_fuel_range"), "km")
+        self.assertEqual(self.db.schema_version(), version_before)
+        with closing(sqlite3.connect(self.path)) as sql:
+            self.assertEqual(sorted(row[0] for row in sql.execute("SELECT name FROM sqlite_master WHERE type='table'")), tables_before)
+            self.assertEqual([row[1] for row in sql.execute("PRAGMA table_info(readings)")], columns_before)
 
     def test_record_update_commits_session_and_engine_together(self):
         session = {"id": "atomic", "s": 100000, "e": 200000, "live": True, "kwh": 2}

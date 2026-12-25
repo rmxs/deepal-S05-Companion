@@ -52,6 +52,46 @@ module.exports=async page=>{
  assert.equal(continuity.stopped,true,'Charging stop ends the tile effect');assert.equal(continuity.restarted,true,'Charging restart animates again');
  assert.deepEqual(continuity.detached,{ops:0,io:null,sky:0,orphans:0},'A detached card sends no requests and keeps no observers, timers or animations');
  assert.deepEqual(continuity.reconnected,{io:true,tile:true},'Reconnect shows the latest values');
+ /* Narrow phone, charging: the ring leaves both ranges readable */
+ const clear=await page.evaluate(async()=>{
+  const base=window.testHass,out={};for(const width of [320,390]){const states=structuredClone(base.states);for(const [id,v] of [['sensor.s05_battery_level','54'],['sensor.s05_fuel_level','38'],['sensor.s05_remaining_range','65'],['sensor.s05_fuel_range','358'],['sensor.s05_ac_charge_current','12'],['binary_sensor.s05_charging','on']])states[id]={...(states[id]||{entity_id:id,attributes:{}}),state:v};
+   const card=window.__DEEPAL_COMPANION_UI.preview({...base,states},{vehicle_id:'car',view_id:'mobile'},{prefix:'s05',energy_ui:'ring'});card._previewMode='live';card.style.width=width+'px';document.body.append(card);card._force();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+   const t=card.shadowRoot.querySelector('.t2.batt'),g=t.querySelector('.gauge').getBoundingClientRect(),x=g.left+g.width/2,y=g.top+g.height/2;
+   out[width]=Math.round(Math.min(...[...t.querySelectorAll('.lg > span')].map(n=>{const r=document.createRange();r.selectNodeContents(n);const b=r.getBoundingClientRect();return Math.hypot(Math.max(b.left-x,0,x-b.right),Math.max(b.top-y,0,y-b.bottom))-g.width*.4825;}))*10)/10;card.remove();}
+  return out;
+ });
+ assert(clear[320]>=-1&&clear[390]>=-1,'while charging the ring does not cover the ranges: '+JSON.stringify(clear));
+ /* Ring, half gauge and liquid: the target mark is on the half gauge too, and a missing or empty value draws no coloured dot */
+ const looks=await page.evaluate(async()=>{
+  const out={},base=window.testHass;
+  for(const ui of ['ring','gauge','liquid'])for(const [name,bat,fuel,target] of [['known','60','40',80],['full','60','40',100],['unknown','unavailable','unavailable',80],['empty','0','0',80]]){
+   const states=structuredClone(base.states);for(const [id,v] of [['sensor.s05_battery_level',bat],['sensor.s05_fuel_level',fuel],...(fuel==='unavailable'?[['sensor.s05_fuel_range',fuel]]:[]),['sensor.s05_ac_charge_current','12'],['binary_sensor.s05_charging','on']])states[id]={...(states[id]||{entity_id:id,attributes:{}}),state:v};
+   const card=window.__DEEPAL_COMPANION_UI.preview({...base,states},{vehicle_id:'car',view_id:'mobile'},{prefix:'s05',energy_ui:ui,charge_target:target});card._previewMode='live';card.style.width='390px';document.body.append(card);card._force();
+   const t=card.shadowRoot.querySelector('.t2.batt'),gf=t.querySelector('.gf');out[ui+' '+name]=[t.querySelectorAll('.gauge .ev, .hg .ev').length,t.querySelectorAll('.gauge .fu, .hg .fu, .lq-fu').length,t.querySelectorAll('.gauge line.tg, .hg line.tg').length,!!gf.querySelector('i > svg')&&getComputedStyle(gf).color===getComputedStyle(t.querySelector('.c')).color].join();card.remove();
+  }
+  return out;
+ });
+ assert.deepEqual(looks,{'ring known':'1,1,1,true','ring full':'1,1,0,true','ring unknown':'0,0,0,true','ring empty':'0,0,1,true','gauge known':'1,1,1,true','gauge full':'1,1,0,true','gauge unknown':'0,0,0,true','gauge empty':'0,0,1,true','liquid known':'0,1,0,true','liquid full':'0,1,0,true','liquid unknown':'0,0,0,true','liquid empty':'0,0,0,true'},'arcs, petrol arcs, target marks and a petrol share in the text colour: '+JSON.stringify(looks));
+ /* Two rings: bars lit, bars on the way, limit mark (L live, S saved), petrol arc, petrol in its low colour, texts, spoken name */
+ const rings=await page.evaluate(async()=>{
+  const out={},base=window.testHass;
+  for(const [name,bat,fuel,charging,target,o] of [['idle',50,40,0,0],['one percent',1,1,0,0],['five, low',5,6,0,0],['empty',0,0,0,0],['full',100,100,0,80],['unknown','unavailable','unavailable',1,80],['charging',54,38,1,0],['saved limit',54,38,1,80],['live limit',54,38,1,80,{live:true}],['limit reached',85,38,1,80],['limit 100',54,38,1,100],['last percent',99,38,1,0],['complete',100,38,1,80],['one point left',54,38,1,55],['EV',72,null,1,90,{live:true}],['miles',54,38,0,0,{unit:'mi',format:'decimal_comma'}],['points',54,38,0,0,{format:'comma_decimal'}]]){
+   const states=structuredClone(base.states),put=(id,v,extra)=>{states[id]={...(states[id]||{entity_id:id,attributes:{}}),state:String(v),attributes:{...(states[id]||{}).attributes,...extra}};},km=o?.unit?{unit_of_measurement:o.unit}:{};
+   put('sensor.s05_battery_level',bat);put('sensor.s05_remaining_range',bat==='unavailable'?bat:65,km);put('binary_sensor.s05_charging',charging?'on':'off');put('sensor.s05_ac_charge_current',charging?12:0);put('sensor.s05_remaining_charge_time_h_mm','01:20');
+   if(fuel===null){delete states['sensor.s05_fuel_level'];delete states['sensor.s05_fuel_range'];}else{put('sensor.s05_fuel_level',fuel);put('sensor.s05_fuel_range',fuel==='unavailable'?fuel:1042,km);}
+   const card=window.__DEEPAL_COMPANION_UI.preview({...base,states,locale:{...base.locale,number_format:o?.format||'comma_decimal'}},{vehicle_id:'car',view_id:'mobile'},{prefix:'s05',energy_ui:'rings',charge_target:target,...(fuel===null?{powertrain:'ev'}:{})});
+   card._previewMode='live';if(o?.live)card._charging().clCurrent=()=>({mode:'live',phase:'charging',target});card.style.width='390px';document.body.append(card);card._force();
+   const t=card.shadowRoot.querySelector('.t2.batt'),n=q=>t.querySelectorAll(q).length,mark=t.querySelector('.dk-mark');
+   out[name]=[n('.er-g'),n('.dk-s.on'),n('.dk-s.go'),mark?(mark.closest('.off')?'S':'L')+Math.round(Number(/rotate\(([\d.]+)/.exec(mark.getAttribute('transform'))[1])/3.6):'-',t.querySelector('.er-v')?.getAttribute('stroke-dasharray')||'-',t.querySelector('.er').dataset.low||'-',[...t.querySelectorAll('.er-g > b, .er-n')].map(x=>x.textContent).join(' ')].join('|');
+   if(['live limit','EV','miles'].includes(name))out[name+' name']=t.getAttribute('aria-label');card.remove();
+  }
+  return out;
+ });
+ assert.deepEqual(rings,{
+  idle:'2|12|0|-|38.0 100|0|50% 65km 40% 1,042km','one percent':'2|1|0|-|0.1 100|1|1% 65km 1% 1,042km','five, low':'2|1|0|-|4.0 100|1|5% 65km 6% 1,042km',empty:'2|0|0|-|-|1|0% 65km 0% 1,042km',full:'2|24|0|S80|100.0 100|0|100% 65km 100% 1,042km',unknown:'2|0|0|-|-|1|--% --km --% --km',
+  charging:'2|13|11|-|36.0 100|0|54% 65km 38% 1,042km','saved limit':'2|13|6|S80|36.0 100|0|54% 65km 38% 1,042km','live limit':'2|13|6|L80|36.0 100|0|54% 65km 38% 1,042km','limit reached':'2|20|4|S80|36.0 100|0|85% 65km 38% 1,042km','limit 100':'2|13|11|-|36.0 100|0|54% 65km 38% 1,042km','last percent':'2|23|1|-|36.0 100|0|99% 65km 38% 1,042km',complete:'2|24|0|S80|36.0 100|0|100% 65km 38% 1,042km','one point left':'2|13|1|S55|36.0 100|0|54% 65km 38% 1,042km',
+  EV:'1|17|5|L90|-|-|65km 72%',miles:'2|13|0|-|36.0 100|0|54% 65mi 38% 1.042mi',points:'2|13|0|-|36.0 100|0|54% 65km 38% 1,042km',
+  'live limit name':'Charging now · Battery 54%, 65 km · Petrol 38%, 1,042 km','EV name':'Charging now · Battery 72%, 65 km','miles name':'Battery 54%, 65 mi · Petrol 38%, 1.042 mi'},'two rings by state: '+JSON.stringify(rings,null,1));
  try{
   await panel.evaluate(async p=>{await p.select('car','mobile');});
   await require('./cc_nav.cjs').studio(page); /* a profile switch rebuilds the application: reopen the Studio */
@@ -99,6 +139,15 @@ module.exports=async page=>{
   const steps=await page.evaluate(()=>{const u=window.__DEEPAL_COMPANION_UI;return [u.chargeTargetStep(90,1),u.chargeTargetStep(95,1),u.chargeTargetStep(96,-1),u.chargeTargetStep(99,1),u.chargeTargetStep(50,-1),u.chargeTargetSnap(94),u.chargeTargetSnap(97)];});
   assert.deepEqual(steps,[95,96,95,100,0,95,97],'the target steps by 5 up to 95 and by 1 from there');
 
+  /* the two ring designs are chosen, saved with the profile and drawn by the same preview card; the older designs stay in the lists */
+  const widget=panel.locator('deepal-companion-settings');
+  for(const [tab,key,value,all,tile] of [['charge','energy_ui','rings','ring,gauge,liquid,rings','.t2.batt[data-eui=rings]'],['controls','climate_ui','dial','steps,circle,dial','.t2.dial']]){
+   await widget.locator('[data-tab="'+tab+'"]').click();const choices=widget.locator('[data-sset^="'+key+'|"]');await choices.first().waitFor();
+   assert.equal((await choices.evaluateAll(l=>l.map(b=>b.dataset.sset.split('|')[1]))).join(),all);assert.equal(await choices.locator('.pvp > .pt').count(),all.split(',').length,'every choice has a small picture');
+   await widget.locator('[data-sset="'+key+'|'+value+'"]').click();await page.waitForFunction(([k,v])=>window.views.mobile[k]===v,[key,value]);
+   await preview.locator(tile).waitFor({state:'attached'});assert.equal(await widget.locator('[data-sset="'+key+'|'+value+'"]').getAttribute('aria-pressed'),'true');
+  }
+  await panel.evaluate(p=>p.patch({climate_ui:'circle',energy_ui:'ring'}));await preview.locator('.t2.tempc').waitFor({state:'attached'});
   /* reaching the goal while charging shows no toast: the Energy tile text and the charging notification carry it */
   await setMode('plugged');await setTarget(80);
   await setTarget(60);

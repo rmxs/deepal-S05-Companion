@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
+from functools import partial
 import hashlib
 import json
 import logging
@@ -222,6 +223,47 @@ def migrate_charge_done(config, vehicle_config, has_entity, resolve=None):
     return changed
 
 
+COMFORT_END = "{%- endfor -%}"
+REMOTE_CLIMATE = 20  # minutes; a remote start ends by itself after 15, so only a climate that was forgotten is reported
+
+
+def migrate_climate_alert(config, vehicle_config, has_entity, resolve=None, name="Climate"):
+    """"Climate left on" became a part of "Comfort functions left on". A saved comfort alert also watches the climate from
+    now on (the same lines as notification-rules.js writes), and the separate alert goes. Texts, times and phones stay as
+    they are. When only the climate alert was on, the comfort alert is switched on, so nobody loses a warning. An active
+    climate alert without a comfort alert beside it stays as it is. Returns True when something changed."""
+    resolve = resolve or (lambda logical: vehicle_config.get("entities", {}).get(logical) or expected_entity(vehicle_config, logical))
+    running, climate = resolve("binary_sensor.climate_on"), resolve("climate.cabin_climate")
+    if running and has_entity(running):
+        entity, test = running, f"is_state('{running}', 'on')"
+    elif climate and has_entity(climate):
+        entity, test = climate, f"states('{climate}') not in ['off', 'unavailable', 'unknown']"
+    else:
+        return False
+    changed = False
+    rules = config.get("rules", [])
+    old = next((r for r in rules if r.get("preset") == "climate"), None)
+    comfort = next((r for r in rules if r.get("preset") == "comfort"), None)
+    if comfort and entity not in comfort.get("condition", "") and COMFORT_END in comfort.get("condition", ""):
+        options = comfort.get("preset_options") if isinstance(comfort.get("preset_options"), dict) else {}
+        delay = options.get("delay") if type(options.get("delay")) is int else int(comfort.get("delay", 0)) // 60
+        added = "\n".join((COMFORT_END, f"{{%- if {test} and (states.{entity} is not none and (now() - states.{entity}.last_changed).total_seconds() >= {max(0, REMOTE_CLIMATE - delay) * 60}) -%}}",
+                           f"{{%- set ns.l = [{json.dumps(name, ensure_ascii=False)}] + ns.l -%}}", "{%- endif -%}"))
+        changed = _rewrite_rule(comfort, lambda text: text.replace(COMFORT_END, added, 1))
+    if old and (comfort or not old.get("enabled")):
+        events = (config.get("ui") or {}).get("events")
+        if old.get("enabled") and not comfort.get("enabled"):
+            comfort["enabled"] = True
+            comfort["devices"] = comfort.get("devices") or list(old.get("devices", []))
+            if isinstance(events, dict) and isinstance(events.get("comfort"), dict):
+                events["comfort"]["on"] = True
+        if isinstance(events, dict):
+            events.pop("climate", None)
+        rules.remove(old)
+        changed = True
+    return changed
+
+
 def notification_tag(vehicle, rule_id, *, test=False):
     """HA maps tag to APNs collapse ID, which is limited to 64 UTF-8 bytes."""
     if test:
@@ -412,6 +454,9 @@ class NotificationEngine:
             corrected = True
         if migrate_entity_guard(self.config):
             corrected = True
+        if migrate_climate_alert(self.config, self.runtime.config, lambda entity: self.hass.states.get(entity) is not None,
+                                 lambda logical: vehicle_entity(self.runtime, logical), tr(self.hass, "Climate")):
+            corrected = True
         known = lambda entity: self.runtime.known_entity(entity) if hasattr(self.runtime, "known_entity") else self.hass.states.get(entity) is not None  # noqa: E731
         if migrate_renamed(self.config, self.runtime.config, known, lambda logical: vehicle_entity(self.runtime, logical)):
             corrected = True
@@ -469,6 +514,21 @@ class NotificationEngine:
             rows.append({"svc": entity.entity_id, "name": entity.name or (device.name_by_user or device.name if device else None) or entry.title,
                          "tracker": tracker, "legacy_service": "mobile_app_" + slugify(entry.data.get("device_name", entry.title))})
         return sorted(rows, key=lambda row: (row["name"].casefold(), row["svc"]))
+
+    def phone_names(self, webhook):
+        """The names under which a phone registration can be saved: its notification entity first, then the older service
+        name. Empty when the phone is unknown or switched off."""
+        try:
+            from homeassistant.helpers import entity_registry as er
+            registry = er.async_get(self.hass)
+            for row in self.recipients():
+                entity = registry.async_get(row["svc"])
+                entry = self.hass.config_entries.async_get_entry(entity.config_entry_id) if entity else None
+                if entry is not None and entry.data.get("webhook_id") == webhook:
+                    return [row["svc"], row["legacy_service"]]
+        except Exception:  # an unreadable registry must not stop the notifications
+            pass
+        return []
 
     def recipient_os(self, recipient):
         """The phone's platform ("ios" or "android"), or "" when it cannot be told."""
@@ -543,15 +603,14 @@ class NotificationEngine:
                 if rule != previous.get(rule["id"]):
                     self.state[rule["id"]]["since"] = None
             self.config = config
-            for old in stale:
-                await self.clear_rule(old)
-            for old, gone in dropped:
-                await self.clear_rule(old, gone)
-            if hasattr(self, "live"):
-                await self.live.tick()
-            if hasattr(self, "live_status"):
-                await self.live_status.tick()
-            await self.persist()
+            # The settings are saved: what follows (a phone that cannot be reached) must never read as a failed save.
+            after = [partial(self.clear_rule, old) for old in stale] + [partial(self.clear_rule, old, gone) for old, gone in dropped]
+            after += [getattr(self, name).tick for name in ("live", "live_status") if hasattr(self, name)] + [self.persist]
+            for step in after:
+                try:
+                    await step()
+                except Exception:  # noqa: BLE001
+                    _LOGGER.warning("The alert settings were saved, but a step after it failed", exc_info=True)
             return merged
 
     async def clear_rule(self, rule, devices=None):

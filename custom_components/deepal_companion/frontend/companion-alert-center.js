@@ -15,12 +15,14 @@
      preset button (Basic, Recommended, All) changes only which rules are on; the message editors insert the placeholders the
      engine supports at the cursor; the icon picker offers searchable Material Design icons (mdi:) from the one icon list.
    - options.only='quiet' is the Quiet hours sheet: the same model, draft, validation and save as the Quiet hours tab. */
-import {createNotificationRules} from './notification-rules.js?v=2.1.3&rev=20261219-02';
-import {readNotifications,compileNotifications} from './notification-model.js?v=2.1.3&rev=20261219-02';
-import {LIVE_KINDS,LIVE_ICONS,LIVE_GROUPS,LIVE_OPEN_ITEMS} from './companion-live.js?v=2.1.3&rev=20261219-02';
+import {createNotificationRules} from './notification-rules.js?v=2.1.4&rev=20261225-13';
+import {readNotifications,compileNotifications} from './notification-model.js?v=2.1.4&rev=20261225-13';
+import {LIVE_KINDS,LIVE_ICONS,LIVE_GROUPS,LIVE_OPEN_ITEMS} from './companion-live.js?v=2.1.4&rev=20261225-13';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const GROUPS={charge:['Charging events','mdi:lightning-bolt'],security:['Security & openings','mdi:shield-lock-outline'],tires:['Tyres','mdi:tire'],vehicle:['Vehicle warnings','mdi:car-info'],energy:['Battery & Range','mdi:battery-medium'],other:['Other alerts','mdi:bell-outline']};
+/* name, icon, tone of the design kit */
+const GROUPS={charge:['Charging events','mdi:lightning-bolt','charge'],security:['Security & openings','mdi:shield-lock-outline','security'],tires:['Tyres','mdi:tire','heat'],vehicle:['Vehicle warnings','mdi:car-info','service'],energy:['Battery & Range','mdi:battery-medium','finance'],other:['Other alerts','mdi:bell-outline','neutral']};
+const GROUP_ROWS=3; /* a group shows its first alerts and every one that is on; the rest wait behind "{0} more" */
 const ACTIONS={dismiss:'Dismiss',lock:'Lock vehicle',open:'Open dashboard'};
 const SEVERITY=[['info','Information'],['important','Important'],['critical','Critical']];
 const URL_RE=/^\/[\w\-./%]{0,160}$/;
@@ -42,12 +44,13 @@ const toMin=hhmm=>window.__DEEPAL_COMPANION_UI.toMinutes(hhmm);
 
 const CSS=`
 .ac{display:grid;gap:14px;min-width:0}
-.ac-tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;position:sticky;top:-1px;z-index:2;padding:3px;background:var(--card-background-color)}
-.ac-tabs::-webkit-scrollbar{display:none}
-.ac-tabs button{flex:1 0 auto;min-height:40px;font-size:13px}
+.ac-tabs{position:sticky;top:-1px;z-index:2;background:linear-gradient(var(--cp-off-bg),var(--cp-off-bg)),var(--card-background-color)}
 .ac-sec{display:grid;gap:12px;min-width:0}
 .ac-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:start}
-.ac-h{display:flex;align-items:center;gap:8px;margin:6px 2px 0;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--secondary-text-color)}
+.ac-groups{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));align-items:start}
+.ac-group .ac-rule{gap:4px;min-height:58px;border:0;border-top:1px solid var(--cp-off-line);border-radius:0;background:transparent}.ac-group .ac-rule[hidden]{display:none}.ac-group .ac-open{min-height:58px;border-radius:12px}.ac-group .ac-open:focus-visible{outline:2px solid var(--cp-accent);outline-offset:-3px}.ac-group .dk-more{border-top:1px solid var(--cp-off-line)}
+.ac-fold{display:grid;gap:12px;padding:12px 14px 14px;min-width:0}.ac-fold[hidden]{display:none}
+.ac-h{display:flex;align-items:center;gap:8px;margin:6px 2px 0;font-size:12px;font-weight:700;color:var(--secondary-text-color)}
 .ac-h ha-icon{--mdc-icon-size:17px;color:var(--cc-ac)}
 .ac-rule{display:flex;align-items:center;gap:6px;border:1px solid var(--cc-line);border-radius:16px;background:var(--card-background-color);min-width:0}
 .ac-rule[data-on=false] .ac-open strong{color:var(--secondary-text-color)}.ac-rule[data-on=false] .ac-open>ha-icon{opacity:.6}
@@ -66,13 +69,7 @@ const CSS=`
 .ac-log b{font-weight:650;overflow-wrap:anywhere}
 .ac-two{display:grid;gap:12px;align-items:start;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
 .ac-two>.fld{grid-row:span 3;grid-template-rows:subgrid;align-content:start}.ac-two>.fld>span:first-child{align-self:end}.ac-help{display:grid;align-content:start;gap:4px}
-.rp{display:grid;gap:10px;min-width:0}.rp-count{font-size:12.5px;color:var(--secondary-text-color)}
-.rp-pills{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
-.rp-pill{display:inline-flex;align-items:center;gap:2px;min-width:0;max-width:100%;min-height:40px;padding:0 2px 0 14px;border-radius:999px;border:1px solid rgba(var(--cc-ac-rgb),.45);background:rgba(var(--cc-ac-rgb),.14);font-size:13px;font-weight:600}
-.rp-pill>span{min-width:0;overflow-wrap:anywhere}
-.rp-pill[data-unavailable]{border-color:rgba(var(--ds-bad,248,113,113),.55);background:rgba(var(--ds-bad,248,113,113),.12)}
-.rp-pill button{display:grid;place-items:center;flex:none;width:36px;height:36px;border:0;border-radius:50%;background:transparent;color:inherit;cursor:pointer}.rp-pill ha-icon{--mdc-icon-size:16px}
-.rp-add{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;border-radius:999px;border:1px dashed var(--cc-line);background:transparent;color:var(--cc-ac);font:inherit;font-size:13px;font-weight:650;cursor:pointer}.rp-add ha-icon{--mdc-icon-size:18px}
+.rp{display:grid;gap:10px;min-width:0}
 .rp-drop{display:grid;gap:8px}.rp-drop[hidden],.rp-drop .ac-phone[hidden]{display:none}.rp-drop .ac-list{max-height:260px;overflow:auto;overscroll-behavior:contain}
 .ac-nav{display:grid;gap:8px;justify-items:start;min-width:0}.ac-nav>[data-ac-navslot]{width:100%;min-width:0}.ac-nav .ac-chips button{min-height:36px}
 .ac-chips{display:flex;flex-wrap:wrap;gap:8px}
@@ -85,27 +82,8 @@ const CSS=`
 .ac-phone{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 12px;border-radius:14px;border:1px solid var(--cc-line);cursor:pointer}
 .ac-phone input{width:20px;height:20px;accent-color:var(--cc-ac);flex:none}
 .ac-phone span{display:grid;gap:2px;min-width:0}.ac-phone small{font-size:11.5px;color:var(--secondary-text-color);overflow-wrap:anywhere}
-.ac .seg{display:flex;flex-wrap:wrap}.ac .seg button{flex:1 1 auto;min-width:min-content;min-height:40px;padding-inline:6px;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.2}.ac .seg.ac-tabs button{flex:1 1 0;padding-inline:3px;font-size:12px}
+.ac .seg{display:flex;flex-wrap:wrap}.ac .seg button{flex:1 1 auto;min-width:min-content;min-height:40px;padding-inline:6px;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.2}
 .ac-err{color:rgb(var(--ds-bad,248,113,113))}
-.ac .qbar{position:relative;height:10px;border-radius:99px;background:rgba(var(--rgb-primary-text-color,255,255,255),.08);overflow:hidden}
-.ac .qbar i{position:absolute;top:0;bottom:0;background:var(--cc-ac);border-radius:99px}
-.qh{gap:14px}
-.qh-head{display:flex;align-items:center;gap:12px;min-width:0}.qh-ico{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:14px;background:rgba(var(--ds-info,121,173,255),.16);color:rgb(var(--ds-info,121,173,255))}.qh-ico ha-icon{--mdc-icon-size:22px}
-.qh-title{flex:1;display:grid;gap:2px;min-width:0}.qh-title strong{font-size:16px;font-weight:700}.qh-title small{font-size:12px;line-height:1.4;color:var(--secondary-text-color);overflow-wrap:anywhere}
-.qh-times{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center}
-.qh-arrow{--mdc-icon-size:22px;color:var(--secondary-text-color)}
-.qh-t{display:grid;justify-items:center;align-content:center;gap:2px;min-width:0;padding:12px 6px;border-radius:18px;border:1px solid var(--cc-line);background:var(--cc-soft);text-align:center;cursor:pointer;box-sizing:border-box}
-.qh-t ha-icon{--mdc-icon-size:26px}.qh-from ha-icon{color:rgb(var(--ds-info,121,173,255))}.qh-to ha-icon{color:rgb(var(--ds-warn,250,204,21))}
-.qh-t>span{font-size:13px;color:var(--secondary-text-color)}
-.qh-t input{-webkit-appearance:none;appearance:none;display:block;box-sizing:border-box;width:100%;min-width:0;min-height:44px;margin:0;padding:0;border:0;border-radius:10px;background:transparent;color:var(--primary-text-color);font:inherit;font-size:clamp(20px,6.6vw,30px);font-weight:760;line-height:1.2;letter-spacing:-.02em;text-align:center;font-variant-numeric:tabular-nums;color-scheme:inherit}
-.qh-t input::-webkit-date-and-time-value{text-align:center;margin:0;min-height:1.2em}
-.qh-t input::-webkit-calendar-picker-indicator{display:none}
-.qh-t:focus-within{border-color:var(--cc-ac);background:rgba(var(--cc-ac-rgb),.12)}.qh-t input:focus-visible{outline:0}
-.qh-t[data-off],.qh-sum[data-off]{opacity:.55}
-.qh-sum{display:grid;gap:10px;padding:12px 14px;border-radius:18px;border:1px solid var(--cc-line);background:var(--cc-soft);min-width:0}
-.qh-line{display:grid;gap:4px}.qh-line .qbar{height:8px}
-.qh-text{display:grid;gap:2px;padding-top:10px;border-top:1px solid var(--cc-line)}.qh-text strong{font-size:14px;font-weight:700}.qh-text small{font-size:13px;color:var(--secondary-text-color);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.ac .qh-seg{flex-wrap:nowrap}.ac .qh-seg button{flex:1 1 0;min-width:0;white-space:normal;line-height:1.2}
 .ac-foot-note{font-size:12px;color:var(--secondary-text-color);margin:0 2px;line-height:1.5}
 .ac-adv{display:grid;gap:10px}
 .ac-adv-row{display:grid;gap:8px;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(84px,.6fr) 44px;align-items:end;padding:10px;border-radius:14px;border:1px solid var(--cc-line);background:var(--cc-soft)}
@@ -134,11 +112,12 @@ const CSS=`
 `;
 
 export async function mountAlertCenter(cc,body,sheet,options={}){
-  const panel=cc.page,UI=window.__DEEPAL_COMPANION_UI,t=(...a)=>cc.t(...a);
+  const panel=cc.page,UI=window.__DEEPAL_COMPANION_UI,K=UI.kit,t=(...a)=>cc.t(...a),haIcon=name=>'<ha-icon icon="'+esc(name)+'" aria-hidden="true"></ha-icon>';
   const clockOf=v=>{if(!v)return '—';try{const F=UI.format(panel._hass);return F?.clock?.(v)||v;}catch(_){return v;}};
   const only=options.only==='quiet'?'quiet':'';
   const LANGS=[['auto','Automatic (Home Assistant language)'],['en','English'],['el','Ελληνικά'],['de','Deutsch'],['es','Español'],['it','Italiano']];
   let lang=null,dead=false,busy=false,notice='',tab=only||(options.focus==='live'?'rules':options.tab||'overview'),editing=null,draft=null,footer=null,advOpen=false,result=null,why=null,checking=false,picker=null,liveKind='',lastField='text',hintDismissed=true;
+  const openGroups=new Set(),allRows=new Set(),keptRows=new Set();let firstGroup=true,navOpen=false; /* what the reader opened on the Rules and Delivery tabs */
   const handle={get dirty(){return !!draft&&JSON.stringify(draft.value)!==JSON.stringify(draft.start);},busy:false,destroy};
   if(!cc.admin()){body.innerHTML='<p class="note">'+esc(t('Only administrators can change notifications.'))+'</p>';return handle;}
   body.innerHTML='<div class="sk" style="height:120px"></div><div class="sk" style="height:220px"></div>';
@@ -167,7 +146,9 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
   /* "Charge limit reached" follows the Charger limit's charging target while one is set (1-99 %). */
   const followGoal=sp=>{const goal=Math.round(Number(cc.chargeTarget?.()));return sp?.thr?.follows&&goal>=1&&goal<=99?goal:0;};
   const needsStart=()=>state.freshInstall||!state.n.devices.length;
-  const phoneName=svc=>recipients.find(row=>row.svc===svc)?.name||svc;
+  /* A phone Home Assistant no longer offers has no name of its own: its service name, written as words. */
+  const plainName=svc=>{const text=String(svc||'').replace(/^notify\./,'').replace(/^mobile_app_/,'').replace(/_+/g,' ').trim();return text?text[0].toLocaleUpperCase()+text.slice(1):String(svc||'');};
+  const phoneName=svc=>recipients.find(row=>row.svc===svc)?.name||plainName(svc);
   const style=document.createElement('style');style.textContent=cc.ink?cc.ink(CSS):CSS;
   const root=document.createElement('div');root.className='ac';
   body.replaceChildren(style,root);
@@ -205,7 +186,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     footer.addEventListener('click',onClick);
     sheet.append(footer);
   }
-  function startDraft(kind,value,primary){draft={kind,value:clone(value),start:clone(value),errors:{}};rp={open:false,q:''};setFooter(primary);}
+  function startDraft(kind,value,primary){draft={kind,value:clone(value),start:clone(value),errors:{}};rp={open:false,q:'',swap:''};setFooter(primary);}
   function endDraft(){draft=null;setFooter(null);}
   function openRule(id){
     const ev=state.n.events[id];if(!ev||!spec(id))return;
@@ -231,7 +212,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     const inner=document.createElement('div');shadow.append(inner);
     const record=pc={host,handle:null};slot.replaceWith(host);
     try{
-      const module=await import('./companion-precondition.js?v=2.1.3&rev=20261219-02');
+      const module=await import('./companion-precondition.js?v=2.1.4&rev=20261225-13');
       if(dead||pc!==record)return;
       record.handle=module.mountPrecondition(inner,{request:(op,data)=>cc.req(op,data),t:UI.t,loaderHtml:UI.loaderHtml,loaderCss:UI.loaderCss,mode:'notifications',admin:cc.admin(),notify:(message,error)=>panel.status?.(message,error?'error':'success'),getHass:()=>panel._hass,onMore:null});
     }catch(_){inner.textContent=t('Could not load preconditioning.');}
@@ -288,15 +269,15 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     openCustom({id:newId(),isNew:true,name:'',enabled:true,built:true,mode:'any',rows:defs.length?[{s:defs[0].k,v:defs[0].states[0][0],t:0}]:[],delay:0,repeat:0,max:1,sev:'info',title:'',text:'',actions:['dismiss'],devices:state.n.devices.slice(),icon:'mdi:bell-outline'});
   }
   /* Deep link into a category of the Rules tab: scroll it into view once the tab is painted. */
-  function showAnchor(name){const node=root.querySelector('[data-ac-cat="'+name+'"]');if(node)try{node.scrollIntoView({block:'start'});}catch(_){body.scrollTop=node.offsetTop;}}
+  function showAnchor(name){if(!openGroups.has(name)){openGroups.add(name);paint();}const node=root.querySelector('[data-ac-cat="'+name+'"]');if(node)try{node.scrollIntoView({block:'start'});}catch(_){body.scrollTop=node.offsetTop;}}
   function setTab(next){
     if(tab===next||(only&&next!==only))return;
-    tab=next;endDraft();notice='';startTabDraft();
+    tab=next;endDraft();notice='';result=null;keptRows.clear();allRows.clear();startTabDraft();
     paint();body.scrollTop=0;
   }
   function startTabDraft(){
-    if(tab==='delivery')startDraft('delivery',{devices:state.n.devices.slice(),url:state.n.url||''},t('Save delivery'));
-    if(tab==='quiet')startDraft('quiet',{...state.n.quiet},t('Save quiet hours'));
+    if(tab==='delivery')startDraft('delivery',{devices:state.n.devices.slice(),url:state.n.url||''},t('Save'));
+    if(tab==='quiet')startDraft('quiet',{...state.n.quiet},t('Save'));
   }
   function validate(){
     if(!draft)return true;
@@ -398,7 +379,16 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     validate();if(Object.keys(draft.errors).length){paint();return;}
     const rule=draftRule();
     if(!rule){result={tone:'bad',text:t('None of these conditions can be checked on this car.')};paint();return;}
-    const devices=draft.kind==='custom'?draft.value.devices:state.n.devices;
+    await runTest(rule,draft.kind==='custom'?draft.value.devices:state.n.devices);
+  }
+  /* The test of the Delivery tab: one plain message to the phones chosen there, saved or not. No alert is changed. */
+  async function testDelivery(){
+    if(checking||busy||dead||draft?.kind!=='delivery')return;
+    const base=presetRules(state)[0];
+    if(!base){result={tone:'bad',text:t('None of these conditions can be checked on this car.')};paint();return;}
+    await runTest({...base,title:t('Test notification'),message:t('Notifications from Deepal Companion reach this phone.'),severity:'info',buttons:['dismiss']},draft.value.devices.filter(knownPhone));
+  }
+  async function runTest(rule,devices){
     if(!devices.length){result={tone:'bad',text:t('Pick at least one device first.')};paint();return;}
     checking=true;result={tone:'',text:t('Sending test…')};paint();
     try{
@@ -488,7 +478,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
 
   /* ---------- painting ---------- */
   const sw=(key,label,checked,disabled)=>'<label class="ccsw"><input type="checkbox" role="switch" data-ac-toggle="'+esc(key)+'" data-focus-key="ac-'+esc(key)+'"'+(checked?' checked':'')+(disabled?' disabled':'')+' aria-label="'+esc(label)+'"><span class="sw" aria-hidden="true"></span></label>';
-  const ruleSummary=(id,ev)=>{const s=spec(id),parts=[t(SEVERITY.find(([k])=>k===ev.sev)?.[1]||'Information')];if(s.thr){const goal=followGoal(s);parts.push(goal?t('Follows Charge target ({0} %)',goal):t(s.thr.label)+' '+ev.thr+' '+s.thr.unit);}if(ev.delay)parts.push(t('after {0} min',ev.delay));if(s.ctl.includes('repeat')&&ev.repeat)parts.push(t('repeats every {0} min',ev.repeat));if(ev.away)parts.push(t('only when away'));return parts.join(' · ');};
+  const ruleSummary=(id,ev)=>{const s=spec(id),parts=ev.sev==='critical'?[t('Critical')]:[]; /* the list names what decides the moment; importance and repeats are in the alert itself */if(s.thr){const goal=followGoal(s);parts.push(goal?t('Follows Charge target ({0} %)',goal):t(s.thr.short||s.thr.label)+' '+ev.thr+(s.thr.unit==='%'?'%':' '+t(s.thr.unit)));}if(ev.delay)parts.push(t('after {0} min',ev.delay));if(ev.away)parts.push(t('only when away'));if(!parts.length)parts.push(t('at once'));const text=parts.join(' · ');return text.charAt(0).toLocaleUpperCase()+text.slice(1);};
   function counts(){const ids=available();return {on:ids.filter(id=>state.n.events[id]?.on).length+state.extras.filter(rule=>rule.enabled).length,total:ids.length+state.extras.length};}
   function overviewMarkup(){
     const n=state.n,c=counts(),phones=n.devices.length,q=n.quiet,liveOn=[state.live.enabled,state.liveMore.live_climate?.enabled,state.liveMore.live_open?.enabled].filter(Boolean).length;
@@ -499,7 +489,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
       +(!hintDismissed&&needsStart()?'<div class="ed-card ac-start" id="ac-start" role="note" aria-label="'+esc(t('Start here'))+'"><strong>'+esc(t('Start here'))+'</strong><ol><li>'+esc(t('Choose the phone that receives alerts.'))+'</li><li>'+esc(t('Turn notifications on, or use the recommended setup.'))+'</li><li>'+esc(t('Open an alert and press Send test to try it.'))+'</li></ol><div class="ac-acts"><button type="button" class="btn2" data-ac-tab="delivery">'+esc(t('Choose phone'))+'</button><button type="button" class="btn2" data-ac="hint-dismiss">'+esc(t('Got it'))+'</button></div></div>':'')
       +(state.freshInstall?'<div class="ed-card" id="ac-recommend"><div class="ed-row"><span><strong>'+esc(t('Recommended setup'))+'</strong><small>'+esc(t('Alerts for charging complete, an unlocked car and critical warnings, sent to your phone.'))+'</small></span><button type="button" class="btn2" data-ac="use-recommended"'+(busy?' disabled':'')+'>'+esc(t('Use recommended'))+'</button></div></div>':'')
       +'<div class="ac-grid">'
-      +'<button type="button" class="ed-link ac-stat" data-ac-tab="rules"><ha-icon class="lead" icon="mdi:format-list-checks" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Rules'))+'</strong><small>'+esc(t('{0} of {1} on',c.on,c.total))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>'
+      +'<button type="button" class="ed-link ac-stat" data-ac-tab="rules"><ha-icon class="lead" icon="mdi:format-list-checks" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Rules'))+'</strong><small>'+esc(t('{0} of {1} rules on',c.on,c.total))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>'
       +'<button type="button" class="ed-link ac-stat" data-ac-tab="delivery"><ha-icon class="lead" icon="mdi:cellphone-message" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Delivery'))+'</strong><small>'+esc(phones?n.devices.map(phoneName).join(', '):t('No phone selected'))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>'
       +'<button type="button" class="ed-link ac-stat" data-ac-tab="rules" data-ac-anchor="live"><ha-icon class="lead" icon="mdi:broadcast" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Live notifications'))+'</strong><small>'+esc(t('{0} of {1} on',liveOn,3))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>'
       +'<button type="button" class="ed-link ac-stat" data-ac-tab="quiet"><ha-icon class="lead" icon="mdi:weather-night" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Quiet hours'))+'</strong><small>'+esc(q.on?clockOf(q.from)+' – '+clockOf(q.to)+' · '+t(q.mode==='skip'?'No notification':'Silent'):t('Off'))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>'
@@ -512,21 +502,27 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
   function rulesMarkup(){
     const ids=available(),groups=[...new Set(ids.map(id=>spec(id).g))];
     const lock=busy;
-    let html=!state.n.on?'<p class="note">'+esc(t('Notifications are off. Your rule choices are kept.'))+'</p>':'';
-    html+='<div class="ed-card" id="ac-presets"><h4>'+esc(t('Quick setup'))+'</h4><div class="seg" role="group" aria-label="'+esc(t('Quick setup'))+'">'+PRESET_LABELS.map(([k,l])=>'<button type="button" data-ac-preset="'+k+'" aria-pressed="'+presetFits(k)+'"'+(lock?' disabled':'')+'>'+esc(t(l))+'</button>').join('')+'</div><p class="ac-foot-note">'+esc(t('Changes only which alerts are on. Wording, timing, phones and custom alerts are kept. Nothing is sent.'))+'</p></div>';
-    for(const g of groups){
-      const [label,icon]=GROUPS[g]||GROUPS.other;
-      html+='<h4 class="ac-h"><ha-icon icon="'+icon+'" aria-hidden="true"></ha-icon>'+esc(t(label))+'</h4><div class="ac-grid">'+ids.filter(id=>spec(id).g===g).map(id=>{const ev=state.n.events[id],s=spec(id);
-        return '<div class="ac-rule" data-rule="'+esc(id)+'" data-on="'+!!ev.on+'"><button type="button" class="ac-open" data-ac-rule="'+esc(id)+'"><ha-icon icon="'+esc(ev.icon||s.icon)+'" aria-hidden="true"></ha-icon><span><strong>'+esc(t(s.label))+'</strong><small>'+esc(ruleSummary(id,ev))+'</small></span></button>'+sw('rule:'+id,t(s.label),ev.on,lock)+'</div>';}).join('')+'</div>';
-    }
-    html+='<h4 class="ac-h" id="ac-live" data-ac-cat="live"><ha-icon icon="mdi:broadcast" aria-hidden="true"></ha-icon>'+esc(t('Live notifications'))+'</h4><p class="ac-foot-note">'+esc(t('One notification that updates while it lasts, on the same phones.'))+'</p><div class="ac-grid" data-ac-cat-list="live">'+Object.keys(LIVE_KINDS).map(kind=>{const k=LIVE_KINDS[kind],cfg=liveCfg(kind);
-      return '<div class="ac-rule" data-rule="live:'+kind+'" data-on="'+!!cfg.enabled+'"><button type="button" class="ac-open" data-ac-live="'+kind+'"><ha-icon icon="'+esc(ICON_RE.test(cfg.icon||'')?cfg.icon:k.icon)+'" aria-hidden="true"></ha-icon><span><strong>'+esc(t(k.name))+'</strong><small>'+esc(t(cfg.enabled?'On':'Off')+' · '+t(k.sub))+'</small></span></button>'+sw('live:'+kind,t(k.name),!!cfg.enabled,lock)+'</div>';}).join('')+'</div>';
-    html+='<h4 class="ac-h"><ha-icon icon="mdi:bell-cog-outline" aria-hidden="true"></ha-icon>'+esc(t('Custom alerts'))+'</h4>';
-    if(state.extras.length)html+='<div class="ac-grid">'+state.extras.map(rule=>{const sum=[t(SEVERITY.find(([k])=>k===rule.severity)?.[1]||'Information'),state.custom?.[rule.id]?t(state.custom[rule.id].rows.length===1?'{0} condition':'{0} conditions',state.custom[rule.id].rows.length):t('Condition written by hand')];if(rule.delay)sum.push(t('after {0} min',Math.round(rule.delay/60)));
-      return '<div class="ac-rule" data-rule="'+esc(rule.id)+'" data-on="'+!!rule.enabled+'"><button type="button" class="ac-open" data-ac-custom="'+esc(rule.id)+'"><ha-icon icon="'+esc(/^mdi:[a-z0-9-]+$/.test(rule.data?.notification_icon||'')?rule.data.notification_icon:'mdi:bell-outline')+'" aria-hidden="true"></ha-icon><span><strong>'+esc(rule.name||rule.id)+'</strong><small>'+esc(sum.join(' · '))+'</small></span></button>'+sw('extra:'+rule.id,rule.name||rule.id,rule.enabled,lock)+'</div>';}).join('')+'</div>';
-    else html+='<p class="note">'+esc(t('Your own alerts, built from the same conditions as the parked alerts.'))+'</p>';
-    html+='<button type="button" class="ed-link" data-ac="precondition"><ha-icon class="lead" icon="mdi:fan" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Preconditioning messages'))+'</strong><small>'+esc(t('Start, stop, retries and failures of remote climate'))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>';
-    return html+'<button type="button" class="ed-link" data-ac="custom-new"'+(lock?' disabled':'')+'><ha-icon class="lead" icon="mdi:bell-plus-outline" aria-hidden="true"></ha-icon><span><strong>'+esc(t('New custom alert'))+'</strong><small>'+esc(t('Choose conditions, a message and phones'))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>';
+    const line=(key,open,label,sub,toggle,on,shown)=>'<div class="ac-rule" data-rule="'+esc(key)+'" data-on="'+!!on+'"'+(shown?'':' hidden')+'><button type="button" class="ac-open" '+open+'><span><strong>'+esc(label)+'</strong><small>'+esc(sub)+'</small></span></button>'+sw(toggle,label,!!on,lock)+'</div>';
+    /* one folded list per category: [key, name, icon, tone, on, total, rows, what follows the rows] */
+    const group=([key,label,icon,tone,on,total,rows,after=''])=>{
+      if(firstGroup){firstGroup=false;if(!openGroups.size)openGroups.add(key);}
+      const hidden=rows.filter(row=>!row.shown).length;
+      return '<details class="dk-list ac-group" data-ac-cat="'+esc(key)+'"'+(openGroups.has(key)?' open':'')+'><summary class="dk-row" data-focus-key="ac-g-'+esc(key)+'">'+K.icon(haIcon(icon),tone)+'<span class="dk-x">'+esc(t(label))+'<small>'+esc(total?t('{0} of {1} switched on',on,total):t('None yet'))+'</small></span>'+K.chev(true)+'</summary>'
+        +'<div>'+rows.map(row=>row.html).join('')+(hidden?'<button type="button" class="dk-more" data-ac-more="'+esc(key)+'">'+esc(t(hidden===1?'{0} more alert':'{0} more alerts',hidden))+'</button>':'')+after+'</div></details>';
+    };
+    const listed=groups.map(g=>{const [label,icon,tone]=GROUPS[g]||GROUPS.other,own=ids.filter(id=>spec(id).g===g);
+      const rest=own.filter((id,i)=>i>=GROUP_ROWS&&!state.n.events[id].on&&!keptRows.has(id)),fold=rest.length>1&&!allRows.has(g);
+      return [g,label,icon,tone,own.filter(id=>state.n.events[id].on).length,own.length,own.map(id=>{const ev=state.n.events[id],s=spec(id);if(ev.on)keptRows.add(id); /* a row that was on stays in place when it is switched off */
+        return {shown:!fold||!rest.includes(id),html:line(id,'data-ac-rule="'+esc(id)+'"',t(s.label),ruleSummary(id,ev),'rule:'+id,ev.on,!fold||!rest.includes(id))};})];});
+    const live=Object.keys(LIVE_KINDS).map(kind=>{const k=LIVE_KINDS[kind],on=!!liveCfg(kind).enabled;return {on,shown:true,html:line('live:'+kind,'data-ac-live="'+kind+'"',t(k.name),t(k.sub),'live:'+kind,on,true)};});
+    listed.push(['live','Live notifications','mdi:broadcast','info',live.filter(row=>row.on).length,live.length,live,'<p class="ac-foot-note ac-fold">'+esc(t('One notification that updates while it lasts, on the same phones.'))+'</p>']);
+    const mine=state.extras.map(rule=>{const sum=[...(rule.severity==='critical'?[t('Critical')]:[]),state.custom?.[rule.id]?t(state.custom[rule.id].rows.length===1?'{0} condition':'{0} conditions',state.custom[rule.id].rows.length):t('Condition written by hand')];if(rule.delay)sum.push(t('after {0} min',Math.round(rule.delay/60)));
+      return {shown:true,html:line(rule.id,'data-ac-custom="'+esc(rule.id)+'"',rule.name||rule.id,sum.join(' · '),'extra:'+rule.id,rule.enabled,true)};});
+    listed.push(['custom','Custom alerts','mdi:bell-cog-outline','ok',state.extras.filter(rule=>rule.enabled).length,state.extras.length,mine,(mine.length?'':'<p class="ac-foot-note ac-fold">'+esc(t('Your own alerts, built from the same conditions as the parked alerts.'))+'</p>')+'<button type="button" class="dk-more" data-ac="custom-new"'+(lock?' disabled':'')+'>'+K.sign('plus')+esc(t('New custom alert'))+'</button>']);
+    return (!state.n.on?K.box(t('Notifications are off. Your rule choices are kept.'),{icon:haIcon('mdi:bell-off-outline')}):'')
+      +'<div id="ac-presets" class="dk">'+K.label(t('Quick setup'))+K.seg({items:PRESET_LABELS.map(([k,l])=>[k,t(l)]),value:PRESET_LABELS.find(([k])=>presetFits(k))?.[0],label:t('Quick setup'),attr:'data-ac-preset',disabled:lock})+'</div>'
+      +'<div class="ac-groups">'+listed.map(group).join('')+'</div>'
+      +K.list([K.row({tag:'button',icon:haIcon('mdi:fan'),tone:'climate',title:t('Preconditioning messages'),sub:t('Start, stop, retries and failures of remote climate'),end:K.chev(),attrs:{'data-ac':'precondition'}})]);
   }
   /* Placeholder buttons and the icon row shared by the rule and custom alert editors. */
   const varsMarkup=()=>{const list=varsFor();return list.length?'<div class="fld"><span>'+esc(t('Insert car value'))+'</span><div class="ac-vars">'+list.map(key=>'<button type="button" data-ac-var="'+esc(key)+'" title="{'+esc(key)+'}">'+esc(t(VARS[key]||key))+'<code>{'+esc(key)+'}</code></button>').join('')+'</div><small>'+esc(t('Tap a value to put it into the title or text where the cursor is.'))+'</small></div>':'';};
@@ -605,7 +601,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
       +'<div class="ed-card"><div class="ed-row"><span><strong>'+esc(t('Send this alert'))+'</strong><small>'+esc(state.n.on?(state.n.devices.length?t('To {0}',state.n.devices.map(phoneName).join(', ')):t('Choose a phone to receive alerts')):t('Notifications are off. Your rule choices are kept.'))+'</small></span>'+sw('draft:on',t('Send this alert'),v.on,false)+'</div>'
       +'<div class="fld"><span>'+esc(t('Importance'))+'</span><div class="seg" role="group" aria-label="'+esc(t('Importance'))+'">'+SEVERITY.map(([k,l])=>'<button type="button" data-ac-set="sev" data-v="'+k+'" aria-pressed="'+(v.sev===k)+'">'+esc(t(l))+'</button>').join('')+'</div></div>'
       +(s.thr&&followGoal(s)?'<div class="fld"><span>'+esc(t(s.thr.label))+'</span><p class="ac-foot-note" data-ac-follow>'+esc(t('Follows Charge target ({0} %)',followGoal(s)))+'</p><small>'+esc(t('The charging target of the Charger limit decides. Without a limit, this alert’s own number is used.'))+'</small></div>':'')
-      +(s.thr&&!followGoal(s)?'<label class="fld"><span>'+esc(t(s.thr.label))+'</span><div class="ac-range"><input class="rng" type="range" data-ac-field="thr" min="'+s.thr.min+'" max="'+s.thr.max+'" step="'+(s.thr.step||1)+'" value="'+esc(v.thr)+'" style="--p:'+rangePct(v.thr,s.thr)+'" aria-label="'+esc(t(s.thr.label))+'"><output>'+esc(v.thr+' '+s.thr.unit)+'</output></div><small>'+esc(t(s.thr.sub||''))+(s.thr.follows?' '+esc(t('It follows the Charger limit when one is set.')):'')+'</small>'+err('thr')+'</label>':'')
+      +(s.thr&&!followGoal(s)?'<label class="fld"><span>'+esc(t(s.thr.label))+'</span><div class="ac-range"><input class="rng" type="range" data-ac-field="thr" min="'+s.thr.min+'" max="'+s.thr.max+'" step="'+(s.thr.step||1)+'" value="'+esc(v.thr)+'" style="--p:'+rangePct(v.thr,s.thr)+'" aria-label="'+esc(t(s.thr.label))+'"><output>'+esc(v.thr+' '+t(s.thr.unit))+'</output></div><small>'+esc(t(s.thr.sub||''))+(s.thr.follows?' '+esc(t('It follows the Charger limit when one is set.')):'')+'</small>'+err('thr')+'</label>':'')
       +'</div>'
       +'<div class="ed-card"><h4>'+esc(t('Timing'))+'</h4><div class="ac-two">'+num('delay',t('Wait before sending (min)'),s.delayHelp?t(s.delayHelp):'',0,720)
       +(s.ctl.includes('repeat')?num('repeat',t('Repeat every (min)'),t('0 = send once'),0,1440)+(v.repeat?num('max',t('At most'),t('Notifications per event'),1,20):''):'')+'</div>'
@@ -624,11 +620,15 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
   }
   function deliveryMarkup(){
     const v=draft.value,e=draft.errors||{};
-    return (recommendHint&&!v.devices.length?'<div class="banner" data-tone="info" id="ac-recommend-hint"><ha-icon icon="mdi:cellphone-message" aria-hidden="true"></ha-icon><span>'+esc(t('Choose your phone below'))+'</span></div>':'')+'<div class="ed-card"><h4>'+esc(t('Phones'))+'</h4>'
-      +phonesMarkup(v.devices)
-      +v.devices.filter(svc=>!recipients.some(row=>row.svc===svc)).map(svc=>'<div class="banner" data-tone="bad"><ha-icon icon="mdi:cellphone-off" aria-hidden="true"></ha-icon><span>'+esc(t('Select your current Mobile App phone again. A saved recipient is unavailable.'))+' ('+esc(svc)+')</span></div>').join('')
-      +navigationMarkup(v,e)+'</div>'
-      +(lang===null?'':'<div class="ed-card"><label class="fld"><span>'+esc(t('Notification language'))+'</span><select data-ac-lang aria-label="'+esc(t('Notification language'))+'">'+LANGS.map(([k,l])=>'<option value="'+k+'"'+(k===lang?' selected':'')+'>'+esc(k==='auto'?t(l):l)+'</option>').join('')+'</select><small>'+esc(t('One language for every notification Companion writes.'))+'</small></label></div>');
+    const where=!v.url?t('Default page'):v.url===CARD_PAGE?t('The card'):v.url;
+    return (recommendHint&&!v.devices.length?'<div class="banner" data-tone="info" id="ac-recommend-hint"><ha-icon icon="mdi:cellphone-message" aria-hidden="true"></ha-icon><span>'+esc(t('Choose your phone below'))+'</span></div>':'')
+      +K.label(t('Where alerts go'))+phonesMarkup(v.devices)
+      +K.label(t('Options'))+'<div class="dk-list">'
+      +K.row({tag:'button',icon:haIcon('mdi:gesture-tap'),tone:'ok',title:t('When you tap it'),sub:t('What opens on the phone'),end:'<span class="dk-v" data-ac-navnow>'+esc(where)+'</span>'+K.chev(true),attrs:{'data-ac':'nav-open','aria-expanded':String(navOpen||!!e.url),'data-focus-key':'ac-nav-open'}})
+      +'<div class="ac-fold"'+(navOpen||e.url?'':' hidden')+'>'+navigationMarkup(v,e)+'</div>'
+      +(lang===null?'':K.pick({icon:haIcon('mdi:translate'),tone:'ok',title:t('Language'),sub:t('For every notification Companion writes'),label:t('Notification language'),options:LANGS.map(([k,l])=>[k,k==='auto'?t(l):l]),value:lang,shown:lang==='auto'?t('Automatic'):LANGS.find(([k])=>k===lang)?.[1]||lang,attrs:{'data-ac-lang':true}}))
+      +K.row({icon:haIcon('mdi:bell-ring-outline'),tone:'ok',title:t('Test'),sub:t('Sends one notification'),end:K.pill(t('Send'),{attrs:{'data-ac':'delivery-test','data-focus-key':'ac-delivery-test',disabled:checking||busy||!v.devices.some(knownPhone)}})})+'</div>'
+      +(result?'<div class="ac-result" role="status" data-tone="'+esc(result.tone)+'"><b>'+esc(result.text)+'</b>'+(result.detail?'<small>'+esc(result.detail)+'</small>':'')+'</div>':'');
   }
   /* The duration of the quiet interval in minutes: null when a time is missing, 0 when both times are equal (the backend never
      treats equal times as quiet), otherwise the same-day span or the overnight span across midnight. */
@@ -642,49 +642,64 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     return !m?t(h===1?'{0} hour':'{0} hours',h):!h?t('{0} min',m):t('{0} h {1} min',h,m);
   }
   function quietMarkup(){
-    const v=draft.value,a=toMin(v.from),b=toMin(v.to),span=quietSpan(v.from,v.to),seg=(x,y)=>'<i style="left:'+(x/14.4).toFixed(2)+'%;width:'+((y-x)/14.4).toFixed(2)+'%"></i>';
-    const bar=a!==null&&b!==null&&a!==b?(a<b?seg(a,b):seg(0,b)+seg(a,1440)):'';
-    const off=v.on?'':' data-off="true"',dis=v.on?'':' disabled';
-    const time=(key,label,icon,tone)=>'<label class="qh-t qh-'+tone+'"'+off+'><ha-icon icon="'+icon+'" aria-hidden="true"></ha-icon><span>'+esc(t(label))+'</span><input type="time" data-ac-field="'+key+'" value="'+esc(v[key])+'"'+dis+(draft.errors?.time?' aria-invalid="true"':'')+'></label>';
-    const range=a===null||b===null?'—':esc(clockOf(v.from))+' – '+esc(clockOf(v.to))+(span?' ('+esc(quietLength(span))+')':'');
-    return '<div class="ed-card qh"><div class="qh-head"><span class="qh-ico" aria-hidden="true"><ha-icon icon="mdi:weather-night"></ha-icon></span><span class="qh-title"><strong>'+esc(t('Quiet hours'))+'</strong><small>'+esc(t('Critical alerts keep their existing exceptions.'))+'</small></span>'+sw('draft:on',t('Quiet hours'),v.on,false)+'</div>'
-      +'<div class="qh-times">'+time('from','From','mdi:weather-night','from')+'<ha-icon class="qh-arrow" icon="mdi:arrow-right" aria-hidden="true"></ha-icon>'+time('to','To','mdi:weather-sunny','to')+'</div>'
-      +'<div class="qh-sum"'+off+'><div class="qh-line" aria-hidden="true"><div class="qbar">'+bar+'</div><div class="qbar-k">'+['00:00','06:00','12:00','18:00','00:00'].map(x=>'<span>'+esc(clockOf(x).replace(/:00(?!\s?[AP]M)/i,''))+'</span>').join('')+'</div></div>'
-      +'<div class="qh-text"><strong>'+esc(t('Quiet period'))+'</strong><small data-qh-range>'+range+'</small>'+(span===0?'<small>'+esc(t('From and To are the same, so quiet hours never apply.'))+'</small>':'')+'</div></div>'
-      +'<div class="fld"><span>'+esc(t('During quiet hours'))+'</span><div class="seg qh-seg" role="group" aria-label="'+esc(t('During quiet hours'))+'">'+[['silent','Silent'],['skip','No notification']].map(([k,l])=>'<button type="button" data-ac-set="mode" data-v="'+k+'" aria-pressed="'+(v.mode===k)+'"'+dis+'>'+esc(t(l))+'</button>').join('')+'</div></div>'
-      +(draft.errors?.time?'<p class="ed-err" role="alert">'+esc(draft.errors.time)+'</p>':'')+'</div>'
-      +(only?'<button type="button" class="ed-link" data-act="open:alerts"><ha-icon class="lead" icon="mdi:bell-outline" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Alert Center'))+'</strong><small>'+esc(t('Every rule, phones and delivery options'))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>':'');
+    const v=draft.value,dis=!v.on,time=(key,label,icon)=>K.time({icon:haIcon(icon),label:t(label),text:clockOf(v[key]),value:v[key],cls:'qh-t',attrs:{'data-ac-field':key,'aria-invalid':draft.errors?.time?'true':null},disabled:dis});
+    return '<div class="dk qh">'+quietDial()
+      +'<div class="dk-two qh-times">'+time('from','From','mdi:weather-night')+time('to','To','mdi:weather-sunny')+'</div>'
+      +'<div data-qh-note>'+quietNote()+'</div>'
+      +K.list([K.row({title:t('Quiet hours'),sub:t('Critical alerts always get through'),end:sw('draft:on',t('Quiet hours'),v.on,false)})])
+      +K.label(t('During these hours'))+K.seg({cls:'qh-seg',items:[['silent',t('Silent')],['skip',t('No notification')]],value:v.mode,label:t('During quiet hours'),extra:{'data-ac-set':'mode'},disabled:dis})
+      +(only?K.list([K.row({tag:'button',icon:haIcon('mdi:bell-outline'),tone:'security',title:t('Alert Center'),sub:t('Every rule, phones and delivery options'),end:K.chev(),attrs:{'data-act':'open:alerts'}})]):'')+'</div>';
+  }
+  /* The hours on a day dial; read out as "22:00 – 07:00 (9 hours)". */
+  function quietDial(){
+    const v=draft.value,span=quietSpan(v.from,v.to),range=span===null?'—':clockOf(v.from)+' – '+clockOf(v.to)+(span?' ('+quietLength(span)+')':'');
+    return K.dial({from:toMin(v.from)??NaN,to:toMin(v.to)??NaN,hours:['00:00','06:00','12:00','18:00'].map(clockOf),icon:haIcon('mdi:weather-night'),tone:v.on?'info':'neutral',off:!v.on,label:range,
+      ...(span?K.length(span,[t('min'),t('hour'),t('hours')]):{value:'—'}),sub:!v.on?t('Off'):span?t(toMin(v.from)>toMin(v.to)?'quiet every night':'quiet every day'):''});
+  }
+  function quietNote(){
+    const v=draft.value;
+    return draft.errors?.time?'<p class="ed-err" role="alert">'+esc(draft.errors.time)+'</p>':quietSpan(v.from,v.to)===0?K.box(t('From and To are the same, so quiet hours never apply.'),{icon:haIcon('mdi:alert-outline')}):'';
   }
   const rangePct=(value,thr)=>Math.max(0,Math.min(100,(Number(value)-thr.min)/(thr.max-thr.min)*100))+'%';
   function syncQuiet(){
     const card=root.querySelector('.qh');if(!card){paint();return;}
-    const next=document.createElement('template');next.innerHTML=quietMarkup();
-    card.querySelector('.qh-sum').innerHTML=next.content.querySelector('.qh-sum').innerHTML;
-    card.querySelector(':scope>.ed-err')?.remove();const error=next.content.querySelector('.qh>.ed-err');if(error)card.append(error);
-    for(const input of card.querySelectorAll('input[type=time]'))if(draft.errors?.time)input.setAttribute('aria-invalid','true');else input.removeAttribute('aria-invalid');
+    card.querySelector('.dk-dial').outerHTML=quietDial();card.querySelector('[data-qh-note]').innerHTML=quietNote();
+    for(const input of card.querySelectorAll('input[type=time]')){
+      input.parentElement.querySelector(':scope>b').textContent=clockOf(input.value);
+      if(draft.errors?.time)input.setAttribute('aria-invalid','true');else input.removeAttribute('aria-invalid');
+    }
   }
   /* UX-001: the recipients of one rule or of Delivery: the chosen ones as removable pills, the rest behind a search.
      The saved identifiers are the checkboxes' own; a saved phone Home Assistant no longer offers stays, marked. */
-  let rp={open:false,q:''};
+  let rp={open:false,q:'',swap:''}; /* swap = the unavailable phone that the next choice replaces */
   const knownPhone=svc=>recipients.some(row=>row.svc===svc);
   const phoneMatches=(row,q)=>!q||((row.name||'')+' '+row.svc).toLocaleLowerCase().includes(q.trim().toLocaleLowerCase());
+  function choosePhone(svc,on){
+    const list=draft.value.devices,swap=on&&rp.swap&&list.includes(rp.swap)?rp.swap:'';
+    draft.value.devices=!on?list.filter(x=>x!==svc):swap?[...new Set(list.map(x=>x===swap?svc:x))]:[...new Set([...list,svc])];
+    if(swap)rp={open:false,q:'',swap:''};
+  }
   function phonesMarkup(selected){
     const open=recipients.length>0&&(rp.open||(recommendHint&&!selected.length));
-    const pills=selected.map(svc=>'<span class="rp-pill"'+(knownPhone(svc)?'':' data-unavailable')+'><span>'+esc(phoneName(svc))+(knownPhone(svc)?'':' · '+esc(t('Unavailable')))+'</span><button type="button" data-rp-remove="'+esc(svc)+'" aria-label="'+esc(t('Remove {0}',phoneName(svc)))+'"><ha-icon icon="mdi:close" aria-hidden="true"></ha-icon></button></span>').join('');
-    const add=recipients.length?'<button type="button" class="rp-add" data-rp-toggle data-focus-key="rp-add" aria-expanded="'+open+'"><ha-icon icon="mdi:plus" aria-hidden="true"></ha-icon><span>'+esc(t('Add a device'))+'</span></button>':'';
-    const rows=recipients.map(row=>'<label class="ac-phone"'+(phoneMatches(row,rp.q)?'':' hidden')+'><input type="checkbox" data-ac-phone="'+esc(row.svc)+'" data-focus-key="rp-'+esc(row.svc)+'"'+(selected.includes(row.svc)?' checked':'')+'><span><b>'+esc(row.name||row.svc)+'</b><small>'+esc(row.svc)+(row.tracker?'':' · '+esc(t('No location')))+'</small></span></label>').join('');
-    return '<div class="rp"><span class="rp-count" role="status">'+esc(t(selected.length===1?'{0} device selected':'{0} devices selected',selected.length))+'</span><div class="rp-pills">'+pills+add+'</div>'
-      +(recipients.length?'<div class="rp-drop"'+(open?'':' hidden')+'><label class="fld"><span>'+esc(t('Search devices'))+'</span><input type="search" data-rp-search data-focus-key="rp-search" value="'+esc(rp.q)+'" autocomplete="off"></label><div class="ac-list">'+rows+'</div><p class="note" data-rp-none'+(recipients.some(row=>phoneMatches(row,rp.q))?' hidden':'')+'>'+esc(t('No device matches.'))+'</p></div>'
+    const chosen=selected.map(svc=>{const ok=knownPhone(svc),name=phoneName(svc);
+      return '<div class="dk-row rp-pill"'+(ok?'':' data-unavailable')+'>'+K.icon(haIcon(ok?'mdi:cellphone':'mdi:cellphone-off'),ok?'ok':'warn')+'<span class="dk-x">'+esc(name)+'<small>'+esc(ok?(recipients.find(row=>row.svc===svc).tracker?t('Receives the alerts'):t('No location')):t('No longer in Home Assistant'))+'</small></span>'
+        +(ok||!recipients.length?'':K.pill(t('Choose again'),{tone:'warn',attrs:{'data-rp-swap':svc,'data-focus-key':'rp-swap-'+svc}}))+K.iconButton(K.sign('close'),t('Remove {0}',name),{'data-rp-remove':svc})+'</div>';}).join('');
+    const row=(svc,name,sub,on,hit)=>'<label class="ac-phone"'+(hit?'':' hidden')+'><input type="checkbox" data-ac-phone="'+esc(svc)+'" data-focus-key="rp-'+esc(svc)+'"'+(on?' checked':'')+'><span><b>'+esc(name)+'</b><small>'+esc(sub)+'</small></span></label>';
+    const gone=selected.filter(svc=>!knownPhone(svc)).map(svc=>row(svc,phoneName(svc),t('No longer in Home Assistant'),true,phoneMatches({svc,name:phoneName(svc)},rp.q))).join('');
+    const rows=recipients.map(r=>row(r.svc,r.name||r.svc,r.svc+(r.tracker?'':' · '+t('No location')),selected.includes(r.svc),phoneMatches(r,rp.q))).join('');
+    return '<div class="rp"><span class="rp-count dk-sr" role="status">'+esc(t(selected.length===1?'{0} device selected':'{0} devices selected',selected.length))+'</span>'+(chosen?'<div class="dk-list">'+chosen+'</div>':'')
+      +(recipients.length?'<button type="button" class="dk-add rp-add" data-rp-toggle data-focus-key="rp-add" aria-expanded="'+open+'">'+K.sign(open?'close':'plus')+'<span>'+esc(t(open?'Close the list':'Add a phone'))+'</span></button>'
+        +'<div class="rp-drop"'+(open?'':' hidden')+'><label class="fld"><span>'+esc(t('Search devices'))+'</span><input type="search" data-rp-search data-focus-key="rp-search" value="'+esc(rp.q)+'" autocomplete="off"></label><div class="ac-list">'+gone+rows+'</div><p class="note" data-rp-none'+(recipients.some(r=>phoneMatches(r,rp.q))?' hidden':'')+'>'+esc(t('No device matches.'))+'</p></div>'
         :'<p class="note">'+esc(t('No Mobile App phone was found in Home Assistant.'))+'</p>')+'</div>';
   }
   function filterPhones(){
     const labels=[...root.querySelectorAll('.rp-drop .ac-phone')];let shown=0;
-    for(const label of labels){const row=recipients.find(r=>r.svc===label.querySelector('input').dataset.acPhone),hit=!!row&&phoneMatches(row,rp.q);label.hidden=!hit;if(hit)shown++;}
+    for(const label of labels){const svc=label.querySelector('input').dataset.acPhone,hit=phoneMatches({svc,name:phoneName(svc)},rp.q);label.hidden=!hit;if(hit)shown++;}
     const none=root.querySelector('[data-rp-none]');if(none)none.hidden=shown>0;
   }
   const onKeyDown=event=>{
     if(!event.target.closest?.('.rp'))return;
-    if(event.key==='Escape'&&rp.open){event.preventDefault();event.stopPropagation();rp={open:false,q:''};paint();root.querySelector('[data-rp-toggle]')?.focus();return;}
+    if(event.key==='Escape'&&rp.open){event.preventDefault();event.stopPropagation();rp={open:false,q:'',swap:''};paint();root.querySelector('[data-rp-toggle]')?.focus();return;}
     if(event.key==='Enter'&&event.target.dataset.rpSearch!==undefined){event.preventDefault();root.querySelector('.rp-drop .ac-phone:not([hidden]) input')?.click();}
   };
   /* BF-013: where a tap on a notification leads, chosen with Home Assistant's own navigation picker (every dashboard and
@@ -702,6 +717,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
   }
   function syncNavigation(){
     root.querySelector('[data-ac-cardpage]')?.setAttribute('aria-pressed',String(draft.value.url===CARD_PAGE));
+    const now=root.querySelector('[data-ac-navnow]');if(now)now.textContent=!draft.value.url?t('Default page'):draft.value.url===CARD_PAGE?t('The card'):draft.value.url;
     const error=root.querySelector('[data-ac-naverr]');if(error){error.textContent=draft.errors?.url||'';error.hidden=!draft.errors?.url;}
   }
   function navigationMarkup(v,e){
@@ -713,8 +729,8 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     if(dead)return;
     const focus=root.getRootNode().activeElement?.dataset?.focusKey||root.getRootNode().activeElement?.dataset?.acField;
     const keep=body.scrollTop;
-    const tabs=[['overview','Overview'],['rules','Rules'],['delivery','Delivery'],['quiet','Quiet hours']];
-    root.innerHTML=(editing||only?'':'<div class="seg ac-tabs" role="tablist" aria-label="'+esc(t('Alert Center'))+'">'+tabs.map(([k,l])=>'<button type="button" role="tab" data-ac-tab="'+k+'" aria-selected="'+(tab===k)+'" aria-pressed="'+(tab===k)+'">'+esc(t(l))+'</button>').join('')+'</div>')
+    const tabs=[['overview','Overview '],['rules','Rules'],['delivery','Delivery'],['quiet','Quiet']];
+    root.innerHTML=(editing||only?'':K.seg({cls:'ac-tabs',tabs:true,items:tabs.map(([k,l])=>[k,t(l)]),value:tab,label:t('Alert Center'),attr:'data-ac-tab'}))
       +(notice?'<p class="ed-err" role="alert">'+esc(notice)+'</p>':'')
       +'<section class="ac-sec" data-ac-view="'+(picker&&draft?'picker':editing?(['custom','precondition','live'].includes(editing)?editing:'rule'):tab)+'"'+(busy?' aria-busy="true"':'')+'>'+(picker&&draft?pickerMarkup():editing==='precondition'?'<div data-ac-pc></div>':editing==='custom'?customMarkup():editing==='live'?liveMarkup():editing?ruleMarkup():tab==='rules'?rulesMarkup():tab==='delivery'?deliveryMarkup():tab==='quiet'?quietMarkup():overviewMarkup())+'</section>';
     body.scrollTop=keep;
@@ -726,7 +742,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
 
   /* ---------- events ---------- */
   async function onClick(event){
-    const node=event.target.closest('[data-ac],[data-ac-tab],[data-ac-rule],[data-ac-custom],[data-ac-set],[data-ac-action],[data-ac-adv],[data-ac-item],[data-ac-live],[data-ac-preset],[data-ac-var],[data-ac-icon],[data-rp-toggle],[data-rp-remove],[data-ac-cardpage]');if(!node||dead)return;
+    const node=event.target.closest('[data-ac],[data-ac-tab],[data-ac-rule],[data-ac-custom],[data-ac-set],[data-ac-action],[data-ac-adv],[data-ac-item],[data-ac-live],[data-ac-preset],[data-ac-var],[data-ac-icon],[data-rp-toggle],[data-rp-remove],[data-rp-swap],[data-ac-more],[data-ac-cardpage]');if(!node||dead)return;
     const act=node.dataset.ac;
     if(act==='draft-save'){await saveDraft();return;}
     if(act==='draft-cancel'){cancelDraft();return;}
@@ -745,8 +761,12 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     if(node.dataset.acTab){setTab(node.dataset.acTab);if(node.dataset.acAnchor)showAnchor(node.dataset.acAnchor);return;}
     if(node.dataset.acRule){openRule(node.dataset.acRule);return;}
     if(node.dataset.acCustom){const rule=extraOf(node.dataset.acCustom);if(rule)openCustom(customDraft(rule,false));return;}
+    if(node.dataset.acMore!==undefined){allRows.add(node.dataset.acMore);paint();return;}
     if(!draft)return;
-    if(node.dataset.rpToggle!==undefined){rp={open:node.getAttribute('aria-expanded')!=='true',q:''};if(!rp.open)recommendHint=false;paint();if(rp.open)root.querySelector('[data-rp-search]')?.focus({preventScroll:true});return;}
+    if(act==='nav-open'){navOpen=node.getAttribute('aria-expanded')!=='true';paint();return;}
+    if(act==='delivery-test'){await testDelivery();return;}
+    if(node.dataset.rpSwap!==undefined){rp={open:true,q:'',swap:node.dataset.rpSwap};paint();root.querySelector('[data-rp-search]')?.focus({preventScroll:true});return;}
+    if(node.dataset.rpToggle!==undefined){rp={open:node.getAttribute('aria-expanded')!=='true',q:'',swap:''};if(!rp.open)recommendHint=false;paint();if(rp.open)root.querySelector('[data-rp-search]')?.focus({preventScroll:true});return;}
     if(node.dataset.rpRemove!==undefined){draft.value.devices=draft.value.devices.filter(x=>x!==node.dataset.rpRemove);validate();paint();root.querySelector('[data-rp-toggle]')?.focus({preventScroll:true});return;}
     if(node.dataset.acCardpage!==undefined){draft.value.url=draft.value.url===CARD_PAGE?'':CARD_PAGE;validate();if(nav)nav.value=draft.value.url;syncNavigation();syncFooter();return;}
     if(act==='icon-pick'){picker={q:''};paint();return;}
@@ -784,14 +804,14 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
       else row.t=target.value===''?NaN:Number(target.value);
       validate();if(final||f!=='t')paint();else syncFooter();return;
     }
-    if(target.dataset.acPhone!==undefined&&draft?.kind==='custom'){const svc=target.dataset.acPhone,list=draft.value.devices;draft.value.devices=target.checked?[...new Set([...list,svc])]:list.filter(x=>x!==svc);validate();paint();return;}
-    if(target.dataset.acPhone!==undefined&&draft?.kind==='delivery'){const svc=target.dataset.acPhone,list=draft.value.devices;draft.value.devices=target.checked?[...new Set([...list,svc])]:list.filter(x=>x!==svc);validate();if(final)paint();else syncFooter();return;}
+    if(target.dataset.acPhone!==undefined&&draft?.kind==='custom'){choosePhone(target.dataset.acPhone,target.checked);validate();paint();return;}
+    if(target.dataset.acPhone!==undefined&&draft?.kind==='delivery'){if(!final)return;choosePhone(target.dataset.acPhone,target.checked);validate();paint();return;}
     if(target.dataset.acSearch!==undefined&&picker){picker.q=target.value;const grid=root.querySelector('[data-ac-icongrid]'),m=iconMatches(picker.q);if(grid){const cur=iconOf();grid.innerHTML=(m.typed?[m.typed]:[]).concat(m.list).map(name=>'<button type="button" data-ac-icon="'+esc(name)+'" aria-pressed="'+(name===cur)+'" aria-label="'+esc(name.slice(4))+'"><ha-icon icon="'+esc(name)+'" aria-hidden="true"></ha-icon><span>'+esc(name.slice(4))+'</span></button>').join('')||'<p class="note">'+esc(t('No icon found. Type a Material Design icon name to use it.'))+'</p>';}return;}
     const key=target.dataset.acField;if(!key||!draft)return;
     const numeric=['delay','repeat','max','thr','wait'].includes(key)||(draft.kind==='live'&&liveNums(liveKind).some(row=>row.key===key));
     draft.value[key]=numeric?(target.value===''?NaN:Number(target.value)):target.value;
     validate();
-    if(key==='thr'){const out=target.parentElement?.querySelector('output');if(out)out.textContent=target.value+' '+spec(editing).thr.unit;target.style.setProperty('--p',rangePct(target.value,spec(editing).thr));}
+    if(key==='thr'){const out=target.parentElement?.querySelector('output');if(out)out.textContent=target.value+' '+t(spec(editing).thr.unit);target.style.setProperty('--p',rangePct(target.value,spec(editing).thr));}
     /* BF-012: a repaint would replace the time field while its picker is open, so only what depends on it changes */
     if(draft.kind==='quiet'&&(key==='from'||key==='to')){syncQuiet();syncFooter();return;}
     if(final||key==='repeat'||draft.kind==='quiet')paint();else syncFooter();
@@ -815,15 +835,16 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     catch(error){lang=before;select.value=before;panel.status?.(error.message||String(error),'error');}
     finally{if(select.isConnected)select.disabled=false;}
   }
+  const onFold=event=>{const key=event.target?.dataset?.acCat;if(!key||dead)return;if(event.target.open)openGroups.add(key);else openGroups.delete(key);};
   const onChange=event=>{if(event.target.dataset?.acLang!==undefined)saveLanguage(event.target);else if(event.target.dataset?.acToggle)onToggle(event);else onInput(event,true);};
   const onInputLive=event=>onInput(event,false);
   /* Which message field was last used, so a placeholder button writes where the cursor was; the button never takes the focus. */
   const onFocusIn=event=>{const key=event.target?.dataset?.acField;if(key==='title'||key==='text')lastField=key;};
   const onPointerDown=event=>{if(event.target.closest?.('[data-ac-var]'))event.preventDefault();};
-  root.addEventListener('click',onClick);root.addEventListener('change',onChange);root.addEventListener('input',onInputLive);root.addEventListener('focusin',onFocusIn);root.addEventListener('mousedown',onPointerDown);root.addEventListener('keydown',onKeyDown);
+  root.addEventListener('click',onClick);root.addEventListener('change',onChange);root.addEventListener('input',onInputLive);root.addEventListener('focusin',onFocusIn);root.addEventListener('mousedown',onPointerDown);root.addEventListener('keydown',onKeyDown);root.addEventListener('toggle',onFold,true);
   function destroy(){
     if(dead)return;dead=true;
-    root.removeEventListener('click',onClick);root.removeEventListener('change',onChange);root.removeEventListener('input',onInputLive);root.removeEventListener('focusin',onFocusIn);root.removeEventListener('mousedown',onPointerDown);root.removeEventListener('keydown',onKeyDown);nav=null;
+    root.removeEventListener('click',onClick);root.removeEventListener('change',onChange);root.removeEventListener('input',onInputLive);root.removeEventListener('focusin',onFocusIn);root.removeEventListener('mousedown',onPointerDown);root.removeEventListener('keydown',onKeyDown);root.removeEventListener('toggle',onFold,true);nav=null;
     footer?.removeEventListener('click',onClick);footer?.remove();footer=null;draft=null;dropPrecondition();
   }
   if(tab!=='overview'){const first=tab;tab='overview';setTab(first);if(options.focus==='live')showAnchor('live');}else paint();

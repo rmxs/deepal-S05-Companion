@@ -4,10 +4,10 @@
    read and saved by exactly one controller. This is the only application: the old page addresses (#card, #sessions,
    #notifications ...) are routes into its workspaces (#control-center/<workspace>), handled by the panel's openRoute.
    Widget figures come from the existing backend operations; nothing is priced, aggregated over currencies or rounded here. */
-import { preconditionStatus as canonicalPreconditionStatus } from "./companion-precondition.js?v=2.1.3&rev=20261219-02";
-import { carLogGroup } from "./companion-car-log.js?v=2.1.3&rev=20261219-02";
-import { buildRegistry, searchRegistry, fold as foldText } from "./settings-search.js?v=2.1.3&rev=20261219-02";
-import { climateControls, comfortControls, liveClimate, CLIMATE_CSS, INTELLIGENT_CSS, intelligentControls, intelligentPreview, intelligentStart, intelligentProblem, intelligentStep, intelligentSet, intelligentTargetLimits, intelligentMark, bindIntelligentRange, decideIntelligent } from "./precondition-controls.js?v=2.1.3&rev=20261219-02";
+import { preconditionStatus as canonicalPreconditionStatus } from "./companion-precondition.js?v=2.1.4&rev=20261225-13";
+import { carLogGroup } from "./companion-car-log.js?v=2.1.4&rev=20261225-13";
+import { buildRegistry, searchRegistry, fold as foldText } from "./settings-search.js?v=2.1.4&rev=20261225-13";
+import { temperatureRing, temperatureChoice, durationChoice, minuteStepper, paintClimate, climateStep, bindHold, comfortControls, comfortRows, comfortSummary, CLIMATE_CSS, INTELLIGENT_CSS, intelligentControls, intelligentPreview, intelligentStart, intelligentProblem, intelligentSet, intelligentTargetLimits, intelligentMark, bindIntelligentRange, decideIntelligent } from "./precondition-controls.js?v=2.1.4&rev=20261225-13";
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DAY = 86400000;
 /* Accent table and feature tones: generated from source/colour-tokens.json by scripts/build-tokens.cjs.
@@ -38,7 +38,7 @@ const DAY = 86400000;
 /* The Overview's movable widget groups in factory order. The ids are stable: they never come from a translated name, a DOM
    index or a position, so a saved layout survives languages, updates and re-renders. */
 const WIDGET_IDS = ["kpis", "agenda", "energy", "precondition", "charging", "sessions", "activity", "alerts", "maintenance", "location"];
-const WIDGET_LABELS = { kpis: "Total expenses", agenda: "Upcoming", energy: "Energy Insights", precondition: "Preconditioning", charging: "Charging control", sessions: "Charging Sessions", activity: "Recent activity", alerts: "Quick alerts", maintenance: "Maintenance", location: "Vehicle location" };
+const WIDGET_LABELS = { kpis: "Total expenses", agenda: "Upcoming", energy: "Energy Insights", precondition: "Preconditioning", charging: "Charging control", sessions: "Charging Sessions", activity: "Recent activity", alerts: "Quick alerts", maintenance: "Maintenance", location: "Map and trips" };
 /* what one Intelligent Climate decision says in the recent runs (the backend's reason codes) */
 const INTEL_LABEL = { heating_needed: "Intelligent heating activated", cooling_needed: "Intelligent cooling activated", within_comfort_interval: "Skipped: cabin temperature within comfort interval", heating_not_needed: "Skipped: heating condition not met", cooling_not_needed: "Skipped: cooling condition not met", temperature_unavailable: "Skipped: cabin temperature unavailable", temperature_stale: "Skipped: cabin temperature stale" };
 const FLEXIBLE_WIDGETS = ["energy", "precondition", "charging", "sessions", "activity"];
@@ -46,10 +46,12 @@ const STATUS_TEXT = { ok: "On track", due_soon: "Due soon", due: "Due", overdue:
 const STATUS_TONE = { ok: "ok", due_soon: "warn", due: "warn", overdue: "bad", setup_required: "off", unavailable: "off", disabled: "off" };
 const CAT_ICON = { security: "mdi:shield-check-outline", charging: "mdi:ev-station", others: "mdi:alert-outline" };
 /* Schedule and plan days use Python's weekday(): 0 = Monday ... 6 = Sunday. */
+/* the windows with a picture behind the header: name in the design kit, tone of the glow, height */
+const SHEET_ART = { plan: ["plan", "charge"], quiet: ["quiet", "info"], schedules: ["climate", "climate"], comfort: ["climate", "climate"], "schedule-edit": ["morning", "heat", 330], protection: ["protection", "charge"], fuel: ["fuel", "heat", 330], maintenance: ["service", "service", 330] };
 const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 /* Quick alerts: one representative existing rule per category (first available wins), then useful extras. */
-const QUICK_RULES = [["charge_done"], ["unlocked", "open"], ["tires"], ["warn_crit", "warn"], ["battery_low", "fuel_low"], ["comfort", "climate"]];
-const QUICK_FALLBACK = ["open", "warn", "key_battery", "fuel_low", "climate", "plugged_idle", "charge_interrupted", "lights", "offline"];
+const QUICK_RULES = [["charge_done"], ["unlocked", "open"], ["tires"], ["warn_crit", "warn"], ["battery_low", "fuel_low"], ["comfort"]];
+const QUICK_FALLBACK = ["open", "warn", "key_battery", "fuel_low", "plugged_idle", "charge_interrupted", "lights", "offline"];
 /* Icons and labels are the Alert Center's own (notification-rules.js EV), so a rule looks the same in both places. */
 const RULE_META = {
   charge_done: { icon: "mdi:battery-check-outline", label: "Charging complete", group: "Charging" },
@@ -65,7 +67,6 @@ const RULE_META = {
   battery_low: { icon: "mdi:battery-alert-variant-outline", label: "Low battery", group: "Battery & range" },
   fuel_low: { icon: "mdi:gas-station-outline", label: "Low fuel", group: "Battery & range" },
   comfort: { icon: "mdi:car-seat-heater", label: "Comfort functions left on", group: "Other alerts" },
-  climate: { icon: "mdi:fan", label: "Climate left on", group: "Other alerts" },
   offline: { icon: "mdi:cloud-off-outline", label: "Lost connection to the vehicle", group: "Other alerts" },
 };
 const STYLE = `
@@ -130,7 +131,7 @@ const STYLE = `
 .w-id{display:flex;align-items:center;gap:10px;min-width:0}
 .w-ico{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:11px;color:rgb(var(--tone-rgb,var(--cc-ac-rgb)));background:rgba(var(--tone-rgb,var(--cc-ac-rgb)),.15)}
 .w-ico ha-icon{--mdc-icon-size:18px}
-.w-title{min-width:0}
+.w-title{min-width:0}.w-title h3{overflow:hidden;text-overflow:ellipsis}
 .w-title h3{font-size:15px;font-weight:700;letter-spacing:-.012em}
 .w-title p{font-size:11.5px;color:var(--secondary-text-color);margin-top:3px;overflow-wrap:anywhere}
 .w-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -167,6 +168,8 @@ const STYLE = `
 .kpi-top{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--secondary-text-color);min-width:0}
 .kpi-top ha-icon{--mdc-icon-size:16px;flex:none;color:var(--cc-ac)}
 .kpi-top span{overflow-wrap:anywhere}
+/* the period follows the name on a wide screen and has its own line on a phone, the same way in every language */
+.kpi-top:has(>.kpi-per){display:block}.kpi-per>i{font-style:normal;white-space:pre}@media(max-width:700px){.kpi-per{display:block}.kpi-per>i{display:none}}
 .kpi b{font-size:28px;line-height:1.15;letter-spacing:-.03em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .kpi small{font-size:11.5px;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .kpi[data-state=empty] b{font-size:22px;color:var(--secondary-text-color)}
@@ -174,7 +177,7 @@ const STYLE = `
 .kpi[data-tone=bad] .kpi-top ha-icon{color:rgb(var(--ds-bad,248,113,113))}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:8px}
 .stat{min-width:0;padding:9px 10px;border-radius:12px;background:rgba(var(--rgb-primary-text-color,255,255,255),.04);border:1px solid var(--divider-color)}
-.stat span{display:block;font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--secondary-text-color);overflow-wrap:anywhere}
+.stat span{display:block;font-size:11.5px;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .stat b{display:block;margin-top:2px;font-size:16px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .stat b em{font-style:normal;font-size:10.5px;color:var(--secondary-text-color);letter-spacing:0}
 .chart{position:relative;min-width:0}
@@ -206,7 +209,7 @@ const STYLE = `
 .ccsw input{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer;z-index:1}
 .ccsw .sw{--k:var(--cp-sw-k,20px);position:absolute;inset:0;display:block;border-radius:999px;background:var(--cc-track);box-shadow:inset 0 0 0 1px var(--cc-line);transition:background-color .22s ease,box-shadow .22s ease}
 .ccsw .sw::after{content:"";position:absolute;top:calc((var(--cp-sw-h,24px) - var(--k)) / 2);left:calc((var(--cp-sw-h,24px) - var(--k)) / 2);width:var(--k);height:var(--k);border-radius:999px;background:var(--cp-sw-knob,var(--primary-text-color,#fff));box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .38s cubic-bezier(.3,1.3,.5,1),width .16s ease}
-.ccsw input:checked+.sw{background:var(--cc-ac);box-shadow:inset 0 0 0 1px var(--cp-on-edge,transparent)}
+.ccsw input:checked+.sw{background:var(--cp-sw-on,var(--cc-ac));box-shadow:inset 0 0 0 1px var(--cp-sw-edge,var(--cp-on-edge,transparent))}
 .ccsw input:checked+.sw::after{transform:translateX(calc(var(--cp-sw-w,44px) - var(--k) - var(--cp-sw-h,24px) + var(--cp-sw-k,20px)));background:var(--cp-sw-knob-on,var(--cp-ink))}
 .ccsw:active .sw{--k:calc(var(--cp-sw-k,20px) + 5px)}
 .ccsw input:disabled+.sw{opacity:.45}
@@ -244,9 +247,10 @@ const STYLE = `
 .ev-ico{display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:9px;background:rgba(var(--rgb-primary-text-color,255,255,255),.06);color:var(--secondary-text-color)}
 .ev-ico[data-cat]{color:rgb(var(--tone));background:rgba(var(--tone),.15)}
 .ev-ico ha-icon{--mdc-icon-size:15px}
-.ev-txt{flex:1;min-width:0;font-size:12px;line-height:1.35;overflow-wrap:anywhere}
+/* the text keeps its longest word whole; a long time (a charge over noon) then breaks after its dash instead */
+.ev-txt{flex:1;min-width:min-content;max-width:calc(100% - 79px);font-size:12px;line-height:1.35;overflow-wrap:break-word}
 .ev-txt strong{display:block;font-size:12.5px;font-weight:600}
-.ev-stamp{flex:none;text-align:right;font-size:10.5px;line-height:1.3;color:var(--secondary-text-color);white-space:nowrap}
+.ev-stamp{flex:0 1 auto;max-width:max(66px,34%);text-align:right;font-size:10.5px;line-height:1.3;color:var(--secondary-text-color);text-wrap:balance}
 .ev-stamp small{display:block;font-size:10px}
 .ev-txt small{display:block;font-size:10.5px;color:var(--secondary-text-color);margin-top:1px}
 .ev-cnt{display:flex;gap:6px;flex-wrap:wrap}
@@ -281,59 +285,36 @@ const STYLE = `
 :host{--cc-attn:245,158,11}:host([data-scheme=light]){--cc-attn:200,110,0}
 .cc-sheet[data-tone=attention]{--tone-rgb:var(--cc-attn)}.cc-sheet[data-tone=attention-bad]{--tone-rgb:var(--ds-bad,248,113,113)}
 /* Health overview */
-.hz{display:grid;gap:12px;margin-bottom:14px}
-.hz-top{display:grid;grid-template-columns:auto minmax(0,1fr);gap:18px;align-items:center}
-.hz-ring{--h:var(--pc-health,52,211,153);position:relative;width:188px;height:188px}
-.hz-ring[data-tone=off]{--h:var(--rgb-secondary-text-color,148,163,184)}.hz-ring[data-tone=warn]{--h:var(--cc-attn)}.hz-ring[data-tone=bad]{--h:var(--ds-bad,248,113,113)}
-.hz-ring svg{width:100%;height:100%;filter:drop-shadow(0 0 14px rgba(var(--h),.35))}
-.hz-track{fill:none;stroke:rgba(var(--h),.14);stroke-width:10}
-.hz-arc{fill:none;stroke:rgb(var(--h));stroke-width:10;stroke-linecap:round}
-.hz-mid{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:2px;text-align:center}
-.hz-mid>ha-icon{--mdc-icon-size:20px;color:var(--secondary-text-color)}
-.hz-ring[data-tone=warn] .hz-mid>ha-icon,.hz-ring[data-tone=bad] .hz-mid>ha-icon{color:rgb(var(--h))}
-.hz-mid span{font-size:12px;color:var(--secondary-text-color)}
-.hz-mid b{display:inline-flex;align-items:center;gap:5px;max-width:132px;font-size:15px;line-height:1.15;font-weight:750;text-wrap:balance;color:rgb(var(--h))}
-.hz-mid b ha-icon{--mdc-icon-size:18px}
-/* The ring keeps its text inside the inner circle by geometry: a wider line leaves each corner further out, so the
-   summary stays in a narrower column and wraps instead of reaching the ring. With a two-line status word the last line
-   used to poke out by a few pixels on narrow phones. */
-.hz-mid small{max-width:112px;font-size:10.5px;line-height:1.2;text-wrap:balance;color:var(--secondary-text-color)}
-@media(max-width:360px){.hz-ring{width:208px;height:208px}.hz-mid small{font-size:10px}}
-.hz-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.hz-list li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;min-height:38px;padding:4px 10px 4px 8px;border-radius:12px;border:1px solid var(--cc-line);background:rgba(var(--rgb-primary-text-color,255,255,255),.025)}
-.hz-gi{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:rgba(var(--pc-health,52,211,153),.12);color:rgb(var(--pc-health,52,211,153))}
-.hz-gi ha-icon{--mdc-icon-size:17px}
-.hz-gl{font-size:13.5px;font-weight:600;overflow-wrap:anywhere}
+.hz{margin-bottom:16px}
+/* three to a row; what does not fill the last row makes the first tiles wider instead of leaving a hole */
+.hz-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.hz-list li{display:grid;justify-items:center;align-content:center;gap:5px;min-width:0;min-height:72px;padding:9px 6px;border-radius:13px;border:1px solid var(--cp-off-line);background:var(--cp-off-bg);text-align:center;grid-column:span 2}
+.hz-list li:first-child:nth-last-child(3n+2),.hz-list li:first-child:nth-last-child(3n+2)+li{grid-column:span 3}
+.hz-list li:first-child:nth-last-child(3n+1){grid-column:1/-1;grid-auto-flow:column;justify-content:center;align-items:center;gap:10px;min-height:52px}
+.cc-sheet .hz-list .hz-b:not(.dk-sr){padding:0;background:none;font-size:11.5px;line-height:1.25}
+.hz-gi{display:grid;place-items:center;color:rgb(var(--pc-health,52,211,153))}
+.hz-gi ha-icon{--mdc-icon-size:22px}
+.hz-list li:is([data-status=none],[data-status=disabled],[data-status=not_applicable],[data-status=acknowledged]) .hz-gi{color:var(--cp-muted-text,var(--secondary-text-color))}
+.hz-gl{max-width:100%;font-size:12.5px;font-weight:600;line-height:1.25;overflow-wrap:anywhere;-webkit-hyphens:auto;hyphens:auto}
+@media(max-width:360px){.hz-gl{font-size:11.5px}.hz-list li{padding-inline:3px}}
 .hz-b{padding:3px 10px;border-radius:8px;font-size:11.5px;font-weight:750;color:rgb(var(--ds-ok,52,211,153));background:rgba(var(--ds-ok,52,211,153),.14)}
 .hz-list li[data-status=warning] .hz-b{color:rgb(var(--cc-attn));background:rgba(var(--cc-attn),.15)}
 .hz-list li[data-status=none] .hz-b,.hz-list li[data-status=disabled] .hz-b,.hz-list li[data-status=not_applicable] .hz-b{color:var(--secondary-text-color);background:rgba(var(--rgb-primary-text-color,255,255,255),.07)}
 .hz-list li[data-status=none] .hz-gl,.hz-list li[data-status=disabled] .hz-gl,.hz-list li[data-status=not_applicable] .hz-gl{color:var(--secondary-text-color)}
 .hz-list li[data-status=acknowledged] .hz-b,.hz-sb[data-status=acknowledged]{color:var(--secondary-text-color);background:rgba(var(--rgb-primary-text-color,255,255,255),.07)}
 .hz-list li[data-status=error] .hz-b{color:rgb(var(--ds-bad,248,113,113));background:rgba(var(--ds-bad,248,113,113),.15)}
-.hz-list li[data-status=warning] .hz-gi{background:rgba(var(--cc-attn),.14);color:rgb(var(--cc-attn))}
-.hz-list li[data-status=error] .hz-gi{background:rgba(var(--ds-bad,248,113,113),.14);color:rgb(var(--ds-bad,248,113,113))}
-.hz-acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.hz-empty-acts{margin-top:10px;grid-template-columns:minmax(0,260px)}
-.cc-sheet .hz-btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:48px;padding:0 12px;border-radius:13px;border:1px solid var(--cc-line);background:rgba(var(--rgb-primary-text-color,255,255,255),.04);color:var(--primary-text-color);font:inherit;font-size:13.5px;font-weight:650;cursor:pointer}
-.cc-sheet .hz-btn[aria-expanded=true]{border-color:var(--cc-ac);color:var(--cc-ac)}
-.cc-sheet .hz-btn:disabled{opacity:.55;cursor:progress}
-.hz-btn ha-icon{--mdc-icon-size:19px}
+.hz-list li[data-status=warning]{border-color:rgba(var(--cc-attn),.4)}.hz-list li[data-status=warning] .hz-gi{color:rgb(var(--cc-attn))}
+.hz-list li[data-status=error]{border-color:rgba(var(--ds-bad,248,113,113),.4)}.hz-list li[data-status=error] .hz-gi{color:rgb(var(--ds-bad,248,113,113))}
 .st-foot{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px;margin:18px 0 4px}.st-foot .ghost{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;opacity:.85;color:inherit;text-decoration:none;background:transparent;border:0;cursor:pointer}
-.hz-when{margin:10px 2px 0;min-height:1.4em;font-size:12px;color:var(--secondary-text-color)}
-.cc-sheet .hz-btn[aria-busy=true]{cursor:progress}
+.hz-when{min-height:1.4em}.hz-run[aria-busy=true]{cursor:progress}
 .canon[hidden]{display:none!important}
-@media(max-width:700px){.hz-top{grid-template-columns:minmax(0,1fr);justify-items:center}.hz-list{width:100%}.cc-sheet .hz-btn{flex-direction:column;gap:4px;min-height:64px;font-size:12px;text-align:center}}
-.pr-row{grid-template-columns:auto minmax(0,1fr) auto}
-.ed-row.pr-row{display:grid;align-items:center;gap:12px}
-.pr-ico{display:grid;place-items:center;width:32px;height:32px;border-radius:10px;background:rgba(var(--tone-rgb,45,212,170),.13);color:rgb(var(--tone-rgb,45,212,170))}
-.pr-ico ha-icon{--mdc-icon-size:18px}
-.pr-hero[data-on=true]{border-color:rgba(var(--tone-rgb,45,212,170),.4);background:linear-gradient(135deg,rgba(var(--tone-rgb,45,212,170),.16),rgba(var(--tone-rgb,45,212,170),.03) 65%)}
-.pr-hero .w-ico{width:56px;height:56px;border-radius:16px}
-.pr-hero .w-ico ha-icon{--mdc-icon-size:30px}
 .cc-toast{position:fixed;left:50%;bottom:calc(24px + var(--safe-bottom,env(safe-area-inset-bottom,0px)));transform:translateX(-50%);z-index:120;display:flex;align-items:center;gap:9px;max-width:min(560px,calc(100vw - 32px));padding:11px 16px;border-radius:14px;border:1px solid var(--cc-line);background:var(--card-background-color,#222);color:var(--primary-text-color);box-shadow:0 12px 32px rgba(0,0,0,.35);font-size:13px;font-weight:600}
+.cc-toast button{margin:-7px -8px -7px 4px;min-height:36px;padding:0 10px;border:0;border-radius:10px;background:transparent;color:rgb(var(--ds-ac));font:inherit;font-weight:700;white-space:nowrap;cursor:pointer}
+.cc-toast .cc-toast-x{flex:none;display:grid;place-items:center;width:36px;padding:0;color:var(--secondary-text-color)}
 .cc-toast[hidden]{display:none}
 .cc-toast ha-icon{--mdc-icon-size:18px;flex:none}
 .cc-toast[data-kind=success] ha-icon{color:rgb(var(--ds-ok,52,211,153))}
-.cc-toast[data-kind=error]{border-color:rgba(var(--ds-bad,248,113,113),.5)}.cc-toast[data-kind=error] ha-icon{color:rgb(var(--ds-bad,248,113,113))}
+.cc-toast[data-kind=error]{border-color:rgba(var(--ds-bad,248,113,113),.5)}.cc-toast[data-kind=error]>ha-icon{color:rgb(var(--ds-bad,248,113,113))}
 .cc-toast[data-kind=warning] ha-icon{color:rgb(var(--cc-attn))}
 @media(max-width:700px){.cc-toast{bottom:calc(84px + env(safe-area-inset-bottom,0px))}}
 .at{display:grid;gap:12px}
@@ -354,10 +335,13 @@ const STYLE = `
 .chip-btn ha-icon{--mdc-icon-size:14px}
 @media(max-width:700px){.at-card{grid-template-columns:auto minmax(0,1fr);gap:14px;padding:16px}.at-ico{width:48px;height:48px}.at-ico::after{display:none}.at-t{padding-left:0}.cc-sheet .at-go{grid-column:1/-1;justify-content:center}.at-t h3{font-size:16px}}
 .cc-sheet .sh{gap:12px;padding:14px 16px;border-bottom-color:transparent}
-.cc-sheet .sh-ico{display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:14px;color:rgb(var(--tone-rgb));background:rgba(var(--tone-rgb),.14);border:1px solid rgba(var(--tone-rgb),.24)}
+.cc-sheet .sh-ico{display:grid;place-items:center;flex:none;box-sizing:border-box;width:44px;height:44px;border-radius:13px;color:rgb(var(--tone-rgb));background:rgba(var(--tone-rgb),.14);border:1px solid rgba(var(--tone-rgb),.24)}
 .cc-sheet .sh-ico ha-icon{--mdc-icon-size:24px}
 .cc-sheet .sh-t{flex:1;min-width:0}
-.cc-sheet .sh h2{flex:1;min-width:0;font-size:18px;font-weight:750;letter-spacing:-.015em;overflow-wrap:anywhere}
+.cc-sheet .sh h2{flex:1;min-width:0;margin:0;font-size:18px;font-weight:700;line-height:1.25;letter-spacing:-.012em;overflow-wrap:anywhere;-webkit-hyphens:auto;hyphens:auto}
+@media(max-width:360px){.cc-sheet .sh h2{font-size:16.5px}}
+@media(max-width:340px){.cc-sheet .sh{gap:9px}.cc-sheet .sh h2{font-size:15.5px}}
+.cc-sheet[data-art] .sh{background:transparent;text-shadow:0 0 5px var(--card-background-color),0 0 12px var(--card-background-color)}
 .cc-sheet .sh-t p{margin:2px 0 0;font-size:12.5px;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .cc-sheet .x{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:11px;border:1px solid var(--divider-color);background:transparent;color:var(--primary-text-color);cursor:pointer}
 .cc-sheet .x svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
@@ -373,10 +357,9 @@ const STYLE = `
 .en{display:grid;gap:12px;min-width:0;max-width:1120px;margin:0 auto}
 /* On a wide monitor a chart stretched to the sheet's full width becomes a letterbox; it keeps a readable size. */
 .cc-sheet .chart{width:100%;max-width:1000px;margin:0 auto}
-.en-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .en-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
 .en-filters{display:flex;gap:8px;flex-wrap:wrap}
-.en-filters label{display:grid;gap:3px;font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--secondary-text-color);min-width:0}
+.en-filters label{display:grid;gap:3px;font-size:12px;color:var(--secondary-text-color);min-width:0}
 .en-list{display:grid;gap:8px}
 .en-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--divider-color);border-radius:12px;border-left:3px solid rgba(var(--ds-info,121,173,255),.9);min-width:0;background:transparent;font:inherit;color:inherit;text-align:left;width:100%}
 button.en-row{cursor:pointer;min-height:56px}
@@ -420,8 +403,8 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cc{container:cc/inline-size;padding:0 0 24px}
 .cc-page{align-items:center;padding:4px 2px 14px}
 .cc-page p{font-size:12.5px}
-.cc-eyebrow{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--secondary-text-color);font-weight:600}
-.eyebrow{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--secondary-text-color);font-weight:650}
+.cc-eyebrow{font-size:12px;color:var(--secondary-text-color);font-weight:600}
+.eyebrow{font-size:12px;color:var(--secondary-text-color);font-weight:650}
 .cc-grid{grid-template-columns:repeat(12,minmax(0,1fr))}
 .kpis{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap)}
 .kpis.one{grid-template-columns:1fr}
@@ -453,7 +436,9 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cc .lnk{color:color-mix(in srgb,var(--cc-ac) var(--cp-accent-keep,100%),var(--primary-text-color))}
 .cc .lnk.lnk-quiet{color:var(--secondary-text-color)}
 .canon-note{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 12px;padding:6px 6px 6px 14px;border:1px solid var(--divider-color);border-radius:12px;font-size:12.5px;color:var(--secondary-text-color)}
-.foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:auto;min-height:40px}
+.foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:auto;min-height:40px}
+/* the links under a card stay in one line in every language */
+.foot>.lnk{flex:0 1 auto;min-width:0;white-space:nowrap}.foot>.lnk>span{min-width:0;overflow:hidden;text-overflow:ellipsis}.foot>.lnk>ha-icon{flex:none}.foot>.note{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.foot>.note~.lnk{flex:none}
 .line{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;font-size:13px;color:var(--secondary-text-color)}
 .line-btn{width:100%;border:0;background:transparent;padding:0;text-align:left;font:inherit;font-size:13px;color:var(--secondary-text-color);border-radius:10px}
 .line-btn>span{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -464,7 +449,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .pill{display:inline-flex;align-items:center;gap:7px;border:1px solid rgba(var(--cc-ac-rgb),.4);background:rgba(var(--cc-ac-rgb),.12);color:var(--cc-ac);border-radius:999px;padding:8px 14px;min-height:40px;font-size:13px;font-weight:650;width:max-content;max-width:100%}
 .pill ha-icon{--mdc-icon-size:17px}
 /* segmented choices: equal-width cells that never move when one is selected */
-.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);border-radius:12px;border-color:var(--cc-line);background:var(--cc-soft)}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(max-content,1fr);border-radius:12px;border-color:var(--cc-line);background:var(--cc-soft)}
 .seg button{min-height:36px;padding:6px 12px;border-radius:9px;font-size:12.5px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .seg button[aria-pressed=true]{background:rgba(var(--cc-ac-rgb),.18);color:var(--cc-ac);box-shadow:inset 0 0 0 1px rgba(var(--cc-ac-rgb),.25)}
 /* Energy Insights */
@@ -522,11 +507,10 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .gauge .g-tick.on{stroke:var(--cc-ac);opacity:var(--o,1)}
 .gauge[data-on=false] .g-face{fill:var(--cc-soft)}
 .gauge-centre{gap:0}
-.gauge-centre .eyebrow{font-size:8.5px}
+.gauge-centre .eyebrow{font-size:12px}
 .gauge-centre b{font-size:36px;line-height:1.05}
 .gauge-centre b i{font-style:normal;font-size:20px;margin-left:1px}
 .gauge[data-on=false] .gauge-centre b{font-size:26px;color:var(--secondary-text-color)}
-.gauge-centre span:last-child{font-size:10.5px}
 .charge-facts{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 /* Quick alerts */
 .qa-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -578,7 +562,6 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   .w-pre .wd span{height:24px;font-size:10.5px;border-radius:6px}
   .w-pre .nr-facts{font-size:15px;white-space:nowrap}
   .w-pre .nr-top .chip{font-size:10px;padding:2px 7px}
-  .w-pre .foot .note{flex:1 1 auto;min-width:0}
   .kpi{position:relative;align-items:flex-start;flex-direction:column;gap:6px;padding:11px}
   .kpi>.chip{position:absolute;top:10px;right:10px}
   .kpi-top{font-size:11px}
@@ -594,14 +577,13 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   .clock{display:none}
   .nr-facts{font-size:17px}
   .gauge{--gs:148px!important}
-  .gauge-centre .eyebrow{font-size:7.5px;letter-spacing:.08em}
+  .gauge-centre .eyebrow{font-size:11px}
   .gauge-centre b{font-size:30px}
-  .gauge-centre span:last-child{font-size:9.5px}
   .hero2{flex-wrap:nowrap;align-items:flex-start}
   .hero b{font-size:34px}
   .hero-cost b{font-size:22px}
   .hero small{font-size:11.5px}
-  .seg button{padding:5px 8px;font-size:12px;white-space:normal;line-height:1.15;text-overflow:clip}
+  .seg button{padding:5px 8px;font-size:12px;line-height:1.15}
   .w-maint .mts{gap:12px}
   .en-ctl{flex-wrap:nowrap}
   .en-ctl .seg{flex:1 1 0;min-width:0}
@@ -641,9 +623,11 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 /* ===== Overlay host ===== */
 .cc-veil{padding:16px}
 .cc-sheet .sh{min-height:56px}
-.cc-sheet .x{width:44px;height:44px;border-radius:12px}
+.cc-sheet .x{width:44px;height:44px;border-radius:13px}
 .cc-sheet[data-size=full] .sh{padding-top:calc(12px + var(--safe-top))}
 .cc-sheet{max-height:calc(100dvh - 32px - var(--safe-top))}
+/* another moment, day or tab has more or fewer lines: these windows keep one height (the limit above still counts), so nothing jumps */
+.cc-sheet[data-kind=activity]{height:min(100dvh,900px)}.cc-sheet[data-kind=location]{height:min(100dvh,760px)}
 @media(max-width:700px){
   .cc-veil{padding:0}
   .cc-sheet,.cc-sheet[data-size=compact],.cc-sheet[data-size=wide],.cc-sheet[data-size=standard]{max-height:calc(100dvh - var(--safe-top) - 10px)}
@@ -652,16 +636,16 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   .cc-sheet[data-size=compact],.cc-sheet[data-size=standard]{width:100%;max-width:none;border-radius:22px 22px 0 0;border-bottom:0;padding-bottom:env(safe-area-inset-bottom,0px)}
   /* a workspace is as tall as its content, from most of the screen up to all of it below the status bar */
   .cc-sheet[data-size=wide],.cc-sheet[data-size=task]{width:100%;max-width:none;min-height:min(70dvh,560px);max-height:calc(100dvh - var(--safe-top) - 10px);border-radius:22px 22px 0 0;border-bottom:0}
+  .cc-sheet[data-kind=activity],.cc-sheet[data-kind=location]{height:100dvh}
   .cc-sheet[data-size=full]{--sh-top:var(--safe-top);width:100%;height:100dvh;max-height:100dvh;border-radius:0}
   .cc-sheet .sh{padding:10px 10px 6px}
-  .cc-sheet .sh-ico{width:40px;height:40px;border-radius:12px}
-  .cc-sheet .sh h2{font-size:16.5px}
 }
 /* ===== Charge target ===== */
 /* the charging artwork lies behind the whole sheet (header included) and fades out before the controls */
 .cc-sheet[data-kind=charge]{position:relative;isolation:isolate;background:var(--card-background-color)}
 .cc-sheet[data-kind=charge]::before{content:"";position:absolute;z-index:-1;inset:0;border-radius:inherit;background:linear-gradient(180deg,rgba(4,10,14,.18) 0%,rgba(4,10,14,.42) 38%,rgba(4,10,14,.78) 70%,var(--card-background-color) 100%),var(--ct-art,none) 72% 18%/cover no-repeat;pointer-events:none}
-:host([data-scheme=light]) .cc-sheet[data-kind=charge]::before{opacity:.22}
+/* the picture is drawn for a dark window: on a light one it keeps its own colours, lighter and very faint, as every window picture does */
+:host([data-scheme=light]) .cc-sheet[data-kind=charge]::before{background:var(--ct-art,none) 72% 18%/cover no-repeat;opacity:.36;filter:contrast(.6) brightness(1.55) saturate(1.5);-webkit-mask-image:linear-gradient(180deg,rgba(0,0,0,.8),rgba(0,0,0,.5) 36%,transparent 72%),linear-gradient(90deg,rgba(0,0,0,.3),#000 74%);-webkit-mask-composite:source-in;mask-image:linear-gradient(180deg,rgba(0,0,0,.8),rgba(0,0,0,.5) 36%,transparent 72%),linear-gradient(90deg,rgba(0,0,0,.3),#000 74%);mask-composite:intersect}
 .cc-sheet[data-kind=charge] .sh-foot,.cc-sheet[data-kind=charge] .sh{background:transparent}
 .ct{position:relative;display:grid;gap:14px;padding:0 0 2px}
 .ct-gauge{display:grid;place-items:center;padding:4px 0 0}
@@ -686,7 +670,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .rng.ct-rng[data-off="true"]::-webkit-slider-thumb{background:var(--card-background-color);box-shadow:0 0 0 3px rgba(var(--rgb-primary-text-color,255,255,255),.4),0 2px 8px rgba(0,0,0,.4)}
 .rng.ct-rng[data-off="true"]::-moz-range-thumb{background:var(--card-background-color);box-shadow:0 0 0 3px rgba(var(--rgb-primary-text-color,255,255,255),.4)}
 .rng.ct-rng::-moz-range-thumb{background:#fff;border:0;box-shadow:0 0 0 4px rgba(var(--pc-charge),.45)}
-.ct-presets{padding:5px;gap:5px;border-radius:16px}
+.ct-presets{grid-template-columns:minmax(max-content,1fr);padding:5px;gap:5px;border-radius:16px}
 .ct-presets button{min-height:46px;border-radius:12px;font-size:15px;font-weight:650}
 .ct-presets button[aria-pressed=true]{background:rgba(var(--cc-ac-rgb),.16);color:var(--primary-text-color);box-shadow:inset 0 0 0 2px var(--cc-ac)}
 .ct-info{display:flex;align-items:flex-start;gap:12px;margin:0;padding:14px 16px;border-radius:16px;border:1px solid var(--cc-line);background:rgba(var(--rgb-primary-text-color,255,255,255),.03);font-size:13.5px;line-height:1.5}
@@ -707,87 +691,18 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
    the last row, so Cancel and Save target stay close to the content on a phone. */
 .cc-sheet[data-kind=charge] .sh-body{padding-bottom:12px}
 @media(max-width:700px){.sr{width:min(250px,70vw)}.sr-mid b{font-size:52px}.sr-mid b i{font-size:32px}.ct-presets button{min-height:42px;font-size:14px;padding:4px}}
-/* ===== Schedule editor ===== */
-.se{display:grid;gap:12px;--se-cool:var(--pc-climate);--se-neutral:var(--ds-ok,52,211,153);--se-warm:var(--pc-heat)}
-.se-name{display:flex;align-items:center;gap:14px;margin:0}
-.se-name span{flex:none;font-size:13px;color:var(--secondary-text-color)}
-.se-name input,.se-tile input{flex:1;min-width:0;font:inherit;color:inherit;border:1px solid var(--cc-line);border-radius:12px;background:var(--cc-soft);padding:10px 12px;font-size:14px;color-scheme:var(--deepal-scheme,dark)}
-.se-seg{padding:4px;gap:4px;border-radius:14px}
-.se-seg button{min-height:42px;font-size:14px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
-.se-seg button ha-icon{--mdc-icon-size:19px}
-.se-seg button[aria-pressed=true]{background:var(--cc-ac);color:var(--cc-ink);box-shadow:none}
-.se-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
-.se-ico{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;border:1px solid var(--cc-line);background:var(--cc-soft);color:var(--secondary-text-color)}
-.se-ico ha-icon{--mdc-icon-size:20px}
-.se-tile{display:flex;align-items:center;gap:12px;min-width:0;margin:0;padding:8px 12px 8px 8px;border-radius:16px;border:1px solid var(--cc-line);background:rgba(var(--rgb-primary-text-color,255,255,255),.025)}
-.se-tile>span:not(.se-ico){display:grid;gap:2px;flex:1;min-width:0}
-.se-tile small{font-size:12px;color:var(--secondary-text-color)}
-.se-tile input{border:0;background:transparent;padding:0;font-size:24px;font-weight:720;letter-spacing:-.01em;min-height:34px}
-.se-tile input[type=date]{font-size:17px}
-.se-rep .se-seg{flex:1}
-.se-rep .se-seg button{min-height:36px;font-size:13px}
-.se-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
-.se-days button{min-height:40px;border-radius:12px;border:1px solid var(--cc-line);background:var(--cc-soft);font-size:13px;font-weight:650;color:var(--secondary-text-color);padding:0 4px}
-.se-days button[aria-pressed=true]{background:rgba(var(--cc-ac-rgb),.2);border-color:rgba(var(--cc-ac-rgb),.55);color:var(--primary-text-color)}
-.se-rec{margin:-4px 2px 0}
-.se-card{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px 14px;padding:12px 14px 12px 12px;border-radius:18px;border:1px solid var(--cc-line);background:rgba(var(--rgb-primary-text-color,255,255,255),.025)}
-.se-card>strong{font-size:15px;font-weight:700;min-width:0}
-.se-card>strong small{font-weight:400;font-size:12.5px;color:var(--secondary-text-color)}
-.se-temp{--se-tone:var(--se-cool)}.se-temp[data-tone=neutral]{--se-tone:var(--se-neutral)}.se-temp[data-tone=warm]{--se-tone:var(--se-warm)}
-.se-temp .se-ico{color:rgb(var(--se-tone))}
-.se-tword{grid-column:2/-1;margin:-4px 0 0;font-size:12px;font-weight:650;color:rgb(var(--se-tone))}
-.se-step{display:flex;align-items:center;gap:14px}
-.se-step b{min-width:92px;text-align:center;font-size:30px;font-weight:720;letter-spacing:-.02em;color:rgb(var(--se-tone,var(--se-cool)));font-variant-numeric:tabular-nums}
-.se-pm{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;border:1px solid var(--cc-line);background:var(--cc-soft);color:inherit;padding:0}
-.se-pm ha-icon{--mdc-icon-size:20px}
-.se-trng{grid-column:2/-1}
-/* One fixed temperature scale (cool, comfortable, warm) along the whole track; the part above the value is dimmed. */
-.rng.se-trng::-webkit-slider-runnable-track{background:linear-gradient(90deg,transparent calc(var(--p) + .1%),color-mix(in srgb,var(--card-background-color) 72%,transparent) calc(var(--p) + .1%)),linear-gradient(90deg,rgb(var(--se-cool)) 0%,rgb(var(--se-neutral)) 28%,rgb(var(--se-neutral)) 43%,rgb(var(--se-warm)) 100%)}
-.rng.se-trng::-webkit-slider-thumb{background:#fff;border:0;box-shadow:0 0 0 4px rgba(var(--se-tone,var(--se-cool)),.5),0 2px 8px rgba(0,0,0,.4)}
-.rng.se-trng::-moz-range-track{background:linear-gradient(90deg,rgb(var(--se-cool)) 0%,rgb(var(--se-neutral)) 28%,rgb(var(--se-neutral)) 43%,rgb(var(--se-warm)) 100%);opacity:.35}
-.rng.se-trng::-moz-range-progress{background:transparent}
-.se-dur .se-ico{color:rgb(var(--pc-charge))}
-.se-dur{grid-template-columns:auto auto minmax(0,1fr) auto}
-.rng.se-drng{--cc-ac:rgb(var(--pc-charge))}
-.rng.se-drng::-webkit-slider-thumb{background:#fff;border:0;box-shadow:0 0 0 4px rgba(var(--pc-charge),.45),0 2px 8px rgba(0,0,0,.4)}
-.se-pill{min-width:84px;padding:8px 12px;border-radius:12px;border:1px solid var(--cc-line);background:var(--cc-soft);text-align:center;font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
-.se-cmf{grid-template-columns:auto minmax(0,1fr);align-items:start}
-.se-cmf>strong{align-self:center}
-.cmf-row{grid-column:1/-1;display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:end}
-.cmf-g{display:grid;gap:8px;justify-items:center;min-width:0}
-.cmf-g:first-child{justify-self:start}.cmf-g:last-child{justify-self:end}
-.cmf-g.mid{padding:0 18px;border-left:1px solid var(--cc-line);border-right:1px solid var(--cc-line)}
-.cmf-g>span{font-size:12.5px;color:var(--secondary-text-color)}
-.cmf-g>div{display:flex;gap:10px}
-.cmf{--c:var(--pc-heat);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;width:64px;height:60px;padding:0;border-radius:16px;border:1px solid var(--cc-line);background:var(--cc-soft);color:var(--secondary-text-color);transition:background .2s,border-color .2s,color .2s}
-.cmf.cool{--c:var(--pc-climate)}
-.cmf[aria-pressed=true]{border-color:rgba(var(--c),.7);background:rgba(var(--c),.14);color:rgb(var(--c))}
-.cmf .ci{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.cmf .ci .k{fill:currentColor;stroke:none}
-.cmf-lv{display:flex;gap:4px;height:6px}
-.cmf-lv i{width:6px;height:6px;border-radius:50%;background:rgba(var(--rgb-primary-text-color,255,255,255),.22)}
-.cmf-lv i.f{background:rgb(var(--c))}
-.se-en{display:flex;align-items:center;gap:12px;min-width:0;padding:10px 14px 10px 12px;border-radius:16px;border:1px solid var(--cc-line);background:var(--cc-soft);color:var(--secondary-text-color)}
-.se-en>ha-icon{--mdc-icon-size:22px;flex:none}.se-et{display:grid;gap:1px;flex:1;min-width:0}.se-et strong{font-size:15px;font-weight:700;color:var(--primary-text-color);overflow-wrap:anywhere}.se-et small{font-size:12.5px;color:var(--secondary-text-color);overflow-wrap:anywhere}
-.se-en .ccsw{flex:none;align-self:center}
-.se-en[data-on=true]{border-color:color-mix(in srgb,rgb(var(--ds-ac,52,211,153)) 45%,transparent);background:color-mix(in srgb,rgb(var(--ds-ac,52,211,153)) 10%,transparent)}.se-en[data-on=true]>ha-icon{color:rgb(var(--ds-ac,52,211,153))}
-.se-warn{display:flex;align-items:center;gap:8px;color:rgb(var(--ds-warn,250,204,21))}
-.se-warn ha-icon{--mdc-icon-size:18px}
-@media(max-width:700px){
-  .se-two{grid-template-columns:minmax(0,1fr)}
-  .se-days{gap:5px}.se-days button{font-size:12px;min-height:38px}
-  .se-card{grid-template-columns:auto minmax(0,1fr);padding:12px}
-  .se-step{grid-column:1/-1;justify-content:center}
-  .se-trng{grid-column:1/-1}
-  .se-dur{grid-template-columns:auto minmax(0,1fr) auto}.se-drng{grid-column:1/-1;grid-row:2}
-  .cmf{width:52px;height:54px;border-radius:14px}.cmf-row{gap:6px}.cmf-g>div{gap:6px}.cmf-g.mid{padding:0 8px}
-  .se-name{flex-direction:column;align-items:stretch;gap:6px}
-  .cc-sheet[data-kind=schedule-edit] .sh-foot .btn1,.cc-sheet[data-kind=schedule-edit] .sh-foot .btn2{font-size:13.5px;padding:8px 10px;white-space:nowrap}
-}
+/* ===== Schedule editor, Comfort defaults, Protection: drawn by the design kit ===== */
+.se,.pr{padding-top:6px}
+.cc-sheet[data-kind=schedule-edit] .dk-seg.se-mode{background:color-mix(in srgb,var(--card-background-color) 62%,transparent)}
+.dk-fold>.pcc{padding-top:4px}
+.dk-fold>.dk-lab:not(:first-child){margin-top:2px}
+.dk-row .num{flex:none}
+.sh-body .ed-err{scroll-margin-bottom:14px}
+@media(max-width:700px){.cc-sheet[data-kind=schedule-edit] .sh-foot :is(.btn1,.btn2){font-size:13.5px;padding:8px 10px;white-space:nowrap}}
 /* Preconditioning widget: header status, one Next Run surface, structured schedule rows, the protection bar */
 .w-pre .w-head{align-items:center;gap:10px}
 .w-pre{padding:12px;gap:12px}
-.w-pre .foot{border-top:1px solid var(--cc-line);padding-top:12px;gap:8px 10px}
+.w-pre .foot{border-top:1px solid var(--cc-line);padding-top:12px}
 .w-pre .w-ico{color:rgb(var(--pc-climate));background:rgba(var(--pc-climate),.15)}
 .pre-stat{display:flex;align-items:center;gap:6px;margin:2px 0 0;font-size:11.5px;line-height:1.2;font-weight:500;color:var(--secondary-text-color);min-width:0;overflow-wrap:anywhere}
 .pdot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--secondary-text-color);opacity:.6}
@@ -802,7 +717,8 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 @media(prefers-reduced-motion:reduce){.w-pre .pre-fan,.w-pre .pdot{animation:none!important}}
 .nr2{display:grid;gap:6px;min-height:92px;box-sizing:border-box;padding:12px;border-radius:14px;border:1px solid var(--cc-line);background:rgba(var(--pc-climate),.06)}
 .nr2-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
-.nr-k{font-size:10.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--secondary-text-color)}
+.nr-k{font-size:12px;font-weight:700;color:var(--secondary-text-color)}
+.nr-k{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nr2-top .chip{flex:none}@media(max-width:360px){.nr-k{font-size:11px;letter-spacing:-.01em}.nr2-top{gap:5px}.w-pre .nr2-top .chip{font-size:10px;padding:2px 7px}}
 .nr2-main{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;min-width:0;min-height:30px}
 .nr2-main .pill{flex:none;white-space:nowrap}
 .nr-time2{font-size:20px;font-weight:720;letter-spacing:-.01em;line-height:1.15;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;min-width:0}
@@ -822,7 +738,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .pre-prot{display:grid;gap:8px;box-sizing:border-box;width:100%;padding:12px;border-radius:14px;border:1px solid var(--cc-line);background:var(--cc-soft);color:inherit;font:inherit;text-align:left;cursor:pointer}
 .pp-top{display:flex;align-items:center;gap:8px;min-width:0}
 .pp-ico{flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;color:rgb(var(--ds-ok))}
-.pp-lab{flex:1;min-width:0;font-size:12.5px;font-weight:600;overflow-wrap:anywhere}
+.pp-lab{flex:1;min-width:0;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media(max-width:360px){.pre-prot{padding-inline:10px}.pp-top{gap:6px}.pp-lab{font-size:12px}}
 .pp-val{flex:none;display:inline-flex;align-items:baseline;gap:4px;font-size:14px;font-weight:720;font-variant-numeric:tabular-nums;color:rgb(var(--ds-ok))}
 .pp-lim{font-size:13px;font-weight:650;letter-spacing:0;text-transform:none;color:inherit}
 .pp-bar{position:relative;display:block;height:5px;border-radius:999px;background:color-mix(in srgb,var(--secondary-text-color) 22%,transparent);overflow:hidden}
@@ -844,43 +760,20 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .w-pre[data-master=off] .sq[data-inactive=true] small{opacity:.85}
 .w-pre[data-master=off] .pre-fan,.w-pre[data-master=off] .pdot{animation:none}
 /* ===== Charge plan editor ===== */
-.pe{display:grid;gap:12px}
-.pe-card{display:flex;align-items:center;gap:12px;padding:12px 14px 12px 12px;border-radius:18px;border:1px solid var(--cc-line);background:rgba(var(--pc-charge),.06)}
-.pe-ico{color:rgb(var(--pc-charge))}
-.pe-t{flex:1;min-width:0;display:grid;gap:2px}
-.pe-t strong{font-size:15px}
-.pe-t small{font-size:12.5px;color:var(--secondary-text-color)}
-.pe-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
-.pe-two.off{opacity:.6}
-.pe-two .se-tile{padding:10px 14px;min-height:72px}
-.pe-two .pe-k{--mdc-icon-size:20px;color:var(--secondary-text-color)}
-.cd-scope .cd-count{flex:none;white-space:nowrap}
-.pe-end{flex-direction:column;align-items:stretch;justify-content:center;gap:2px}.pe-endrow{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}.pe-endrow>input,.pe-endrow>.pe-full{flex:1;min-width:0}
-.pe-full{display:inline-flex;align-items:center;gap:8px;font-size:19px;font-weight:700;min-height:34px}
-.pe-full ha-icon{--mdc-icon-size:22px;color:rgb(var(--pc-charge))}
-.pe-fullbtn{flex:none;min-height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--cc-line);background:var(--cc-soft);font:inherit;font-size:12.5px;font-weight:650;color:var(--secondary-text-color)}
-.pe-fullbtn[aria-pressed=true]{background:rgba(var(--cc-ac-rgb),.18);border-color:rgba(var(--cc-ac-rgb),.5);color:var(--primary-text-color)}
-.pe-bar{position:relative;height:16px;border-radius:999px;background:rgba(var(--rgb-primary-text-color,255,255,255),.08);overflow:hidden;margin-top:4px}
-.pe-bar i{position:absolute;top:0;bottom:0;background:linear-gradient(90deg,rgba(var(--pc-charge),.75),rgb(var(--pc-charge)))}
-.pe-bar em{position:absolute;top:0;bottom:0;width:24px;margin-left:-24px;background:linear-gradient(90deg,transparent,rgba(var(--rgb-primary-text-color,255,255,255),.08))}
-.pe-bar.off i{background:rgba(var(--rgb-primary-text-color,255,255,255),.22)}
-.pe-k2{margin-top:-4px}
-.pe-tz{display:flex;align-items:center;gap:10px;margin:0;padding:10px 14px;border-radius:14px;border:1px solid var(--cc-line);font-size:13px;color:var(--secondary-text-color)}
-.pe-tz ha-icon{--mdc-icon-size:18px}
 .pe-lock{display:flex;align-items:flex-start;gap:10px;margin:0;padding:12px 14px;border-radius:14px;border:1px solid rgba(var(--ds-warn,250,204,21),.35);background:rgba(var(--ds-warn,250,204,21),.07);font-size:13px}
 .pe-lock ha-icon{--mdc-icon-size:18px;color:rgb(var(--ds-warn,250,204,21))}
-@media(max-width:700px){.pe-two{grid-template-columns:minmax(0,1fr)}}
 /* ===== Energy workspace ===== */
 .en.en2{max-width:none;gap:14px;width:100%;box-sizing:border-box;grid-template-columns:minmax(0,1fr)}
 .en.en2>*{min-width:0;max-width:100%}.en-cmb{grid-template-columns:minmax(0,1fr);min-width:0;width:100%}.en-cmb>*{min-width:0}
 .cc-sheet[data-kind=energy] .sh-body,.cc-sheet[data-kind=fuel] .sh-body{scrollbar-gutter:stable;overflow-x:hidden}
 .en-metric{margin-left:auto}.en-metric button{padding:5px 12px;font-size:12px}.en-card>header .en-metric+.en-key{flex-basis:100%}
 .en-metric button[aria-pressed=true]{background:var(--cc-ac);color:var(--cc-ink);box-shadow:none}
-.en2 .en-bar{justify-content:space-between}
-.en-tabs button{display:inline-flex;align-items:center;gap:7px;padding:6px 16px}
-.en-tabs button ha-icon{--mdc-icon-size:17px}
-.en-tabs button[aria-pressed=true],.en-period button[aria-pressed=true]{background:var(--cc-ac);color:var(--cc-ink);box-shadow:none}
 .en-kpis2{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+/* Combined: the charts keep a readable size on a wide window: two side by side, one alone centred */
+.en-plots{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:1001px){.en-cmb .en-plots:has(>.chart~.chart){grid-template-columns:repeat(2,minmax(0,1fr))}.en-cmb .en-plots:not(:has(>.chart~.chart))>*{width:100%;max-width:820px;margin-inline:auto}}
+.en-more{position:relative}.en-more>summary{list-style:none;display:inline-flex;align-items:center;gap:6px;min-height:44px;box-sizing:border-box;cursor:pointer}.en-more>summary::-webkit-details-marker{display:none}
+.en-more>summary:focus-visible{outline:2px solid var(--cc-ac);outline-offset:2px}.en-more>div{margin-top:8px}
 .kpi2{--k:var(--pc-charge);display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:16px;border:1px solid var(--cc-line);background:linear-gradient(150deg,rgba(var(--k),.08),transparent 60%),rgba(var(--rgb-primary-text-color,255,255,255),.025);min-width:0}
 .kpi2[data-tone=finance]{--k:var(--pc-finance)}.kpi2[data-tone=ok]{--k:var(--ds-ok,52,211,153)}.kpi2[data-tone=neutral]{--k:var(--pc-neutral)}
 .kpi2 .kpi2-ico{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:13px;background:rgba(var(--k),.14);color:rgb(var(--k))}
@@ -894,10 +787,10 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .en-card{display:grid;gap:10px;min-width:0;padding:16px;border-radius:18px;border:1px solid var(--cc-line);background:rgba(var(--rgb-primary-text-color,255,255,255),.025)}
 .en-card>header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .en-card h3{font-size:15px;font-weight:700}
-.en-chart{grid-column:1;grid-row:1}
+.en-grid>.en-chart{grid-column:1;grid-row:1}
 .en-chart .chart{max-width:none}
-.en-break{grid-column:1;grid-row:2}
-.en-sess{grid-column:2;grid-row:1/span 2;align-self:stretch;display:flex;flex-direction:column}
+.en-grid>.en-break{grid-column:1;grid-row:2}
+.en-grid>.en-sess{grid-column:2;grid-row:1/span 2;align-self:stretch;display:flex;flex-direction:column}
 .en-sess>.en-list{flex:1 1 auto}
 .en-sess>.en-foot{margin-top:auto}
 .en-key{display:flex;gap:12px;font-size:12px;color:var(--secondary-text-color)}
@@ -911,9 +804,6 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .sb-k span>i{flex:none;width:9px;height:9px;border-radius:3px}
 .sb-k b{margin-left:auto;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
 .sb-k em{font-style:normal;color:var(--secondary-text-color);min-width:36px;text-align:right}
-.en-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:4px}
-.en-facts span{display:grid;gap:2px;padding:10px 12px;border-radius:12px;background:rgba(var(--rgb-primary-text-color,255,255,255),.04);font-size:12px;color:var(--secondary-text-color)}
-.en-facts b{font-size:18px;color:var(--primary-text-color)}
 .en2 .en-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 .en2 .en-filters .cc-select{width:100%;min-height:40px}
 .en2 .en-list{gap:6px;align-content:start}
@@ -926,15 +816,11 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .en-row[data-day-sel]{border-color:var(--cc-ac);box-shadow:0 0 0 1px var(--cc-ac) inset}
 .cl-now{display:block;min-width:0}
 .cl-hist .ed-row{min-height:48px}.cl-hrow{display:flex!important;align-items:center;gap:10px;min-width:0}.cl-hrow>ha-icon{--mdc-icon-size:20px;flex:none;color:var(--secondary-text-color)}.cl-hrow>span{display:grid;gap:2px;min-width:0}
-.en-step{display:inline-flex;align-items:center;gap:4px;padding:3px;border-radius:11px;border:1px solid var(--divider-color);min-height:38px}
-.en-step b{min-width:150px;text-align:center;font-size:12.5px;font-weight:650;font-variant-numeric:tabular-nums}
-.en-stepb{display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--primary-text-color);cursor:pointer}
-.en-stepb:disabled{opacity:.35;cursor:default}.en-stepb ha-icon{--mdc-icon-size:18px}
-.en-stepb:focus-visible,.en-tlink:focus-visible{outline:2px solid var(--cc-ac);outline-offset:2px}
+.en-tlink:focus-visible{outline:2px solid var(--cc-ac);outline-offset:2px}
 .en-view{margin-left:auto}.en-view button{display:grid;place-items:center;min-width:36px;padding:4px 8px}.en-view ha-icon{--mdc-icon-size:18px}
 .en-table-wrap{overflow-x:auto;border:1px solid var(--cc-line);border-radius:12px;flex:1 1 auto}
 .en-table{width:100%;border-collapse:collapse;font-size:12.5px;min-width:480px}
-.en-table th{position:sticky;top:0;text-align:left;font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.04em;color:var(--secondary-text-color);padding:8px 10px;background:var(--card-background-color);border-bottom:1px solid var(--cc-line)}
+.en-table th{position:sticky;top:0;text-align:left;font-size:11px;font-weight:650;color:var(--secondary-text-color);padding:8px 10px;background:var(--card-background-color);border-bottom:1px solid var(--cc-line)}
 .en-table td{padding:8px 10px;border-bottom:1px solid var(--cc-line);white-space:nowrap}
 .en-table tr:last-child td{border-bottom:0}
 .en-table .en-tnum{text-align:right;font-variant-numeric:tabular-nums}
@@ -948,11 +834,8 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .en-day>span{display:grid;gap:2px}.en-day small{font-size:12px;color:var(--secondary-text-color)}
 .en-avg{display:grid;gap:2px;margin:0}.en-avg b{font-size:18px}.en-avg small{font-size:12px;color:var(--secondary-text-color)}
 .c-tip-go{margin-left:6px;padding:2px 8px;min-height:28px;border-radius:999px;border:1px solid var(--cc-line);background:var(--cc-soft);color:var(--cc-ac);font:inherit;font-size:12px;font-weight:650;cursor:pointer}
-.cc-sheet .hz-areas{display:grid;gap:10px;margin-top:16px}.cc-sheet .hz-areas>h3{margin:4px 2px 0;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--secondary-text-color)}
-.cc-sheet .hz-area{border:1px solid var(--cc-line);border-radius:18px;background:var(--card-background-color);min-width:0}
-.cc-sheet .hz-area>summary{display:flex;align-items:center;gap:12px;min-height:60px;padding:10px 16px;list-style:none;cursor:pointer}.cc-sheet .hz-area>summary::-webkit-details-marker{display:none}
-.cc-sheet .hz-area>summary>span{flex:1;display:grid;gap:2px;min-width:0}.cc-sheet .hz-area>summary strong{font-size:14px}.cc-sheet .hz-area>summary small{font-size:12px;color:var(--secondary-text-color)}
-.cc-sheet .hz-area>summary .lead{--mdc-icon-size:22px;color:var(--cc-ac)}.cc-sheet .hz-area[open] .hz-chev{transform:rotate(180deg)}
+.cc-sheet .hz-areas{margin-bottom:16px}.cc-sheet .hz-area{min-width:0}
+@media(max-width:340px){.hz-gl{font-size:10.5px;letter-spacing:-.01em}.cc-sheet .hz-area .dk-row{gap:8px;padding-inline:10px}.cc-sheet .hz-area .hz-sb{padding:3px 6px;font-size:10px}.cc-sheet .hz-area .dk-x{font-size:13px}.cc-sheet .hz-area .dk-x small{font-size:11px}}
 .cc-sheet .hz-area-body{display:grid;gap:10px;padding:0 16px 14px;min-width:0}
 .cc-sheet .hz-flat{display:grid;gap:8px;min-width:0}
 .cc-sheet .hz-kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));column-gap:22px;margin:0;border-top:1px solid var(--cc-line)}
@@ -966,12 +849,8 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cc-sheet .hz-fn{margin:2px 0;font-size:12px;line-height:1.5;color:var(--secondary-text-color)}
 .cc-sheet .hz-link{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:6px 0;border:0;border-top:1px solid var(--cc-line);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.cc-sheet .hz-link>span{flex:1;display:grid;gap:1px;min-width:0}.cc-sheet .hz-link strong{font-size:13.5px}.cc-sheet .hz-link small{font-size:12px;color:var(--secondary-text-color)}.cc-sheet .hz-link .lead{--mdc-icon-size:20px;color:var(--cc-ac)}
 .cc-sheet .hz-tech{border-top:1px solid var(--cc-line);padding-top:2px}.cc-sheet .hz-tech>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px;list-style:none;cursor:pointer;font-size:13px;font-weight:650}.cc-sheet .hz-tech>summary::-webkit-details-marker{display:none}.cc-sheet .hz-tech[open] .hz-chev{transform:rotate(180deg)}.cc-sheet .hz-tech .hz-kv{border-top:0}
-.cc-sheet .hz-area>summary .hz-sb{flex:none}.cc-sheet .hz-sb[data-status=warning]{color:rgb(var(--cc-attn));background:rgba(var(--cc-attn),.15)}.cc-sheet .hz-sb[data-status=error]{color:rgb(var(--ds-bad,248,113,113));background:rgba(var(--ds-bad,248,113,113),.15)}.cc-sheet .hz-sb[data-status=none],.cc-sheet .hz-sb[data-status=disabled],.cc-sheet .hz-sb[data-status=not_applicable]{color:var(--secondary-text-color);background:rgba(var(--rgb-primary-text-color,255,255,255),.07)}
+.cc-sheet .hz-sb[data-status=warning]{color:rgb(var(--cc-attn));background:rgba(var(--cc-attn),.15)}.cc-sheet .hz-sb[data-status=error]{color:rgb(var(--ds-bad,248,113,113));background:rgba(var(--ds-bad,248,113,113),.15)}.cc-sheet .hz-sb[data-status=none],.cc-sheet .hz-sb[data-status=disabled],.cc-sheet .hz-sb[data-status=not_applicable]{color:var(--secondary-text-color);background:rgba(var(--rgb-primary-text-color,255,255,255),.07)}
 .en2 .en-foot .ghost{gap:7px}
-.en-empty{display:grid;justify-items:center;gap:10px;padding:56px 20px;border-radius:18px;border:1px dashed var(--cc-line);text-align:center;color:var(--secondary-text-color)}
-.en-empty>ha-icon{--mdc-icon-size:40px;color:rgb(var(--pc-neutral))}
-.en-empty strong{font-size:16px;color:var(--primary-text-color)}
-.en-empty span{max-width:420px;font-size:13px}
 .sd{display:grid;gap:14px;max-width:880px;margin:0 auto;width:100%}
 .sd-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
 .sd-plot{min-height:220px}
@@ -987,12 +866,10 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cc-sheet .sd-del{color:rgb(var(--ds-bad,248,113,113))}
 .sd-ed{max-width:760px}
 .sd-ed .history-session{display:block}
-.sd-ed .cc-editor-head .cc-close{display:none}
-@media(max-width:1000px){.en-grid{grid-template-columns:minmax(0,1fr);grid-template-rows:none}.en-chart,.en-break,.en-sess{grid-column:1;grid-row:auto}.en-kpis2{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.sd-ed .enpanel .cc-editor-head{display:none}
+@media(max-width:1000px){.en-grid{grid-template-columns:minmax(0,1fr);grid-template-rows:none}.en-grid>.en-chart,.en-grid>.en-break,.en-grid>.en-sess{grid-column:1;grid-row:auto}.en-kpis2{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){
   .sb-k{grid-template-columns:minmax(0,1fr)}
-  .en2 .en-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
-  .en2 .en-bar .seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
   .kpi2{padding:10px 12px;gap:10px}.kpi2-ico{width:36px;height:36px;border-radius:11px}.kpi2 b{font-size:18px}
   .en-card{padding:12px}
   .en2 .en-row{grid-template-columns:auto minmax(0,1fr) auto auto;gap:4px 10px}
@@ -1009,10 +886,9 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cc-sheet[data-kind=maintenance][data-editor] .sh-body{display:flex;flex-direction:column;padding-bottom:0}.cc-sheet[data-kind=maintenance][data-editor] .canon{display:flex!important;flex-direction:column;flex:1 0 auto}
 .sh-foot{display:flex;gap:10px;flex:none;padding:12px 14px calc(12px + var(--safe-bottom));border-top:1px solid var(--divider-color);background:var(--card-background-color)}
 .sh-foot .btn1,.sh-foot .btn2:not(.icon-btn){flex:1}
-.btn1.sm{min-height:42px;padding:8px 14px;font-size:13px;border-radius:12px}
+.btn1.sm{flex:none;white-space:nowrap;min-height:42px;padding:8px 14px;font-size:13px;border-radius:12px}
 .btn2.icon-btn{width:48px;padding:0;flex:none}
 .ed-card{display:grid;gap:12px;padding:16px;border-radius:18px;border:1px solid var(--cc-line);background:var(--card-background-color);min-width:0}
-.ed-hero{background:linear-gradient(165deg,rgba(var(--cc-ac-rgb),.09),rgba(var(--cc-ac-rgb),0) 55%),var(--card-background-color)}
 .ed-card h4{margin:0;font-size:15px;font-weight:700}
 .ed-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;font-size:14px}
 .ed-row>span{display:grid;gap:2px;min-width:0}
@@ -1020,12 +896,10 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .ed-row small{font-size:12px;color:var(--secondary-text-color)}
 .ed-row+.ed-row{border-top:1px solid var(--cc-line);padding-top:8px}
 .ed-sep{border-top:1px solid var(--cc-line);padding-top:12px}
-.ed-toggle{width:100%;border:0;background:transparent;padding:0;font:inherit;color:inherit;text-align:left}
 .ed-err{margin:0;padding:10px 12px;border-radius:12px;font-size:13px;color:rgb(var(--ds-bad,248,113,113));background:rgba(var(--ds-bad,248,113,113),.1);border:1px solid rgba(var(--ds-bad,248,113,113),.35)}
 .ed-gauge{display:grid;place-items:center}
 .ed-big{font-size:40px;font-weight:760;letter-spacing:-.03em;color:rgb(var(--ds-info,121,173,255));font-variant-numeric:tabular-nums}
 .ed-mid{font-size:22px;font-weight:720;font-variant-numeric:tabular-nums}
-.ed-xl{display:block;font-size:46px;font-weight:780;letter-spacing:-.04em;line-height:1.05;font-variant-numeric:tabular-nums}
 .stepper{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .ed-link{display:flex;align-items:center;gap:12px;width:100%;min-height:64px;padding:12px 16px;border-radius:18px;border:1px solid var(--cc-line);background:var(--card-background-color);text-align:left;font:inherit;color:inherit}
 .ed-link>span{flex:1;display:grid;gap:2px;min-width:0}
@@ -1081,7 +955,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cat-go{--mdc-icon-size:20px;color:var(--secondary-text-color);grid-column:4}
 .st-quick{display:grid;gap:12px}
 .w-agenda{grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:14px 18px;padding:12px 16px!important}
-.ag-head h3{margin:0;font-size:13px;font-weight:650;color:var(--secondary-text-color);text-transform:uppercase;letter-spacing:.06em}
+.ag-head h3{margin:0;font-size:13px;font-weight:650;color:var(--secondary-text-color);}
 .ag-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;min-width:0}
 .ag-item{display:flex;align-items:center;gap:10px;min-width:0;min-height:52px;padding:8px 12px;border:1px solid var(--cc-line);border-radius:14px;background:var(--cc-soft);text-align:left;font:inherit;color:inherit;cursor:pointer}
 .ag-item:hover{border-color:rgba(var(--cc-ac-rgb),.4)}
@@ -1107,11 +981,13 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .ag-qa .qa:focus-visible{outline:2px solid var(--cc-ac);outline-offset:2px}
 .ag-qa .qa .qa-s{display:none}
 @media (prefers-reduced-motion:reduce){.ag-qa .qa{transition:none}.ag-qa .qa:active{scale:none}}
-@container cc (max-width:999px){.w-agenda{grid-template-columns:minmax(0,1fr) auto}.ag-head{grid-column:1/-1}.ag-list{grid-column:1/-1;grid-row:2}.ag-qa{grid-column:1/-1;grid-row:3}}
+/* between a tablet and a wide desktop the heading goes above, so a long word (Preacondicionamiento) is never broken */
+@container cc (min-width:1200px) and (max-width:1399px){.w-agenda{grid-template-columns:minmax(0,1fr) auto;row-gap:10px}.ag-head{grid-column:1/-1}.ag-item{padding:8px 10px;gap:9px}}
+@container cc (max-width:1199px){.w-agenda{grid-template-columns:minmax(0,1fr) auto}.ag-head{grid-column:1/-1}.ag-list{grid-column:1/-1;grid-row:2}.ag-qa{grid-column:1/-1;grid-row:3}}
 @container cc (max-width:719px){.w-agenda{gap:8px}.ag-head h3{font-size:11.5px}.ag-list{grid-template-columns:1fr;gap:6px}.ag-item{min-height:44px;padding:5px 10px;gap:9px;border-radius:12px}.ag-ico{width:28px;height:28px;border-radius:9px}.ag-ico ha-icon{--mdc-icon-size:16px}.ag-t{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex:1}.ag-t small{font-size:12px;flex:0 1 auto}.ag-t b{font-size:13.5px;flex:0 1 auto;min-width:0;max-width:62%;text-align:right}.ag-t em{display:none}.ag-t .sk{width:40%!important}.ag-qa{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.ag-qa .qa{min-height:64px;padding:8px 4px}.ag-qa .qa span{font-size:11.5px}}
 /* narrow phones: a long label keeps its words whole and the value moves under it; the view switches wrap instead of cutting */
 @container cc (max-width:479px){.ag-t{flex-wrap:wrap;row-gap:0;min-width:0}.ag-t b{max-width:100%;margin-left:auto}.ag-t small{overflow-wrap:break-word}}
-@container cc (max-width:719px){.en-ctl{flex-wrap:wrap}.en-ctl .seg{flex:1 1 auto;min-width:0;grid-auto-columns:minmax(0,1fr)}.en-ctl .seg button{min-width:0;padding-left:6px;padding-right:6px}}
+@container cc (max-width:719px){.en-ctl{flex-wrap:wrap}.en-ctl .seg{flex:1 1 auto;min-width:0}.en-ctl .seg button{min-width:0;padding-left:6px;padding-right:6px}}
 @container cc (max-width:479px){.ag-qa{gap:4px}.ag-qa .qa{min-height:58px;gap:5px;padding:8px 1px;border-radius:12px;align-content:start}.ag-qa .qa ha-icon{--mdc-icon-size:19px}.ag-qa .qa span{font-size:10.5px;overflow-wrap:normal}.ag-qa .qa .qa-l{display:none}.ag-qa .qa .qa-s{display:block}}
 @container cc (max-width:359px){.ag-qa .qa span{font-size:9.5px;letter-spacing:-.01em}}
 .st-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -1129,7 +1005,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .st-empty{display:grid;justify-items:center;gap:6px;padding:28px 12px;text-align:center;color:var(--secondary-text-color)}
 .st-empty ha-icon{--mdc-icon-size:28px}.st-empty p{margin:0}
 @container cc (max-width:999px){.cat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@container cc (max-width:719px){.cat-grid{grid-template-columns:1fr;gap:8px}.cat{min-height:64px!important;padding:12px 14px!important}.qchips{display:grid;grid-template-columns:1fr 1fr}.qchip{justify-content:flex-start}.st-search{flex:1 1 100%}}
+@container cc (max-width:719px){.cat-grid{grid-template-columns:1fr;gap:8px}.cat{min-height:64px!important;padding:12px 14px!important}.qchip{flex:1 1 auto;justify-content:flex-start;white-space:nowrap}.st-search{flex:1 1 100%}}
 /* ===== Overview layout (real-device round): 12-column bento on a wide container, shared row edges, natural heights on
    a phone. Placement follows the container width (container cc), never only the viewport. ===== */
 .cc-grid{align-items:stretch}
@@ -1178,7 +1054,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .w-sess .ss-soc{position:relative;height:10px;border-radius:5px;background:rgba(var(--rgb-primary-text-color,255,255,255),.08);overflow:hidden}
 .w-sess .ss-soc i{position:absolute;top:0;bottom:0;left:0}.w-sess .ss-from{background:rgba(var(--pc-charge),.35)}.w-sess .ss-add{background:rgb(var(--pc-charge))}
 .w-sess .ss-socl{display:flex;justify-content:space-between;font-size:11.5px;color:var(--secondary-text-color);font-variant-numeric:tabular-nums}
-.w-sess .foot{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.w-sess .foot{display:flex;justify-content:space-between;gap:8px}
 /* Charging graphics are the fixed charging mint in every theme; the theme accent stays on the controls. */
 .w-charge .gauge .g-face{fill:rgba(var(--pc-charge),.07)}
 .w-charge .gauge .g-arc,.w-charge .gauge .g-tick.on{stroke:rgb(var(--pc-charge))}
@@ -1213,21 +1089,34 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   .w-energy .en-ctl{padding-bottom:0}
   .w-charge .gauge{--gs:156px!important}
   .w-pre .banner,.w-charge .banner{padding:6px 9px;line-height:1.35}
-  .w-charge .gauge-centre .eyebrow{font-size:7.5px;letter-spacing:.03em;white-space:nowrap}
+  .w-charge .gauge-centre .eyebrow{font-size:11px;white-space:nowrap}
   .w-charge .gauge-centre b{font-size:27px}.w-charge .gauge-centre b i{font-size:15px}
-  .w-charge .gauge-centre span:last-child{font-size:9.5px;white-space:nowrap}
 }
+/* a laptop with the Home Assistant sidebar open: the climate card gets the wider place, its words are the longest */
+@container cc (min-width:1000px) and (max-width:1199px){
+  .w-pre{grid-column:span var(--dspan,4)}.w-charge{grid-column:span var(--dspan,3)}
+  .cc-grid[data-mid=swap]>.w-pre{grid-column:span 4}
+  .cc-grid[data-mid=swap]>.w-charge{grid-column:span 3}
+  .w-energy .cmb{grid-template-columns:minmax(0,.8fr) minmax(0,1.3fr)}
+  .w-energy .cmb-part{padding:8px}.w-energy .cmb-part b{font-size:14.5px}
+  .w-charge .foot .lnk:first-child>ha-icon{display:none}
+  .w-charge .line-btn{gap:6px;font-size:12px;letter-spacing:-.01em}
+}
+@container cc (min-width:1000px) and (max-width:1299px){.w-pre .w-title h3,.w-charge .w-title h3{font-size:15px}}
 @container cc (max-width:999px){
   .w-energy{grid-column:1/-1;grid-row:auto}
   .w-pre,.w-charge{grid-column:span 3}
   .w-sess,.w-notify,.w-activity{grid-column:1/-1}
 }
+@container cc (min-width:720px) and (max-width:999px){.mt b{font-size:18px}}
 @container cc (min-width:860px) and (max-width:999px){.w-sess,.w-activity{grid-column:span 3}}
 @container cc (max-width:719px){
   .cc-grid{grid-template-columns:minmax(0,1fr);align-items:start}
   .cc-grid>.w,.cc-grid>.kpis{grid-column:1/-1}
   .w-pre,.w-charge{padding:14px}
   .w-pre .w-title h3,.w-charge .w-title h3{font-size:16px;hyphens:manual}
+  /* one long word (Preacondicionamiento) must stay clear of the switch on the narrowest phones */
+  @media(max-width:340px){.w-pre .w-title h3{font-size:13.5px;letter-spacing:-.02em}}
   .w-pre .nr-facts,.w-pre .nr2-facts{white-space:normal;flex-wrap:wrap}
 }
 /* Quick alerts: tiles are one row each (icon, name and category, switch) in their own container; two columns only when
@@ -1249,14 +1138,10 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .w-notify .qat-t small{font-size:11px;line-height:1.25;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .w-notify .qat .ccsw{position:relative;align-self:center}
 .w-notify .line-btn{min-width:0}.w-notify .line-btn span{min-width:0;overflow-wrap:anywhere}
-.w-notify .foot{row-gap:4px}.w-notify .foot .lnk{min-width:0;text-align:start}
+.w-notify .foot .lnk{text-align:start}
 
-/* Energy period navigation: previous | label | next in three fixed columns */
-.en-step{display:grid;grid-template-columns:34px minmax(0,1fr) 34px;align-items:center;gap:4px}
-.en-step b{min-width:0;text-align:center;overflow-wrap:anywhere;line-height:1.2}
-@container cc (min-width:720px){.en-step{min-width:230px}}
 /* the selected Energy mode and period: the interaction accent, filled, with a ring so it reads on any surface */
-.en-tabs button[aria-pressed=true],.en-period button[aria-pressed=true],.w-energy .en-ctl .seg button[aria-pressed=true]{background:var(--cc-ac)!important;color:var(--cc-ink)!important;box-shadow:0 0 0 1px var(--cc-ac)!important;font-weight:700}
+.w-energy .en-ctl .seg button[aria-pressed=true]{background:var(--cc-ac)!important;color:var(--cc-ink)!important;box-shadow:0 0 0 1px var(--cc-ac)!important;font-weight:700}
 .w-energy .en-ctl .seg button[aria-pressed=false]{background:transparent;color:var(--secondary-text-color)}
 /* Combined (PHEV) */
 .cmb{display:grid;gap:10px}
@@ -1264,13 +1149,27 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cmb .hero[data-state=empty] b{font-size:20px}
 .cmb-split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .cmb-part{display:grid;gap:3px;align-content:start;padding:10px 12px;border-radius:14px;border:1px solid var(--cc-line);background:var(--cc-soft);min-width:0}
-.cmb-part[data-k=elec]{--k:var(--pc-charge)}.cmb-part[data-k=fuel]{--k:var(--ds-info,121,173,255)}
+.cmb-part[data-k=elec]{--k:var(--pc-charge)}.cmb-part[data-k=fuel] .cmb-l ha-icon{color:var(--series-fuel)}
 .cmb-l{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--secondary-text-color)}.cmb-l ha-icon{--mdc-icon-size:16px;color:rgb(var(--k))}
 .cmb-part b{font-size:20px;font-weight:720;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .cmb-part small{font-size:11.5px;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .cmb-note{margin:0}
 .chart .c-flag{fill:var(--c-unpriced)}
-.en-cmb{display:grid;gap:14px}.en-cmb .en-foot{display:flex;gap:8px;flex-wrap:wrap}
+.en-cmb{display:grid;gap:14px}
+/* the Energy windows on the design kit: the period with its figure, the tank, the figures below */
+.en-sum{gap:14px}.en-choose{display:grid;gap:10px}.en-choose[hidden]{display:none}.en-period>button{padding:4px;font-size:13px}
+.en-total{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;min-width:0}.en-total>div{min-width:0}.en-total>div>small{display:block;margin-bottom:2px;font-size:13px;line-height:1.35;color:var(--cp-muted-text,var(--secondary-text-color))}
+.en-total>.dk-pill{margin-bottom:3px}
+.en-none{margin:0;font-size:15px;font-weight:600;line-height:1.4;color:var(--primary-text-color)}.en-sum[data-state=empty] .en-none{padding:4px 0;text-align:center;font-weight:500;color:var(--cp-muted-text,var(--secondary-text-color))}
+.en-sum .dk-bar>i[data-k=elec],.en-part[data-k=elec] i{background:var(--chart-accent,rgb(var(--pc-charge)))}.en-sum .dk-bar>i[data-k=fuel],.en-part[data-k=fuel] i{background:var(--series-fuel)}
+.en-parts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.en-part{min-width:0}.en-part>small{display:block;font-size:12.5px;line-height:1.4;color:var(--cp-muted-text,var(--secondary-text-color));overflow-wrap:anywhere}
+.en-part>b{display:block;margin:1px 0;font-size:19px;line-height:1.3;font-weight:700;letter-spacing:-.01em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.en-part i{display:inline-block;width:8px;height:8px;margin-inline-end:6px;border-radius:50%}.en-part:is([data-k=cost],[data-k=count]) i{display:none}
+.en-part>small[data-warn]{color:var(--c-unpriced);font-weight:600}
+.en-fu,.en-tank{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0}.en-tank{padding:6px 0 2px}.en-fu>*{min-width:0}
+@media(min-width:1001px){.en-sum:has(>.en-parts){grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:32px}.en-sum>:is(.dk-period,.en-choose,.dk-bar,.dk-note){grid-column:1/-1}.en-sum .en-choose{width:min(460px,100%);margin-inline:auto}
+  .en-sum>.en-parts{align-self:end}.en-sum>.dk-bar{order:1}.en-sum>.dk-note{order:2}.en-fu{grid-template-columns:minmax(250px,2fr) 3fr;align-items:start}.en-fu>.en-bar{grid-column:1/-1;order:-1}.en-fu>:is(.en-chart,.dk-list){grid-column:1/-1}}
 @container cc (max-width:420px){.cmb-split{grid-template-columns:minmax(0,1fr)}}
 
 /* ===== Customize dashboard: inline editing, drag handles, lift and drop placeholder =====
@@ -1328,11 +1227,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .chart .c-bar[data-sel=true] path{stroke:var(--primary-text-color);stroke-width:1.5}
 .chart .c-bar:focus-visible{outline:2px solid var(--primary-text-color);outline-offset:2px;border-radius:6px}
 .chart .c-bar:focus-visible path{stroke:var(--primary-text-color);stroke-width:1.5}
-.empty,.en-empty,.cc-chart-empty{padding:26px 14px;border:1px dashed var(--ds-line,var(--divider-color));border-radius:14px;background:color-mix(in srgb,var(--ds-card,var(--card-background-color)) 55%,transparent);font-size:12.5px;line-height:1.45;color:var(--ds-fg2,var(--secondary-text-color));text-align:center}
-.en-empty{display:grid;place-items:center;gap:8px}
-.en-empty>ha-icon{--mdc-icon-size:24px}
-.en-empty strong{font-size:14px;color:var(--primary-text-color)}
-.en-empty span{font-size:12.5px;line-height:1.45}
+.empty,.cc-chart-empty{padding:26px 14px;border:1px dashed var(--ds-line,var(--divider-color));border-radius:14px;background:color-mix(in srgb,var(--ds-card,var(--card-background-color)) 55%,transparent);font-size:12.5px;line-height:1.45;color:var(--ds-fg2,var(--secondary-text-color));text-align:center}
 .cc-chart-empty .cc-chart-heading{font-size:13px;font-weight:600;color:var(--primary-text-color);margin-bottom:4px}
 
 `;
@@ -1352,7 +1247,7 @@ const HZ_FLAT_ACTIVITY = ".design-history{--design-bad:var(--ds-bad-sp);--design
   + ".design-history .activity-alert::before{top:10px!important;bottom:8px!important}.design-history .activity-icon{background:transparent!important;width:28px!important;height:28px!important}.design-history .activity-alert{grid-template-columns:28px minmax(0,1fr) 36px!important}.design-history .activity-confirm{background:transparent!important}";
 /* Card & Appearance Studio, inside the sheet's canonical root (panel stylesheet): editor beside a sticky preview when
    the sheet is wide, one focused pane with an Edit / Live preview switch when it is narrow. */
-const STUDIO_CSS = ".stage{container-type:inline-size}.studio{display:grid;gap:16px;min-width:0}"
+const STUDIO_CSS = ".stage{container-type:inline-size}.studio{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}"
   /* the switch sticks flush under the sheet header on a solid band, so scrolled rows disappear under it and never show around it */
   + ".studio-bar{position:sticky;top:0;z-index:40;min-width:0;padding:12px 0 8px;margin-bottom:-8px;background:var(--card-background-color)}"
   + ".studio-switch{display:flex;gap:4px;padding:4px;border-radius:999px;background:var(--secondary-background-color,rgba(127,127,127,.14))}"
@@ -1360,7 +1255,7 @@ const STUDIO_CSS = ".stage{container-type:inline-size}.studio{display:grid;gap:1
   + ".studio-switch [aria-selected=true]{background:var(--cc-ac,var(--primary-color));color:var(--cc-ink,var(--text-primary-color,#fff))}"
   + ".studio-switch button:focus-visible{outline:2px solid var(--cc-ac,var(--primary-color));outline-offset:2px}"
   + ".studio[data-view=edit] .studio-preview{display:none}.studio[data-view=preview] .studio-edit{display:none}"
-  + ".studio-edit{display:grid;gap:16px;min-width:0;align-content:start}.studio-edit .app-settings-editor{margin:0;min-width:0}"
+  + ".studio-edit{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0;align-content:start}.studio-edit .app-settings-editor{margin:0;min-width:0}"
   + ".studio-profile>summary{display:flex;align-items:center;gap:10px;min-height:48px;padding:6px 14px;cursor:pointer;list-style:none;box-sizing:border-box;border-radius:inherit}.studio-profile>summary::-webkit-details-marker{display:none}"
   + ".studio-profile>summary:focus-visible{outline:2px solid var(--cc-ac,var(--primary-color));outline-offset:-2px}.studio-profile .sp-t{font-size:13px;color:var(--secondary-text-color);flex:none}.studio-profile .sp-n{flex:1;min-width:0;font-size:14px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
   + ".studio-profile .sp-chev{flex:none;--mdc-icon-size:20px;color:var(--secondary-text-color);transition:transform .2s ease}.studio-profile[open] .sp-chev{transform:rotate(180deg)}.studio-profile[open]>summary{border-bottom:1px solid var(--divider-color,rgba(127,127,127,.25));border-bottom-left-radius:0;border-bottom-right-radius:0}"
@@ -1439,6 +1334,7 @@ class ControlCenter extends HTMLElement {
   paintAccent() {
     this.style.setProperty("--ds-ac", this.accent());
     const ink = this.UI?.accent?.(String(this.page?.config?.accent_color || "green"), this.dark()).ink; if (ink) this.style.setProperty("--ds-ac-ink", ink);
+    this.UI?.switchTones?.(this, String(this.page?.config?.accent_color || "green"), this.dark());
   }
   /* Popup margins: the selected card profile's popup_padding (none | half | normal, the same values as the card). */
   popupPadding() { const value = this.page?.config?.popup_padding; return value === "none" || value === "half" || value === "normal" ? value : "none"; }
@@ -1446,7 +1342,7 @@ class ControlCenter extends HTMLElement {
   ink(css) { return this.dark() ? css : lightInk(css); }
   paintStyle() {
     const style = this.shadowRoot.querySelector("style[data-cc-style]"), dark = this.dark();
-    if (style && this.styleInk !== dark) { this.styleInk = dark; style.textContent = (this.UI?.controlsCss || "") + this.ink(STYLE + CLIMATE_CSS + INTELLIGENT_CSS) + (this.UI?.popupCss || ""); }
+    if (style && this.styleInk !== dark) { this.styleInk = dark; style.textContent = (this.UI?.controlsCss || "") + (this.UI?.kit?.css || "") + this.ink(STYLE + CLIMATE_CSS + INTELLIGENT_CSS) + (this.UI?.popupCss || ""); }
   }
   build() {
     if (this.built || this.destroyed || !this.page) return;
@@ -1457,7 +1353,7 @@ class ControlCenter extends HTMLElement {
        so one message never appears twice); destroy() restores it. */
     if (!this.statusOrig && typeof this.page.status === "function") {
       const page = this.page, orig = page.status; this.statusOrig = orig;
-      page.status = (message, kind = "info") => { const out = orig.call(page, message, kind); const line = page.shadowRoot?.querySelector(".status"); if (line) line.hidden = true; this.toastShow(message, kind); return out; };
+      page.status = (message, kind = "info", action = null) => { const out = orig.call(page, message, kind); const line = page.shadowRoot?.querySelector(".status"); if (line) line.hidden = true; this.toastShow(message, kind, action); return out; };
     }
     this.paintAccent();
     this.productColours();
@@ -1467,6 +1363,7 @@ class ControlCenter extends HTMLElement {
 
     this.styleInk = null; this.paintStyle();
     this.unwatchLanguage = this.UI?.onLanguage?.(() => this.relabel());
+    bindHold(this.shadowRoot);
     this.shadowRoot.addEventListener("click", event => this.onClick(event));
     this.shadowRoot.addEventListener("change", event => this.onChange(event));
     this.shadowRoot.addEventListener("input", event => { if (event.target.dataset?.ed) this.onEditorInput(event.target, false); else if (event.target.matches?.("[data-st-search]")) this.onSettingsSearch(event.target); });
@@ -1488,6 +1385,7 @@ class ControlCenter extends HTMLElement {
     this.paintAccent(); this.productColours();
     this.shadowRoot.innerHTML = '<style data-cc-style></style><div class="cc-veil" hidden></div>';
     this.styleInk = null; this.paintStyle();
+    bindHold(this.shadowRoot);
     this.shadowRoot.addEventListener("click", event => this.onClick(event));
     this.shadowRoot.addEventListener("change", event => this.onChange(event));
     this.shadowRoot.addEventListener("input", event => { if (event.target.dataset?.ed) this.onEditorInput(event.target, false); });
@@ -1524,7 +1422,7 @@ class ControlCenter extends HTMLElement {
     if (this.destroyed || !route) return;
     if (route.view === "settings") { this.go("settings"); return; }
     /* the plain address (Back from a workspace, or an unknown link) closes a workspace that holds no unsaved work and shows the Overview */
-    if (!route.kind) { if (this.sheetOpen && !this.sheetHandle?.dirty && !this.sheetHandle?.busy) this.closeSheet(false, false, true); if (!this.sheetOpen) this.go("overview"); return; }
+    if (!route.kind) { if (this.sheetOpen && !this.unsaved() && !this.editor?.busy && !this.sheetHandle?.busy) this.closeSheet(false, false, true); if (!this.sheetOpen) this.go("overview"); return; }
     const settingsKind = ["card", "location-setup", "alerts-rules", "alerts-delivery", "tariffs", "charger-setup", "alerts", "quiet", "comfort", "protection", "data", "schedules"].includes(route.kind);
     if (settingsKind) this.go("settings");
     Promise.resolve(this.open(route.kind)).catch(error => this.page.status?.(error?.message || String(error), "error"));
@@ -1786,6 +1684,15 @@ class ControlCenter extends HTMLElement {
     if (!out || out === "—") out = this.intl("time", value);
     return out && out !== "Invalid Date" ? out : "";
   }
+  /* The day of a past moment for a narrow column: nothing today, "Yesterday", else the short date of the Home Assistant format. */
+  pastDay(ms) {
+    const value = Number(ms); if (!Number.isFinite(value) || value <= 0) return "";
+    const today = this.dayKey(Date.now()), day = this.dayKey(value);
+    if (day === today) return "";
+    if (day === this.dayKey(today - DAY / 2)) return this.t("Yesterday");
+    const short = this.UI?.format?.(this.hass)?.dm?.(value);
+    return short && short !== "—" ? short : this.dateTime(value);
+  }
   /* Date and time without a dangling separator when one of them is unavailable. */
   when(ms, extra) {
     return [this.dateTime(ms), this.timeText(ms), extra].filter(Boolean).join(" · ");
@@ -1802,7 +1709,7 @@ class ControlCenter extends HTMLElement {
   DR() { return window.__DEEPAL_COMPANION_DATE_RANGE; }
   drReady() {
     if (window.__DEEPAL_COMPANION_DATE_RANGE) return Promise.resolve();
-    this.drLoad = this.drLoad || import("./date-range.js?v=2.1.3&rev=20261219-02").catch(() => null);
+    this.drLoad = this.drLoad || import("./date-range.js?v=2.1.4&rev=20261225-13").catch(() => null);
     return this.drLoad;
   }
   vehicleKey() { return this.page?.selected?.vehicle_id || "default"; }
@@ -1832,7 +1739,12 @@ class ControlCenter extends HTMLElement {
     this.drEditor = DR.editor(host, {
       t: (key, ...args) => this.t(key, ...args), lang: this.hass?.locale?.language || "en", tz: this.fmt()?.timeZone, fmt: this.UI?.format?.(this.hass),
       from: (this.custom || this.lastCustom[this.drSource])?.from || "", to: (this.custom || this.lastCustom[this.drSource])?.to || "",
-      onCancel: () => { this.drOpen = false; this.drEditor = null; this.drSource === "history" ? this.paintEnergy() : this.paint(); },
+      quick: [{ label: this.t("Last 30 days"), on: !this.custom && this.period === "d30", pick: () => {
+        this.choiceSeq++; this.period = "d30"; this.periodOffset = 0; this.custom = null; this.drOpen = false; this.drEditor = null;
+        this.saveRangePreference(this.drSource, this.rangeChoice(this.drSource, { mode: "d30" }));
+        this.applyRange().catch(error => this.page.status?.(error?.message || String(error), "error"));
+      } }],
+      onCancel: () => { this.drOpen = false; this.drEditor = null; if (this.energy) this.energy.choose = false; this.drSource === "history" ? this.paintEnergy() : this.paint(); },
       onApply: async (from, to) => {
         try {
           const w = await DR.resolve(this.hass, from, to);
@@ -1855,10 +1767,19 @@ class ControlCenter extends HTMLElement {
     if (this.drSource === "history") this.paintEnergy(); else this.paint();
   }
   closeRangeEditor() { this.drOpen = false; this.drEditor = null; }
+  /* "2 not priced": the tab that has them, with the first one in view and ready to open. */
+  showUnpriced(tab) {
+    const state = this.energy; if (!state) return;
+    if (state.tab !== tab) { state.tab = tab; state.day = null; this.paintEnergy(); this.sheetHead(null); }
+    const body = this.shadowRoot.querySelector(".cc-sheet .sh-body"), row = tab === "fuel" ? this.fuelMount?.inner.querySelector("[data-refuel][data-unpriced]") : body?.querySelector('.en-row[data-state=unpriced]') || body?.querySelector(".en-sess");
+    if (!row) return;
+    row.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
+    row.focus?.({ preventScroll: true });
+  }
   /* Every historical read of the workspace is made again for the new window: the totals, the charts and the sessions. */
   async applyRange() {
     const state = this.energy;
-    if (state) { state.rows = []; state.all = null; state.next = null; state.more = false; state.loading = true; state.day = null; this.paintEnergy(); }
+    if (state) { state.choose = false; state.rows = []; state.all = null; state.next = null; state.more = false; state.loading = true; state.day = null; this.paintEnergy(); }
     if (!state) this.paint();
     await this.load({ silent: true, period: !!state });
     if (this.energy) await this.loadSessions();
@@ -1898,15 +1819,15 @@ class ControlCenter extends HTMLElement {
   rangeBlock() {
     if (this.drOpen) return '<div class="en-dr" data-dr-host></div>';
     const DR = this.DR();
-    if (!this.custom || !DR) return "";
+    if ((!this.custom && this.period !== "d30") || !DR) return "";
     this.ensureDrStyle(); /* the row is painted from the saved choice too, before the calendar was ever opened */
-    return '<div class="en-dr">' + DR.row({ t: (key, ...args) => this.t(key, ...args), text: this.rangeText(this.custom.from, this.custom.to) }) + '</div>';
+    return '<div class="en-dr">' + DR.row({ t: (key, ...args) => this.t(key, ...args), text: this.custom ? this.rangeText(this.custom.from, this.custom.to) : escape(this.t("Last 30 days")) }) + '</div>';
   }
   periodRange() {
     const now = Date.now(), offset = Math.min(0, Math.round(Number(this.periodOffset) || 0));
     const custom = this.customRange();
     if (custom) return { start: custom.start, end: Math.min(custom.end - 1, now), start_time: new Date(custom.start).toISOString(), end_time: new Date(Math.min(custom.end, now)).toISOString(), label: this.rangeText(custom.from, custom.to), offset: 0, custom: true, days: custom.days };
-    const span = (start, end, label) => { const stop = Math.min(end, now); return { start, end: stop, start_time: new Date(start).toISOString(), end_time: new Date(stop).toISOString(), label, offset }; };
+    const span = (start, end, label) => { const stop = Math.min(end, now); return { start, end: stop, until: end, start_time: new Date(start).toISOString(), end_time: new Date(stop).toISOString(), label, offset }; };
     /* BF-23: weeks, months and the 30 days are whole calendar days of the Home Assistant zone (the zone the backend and the
        daily chart bins use), not of the phone or browser, so no day is cut in half and every mode reads the same boundaries. */
     let F = null; try { F = this.UI?.format?.(this.hass); } catch (_) { F = null; }
@@ -1919,7 +1840,7 @@ class ControlCenter extends HTMLElement {
       }
       if (this.period === "week") {
         const weekday = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: F.timeZone }).format(new Date(now)));
-        const start = F.dayStart(now, -Math.max(0, weekday) + offset * 7), end = F.dayStart(start, 7) - 1;
+        const start = F.dayStart(now, -F.weekOffset(Math.max(0, weekday)) + offset * 7), end = F.dayStart(start, 7) - 1;
         return span(start, end, offset ? this.dateTime(start) + " – " + this.dateTime(end) : this.t("This week"));
       }
       return span(F.dayStart(now, -29), now, this.t("Last 30 days"));
@@ -1929,11 +1850,21 @@ class ControlCenter extends HTMLElement {
       return span(start, end, offset ? this.dateTime(start) + " – " + this.dateTime(end) : this.t("This month"));
     }
     if (this.period === "week") {
-      const d = new Date(now); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + offset * 7);
+      const d = new Date(now); d.setHours(0, 0, 0, 0); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - (F?.weekOffset ? F.weekOffset(dow) : dow) + offset * 7);
       const start = d.getTime(), e = new Date(d); e.setDate(e.getDate() + 7); const end = e.getTime() - 1;
       return span(start, end, offset ? this.dateTime(start) + " – " + this.dateTime(end) : this.t("This week"));
     }
     return span(now - 29 * DAY, now, this.t("Last 30 days"));
+  }
+
+  /* The same period in words: its days ("21 – 27 Dec", the whole week even while it runs) and what it is called. */
+  periodText(range) {
+    const F = this.UI?.format?.(this.hass), month = this.period === "month", iso = t => F?.dayIso?.(t) || "";
+    const from = range.custom ? this.custom.from : iso(range.start), to = range.custom ? this.custom.to : iso(range.until ?? range.end);
+    /* "21 Dec – 27 Dec" with the month written once; numeric dates stay as Home Assistant writes them */
+    const once = text => text.replace(/^(\d{1,2}\.?)( \D+?) – (\d{1,2}\.?)\2$/, "$1 – $3$2").replace(/^(\D+ )(\d{1,2}) – \1(\d{1,2})$/, "$1$2 – $3");
+    const name = range.custom ? "Custom" : this.period === "d30" ? "Last 30 days" : range.offset === 0 ? (month ? "This month" : "This week") : range.offset === -1 ? (month ? "Last month" : "Last week") : "";
+    return { title: from && to ? once(this.rangeText(from, to)) : range.label, name: name ? this.t(name) : "" };
   }
 
   req(op, data) { return this.page.request(op, data || {}, this.owner()); }
@@ -1945,7 +1876,7 @@ class ControlCenter extends HTMLElement {
     const full = !options.period, PERIOD = ["charging", "fuel", "expenses"];
     const mine = full ? this.generation = (this.generation || 0) + 1 : this.generation, period = this.periodGen = (this.periodGen || 0) + 1;
     const late = key => this.destroyed || (key && PERIOD.includes(key) ? period !== this.periodGen : mine !== this.generation);
-    const range = this.periodRange();
+    const range = this.periodRange(), epoch = this.page.healthEpoch || 0;
     if (full) this.loading = true;
     if (!options.silent) this.paint();
     const jobs = {
@@ -1960,12 +1891,12 @@ class ControlCenter extends HTMLElement {
       maintenance: () => this.req("maintenance_get", {}),
       fuel: () => this.req("refuel_list", { start_time: range.start_time, end_time: range.end_time }),
       /* the recorded expenses of the same period, computed by the backend (electricity, fuel, total, daily amounts, average prices) */
-      expenses: () => this.req("expenses_get", { start_time: range.start_time, end_time: range.end_time }),
+      expenses: () => this.req("expenses_get", { start_time: range.start_time, end_time: range.end_time, distance: true }),
     };
     await Promise.all(Object.entries(jobs).filter(([key]) => full || PERIOD.includes(key)).map(async ([key, run]) => {
       try {
         const value = await run();
-        if (late(key)) return;
+        if (late(key) || (key === "health" && epoch !== (this.page.healthEpoch || 0))) return;
         this.data[key] = value; delete this.errors[key];
       } catch (error) {
         if (late(key)) return;
@@ -1979,7 +1910,9 @@ class ControlCenter extends HTMLElement {
     if (this.energy) this.paintEnergy();
   }
   refresh() { return this.load({ silent: true }); }
-  toastShow(message, kind) {
+  /* action: { label, run }, one button inside the message (Undo); it is there a little longer. An error stays until it is
+     read, so it has its own close button. */
+  toastShow(message, kind, action = null) {
     if (this.destroyed || !this.shadowRoot) return;
     let toast = this.shadowRoot.querySelector(".cc-toast");
     if (!toast) { toast = document.createElement("div"); toast.className = "cc-toast"; toast.setAttribute("role", "status"); toast.setAttribute("aria-live", "polite"); this.shadowRoot.append(toast); }
@@ -1989,7 +1922,9 @@ class ControlCenter extends HTMLElement {
     toast.dataset.kind = kind; toast.hidden = false;
     toast.innerHTML = this.icon(kind === "error" ? "mdi:alert-circle-outline" : kind === "success" ? "mdi:check-circle-outline" : kind === "warning" ? "mdi:alert-outline" : "mdi:progress-clock") + '<span></span>';
     toast.querySelector("span").textContent = shown;
-    if (kind !== "error") this.toastTimer = setTimeout(() => { toast.hidden = true; }, kind === "info" ? 4000 : 2600);
+    if (action) { const b = document.createElement("button"); b.type = "button"; b.textContent = action.label; b.addEventListener("click", event => { event.stopPropagation(); this.toastShow(""); action.run(); }); toast.append(b); }
+    if (kind === "error") { const x = document.createElement("button"); x.type = "button"; x.className = "cc-toast-x"; x.setAttribute("aria-label", this.t("Close")); x.innerHTML = this.icon("mdi:close"); x.addEventListener("click", event => { event.stopPropagation(); this.toastShow(""); }); toast.append(x); }
+    if (kind !== "error") this.toastTimer = setTimeout(() => { toast.hidden = true; }, action ? 8000 : kind === "info" ? 4000 : 2600);
   }
   /* Home Assistant's socket: while it is down, Apply, Save and every switch are off and the sheet says why; an open
      draft stays as it is. When it is back the data is read again (fresh state, never a replayed command). */
@@ -2025,12 +1960,18 @@ class ControlCenter extends HTMLElement {
     if (this.sheetOpen) this.closeSheet(true);
     this.sheetHandle = null;
   }
+  /* The open editor holds something that is not saved yet. */
+  unsaved() {
+    const ed = this.editor;
+    return !!(ed && ((ed.draft && ed.start !== undefined && JSON.stringify(ed.draft) !== JSON.stringify(ed.start)) || ed.kind === "schedule-edit" || (ed.kind === "charge" && ed.target !== ed.start)
+      || (ed.kind === "protection" && JSON.stringify([ed.battery, ed.adv]) !== ed.was))) || !!this.sheetHandle?.dirty;
+  }
   mountControlCenter() {
     const cc = this;
     return {
       /* the panel reads these before it reloads after a lost connection: an open draft or a running save is never dropped */
       get busy() { return !!(cc.editor?.busy || cc.sheetHandle?.busy); },
-      get dirty() { const ed = cc.editor; return !!(ed && ((ed.draft && ed.start !== undefined && JSON.stringify(ed.draft) !== JSON.stringify(ed.start)) || ed.kind === "schedule-edit" || (ed.kind === "charge" && ed.target !== ed.start) || ed.kind === "protection")) || !!cc.sheetHandle?.dirty; },
+      get dirty() { return cc.unsaved(); },
       flush: async () => {},
       applyPopupPadding: () => cc.applyPopupPadding(),
       refresh: () => this.refresh(),
@@ -2044,14 +1985,14 @@ class ControlCenter extends HTMLElement {
   widgets() {
     const order = this.widgetOrder(), category = this.edit ? this.edit.category : this.category();
     const spans = category === "desktop" ? this.desktopSpans(order) : null;
-    return '<div class="cc-grid">' + order.filter(id => this.widgetShown(id)).map(id => this.markWidget(this.widgetHtml(id), id, spans?.[id])).join("") + '</div>';
+    return '<div class="cc-grid"' + (this.midSwap(spans) ? ' data-mid="swap"' : "") + '>' + order.filter(id => this.widgetShown(id)).map(id => this.markWidget(this.widgetHtml(id), id, spans?.[id])).join("") + '</div>';
   }
   /* The rendered order is the saved order, not a visual CSS order: the same markup is placed by the grid's own spans. */
   widgetOrder() {
     const category = this.edit ? this.edit.category : this.category();
     return this.edit ? this.edit.draft[category] : this.layout[category + "_order"];
   }
-  /* Vehicle location is an optional widget: it is in every saved order (so its place survives a switch off and on),
+  /* Map and trips is an optional widget: it is in every saved order (so its place survives a switch off and on),
      but it renders only when the saved card configuration enables the feature. A profile that never turned it on keeps
      exactly its old Overview, and nothing is rendered behind it. */
   widgetShown(id) {
@@ -2060,11 +2001,11 @@ class ControlCenter extends HTMLElement {
   }
   /* The compact settings gear of the location surfaces: it opens the one canonical editor (open:location-setup). */
   locationGear() {
-    return '<button type="button" class="loc-gear" data-act="open:location-setup" aria-label="' + escape(this.t("Location settings")) + '" title="' + escape(this.t("Location settings")) + '">' + this.icon("mdi:cog-outline") + '</button>';
+    return '<button type="button" class="loc-gear" data-act="open:location-setup" aria-label="' + escape(this.t("Map and trips settings")) + '" title="' + escape(this.t("Map and trips settings")) + '">' + this.icon("mdi:cog-outline") + '</button>';
   }
   /* The vehicle's zone at a glance, on the card's own model: same zone name, same zone icon, same window. */
   locationMarkup() {
-    const head = this.head("mdi:map-marker-radius", this.t("Vehicle location"), this.t("From your Home Assistant zones"), this.locationGear());
+    const head = this.head("mdi:map-marker-radius", this.t("Map and trips"), this.t("From your Home Assistant zones"), this.locationGear());
     const model = this.UI?.location, hass = this.hass, config = this.page?.config;
     if (!model || !hass || !config) return '<section class="w w-loc">' + head + '<div class="sk" style="height:52px"></div></section>';
     const read = model.read(hass, config), view = model.view(read);
@@ -2110,6 +2051,8 @@ class ControlCenter extends HTMLElement {
     for (const id of flexible.slice(3, 5)) spans[id] = 6;
     return spans;
   }
+  /* Climate at 3 beside Charging at 4: on a laptop width the two trade places (CSS), the row still fills 12 columns. */
+  midSwap(spans) { return spans?.precondition === 3 && spans?.charging === 4; }
   /* Mobile and wide layouts are independent; the active one follows the real dashboard container width, never a device. */
   category() { const width = this.getBoundingClientRect?.().width || 0; return width && width < 720 ? "mobile" : "desktop"; }
   normalizeOrder(order) {
@@ -2196,6 +2139,8 @@ class ControlCenter extends HTMLElement {
   }
   icon(name, cls) { return '<ha-icon' + (cls ? ' class="' + cls + '"' : '') + ' icon="' + escape(name) + '" aria-hidden="true"></ha-icon>'; }
   /* A quiet text link with an arrow: the secondary actions of a widget, never a row of large buttons. */
+  /* A short word on the link where the card's title already says the rest; "full" is what a screen reader adds. */
+  shortLink(action, label, full, arrow) { return this.link(action, label, arrow, ' aria-label="' + escape(label + " · " + full) + '"'); }
   link(action, label, arrow = "mdi:arrow-top-right", extra = "") { return '<button type="button" class="lnk" data-act="' + action + '"' + extra + '><span>' + escape(label) + '</span>' + this.icon(arrow) + '</button>'; }
   head(icon, title, sub, tools = "") {
     return '<div class="w-head"><div class="w-id"><span class="w-ico">' + this.icon(icon) + '</span><div class="w-title"><h3>' + escape(title) + '</h3>' + (sub ? '<p>' + escape(sub) + '</p>' : '') + '</div></div>' + (tools ? '<div class="w-tools">' + tools + '</div>' : '') + '</div>';
@@ -2223,11 +2168,11 @@ class ControlCenter extends HTMLElement {
        record is not free fuel, it just adds nothing. */
     const ex = this.expenseTotals();
     const total = ex ? ex.total : null, totalNote = ex ? ex.note : "", totalTone = ex ? ex.tone : "";
-    const tile = (key, icon, label, value, note, action, chip, toneAttr) => '<button type="button" class="kpi" data-k="' + key + '" data-act="' + action + '" data-state="' + (value === null ? "empty" : "ready") + '"' + (toneAttr ? ' data-tone="' + toneAttr + '"' : '') + '>'
-      + '<span class="kpi-ico">' + this.icon(icon) + '</span><span class="kpi-main"><span class="kpi-top">' + escape(label) + '</span><b>' + (value === null ? this.skeleton("70%") : escape(value)) + '</b>' + (note ? '<small>' + escape(note) + '</small>' : '') + '</span>' + (chip || '') + '</button>';
+    const tile = (key, icon, label, value, note, action, chip, toneAttr, per) => '<button type="button" class="kpi" data-k="' + key + '" data-act="' + action + '" data-state="' + (value === null ? "empty" : "ready") + '"' + (toneAttr ? ' data-tone="' + toneAttr + '"' : '') + '>'
+      + '<span class="kpi-ico">' + this.icon(icon) + '</span><span class="kpi-main"><span class="kpi-top">' + escape(label) + (per ? '<span class="kpi-per"><i> · </i>' + escape(per) + '</span>' : "") + '</span><b>' + (value === null ? this.skeleton("70%") : escape(value)) + '</b>' + (note ? '<small>' + escape(note) + '</small>' : '') + '</span>' + (chip || '') + '</button>';
     void fuelValue; void fuelNote;
     return '<div class="kpis">'
-      + tile("expenses", "mdi:cash-multiple", this.t("Total expenses") + " · " + range.label, total, totalNote, hasFuel && this.energyView() === "fuel" ? "open:fuel" : "open:energy", "", totalTone || "finance")
+      + tile("expenses", "mdi:cash-multiple", this.t("Total expenses"), total, totalNote, hasFuel && this.energyView() === "fuel" ? "open:fuel" : "open:energy", "", totalTone || "finance", range.label)
       + tile("service", "mdi:wrench-outline", this.t("Next service"), serviceValue, service?.name && status !== "ok" ? this.t(service.name) : "", "open:maintenance", status ? '<span class="chip" data-tone="' + tone + '">' + escape(this.t(STATUS_TEXT[status] || status)) + '</span>' : "", tone === "bad" || tone === "warn" ? tone : "")
       + '</div>';
   }
@@ -2241,14 +2186,14 @@ class ControlCenter extends HTMLElement {
     const period = charging?.period || null;
     const seg = (group, items, current, attr) => '<div class="seg" role="group" aria-label="' + escape(group) + '">' + items.map(([value, label]) => '<button type="button" data-act="' + attr + ':' + value + '" aria-pressed="' + String(current === value) + '">' + escape(this.t(label)) + '</button>').join("") + '</div>';
     const legend = mode === "fuel"
-      ? (fuel?.summary?.count ? '<span><i style="background:rgb(var(--ds-info,121,173,255))"></i>' + escape(this.t("Litres refuelled")) + '</span>' : "")
-      : '<span><i class="k-free"></i>' + escape(this.t("Free")) + '</span><span><i class="k-paid"></i>' + escape(this.t("Paid")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced")) + '</span>';
+      ? (fuel?.summary?.count ? '<span><i style="background:var(--series-fuel)"></i>' + escape(this.t("Litres refuelled")) + '</span>' : "")
+      : (mode === "combined" && fuel?.summary?.count ? '<span><i style="background:var(--series-fuel)"></i>' + escape(this.t("Litres refuelled")) + '</span>' : "") + '<span><i class="k-free"></i>' + escape(this.t("Free")) + '</span><span><i class="k-paid"></i>' + escape(this.t("Paid")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced")) + '</span>';
     const provenance = mode === "charging" && period?.battery_estimated ? this.t(period.battery_estimated === 1 ? "{0} charge uses estimated battery energy" : "{0} charges use estimated battery energy", period.battery_estimated)
       : mode === "charging" && period?.sessions ? (period.energy_sources ? this.energySourceNote(period) || this.t("Measured by the charger") : "") : "";
     return '<section class="w w-energy">'
       + this.head(mode === "fuel" ? "mdi:gas-station-outline" : mode === "combined" ? "mdi:car-electric-outline" : "mdi:lightning-bolt-outline", this.t("Energy Insights"), this.rangeLabel(range), this.link("open:" + (mode === "fuel" ? "fuel" : "energy"), this.t("Explore")))
       + '<div class="en-ctl">' + (fuelAvailable ? seg(this.t("Energy"), [["combined", "Combined"], ["charging", "Charging"], ["fuel", "Fuel"]], mode, "energy") : '<span></span>')
-      + seg(this.t("Period"), [["month", "This month"], ["d30", "30 days"], ["custom", "Custom"]], this.custom || this.drOpen ? "custom" : this.period, "period") + '</div>'
+      + seg(this.t("Period"), [["week", "Week"], ["month", "Month"], ["custom", "Custom"]], this.custom || this.drOpen || this.period === "d30" ? "custom" : this.period, "period") + '</div>'
       + this.rangeBlock()
       + (mode === "combined" ? this.errorMarkup("charging") + this.errorMarkup("fuel") + this.errorMarkup("expenses") : this.errorMarkup(mode === "fuel" ? "fuel" : "charging"))
       + (mode === "combined" ? this.combinedHero() : mode === "fuel" ? this.fuelHero(fuel) : this.chargeHero(charging, period))
@@ -2315,7 +2260,7 @@ class ControlCenter extends HTMLElement {
     const tone = ex.partial || ex.mixed ? "warn" : knownZero && sessions ? "ok" : "";
     return '<div class="cmb" data-partial="' + ex.partial + '"><div class="hero2 cmb-top">' + energy + '<div class="hero hero-cost" data-tone="' + tone + '"><b>' + escape(costValue) + '</b><small>' + escape(costNote) + '</small></div></div>'
       + '<div class="cmb-split">'
-      + part("elec", "mdi:lightning-bolt-outline", this.t("Electricity"), this.costValue(p), [sessions ? this.n(p.energy, 1) + " kWh · " + sessionText : this.t("No charges in this period"), p.unpriced ? this.t("{0} not priced", p.unpriced) : paidPrice ? this.t("Average paid price") + " " + paidPrice : p.free_sessions && p.free_sessions === p.sessions ? this.t("Free charging") : ""])
+      + part("elec", "mdi:lightning-bolt-outline", this.t("Electricity"), this.costValue(p), [sessions ? this.n(p.energy, 1) + " kWh · " + sessionText : this.t("No charges in this period"), p.unpriced ? this.t("{0} not priced", p.unpriced) : paidPrice ? this.t("Average paid price") + " " + paidPrice : ""])
       + part("fuel", "mdi:gas-station-outline", this.t("Fuel"), !ex.fuelCount ? this.t("No records") : ex.fuelMissing || (ex.fuelUnknown && !ex.fuelCost) ? "—" : (ex.fuelUnknown ? "≥ " : "") + this.money(ex.fuelCost, ex.fuelCur), [ex.fuelCount ? this.t("{0} L purchased", this.n(litres, 1)) + " · " + fuelText : this.t("No refuelling in this period"), ex.fuelUnknown ? this.t("{0} not priced", ex.fuelUnknown) : fuelPrice ? this.t("Average price") + " " + fuelPrice : ex.fuelCur && ex.currency && ex.fuelCur !== ex.currency ? this.t("Different currencies are not added") : ""])
       + '</div><p class="note cmb-note">' + escape(this.t("Fuel bought, not fuel consumed. Litres and kWh are never added.")) + '</p></div>';
   }
@@ -2350,7 +2295,7 @@ class ControlCenter extends HTMLElement {
     const axis = this.periodBins(range), days = this.bucketDays(this.dailyExpenses(range), axis), count = d => fuel ? d.nFuel : d.nElec, amount = d => fuel ? d.fuel : d.elec, unknown = d => fuel ? d.unknownFuel : d.unknownElec;
     if (!days.some(d => count(d))) return '<div class="empty">' + this.icon(fuel ? "mdi:gas-station-outline" : "mdi:ev-station") + '<span>' + escape(this.t(fuel ? "No refuelling in this period" : "No charges in this period")) + '</span></div>';
     if (!days.some(d => amount(d) > 0 || unknown(d))) return '<p class="note cmb-alt">' + escape(this.t("No recorded expenses")) + '</p>';
-    const colour = fuel ? "var(--c-paid)" : "var(--chart-accent, rgb(var(--pc-charge)))", label = this.t(fuel ? "Fuel" : "Electricity");
+    const colour = fuel ? "var(--series-fuel)" : "var(--chart-accent, rgb(var(--pc-charge)))", label = this.t(fuel ? "Fuel" : "Electricity");
     return this.barChart(days.map(d => ({ s: d.s, label: this.binLabel(d.s, axis), value: amount(d), flag: unknown(d) > 0, peak: amount(d) > 0 ? this.approx(!fuel && d.estimated, this.money(amount(d), cur)) : "", parts: [[amount(d), colour]],
       tip: this.dateTime(d.s) + (count(d) ? " · " + label + " " + this.approx(!fuel && d.estimated, this.money(amount(d), cur)) + (unknown(d) ? " · " + (fuel ? this.t("{0} not priced", unknown(d)) : this.t("Not priced")) : "") : " · " + this.t(fuel ? "No refuelling" : "No charges")) })), cur, { money: true });
   }
@@ -2372,7 +2317,7 @@ class ControlCenter extends HTMLElement {
        with an explicit note; delivered energy is never substituted (it has its own tab) and kWh never share an axis with money. */
     const none = !days.some(d => d.elec + d.fuel > 0 || d.unknown) ? '<p class="note cmb-alt">' + escape(this.t("No recorded expenses")) + '</p>' : "";
     return none + this.barChart(days.map(d => ({ s: d.s, label: this.binLabel(d.s, axis), value: d.elec + d.fuel, flag: d.unknown > 0, peak: d.elec + d.fuel > 0 ? this.approx(d.estimated, this.money(d.elec + d.fuel, cur)) : "",
-      parts: [[d.elec, "var(--chart-accent, rgb(var(--pc-charge)))"], [d.fuel, "var(--c-paid)"]],
+      parts: [[d.elec, "var(--chart-accent, rgb(var(--pc-charge)))"], [d.fuel, "var(--series-fuel)"]],
       tip: this.dateTime(d.s) + (d.n ? " · " + this.t("Electricity") + " " + this.approx(d.estimated, this.money(d.elec, cur)) + (d.unknownElec ? " · " + this.t("Not priced") : "") + " · " + this.t("Fuel") + " " + this.money(d.fuel, cur) + (d.unknownFuel ? " · " + this.t("{0} not priced", d.unknownFuel) : "") : " · " + this.t("No charges or refuelling")) })), cur, { money: true });
   }
   /* compact: the Overview widget's chart is shorter (the shared desktop row stays compact); the Energy workspace keeps its full height. */
@@ -2399,13 +2344,17 @@ class ControlCenter extends HTMLElement {
     if (period.free_sessions && period.free_sessions === period.sessions) return { value: this.money(0, currency) || this.t("Free charging"), note: shareNote || this.t("Free charging"), tone: "ok" };
     return { value: "—", note: "", tone: "" };
   }
+  /* the currency of the period's refuellings: the priced ones' own, else the one the backend names, else Home Assistant's */
+  fuelCurrency(fuel = this.data.fuel) { return fuel?.summary?.currency || fuel?.currency || this.currency(); }
+  /* fill-to-fill average of all refuellings, worked out by the backend; "" while there are too few of them */
+  fuelUse() { const a = this.data.fuel?.average; return this.isAmount(a?.l_per_100km) ? this.n(a.l_per_100km, 1) : ""; }
   fuelHero(fuel) {
     if (!this.data.fuel) return '<div class="hero2"><div class="hero"><b>' + this.skeleton("120px") + '</b></div></div>';
     const summary = fuel?.summary;
     if (!summary || !summary.count) return '<div class="hero2"><div class="hero" data-state="empty"><b>' + escape(this.t("No records")) + '</b><small>' + escape(this.t("No refuelling in this period")) + '</small></div></div>';
-    const currency = this.currency();
+    const currency = this.fuelCurrency(fuel);
     return '<div class="hero2"><div class="hero"><b>' + this.n(summary.litres, 1) + '</b><em>L</em><small>' + escape(this.t("Litres refuelled") + " · " + this.t("Refuellings") + " " + this.n(summary.count, 0)) + '</small></div>'
-      + '<div class="hero hero-cost" data-tone="' + (summary.unpriced_count ? "warn" : "") + '"><b>' + escape(this.isAmount(summary.cost) ? this.money(summary.cost, currency) : "—") + '</b><small>' + escape(summary.unpriced_count ? this.t("{0} not priced", summary.unpriced_count) : this.isAmount(summary.average_price) ? this.t("Average price") + " " + this.money(summary.average_price, currency) : "") + '</small></div></div>';
+      + '<div class="hero hero-cost" data-tone="' + (summary.unpriced_count ? "warn" : "") + '"><b>' + escape(this.isAmount(summary.cost) ? this.money(summary.cost, currency) : "—") + '</b><small>' + escape(summary.unpriced_count ? this.t("{0} not priced", summary.unpriced_count) : this.isAmount(summary.average_price) ? this.t("Average price") + " " + this.money(summary.average_price, currency) + "/L" : "") + '</small></div></div>';
   }
   chargeStats(period) {
     if (!this.data.charging) return this.statsSkeleton();
@@ -2511,6 +2460,7 @@ class ControlCenter extends HTMLElement {
   }
   fuelChart(fuel, range) {
     if (!this.data.fuel) return '<div class="chart sk" style="height:170px"></div>';
+    const currency = this.fuelCurrency(fuel);
     const axis = this.periodBins(range);
     const bins = new Map(axis.starts.map(key => [key, { s: key, litres: 0, cost: null, n: 0 }]));
     let any = false;
@@ -2519,12 +2469,12 @@ class ControlCenter extends HTMLElement {
       const time = Number(row.t ?? row.time); if (!Number.isFinite(time) || time < range.start || time > range.end) continue;
       const bin = bins.get(axis.at(this.dayKey(time))); if (!bin) continue;
       bin.litres += Number(row.litres) || 0; bin.n++; any = true;
-      if (row.total !== null && row.total !== undefined) bin.cost = (bin.cost || 0) + Number(row.total);
+      /* two currencies on one day are never added: the bar then names the litres only */
+      if (row.total !== null && row.total !== undefined) { const cur = row.currency || currency; bin.mixed = bin.mixed || (!!bin.cur && bin.cur !== cur); bin.cur = cur; bin.cost = (bin.cost || 0) + Number(row.total); }
     }
     if (!any) return '<div class="empty">' + this.icon("mdi:gas-station-outline") + '<span>' + escape(this.t("No refuelling in this period")) + '</span></div>';
-    const currency = this.currency();
-    return this.barChart([...bins.values()].sort((a, b) => a.s - b.s).map(bin => ({ s: bin.s, label: this.binLabel(bin.s, axis), value: bin.litres, parts: [[bin.litres, "var(--c-paid)"]],
-      tip: this.dateTime(bin.s) + " · " + (bin.n ? this.n(bin.litres, 1) + " L" + (bin.cost !== null ? " · " + this.money(bin.cost, currency) : "") : this.t("No refuelling")) })), "L");
+    return this.barChart([...bins.values()].sort((a, b) => a.s - b.s).map(bin => ({ s: bin.s, label: this.binLabel(bin.s, axis), value: bin.litres, parts: [[bin.litres, "var(--series-fuel)"]],
+      tip: this.dateTime(bin.s) + " · " + (bin.n ? this.n(bin.litres, 1) + " L" + (bin.cost !== null && !bin.mixed ? " · " + this.money(bin.cost, bin.cur || currency) : "") : this.t("No refuelling")) })), "L");
   }
   /* Rounded, date-labelled bars with a unit on the value axis. Every day with data is a focusable mark whose details show
      on tap, hover or keyboard focus (no hover-only information). */
@@ -2648,11 +2598,13 @@ class ControlCenter extends HTMLElement {
       + run
       + (rows ? '<div class="sq-list">' + rows + '</div>' : "")
       + prot
-      + '<div class="foot"><span class="note">' + escape(this.t(schedules.length === 1 ? "{0} of {1} schedule on" : "{0} of {1} schedules on", enabled.length, schedules.length)) + '</span>' + this.link("open:schedules", this.t("Schedules")) + '</div>'
+      + '<div class="foot"><span class="note">' + escape(this.t("Active: {0} of {1}", enabled.length, schedules.length)) + '</span>' + this.link("open:schedules", this.t("Schedules")) + '</div>'
       + '</section>';
   }
 
   /* "Today", "Tomorrow" or the date of a run, in Home Assistant's display settings. */
+  /* "today, 12:18" for a moment of today, else its date and time. */
+  dayTime(ms) { return this.dayLabel(ms) === this.t("Today") ? this.t("today, {0}", this.timeText(ms)) : this.dateTime(ms) + " " + this.timeText(ms); }
   dayLabel(ms) {
     const today = this.dayKey(Date.now()), day = this.dayKey(ms);
     if (day === today) return this.t("Today");
@@ -2686,9 +2638,10 @@ class ControlCenter extends HTMLElement {
       ticks += '<line class="g-tick' + (lit ? ' on' : '') + '" style="--o:' + (lit ? (0.45 + 0.55 * frac).toFixed(2) : '1') + '" x1="' + (60 + Math.cos(a) * r1).toFixed(2) + '" y1="' + (60 + Math.sin(a) * r1).toFixed(2) + '" x2="' + (60 + Math.cos(a) * r2).toFixed(2) + '" y2="' + (60 + Math.sin(a) * r2).toFixed(2) + '"></line>';
     }
     const arc = (r) => { const a0 = start * Math.PI / 180, a1 = (start + sweep) * Math.PI / 180; return 'M' + (60 + Math.cos(a0) * r).toFixed(2) + ',' + (60 + Math.sin(a0) * r).toFixed(2) + ' A' + r + ',' + r + ' 0 1 1 ' + (60 + Math.cos(a1) * r).toFixed(2) + ',' + (60 + Math.sin(a1) * r).toFixed(2); };
-    return '<div class="gauge" style="--gs:' + size + 'px" data-on="' + on + '"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="g-face" cx="60" cy="60" r="36"></circle>'
+    /* inside the ring only "Target" and the number fit in every language; the full sentence is read aloud */
+    return '<div class="gauge" style="--gs:' + size + 'px" data-on="' + on + '" role="img" aria-label="' + escape(on ? this.t("Configured target") + " " + this.n(value, 0) + "%" : this.t("No charging target set")) + '"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="g-face" cx="60" cy="60" r="36"></circle>'
       + '<path class="g-track" d="' + arc(36.5) + '" pathLength="100"></path><path class="g-arc" d="' + arc(36.5) + '" pathLength="100" stroke-dasharray="' + (on ? value : 0) + ' 100"></path>' + ticks + '</svg>'
-      + '<div class="gauge-centre"><span class="eyebrow">' + escape(this.t("Charge target")) + '</span><b>' + (on ? this.n(value, 0) + '<i>%</i>' : escape(this.t("Off"))) + '</b><span>' + escape(on ? this.t("Configured target") : this.t("No charging target set")) + '</span></div></div>';
+      + '<div class="gauge-centre"><span class="eyebrow">' + escape(this.t("Target")) + '</span><b>' + (on ? this.n(value, 0) + '<i>%</i>' : escape(this.t("None"))) + '</b></div></div>';
   }
   /* The canonical Charge Target policy comes from the backend (const.SETTING_CONSTRAINTS through config_get); the
      built-in copy in ui-tools.js is only the fallback for an older backend. Every rule is read from this one object. */
@@ -2717,7 +2670,7 @@ class ControlCenter extends HTMLElement {
     const target = this.chargeTarget();
     const config = snapshot?.config || {};
     const phase = snapshot?.phase || "off";
-    const modeText = { off: this.t("Off"), dry: this.t("Dry run"), live: this.t("Live") }[config.mode || "off"] || this.t("Off");
+    const modeText = { off: this.t("Off"), dry: this.t("Dry run"), live: this.t("Live ").trim() }[config.mode || "off"] || this.t("Off");
     /* Availability and mode are separate facts. A temporarily unavailable charger is a warning, a failed stop an error. */
     const phaseTone = phase === "failed" ? "bad" : phase === "unavailable" || phase === "no_target" || phase === "paused" ? "warn" : phase === "stopped" || phase === "would_stop" ? "ok" : "off";
     const phaseText = { off: this.t("No charger configured"), waiting: this.t("Waiting for the target"), stopped: this.t("Stopped at the target"), paused: this.t("Paused until you plug in again"), would_stop: this.t("Dry run: would have stopped"), failed: this.t("Could not stop the charger"), unavailable: this.t("Charger unavailable"), no_target: this.t("No charging target set"), target_full: this.t("Target is 100%, nothing to stop") }[phase] || this.t("No charger configured");
@@ -2762,7 +2715,7 @@ class ControlCenter extends HTMLElement {
   async acknowledge(id, key) {
     if (this.ackBusy) return;
     this.ackBusy = true; this.paintAttention();
-    try { this.data.health = await this.req("health_dismiss", { id, key }); this.page.healthShared = null; /* the shared five-second answer is older */ }
+    try { this.data.health = await this.req("health_dismiss", { id, key }); this.page.healthShared = null; this.page.healthEpoch = (this.page.healthEpoch || 0) + 1; /* every health answer asked for before this one is older */ }
     catch (error) { this.page.status?.(this.UI?.tError?.(error?.message) || error?.message || String(error), "error"); }
     finally { this.ackBusy = false; if (!this.destroyed) this.paintHead(); }
   }
@@ -2806,27 +2759,26 @@ class ControlCenter extends HTMLElement {
       .map(group => group.status === "ok" && group.checks.some(check => check.occurrence && check.dismissed) ? { ...group, status: "acknowledged" } : group);
   }
   healthHero() {
-    const health = this.data.health;
-    /* No answer yet: the placeholder, with Run checks so a failed or missing first load is never a dead end. */
-    if (!health) return '<div class="hz"><div class="sk" style="height:220px"></div><div class="hz-acts hz-empty-acts"><button type="button" class="hz-btn" data-act="health:run"' + (this.healthRunning ? ' disabled aria-busy="true"' : '') + '>' + this.icon(this.healthRunning ? "mdi:progress-clock" : "mdi:play-outline") + '<span>' + escape(this.t(this.healthRunning ? "Checking…" : "Run checks")) + '</span></button></div></div>';
+    const K = this.UI.kit, health = this.data.health;
+    const run = K.go(this.t(this.healthRunning ? "Checking…" : "Check everything"), { icon: this.icon(this.healthRunning ? "mdi:progress-clock" : "mdi:play"), cls: "hz-run", attrs: { "data-act": "health:run", disabled: !!this.healthRunning, "aria-busy": this.healthRunning ? "true" : null } });
+    /* No answer yet: the placeholder, with the check button so a failed or missing first load is never a dead end. */
+    if (!health) return '<div class="hz dk"><div class="sk" style="height:220px"></div>' + run + '</div>';
     const checks = health.checks || [], total = checks.length, ok = checks.filter(check => check.status === "ok").length;
     const bad = Number(health.counts?.error || 0), warn = Number(health.counts?.warning || 0);
     /* Zero checks is "Not checked" (the same word as the header chip), never a manufactured "Healthy". */
     const tone = bad ? "bad" : warn ? "warn" : total ? "ok" : "off";
     const word = bad ? this.t("Problem found") : warn ? this.t("Needs attention") : total ? this.t("Healthy") : this.t("Not checked");
-    const R = 78, C = 2 * Math.PI * R, frac = total ? ok / total : 0;
-    /* Attention and problem states show their sign above the text, so the word keeps the full width of the ring. */
-    const alert = tone === "warn" ? "mdi:alert-outline" : tone === "bad" ? "mdi:alert-circle-outline" : "";
-    const ring = '<div class="hz-ring" data-tone="' + tone + '"><svg viewBox="0 0 180 180" aria-hidden="true"><circle class="hz-track" cx="90" cy="90" r="' + R + '"></circle><circle class="hz-arc" cx="90" cy="90" r="' + R + '" stroke-dasharray="' + (C * frac).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 90 90)"></circle></svg>'
-      + '<div class="hz-mid">' + this.icon(alert || "mdi:car-side") + '<span>' + escape(this.t("Vehicle health")) + '</span><b>' + (alert ? "" : this.icon(tone === "ok" ? "mdi:check-circle-outline" : "mdi:help-circle-outline")) + escape(word) + '</b><small>' + (total ? escape(this.t("{0} of {1} checks passed", this.n(ok, 0), this.n(total, 0))) : "") + '</small></div></div>';
+    const ring = '<div class="hz-ring" data-tone="' + tone + '">' + K.ring({ size: 214, from: 0, to: total ? ok / total : 0, tone: { ok: "health", off: "neutral" }[tone] || tone, icon: this.icon({ ok: "mdi:check-circle-outline", warn: "mdi:alert-outline", bad: "mdi:alert-circle-outline", off: "mdi:help-circle-outline" }[tone]), value: word, word: true, sub: total ? this.t("{0} of {1} checks passed", this.n(ok, 0), this.n(total, 0)) : "" }) + '</div>';
+    /* The areas that a check covers, with its result, and the ones that no check has covered yet. */
     const badge = { acknowledged: "Acknowledged", ok: "OK", warning: "Warning", error: "Problem", none: "Not checked", disabled: "Off", not_applicable: "Not applicable" };
-    const list = '<ul class="hz-list">' + this.healthGroups().map(group => '<li data-status="' + group.status + '"><span class="hz-gi">' + this.icon(group.icon) + '</span><span class="hz-gl">' + escape(this.t(group.label)) + '</span><span class="hz-b">' + escape(this.t(badge[group.status])) + '</span></li>').join("") + '</ul>';
-    const reportsOpen = !!this.healthIssues();
-    return '<div class="hz"><div class="hz-top">' + ring + list + '</div><div class="hz-acts">'
-      + '<button type="button" class="hz-btn" data-act="health:run"' + (this.healthRunning ? ' disabled aria-busy="true"' : '') + '>' + this.icon(this.healthRunning ? "mdi:progress-clock" : "mdi:play-outline") + '<span>' + escape(this.t(this.healthRunning ? "Checking…" : "Run checks")) + '</span></button>'
-      + '<button type="button" class="hz-btn" data-act="health:reports" aria-expanded="' + reportsOpen + '">' + this.icon("mdi:file-document-outline") + '<span>' + escape(this.t("View reports")) + '</span></button>'
-      + '<button type="button" class="hz-btn" data-act="health:copy">' + this.icon("mdi:content-copy") + '<span>' + escape(this.t("Copy diagnostics")) + '</span></button></div>'
-      + '<p class="hz-when" role="status">' + escape(this.healthRunning ? this.t("Running all checks…") : Number(health.checked) ? this.t("Last checked {0}", this.dateTime(Number(health.checked) * 1000) + " " + this.timeText(Number(health.checked) * 1000)) : "") + '</p></div>';
+    const groups = this.healthGroups(), count = n => this.t(n === 1 ? "1 area" : "{0} areas", this.n(n, 0));
+    const grid = (title, list) => list.length ? '<div class="dk-hl"><h3 class="dk-title">' + escape(this.t(title)) + '</h3><span class="dk-v">' + escape(count(list.length)) + '</span></div><ul class="hz-list">' + list.map(group => '<li data-status="' + group.status + '"><span class="hz-gi">' + this.icon(group.icon) + '</span><span class="hz-gl">' + escape(this.UI.kit.soft(this.t(group.label))) + '</span><span class="hz-b' + (group.status === "none" ? " dk-sr" : "") + '">' + escape(this.t(badge[group.status])) + '</span></li>').join("") + '</ul>' : "";
+    return '<div class="hz dk">' + ring + '<div class="dk-card">' + grid("Checked", groups.filter(group => group.status !== "none")) + grid("Not checked yet", groups.filter(group => group.status === "none")) + run + '</div>'
+      + K.list([
+        K.row({ tag: "button", cls: "hz-btn", tone: "health", icon: this.icon("mdi:text-box-outline"), title: this.t("Reports"), sub: this.t("What each check found"), attrs: { "data-act": "health:reports", "aria-expanded": String(!!this.healthIssues()) }, end: K.chev(true) }),
+        K.row({ tag: "button", cls: "hz-btn", tone: "health", icon: this.icon("mdi:content-copy"), title: this.t("Copy diagnostics"), sub: this.t("To send them to someone"), attrs: { "data-act": "health:copy" }, end: K.chev() }),
+      ])
+      + '<p class="dk-note hz-when" data-center role="status">' + escape(this.healthRunning ? this.t("Running all checks…") : Number(health.checked) ? this.t("Last checked {0}", this.dayTime(Number(health.checked) * 1000)) : "") + '</p></div>';
   }
   /* Area reports: the technical evidence that used to live only on the Classic feature pages, read on request with the
      same operations and drawn with the same renderers (notification activity, the preconditioning report). Each report
@@ -2838,9 +2790,9 @@ class ControlCenter extends HTMLElement {
       ["climate", "mdi:fan", "Climate", "Preconditioning operations, verification, retries and history"],
     ];
     const badge = { acknowledged: "Acknowledged", ok: "OK", warning: "Warning", error: "Problem", none: "Not checked", disabled: "Off", not_applicable: "Not applicable" }, groups = this.healthGroups();
-    return '<section class="hz-areas" aria-label="' + escape(this.t("Area reports")) + '"><h3>' + escape(this.t("Area reports")) + '</h3>'
-      + areas.map(([key, icon, title, sub]) => { const status = groups.find(group => group.key === key)?.status || "none"; return '<details class="hz-area" data-hz-area="' + key + '"><summary>' + this.icon(icon, "lead") + '<span><strong>' + escape(this.t(title)) + '</strong><small>' + escape(this.t(sub)) + '</small></span><span class="hz-b hz-sb" data-status="' + status + '">' + escape(this.t(badge[status])) + '</span>' + this.icon("mdi:chevron-down", "hz-chev") + '</summary><div class="hz-area-body" data-hz-body></div></details>'; }).join("")
-      + '<p class="note">' + escape(this.t("The Charge Plan details and the sensor list are in the reports below.")) + '</p></section>';
+    return '<section class="hz-areas dk" aria-label="' + escape(this.t("Area reports")) + '">' + this.UI.kit.label(this.t("Area reports")) + '<div class="dk-list">'
+      + areas.map(([key, icon, title, sub]) => { const status = groups.find(group => group.key === key)?.status || "none"; return '<details class="hz-area" data-hz-area="' + key + '">' + this.UI.kit.row({ tag: "summary", tone: "health", icon: this.icon(icon), title: this.t(title), sub: this.t(sub), end: '<span class="hz-b hz-sb" data-status="' + status + '">' + escape(this.t(badge[status])) + '</span>' + this.UI.kit.chev(true) }) + '<div class="hz-area-body" data-hz-body></div></details>'; }).join("")
+      + '</div><p class="dk-note">' + escape(this.t("The Charge Plan details and the sensor list are in the reports below.")) + '</p></section>';
   }
   bindHealthAreas(body, focus) {
     for (const node of body.querySelectorAll("details[data-hz-area]")) {
@@ -2851,7 +2803,7 @@ class ControlCenter extends HTMLElement {
   healthShadow(box) {
     const href = this.page?.shadowRoot?.querySelector('link[rel=stylesheet]')?.href || "/deepal_companion/frontend/companion-panel.css" + new URL(import.meta.url).search;
     const root = box.attachShadow({ mode: "open" });
-    root.innerHTML = '<link rel="stylesheet" href="' + escape(href) + '"><style>:host{display:block;min-width:0;background:transparent!important;padding:0!important;min-height:0!important}[hidden]{display:none!important}.design-history{display:block;background:transparent}.design-history .activity-list{grid-template-columns:minmax(0,1fr)!important}</style>';
+    root.innerHTML = '<link rel="stylesheet" href="' + escape(href) + '"><style>:host{display:block;min-width:0;background:transparent!important;padding:0!important;min-height:0!important;scrollbar-gutter:auto!important}[hidden]{display:none!important}.design-history{display:block;background:transparent}.design-history .activity-list{grid-template-columns:minmax(0,1fr)!important}</style>';
     return root;
   }
   async mountHealthArea(area, box) {
@@ -2872,12 +2824,12 @@ class ControlCenter extends HTMLElement {
         const accepted = rows.filter(row => row.status !== "test" && row.status !== "skipped" && row.status !== "quiet" && row.status !== "error" && !(row.deliveries || []).some(x => x.status === "error")).length;
         box.innerHTML = '<div class="hz-flat">' + kv([["Notifications", value.enabled ? this.t("On") : this.t("Off"), value.enabled ? "ok" : ""], ["Phones", phones.map(svc => recipients.find(row => row.svc === svc)?.name || svc).join(", ") || this.t("No phone selected"), phones.length ? "" : "warn"],
           ...phones.filter(svc => !recipients.some(row => row.svc === svc)).map(svc => ["Unavailable recipient", svc, "bad"]),
-          ["Rules", this.t("{0} of {1} on", (value.rules || []).filter(rule => rule.enabled).length, (value.rules || []).length)],
+          ["Rules", this.t("{0} of {1} rules on", (value.rules || []).filter(rule => rule.enabled).length, (value.rules || []).length)],
           ["Accepted by Home Assistant", this.n(accepted, 0), ""], ["Failed sends", this.n(failed, 0), failed ? "bad" : ""]])
           + '<p class="hz-fn">' + escape(this.t("“Sent” means Home Assistant accepted the alert; it does not confirm that the phone received it. A failed send shows its error below.")) + '</p>'
           + '<button type="button" class="hz-link" data-act="open:alerts">' + this.icon("mdi:help-circle-outline", "lead") + '<span><strong>' + escape(this.t("Why isn’t an alert sending?")) + '</strong><small>' + escape(this.t("Open the alert in the Alert Center and choose “Why isn’t it sending?”")) + '</small></span>' + this.icon("mdi:chevron-right") + '</button></div><div class="hz-embed"></div>';
         const holder = document.createElement("section"); holder.className = "design-history"; this.healthShadow(box.querySelector(".hz-embed")).append(holder);
-        const { mountActivity } = await import("./notification-activity.js?v=2.1.3&rev=20261219-02");
+        const { mountActivity } = await import("./notification-activity.js?v=2.1.4&rev=20261225-13");
         if (!alive()) return;
         const activity = mountActivity(holder, (op, data) => this.req(op, data), this.UI, (message, error) => this.page.status?.(message, error ? "error" : "success"), () => this.hass);
         activity.set(res.activity || { rows: (res.history || []).slice(0, 5), total: (res.history || []).length, has_more: false, readonly: true });
@@ -2904,7 +2856,7 @@ class ControlCenter extends HTMLElement {
       if (area === "climate") {
         box.innerHTML = '<div class="hz-embed"></div>';
         const inner = document.createElement("div"); this.healthShadow(box.querySelector(".hz-embed")).append(inner);
-        const module = await import("./companion-precondition.js?v=2.1.3&rev=20261219-02");
+        const module = await import("./companion-precondition.js?v=2.1.4&rev=20261225-13");
         if (!alive()) return;
         const UI = this.UI, handle = box.__handle = module.mountPrecondition(inner, { request: (op, data) => this.req(op, data), t: UI.t, loaderHtml: UI.loaderHtml, loaderCss: sheetLoaderCss(), mode: "diagnostics", admin: this.admin(), notify: (message, error) => this.page.status?.(message, error ? "error" : "success"), getHass: () => this.hass, onMore: null });
         (this.healthHandles ||= []).push(handle);
@@ -2922,7 +2874,7 @@ class ControlCenter extends HTMLElement {
   async healthAction(what, control) {
     const body = this.shadowRoot.querySelector(".cc-sheet .sh-body"), holder = body?.querySelector(".canon");
     if (what === "reports" && holder) { holder.hidden = !holder.hidden; control.setAttribute("aria-expanded", String(!holder.hidden)); if (!holder.hidden) holder.scrollIntoView({ block: "start", behavior: "smooth" }); return; }
-    if (what === "copy") { const copy = this.canonRoot?.querySelector(".health-copy"); if (copy) { copy.click(); control.querySelector("span").textContent = this.t("Copied"); setTimeout(() => { if (control.isConnected) control.querySelector("span").textContent = this.t("Copy diagnostics"); }, 2000); } return; }
+    if (what === "copy") { const copy = this.canonRoot?.querySelector(".health-copy"); if (copy) { copy.click(); const text = control.querySelector(".dk-x").firstChild; text.nodeValue = this.t("Copied"); setTimeout(() => { if (text.isConnected) text.nodeValue = this.t("Copy diagnostics"); }, 2000); } return; }
     /* Run checks: one fresh health_get (never the shared five-second answer), shown while it runs, never twice at once.
        The result goes to the summary, the reports below and the panel badge; the open area reports are read again and
        stay open; the sheet keeps its scroll position. Checks only read: nothing is saved and no command is sent. */
@@ -3004,7 +2956,7 @@ class ControlCenter extends HTMLElement {
       + (!devices ? '<div class="banner" data-tone="info">' + this.icon("mdi:cellphone-off") + '<span>' + escape(this.t("Choose a phone to receive alerts")) + '</span></div>' : !master ? '<p class="note">' + escape(this.t("Notifications are off. Your rule choices are kept.")) + '</p>' : "")
       + '<div class="qa-grid">' + tiles + '</div>'
       + '<button type="button" class="line line-btn" data-act="open:quiet">' + this.icon("mdi:weather-night", "lead") + '<span>' + escape(quietOn ? (quiet.from || "?") + " – " + (quiet.to || "?") + " · " + this.t(quiet.mode === "skip" ? "No notification" : "Silent") : this.t("Quiet hours") + " · " + this.t("Off")) + '</span>' + this.icon("mdi:chevron-right", "sh-ico") + '</button>'
-      + '<div class="foot">' + this.link("open:alerts", this.t("All alerts")) + '<button type="button" class="lnk lnk-quiet" data-act="open:live"><span>' + escape(this.t("Live notifications") + " · " + this.t("{0} of {1} on", liveOn, live.length || 3)) + '</span>' + this.icon("mdi:chevron-right") + '</button></div>'
+      + '<div class="foot">' + this.shortLink("open:alerts", this.t("See all"), this.t("All alerts")) + '<button type="button" class="lnk lnk-quiet" data-act="open:live" aria-label="' + escape(this.t("Live: {0} of {1} on", liveOn, live.length || 3) + " · " + this.t("Live notifications")) + '"><span>' + escape(this.t("Live: {0} of {1} on", liveOn, live.length || 3)) + '</span>' + this.icon("mdi:chevron-right") + '</button></div>'
       + '<p class="note">' + escape(devices === 1 ? this.t("{0} phone selected", 1) : this.t("{0} phones selected", devices)) + '</p>'
       + '</section>';
   }
@@ -3049,7 +3001,7 @@ class ControlCenter extends HTMLElement {
         + '<div class="ss-lrow"><div><strong>' + escape(this.when(latest.s) || "–") + '</strong>' + (place ? '<small>' + escape(place) + '</small>' : '') + '</div><div class="ss-lnum"><b>' + escape(Number.isFinite(Number(kwh)) ? this.n(kwh, 1) + " kWh" : "–") + '</b><small data-state="' + (latest.live ? "live" : free ? "free" : priced ? "paid" : "unpriced") + '">' + escape(price) + '</small></div></div>' + bar + '</div>';
     }
     return '<section class="w w-sess">' + head + this.errorMarkup("charging") + stats + last
-      + '<div class="foot">' + this.link("open:battery-history", this.t("Battery history"), "mdi:chart-line") + this.link("open:sessions", this.t("All sessions")) + '</div></section>';
+      + '<div class="foot">' + this.link("open:battery-history", this.t("Battery history"), "mdi:chart-line") + this.shortLink("open:sessions", this.t("See all"), this.t("All sessions")) + '</div></section>';
   }
   activityMarkup() {
     const data = this.data.activity;
@@ -3064,10 +3016,11 @@ class ControlCenter extends HTMLElement {
         ? '<div class="ev">' + groups.map(group => {
           /* the group's own time (a range for a whole charge); an unformattable time is omitted, never invented */
           const stamp = group.when && !/^[–\s]*$/.test(group.when) ? group.when : this.timeText(group.last * 1000);
+          const day = this.pastDay(group.last * 1000); /* a time alone would read as today */
           const sub = group.badge && group.sub ? group.badge : group.sub || group.badge || "";
           return '<div class="ev-row"><span class="ev-ico" data-cat="' + escape(group.cat) + '" style="--tone:' + escape(group.tone) + '">' + this.icon(group.icon) + '</span><div class="ev-txt"><strong>' + escape(group.head) + '</strong>'
             + (sub ? '<small>' + escape(sub) + '</small>' : '') + '</div>'
-            + (stamp ? '<time class="ev-stamp">' + escape(stamp) + '</time>' : '') + '</div>';
+            + (stamp ? '<time class="ev-stamp">' + escape(stamp) + (day ? '<small>' + escape(day) + '</small>' : '') + '</time>' : '') + '</div>';
         }).join("") + '</div>'
         : '<div class="empty">' + this.icon("mdi:timeline-clock-outline") + '<span>' + escape(this.t("Nothing recorded in these 7 days.")) + '</span></div>')
       + '<div class="foot"><span class="note">' + escape(this.t("Grouped events")) + '</span>' + this.link("open:activity", this.t("Timeline")) + '</div>'
@@ -3101,7 +3054,7 @@ class ControlCenter extends HTMLElement {
       + (status === "disabled" ? '<p class="note">' + escape(this.t("Maintenance is disabled")) + '</p>'
         : '<div class="mts">' + (hasKm ? metric(Number(km) < 0 ? this.t("{0} km over", this.n(-Number(km), 0)) : this.n(km, 0) + " km", [this.t("Distance remaining"), due].filter(Boolean).join(" · ")) : due ? metric(due, this.t("Distance")) : "")
           + metric(this.t("{0} overdue", this.n(overdue, 0)), soon ? this.t("{0} due soon", this.n(soon, 0)) : summary.attention ? this.t("{0} more items need attention", summary.attention) : this.t("Nothing else due")) + '</div>')
-      + '<div class="foot">' + this.link("open:maintenance", this.t("Service details")) + (this.admin() && status !== "disabled" ? this.link("open:record", this.t("Record Service"), "mdi:plus") : "") + '</div>'
+      + '<div class="foot">' + this.shortLink("open:maintenance", this.t("Details"), this.t("Service details")) + (this.admin() && status !== "disabled" ? this.link("open:record", this.t("Record Service"), "mdi:plus") : "") + '</div>'
       + '</section>';
   }
   row(label, value, note) {
@@ -3119,7 +3072,7 @@ class ControlCenter extends HTMLElement {
     const pre = this.data.precondition?.config?.battery;
     const categories = [
       ["card", "mdi:card-text-outline", "Card & appearance", "Layout, controls and preview", "open:card", ""],
-      ["location-setup", "mdi:map-marker-radius", "Vehicle location", "Turn it on, choose the tracker and the map", "open:location-setup", this.UI?.location?.enabled?.(this.page?.config) ? this.t("Active") : this.t("Off")],
+      ["location-setup", "mdi:map-marker-radius", "Map and trips", "Turn it on, choose the tracker and the map", "open:location-setup", this.UI?.location?.enabled?.(this.page?.config) ? this.t("Active") : this.t("Off")],
       ["charger", "mdi:ev-plug-type2", "Charger setup", "Device mapping and safety", "open:charger-setup", this.chargerName()],
       ["tariffs", "mdi:ev-station", "Charging profiles & tariffs", "Locations and prices", "open:tariffs", ""],
       ["alerts", "mdi:bell-outline", "Alert Center", "Rules, recipients, live notifications and quiet hours", "open:alerts", ""],
@@ -3129,7 +3082,7 @@ class ControlCenter extends HTMLElement {
       ["data", "mdi:database-outline", "Data management", "History and backups", "open:data", ""],
       ["system", "mdi:heart-pulse", "Health", "Checks, diagnostics and reports", "open:diagnostics", ""],
     ];
-    const quick = [["mdi:bell-outline", "Alerts", "open:alerts"], ["mdi:map-marker-radius", "Location", "open:location-setup"], ["mdi:calendar-clock", "Schedules", "open:schedules"], ["mdi:power-plug-outline", "Charge target", "open:charge"], ["mdi:clock-outline", "Charge plan", "open:plan"]];
+    const quick = [["mdi:bell-outline", "Alerts", "open:alerts"], ["mdi:map-marker-radius", "Map and trips", "open:location-setup"], ["mdi:calendar-clock", "Schedules", "open:schedules"], ["mdi:power-plug-outline", "Charge target", "open:charge"], ["mdi:clock-outline", "Charge plan", "open:plan"]];
     this.settingsIndex = categories;
     const query = this.settingsQuery || "";
     return '<section class="w st-quick"><div class="st-top"><h3>' + escape(this.t("Quick access")) + '</h3><label class="st-search">' + this.icon("mdi:magnify") + '<input type="search" data-st-search data-focus-key="st-search" placeholder="' + escape(this.t("Search settings")) + '" aria-label="' + escape(this.t("Search settings")) + '" value="' + escape(query) + '" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button type="button" class="st-clear" data-st-clear aria-label="' + escape(this.t("Clear search")) + '"' + (query ? '' : ' hidden') + '>' + this.icon("mdi:close-circle") + '</button></label></div><div class="qchips">'
@@ -3150,7 +3103,7 @@ class ControlCenter extends HTMLElement {
       ["plan", "mdi:clock-outline", "Charge Plan", "Scheduled charging (vehicle)", "open:plan", ""],
       ["energy", "mdi:lightning-bolt", "Energy", "Charging, costs and session history", "open:energy", ""],
       ["activity", "mdi:history", "Car logs", "Vehicle activity timeline", "open:activity", ""],
-      ["location", "mdi:map", "Location map", "Where the car is now, on a map", "open:location", ""],
+      ["location", "mdi:map", "Map and trips", "Where the car is now, and its trips", "open:location", ""],
       ["fuel", "mdi:gas-station-outline", "Fuel & Refuelling", "Refuelling, costs and consumption", "open:fuel", ""],
       ["sessions", "mdi:ev-station", "Charging Sessions", "All charges, prices and costs", "open:sessions", ""],
       ["battery-history", "mdi:chart-line", "Battery history", "Battery level and activity over time", "open:battery-history", ""],
@@ -3244,16 +3197,16 @@ class ControlCenter extends HTMLElement {
     /* title, size, mount, icon, subtitle, product tone */
     const modules = {
       alerts: ["Alert Center", "wide", null, "mdi:bell-outline", "Rules, delivery and quiet hours", "security"],
-      schedules: ["Preconditioning", "standard", null, "mdi:fan", "Warm or cool the car before you drive", "climate"],
+      schedules: ["Preconditioning", "standard", null, "mdi:fan", "Sent to the car only with Start", "climate"],
       "schedule-edit": ["Schedule", "task", null, "mdi:calendar-clock", "Preconditioning (climate & comfort)", "climate"],
       protection: ["Automation Protection", "compact", null, "mdi:shield-check-outline", "Battery protection and advanced retry rules", "charge"],
       quiet: ["Quiet hours", "compact", null, "mdi:weather-night", "Alerts wait until these hours end", "security"],
-      comfort: ["Comfort defaults", "standard", null, "mdi:car-seat-heater", "Temperature, duration, seats and steering wheel", "climate"],
+      comfort: ["Comfort defaults", "standard", null, "mdi:car-seat-heater", "For Start and for new schedules", "climate"],
       charge: ["Charge target", "standard", null, "mdi:ev-plug-type2", "Target for the card and the Charger limit", "charge"],
-      "charger-setup": ["Charger Setup", "task", async body => (await import("./companion-charger.js?v=2.1.3&rev=20261219-02")).mountCharger(this.page, body), "mdi:ev-station", "Charger, sensors and stop control", "charge"],
-      maintenance: ["Maintenance", "task", async (body, options = {}) => (await import("./companion-maintenance.js?v=2.1.3&rev=20261219-02")).mountMaintenance(this.page, body, { embedded: true, open: kind => this.open(kind), head: over => this.sheetHead(over), view: options.record ? "record" : options.view }), "mdi:wrench-outline", "Service, history and configuration", "service"],
-      activity: ["Car logs", "wide", async body => (await import("./companion-car-log.js?v=2.1.3&rev=20261219-02")).mountCarLog(this.page, body), "mdi:history", "Vehicle activity timeline", "security"],
-      diagnostics: ["Health", "task", async (body, options = {}) => (await import("./companion-health.js?v=2.1.3&rev=20261219-02")).mountHealth(this.page, body, { focus: options.focus }), "mdi:heart-pulse", "System checks, diagnostics and reports", "health"],
+      "charger-setup": ["Charger Setup", "task", async body => (await import("./companion-charger.js?v=2.1.4&rev=20261225-13")).mountCharger(this.page, body), "mdi:ev-station", "Charger, sensors and stop control", "charge"],
+      maintenance: ["Maintenance", "task", async (body, options = {}) => (await import("./companion-maintenance.js?v=2.1.4&rev=20261225-13")).mountMaintenance(this.page, body, { embedded: true, open: kind => this.open(kind), head: over => this.sheetHead(over), view: options.record ? "record" : options.fresh ? "new" : options.view }), "mdi:wrench-outline", "Service, history and configuration", "service"],
+      activity: ["Car logs", "wide", async body => (await import("./companion-car-log.js?v=2.1.4&rev=20261225-13")).mountCarLog(this.page, body), "mdi:timer-outline", "Vehicle activity timeline", "security"],
+      diagnostics: ["Health", "task", async (body, options = {}) => (await import("./companion-health.js?v=2.1.4&rev=20261225-13")).mountHealth(this.page, body, { focus: options.focus }), "mdi:heart-pulse", "System checks, diagnostics and reports", "health"],
       energy: ["Energy", "full", null, "mdi:lightning-bolt", "Charging, costs and session history", "charge"],
       fuel: ["Fuel & Refuelling", "full", null, "mdi:gas-station-outline", "Refuelling, costs and consumption", "neutral"],
       plan: ["Charge Plan", "standard", null, "mdi:clock-outline", "Scheduled charging (vehicle)", "charge"],
@@ -3287,8 +3240,9 @@ class ControlCenter extends HTMLElement {
         const studio = this.page.mountCardStudio(body, { onProfile: () => { this.resume = { kind: "card", at: Date.now() }; } });
         return { get dirty() { return false; }, widget: studio.widget, preview: studio.preview, destroy: () => studio.destroy() };
       }, "mdi:card-text-outline", "Layout, controls and preview", "neutral"],
-      /* Vehicle location: the card's own shared window, mounted here without its own header (the sheet has one). */
-      location: ["Vehicle location", "standard", async (body) => this.UI?.location?.mount(body, { head: false, hass: () => this.hass, config: () => this.page?.config || {}, vehicle: () => this.vehicleName() }) || null, "mdi:map-marker-radius", "From your Home Assistant zones", "neutral"],
+      /* Map and trips: the card's own window, mounted here without its own header (the sheet has one). */
+      location: ["Map and trips", "standard", async (body) => this.UI?.location?.mount(body, { hass: () => this.hass, config: () => this.page?.config || {}, vehicle: () => this.vehicleName(), vehicleId: () => this.owner().vehicle_id || "",
+        request: (op, data) => this.req(op, data), toast: (text, kind) => this.page?.status?.(text, kind), head: (over) => { if (this.sheetOpen && this.sheetKind === "location") this.sheetHead(over); } }) || null, "mdi:map-marker-radius", "Where the car is now, and its trips", "neutral"],
     };
     const spec = modules[kind];
     if (!spec) return null;
@@ -3296,34 +3250,47 @@ class ControlCenter extends HTMLElement {
   }
   /* The sheet header: back (when a parent sheet or a module editor waits), the tone icon tile, title and subtitle, close.
      A module editor can take the header over (title, subtitle, icon and a Back that returns to the module); null restores. */
+  /* Car logs names the car it belongs to; every other window keeps its own line. */
+  headSubtitle(kind, spec) { return kind === "activity" && this.vehicleName() || this.t(spec.subtitle); }
   headMarkupFor(head, back) {
     return (back ? '<button type="button" class="x back" data-act="' + back + '" aria-label="' + escape(this.t("Back")) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></button>' : '')
-      + '<span class="sh-ico"><ha-icon icon="' + escape(head.icon || "mdi:circle-outline") + '" aria-hidden="true"></ha-icon></span><div class="sh-t"><h2>' + escape(head.title) + '</h2>' + (head.subtitle ? '<p>' + escape(head.subtitle) + '</p>' : '') + '</div>'
+      + '<span class="sh-ico"><ha-icon icon="' + escape(head.icon || "mdi:circle-outline") + '" aria-hidden="true"></ha-icon></span><div class="sh-t"><h2>' + escape(this.UI?.kit?.soft?.(head.title) ?? head.title) + '</h2>' + (head.subtitle ? '<p>' + escape(head.subtitle) + '</p>' : '') + '</div>'
       + (head.gear ? this.locationGear().replace('class="loc-gear"', 'class="x loc-gear"') : '')
       + '<button type="button" class="x" data-act="dismiss" aria-label="' + escape(this.t((this.sheetStack || []).length ? "Close all windows" : "Close")) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>';
+  }
+  /* The picture (or its soft glow) behind the header of the windows that have one: [picture, tone, height]. */
+  sheetArt(kind) {
+    const sheet = this.shadowRoot.querySelector(".cc-sheet"), spec = SHEET_ART[kind]; if (!sheet) return;
+    sheet.querySelector(":scope > .dk-art")?.remove();
+    sheet.toggleAttribute("data-art", !!spec);
+    if (spec) sheet.insertAdjacentHTML("afterbegin", this.UI.kit.art(...spec));
   }
   sheetHeadPlain(head) {
     const header = this.shadowRoot.querySelector(".cc-sheet .sh"); if (!header) return;
     header.innerHTML = this.headMarkupFor(head, this.parentSheet === "schedules" ? "sched-back" : (this.sheetStack || []).length ? "close" : "");
   }
   sheetHead(over) {
-    const header = this.shadowRoot.querySelector(".cc-sheet .sh"), spec = this.sheetSpec(this.sheetKind);
+    const energy = this.energy && (this.sheetKind === "energy" || this.sheetKind === "fuel");
+    const header = this.shadowRoot.querySelector(".cc-sheet .sh"), spec = this.sheetSpec(energy ? (this.energy.tab === "fuel" ? "fuel" : "energy") : this.sheetKind);
     if (!header || !spec) return;
     this.sheetBack = over?.back || null;
-    const head = over ? { title: over.title, subtitle: over.subtitle, icon: over.icon || spec.icon } : { title: this.t(spec.title), subtitle: this.t(spec.subtitle), icon: spec.icon, gear: spec.kind === "location" };
+    const head = over ? { title: over.title, subtitle: over.subtitle, icon: over.icon || spec.icon } : { title: this.t(spec.title), subtitle: this.headSubtitle(spec.kind, spec), icon: spec.icon, gear: spec.kind === "location" };
     header.innerHTML = this.headMarkupFor(head, over?.back ? "sheet-back" : (this.sheetStack || []).length ? "close" : "");
+    if (energy) { header.closest(".cc-sheet").dataset.tone = spec.tone; this.sheetArt(spec.kind); }
     header.closest(".cc-sheet").toggleAttribute("data-editor", !!over);
     header.closest(".cc-sheet").setAttribute("aria-label", head.title);
   }
   open(kind) {
-    /* Vehicle location settings: the ONE editor is the Card & appearance Studio (Layout, Vehicle location), on the vehicle
+    /* Map and trips settings: the ONE editor is the Card & appearance Studio (Layout, Map and trips), on the vehicle
        and card profile already selected. Every entry point (Settings page, search, the map window, the Overview widget,
        the card's own window) comes here; nothing else edits the location settings. */
-    if (kind === "location-setup") { this.pendingReveal = { focus: { tab: "layout", section: "Vehicle location", keys: ["location_on"], label: "Enable Vehicle location", head: false } }; return this.openSheet("card"); }
+    if (kind === "location-setup") { this.pendingReveal = { focus: { tab: "layout", section: "Map and trips", keys: ["location_on"], label: "Enable Map and trips", head: false } }; return this.openSheet("card"); }
+    if (kind === "entity-map") { this.pendingReveal = { focus: { tab: "vehicle", section: "Entity mapping", keys: [], label: "Change a sensor", head: true } }; return this.openSheet("card"); }
     if (kind === "alerts-rules") return this.openSheet("alerts", { tab: "rules" });
     if (kind === "alerts-delivery") return this.openSheet("alerts", { tab: "delivery" });
     if (kind === "alerts" || kind === "quiet" || kind === "comfort" || kind === "schedules" || kind === "protection" || kind === "charge" || kind === "charger-setup" || kind === "maintenance" || kind === "activity" || kind === "diagnostics" || kind === "energy" || kind === "fuel" || kind === "plan" || kind === "attention" || kind === "tariffs" || kind === "data" || kind === "card" || kind === "sessions" || kind === "battery-history" || kind === "location") return this.openSheet(kind);
     if (kind === "record") return this.openSheet("maintenance", { record: true });
+    if (kind === "maintenance-new") return this.openSheet("maintenance", { fresh: true });
     if (kind === "live") return this.openSheet("alerts", { focus: kind });
     if (kind === "schedule-new") return this.openSheet("schedules", { create: true });
     return Promise.resolve();
@@ -3352,8 +3319,8 @@ class ControlCenter extends HTMLElement {
     this.sheetOpen = true;
     veil.hidden = false; veil.dataset.size = spec.size;
     this.sheetBack = null;
-    veil.innerHTML = '<div class="cc-sheet" data-kind="' + kind + '" data-ppad="' + this.popupPadding() + '" data-size="' + spec.size + '" data-tone="' + spec.tone + '" role="dialog" aria-modal="true" aria-label="' + escape(this.t(spec.title)) + '"><header class="sh">' + this.headMarkupFor({ title: this.t(spec.title), subtitle: this.t(spec.subtitle), icon: spec.icon, gear: kind === "location" }, (this.sheetStack || []).length ? "close" : "") + '</header><div class="sh-body" tabindex="-1"></div></div>';
-    const sheet = veil.querySelector(".cc-sheet");
+    veil.innerHTML = '<div class="cc-sheet" data-kind="' + kind + '" data-ppad="' + this.popupPadding() + '" data-size="' + spec.size + '" data-tone="' + spec.tone + '" role="dialog" aria-modal="true" aria-label="' + escape(this.t(spec.title)) + '"><header class="sh">' + this.headMarkupFor({ title: this.t(spec.title), subtitle: this.headSubtitle(kind, spec), icon: spec.icon, gear: kind === "location" }, (this.sheetStack || []).length ? "close" : "") + '</header><div class="sh-body" tabindex="-1"></div></div>';
+    const sheet = veil.querySelector(".cc-sheet"); this.sheetArt(kind);
     const body = veil.querySelector(".sh-body");
     veil.querySelector('.x[data-act="dismiss"]').focus({ preventScroll: true });
     this.sheetEnter(veil, wasOpen || !!options.fromStack);
@@ -3369,7 +3336,9 @@ class ControlCenter extends HTMLElement {
         if (!this.histPrefLoaded) { this.histPrefLoaded = true; await this.restorePreference("history"); if (!this.sheetOpen || this.sheetKind !== kind) return; this.period = "week"; this.periodOffset = 0; }
       }
       if (this.rangeKey() !== shown) this.load({ silent: true, period: true });
-      this.energy = { tab, location: "", sort: "newest", rows: [], more: false, next: null, page: null, loading: true, error: "" }; this.paintEnergy(); await this.loadSessions(); return;
+      this.energy = { tab, location: "", sort: "newest", rows: [], more: false, next: null, page: null, loading: true, error: "" }; this.paintEnergy();
+      if ((tab === "fuel") !== (kind === "fuel")) { this.sheetHead(null); this.shadowRoot.querySelector('.cc-sheet .x[data-act="dismiss"]')?.focus({ preventScroll: true }); }
+      await this.loadSessions(); return;
     }
     if (this.nativeKinds().includes(kind)) {
       try { await this.mountNative(kind, body, sheet, options); }
@@ -3380,7 +3349,7 @@ class ControlCenter extends HTMLElement {
        is the same Alert Center limited to its Quiet hours section: one model, one draft, one validation and one save. */
     if (kind === "alerts" || kind === "quiet") {
       try {
-        const handle = await (await import("./companion-alert-center.js?v=2.1.3&rev=20261219-02")).mountAlertCenter(this, body, sheet, kind === "quiet" ? { ...options, only: "quiet", onSaved: () => { if (this.sheetOpen && this.sheetKind === "quiet") this.closeSheet(); } } : options);
+        const handle = await (await import("./companion-alert-center.js?v=2.1.4&rev=20261225-13")).mountAlertCenter(this, body, sheet, kind === "quiet" ? { ...options, only: "quiet", onSaved: () => { if (this.sheetOpen && this.sheetKind === "quiet") this.closeSheet(); } } : options);
         if (!this.sheetOpen || this.sheetKind !== kind) { handle?.destroy?.(); return; }
         this.sheetHandle = handle;
       } catch (error) { body.innerHTML = '<p role="alert">' + escape(this.UI?.tError?.(error?.message) || error?.message || String(error)) + '</p>'; }
@@ -3399,7 +3368,7 @@ class ControlCenter extends HTMLElement {
     if (kind === "charger-setup") body.insertAdjacentHTML("beforeend", '<div class="canon-note"><span>' + escape(this.t("The charge target has its own editor.")) + '</span>' + this.link("open:charge", this.t("Charge target"), "mdi:arrow-top-right") + this.diagLink("charger") + '</div>');
     const croot = holder.attachShadow({ mode: "open" });
     const href = this.page?.shadowRoot?.querySelector('link[rel=stylesheet]')?.href || "/deepal_companion/frontend/companion-panel.css" + new URL(import.meta.url).search;
-    croot.innerHTML = '<link rel="stylesheet" href="' + escape(href) + '"><style>' + sheetLoaderCss() + '.stage{display:block;min-width:0;border:0;background:transparent;padding:0}' + (kind === "charger-setup" ? '.cl .cl-tile{display:none!important}.cl .cl-box{grid-template-columns:minmax(0,1fr)!important}' : '') + (kind === "maintenance" ? '.stage,.mt:has(.ed),.mt-root:has(>.ed){display:flex;flex-direction:column;flex:1 0 auto}.mt .ed{display:flex;flex-direction:column;flex:1 0 auto}.mt .ed>*{flex:none}.mt .ed>.ed-foot{margin-top:auto;box-shadow:none}' : '') + (kind === "diagnostics" ? '.health-verdict,.health-tiles,.health-actions{display:none!important}' : '') + (kind === "card" ? STUDIO_CSS : '') + (kind === "sessions" ? '.archive>.page-head{display:none}.archive{margin:0}' : '') + (kind === "battery-history" ? '.history-line-card{margin:0}' : '') + (kind === "data" ? '.data-mgmt.box{border:0;padding:0;margin:0;background:transparent;box-shadow:none}.dm-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}.dm-item{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--ds-line,var(--divider-color));border-radius:14px;background:var(--cp-block-bg,transparent)}.dm-item>ha-icon{--mdc-icon-size:22px;flex:none;color:var(--secondary-text-color)}.dm-item>div{flex:1 1 auto;min-width:0;display:grid;gap:3px}.dm-item strong{font-size:14px}.dm-item small{font-size:12px;line-height:1.45;color:var(--secondary-text-color)}.dm-item button{flex:none;min-height:40px;min-width:92px}.dm-note{font-size:12px;color:var(--secondary-text-color);margin:12px 2px 0}@media(max-width:520px){.dm-item{flex-wrap:wrap}.dm-item>div{flex:1 1 calc(100% - 40px)}.dm-item button{flex:1 1 100%;margin-left:34px}}' : '') + '</style>';
+    croot.innerHTML = '<link rel="stylesheet" href="' + escape(href) + '"><style>' + sheetLoaderCss() + (this.UI?.kit?.css || "") + '.stage{display:block;min-width:0;border:0;background:transparent;padding:0}' + (kind === "maintenance" ? '.stage,.mt:has(.ed),.mt-root:has(>.ed){display:flex;flex-direction:column;flex:1 0 auto}.mt .ed{display:flex;flex-direction:column;flex:1 0 auto}.mt .ed>*{flex:none}.mt .ed>.ed-foot{margin-top:auto;box-shadow:none}' : '') + (kind === "diagnostics" ? '.health-verdict,.health-tiles,.health-actions{display:none!important}' : '') + (kind === "card" ? STUDIO_CSS : '') + (kind === "sessions" ? '.archive>.page-head{display:none}.archive{margin:0}' : '') + (kind === "battery-history" ? '.history-line-card{margin:0}' : '') + (kind === "data" ? '.data-mgmt>.dk-lab:first-child{margin-top:0}' : '') + '</style>';
     const stage = document.createElement("section"); stage.className = "stage"; croot.append(stage);
     this.canonRoot = croot;
     try {
@@ -3429,7 +3398,7 @@ class ControlCenter extends HTMLElement {
   /* From the drag: a drifting tap on X closes like X; a flick closes the top window, but never an editor with unsaved work. */
   dismissSheet(how) {
     if (how === "close") { this.closeSheet(false, false, true); return true; }
-    if (this.sheetBack || this.sheetHandle?.dirty || this.sheetHandle?.busy) return false;
+    if (this.sheetBack || this.unsaved() || this.editor?.busy || this.sheetHandle?.busy) return false;
     this.closeSheet(); return true;
   }
   /* The period the Overview shows, put aside while the Energy workspace uses its own. */
@@ -3520,56 +3489,62 @@ class ControlCenter extends HTMLElement {
      zone; below it what the car itself reports. Only what the Deepal plan supports: one daily window. */
   planEditorMarkup(ed) {
     const ctl = this.planCtl, q = ed.draft, locked = ctl.planLocked(), denied = !this.planCan(), dis = locked || denied ? " disabled" : "";
-    const toMin = this.UI.toMinutes;
-    const open = ctl.planEndless(q), a = toMin(q.start), b = q.full || open ? (a === null ? null : (a + 480) % 1440) : toMin(q.end);
-    const seg = (x, y) => '<i style="left:' + (x / 14.4).toFixed(2) + '%;width:' + ((y - x) / 14.4).toFixed(2) + '%"></i>';
-    const bar = a === null || b === null ? "" : a <= b ? seg(a, b) : seg(0, b) + seg(a, 1440);
-    const tz = (ctl.deps.obj("time.charge_schedule_start") || {}).attributes?.time_zone;
-    const sub = ctl.planSub(q);
-    const plan = this.data.plan || {}, mismatch = plan.mismatch;
-    return '<div class="pe">' + (locked ? '<p class="pe-lock">' + this.icon("mdi:lock-outline") + escape(this.t("This plan was set in the Deepal app or in the car. Turn it off there first, then set it here.")) + '</p>' : denied ? '<p class="pe-lock" data-plan-denied>' + this.icon("mdi:lock-outline") + escape(this.t("You do not have permission to change the charge plan.")) + '</p>' : "")
-      + '<div class="pe-card"><span class="se-ico pe-ico">' + this.icon("mdi:calendar-clock") + '</span><span class="pe-t"><strong>' + escape(this.t("Scheduled charging")) + '</strong><small data-pe-sub>' + escape(sub) + '</small></span>' + this.switchMarkup("pl-on", this.t("Scheduled charging"), q.on, !!dis) + '</div>'
-      + '<div class="pe-two' + (q.on ? "" : " off") + '"><label class="se-tile"><span><small>' + escape(this.t("Start")) + '</small><input type="time" data-ed="pl-start" value="' + escape(q.start || "") + '"' + dis + '></span></label>'
-      + '<div class="se-tile pe-end"><small>' + escape(this.t("End")) + '</small><div class="pe-endrow">' + (q.full ? '<b class="pe-full">' + this.icon("mdi:battery-charging-high") + escape(this.t("Until full")) + '</b>' : '<input type="time" data-ed="pl-end" value="' + escape(q.end || "") + '"' + dis + '>')
-      + ('<button type="button" class="pe-fullbtn" data-ed-set="pl-full" data-v="' + (q.full ? 0 : 1) + '" aria-pressed="' + !!q.full + '"' + dis + '>' + escape(this.t("Until full")) + '</button>') + '</div></div></div>'
-      + '<div class="pe-bar' + (q.on ? "" : " off") + '" aria-hidden="true">' + bar + ((q.full || open) && a !== null ? '<em style="left:' + (((a + 480) % 1440) / 14.4).toFixed(2) + '%"></em>' : "") + '</div><div class="qbar-k pe-k2">' + ['00:00','06:00','12:00','18:00','00:00'].map(v => '<span>' + escape(this.clockValue(v)) + '</span>').join('') + '</div>'
-      + (q.full || open ? '<p class="note">' + escape(this.t("No end time: the car charges until the battery is full.")) + '</p>' : "")
-      + (tz ? '<p class="pe-tz">' + this.icon("mdi:information-outline") + escape(this.t("Car time zone") + ": " + tz) + '</p>' : "")
-      + (mismatch ? '<div class="banner"><ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon><span>' + escape(this.t("The car and Companion disagree whether the plan is on or off.")) + '</span></div>' : "")
-      + '<p class="note">' + escape(this.t("The charge target is separate: it sets where charging stops, the plan sets when it starts.")) + '</p>' + this.diagRow("plan", "What the car reports and what Companion sent") + '</div>';
+    const K = this.UI.kit, tz = (ctl.deps.obj("time.charge_schedule_start") || {}).attributes?.time_zone;
+    const time = (label, key, icon, value) => K.time({ icon: this.icon(icon), label: this.t(label), text: this.clockValue(value), value, attrs: { "data-ed": key }, disabled: !!dis });
+    return '<div class="dk pe">' + (locked ? '<p class="pe-lock">' + this.icon("mdi:lock-outline") + escape(this.t("This plan was set in the Deepal app or in the car. Turn it off there first, then set it here.")) + '</p>' : denied ? '<p class="pe-lock" data-plan-denied>' + this.icon("mdi:lock-outline") + escape(this.t("You do not have permission to change the charge plan.")) + '</p>' : "")
+      + ctl.planDial(q, this.icon("mdi:lightning-bolt"))
+      + '<div class="dk-two">' + time("Start", "pl-start", "mdi:play-circle-outline", q.start) + (q.full ? '<div class="dk-tile pe-full"><small>' + this.icon("mdi:stop-circle-outline") + escape(this.t("End")) + '</small><b>' + escape(this.t("Until full")) + '</b></div>' : time("End", "pl-end", "mdi:stop-circle-outline", q.end)) + '</div><div class="dk-why" data-plan-why role="status">' + ctl.planWhyBox(q) + '</div>'
+      + K.list([K.row({ icon: this.icon("mdi:calendar-clock"), tone: "charge", title: this.t("Scheduled charging"), sub: ctl.planSub(q), subAttrs: { "data-pe-sub": true }, end: this.switchMarkup("pl-on", this.t("Scheduled charging"), q.on, !!dis) }),
+        K.row({ tag: "button", icon: this.icon("mdi:battery-charging-high"), tone: "charge", title: this.t("Until full"), sub: this.t("No end time"), end: K.sw(), attrs: { role: "switch", "aria-checked": String(!!q.full), "data-ed-set": "pl-full", "data-v": q.full ? 0 : 1, "data-focus-key": "pl-full", disabled: !!dis } })])
+      + K.list(this.planReport())
+      + K.note(this.t("The charge target is separate: it sets where charging stops, the plan sets when it starts.") + (tz ? " " + this.t("Car time zone") + ": " + tz + "." : "")) + '</div>';
   }
+  /* What the car reports, asked again for the open plan editor. "plan_read" (when it opens) also reads the car's list now, so a
+     change made in the Deepal app or in the car shows within seconds; it sends no command and does not wake the car. */
+  async planReload(op) {
+    const ed = this.editor; let view;
+    try { view = await this.req(op, {}); } catch (_) { return; } /* an older backend: what was loaded before stays */
+    if (this.destroyed || !view || this.editor !== ed) return;
+    this.data.plan = view; if (this.planCtl) this.planCtl.access = view.access;
+    if (!ed.busy && !this.planTyping()) this.paintEditor();
+  }
+  planTyping() { return !!this.shadowRoot.querySelector('.cc-sheet input[type="time"]:focus'); }
+  /* The panel calls this with every Home Assistant update: an open plan editor follows the car until the person changes something
+     (the same rule as the vehicle card: CompanionCharging.planNews). */
+  hassChanged() {
+    const ed = this.editor; if (ed?.kind !== "plan" || ed.busy || !this.sheetOpen || !this.planCtl) return;
+    const news = this.planCtl.planNews(ed.draft, ed.seen, this.planTyping()); if (!news) return;
+    ed.start = ed.seen.car; /* unsaved is what differs from the car as it is now */
+    if (news === "paint") { ed.error = ""; this.paintEditor(); } else this.applyState();
+    this.planReload("plan_debug_get");
+  }
+  /* What the car itself reports, as one line per plan, and the way to its diagnostics. Shared by the editor and the read-only view. */
+  planReport() {
+    const K = this.UI.kit, plan = this.data.plan || {}, plans = plan.plans || [], active = plan.active || [], view = plan.plan || null;
+    const word = plan.pending ? "Waiting for the car" : plan.mismatch ? "Differs" : plans.length ? "Verified" : "Not reported";
+    const pill = on => K.pill(this.t(on ? "On" : "Off"), { tag: "span", tone: on ? "ok" : "" });
+    const line = item => [(this.clockValue(item.start) || "?") + " – " + (item.end ? this.clockValue(item.end) : (view?.full_supported ? this.t("Until full") : this.t("No end reported"))), (item.days || []).map(day => this.t(DOW[day] || "")).filter(Boolean).join(", "), this.t(word)].filter(Boolean).join(" · ");
+    const rows = plan.available === false || !this.data.plan ? [] : plans.length
+      ? plans.map((item, i) => K.row({ icon: this.icon("mdi:car-electric-outline"), tone: plan.mismatch ? "warn" : "charge", title: this.t("The car's plan") + (plans.length > 1 ? " " + (i + 1) : ""), sub: line(item), end: pill(active.includes(item.id)), attrs: { "data-plan-report": true } }))
+      : [K.row({ icon: this.icon("mdi:car-electric-outline"), tone: "neutral", title: this.t("The car's plan"), sub: this.t(plan.pending ? "Waiting for the car" : "The car reports no plan."), end: plan.pending ? "" : K.value(this.t("Not reported")), attrs: { "data-plan-report": true } })];
+    const warn = text => K.row({ icon: this.icon("mdi:alert-outline"), tone: "warn", title: this.t(text), attrs: { role: "note" } });
+    return [...rows, plan.mismatch ? warn("The car and Companion disagree whether the plan is on or off.") : "",
+      (plan.mismatch_fields || []).includes("until_full") ? warn("The Until full switch and the car's plan disagree.") : "",
+      (plan.requested_differs || []).length ? warn("The car's plan differs from what Companion last asked for.") : "",
+      K.row({ tag: "button", icon: this.icon("mdi:heart-pulse"), tone: "health", title: this.t("Diagnostics"), sub: this.t("What the car reports and what Companion sent"), end: K.chev(), attrs: { "data-act": "diag:plan" } })].filter(Boolean);
+  }
+  /* The plan without its three entities: the same window, read only, and where to choose them. */
   planMarkup() {
     const plan = this.data.plan;
-    if (!plan) return '<p class="note">' + escape(this.t("The charge plan could not be read.")) + '</p>';
-    if (plan.available === false) return '<div class="ed-card"><p class="note">' + escape(this.t("This car does not report a charge plan.")) + '</p></div>';
-    const toMin = this.UI.toMinutes;
-    const bar = (start, end, on) => {
-      const a = toMin(start), b = toMin(end);
-      if (a === null || b === null || !on) return "";
-      const seg = (x, y) => '<i style="left:' + (x / 14.4).toFixed(2) + '%;width:' + ((y - x) / 14.4).toFixed(2) + '%"></i>';
-      return a <= b ? seg(a, b) : seg(0, b) + seg(a, 1440);
-    };
-    const span = (start, end) => { const a = toMin(start), b = toMin(end); return a !== null && b !== null && b < a ? this.t("Overnight") : ""; };
-    const view = plan.plan || null, times = plan.times || {}, on = view ? view.enabled === true : plan.switch === "on";
-    const noEnd = view && view.until_full === true ? this.t("Until full") : "";
-    const timeBox = (label, value) => '<div class="fld"><span>' + escape(this.t(label)) + '</span><div class="pl-time"><b>' + escape(value ? this.clockValue(value) : "—") + '</b>' + this.icon("mdi:clock-outline") + '</div></div>';
-    const requested = '<div class="ed-card ed-hero"><div class="ed-row"><span><strong>' + escape(this.t("Charge plan")) + '</strong><small>' + escape(this.t("Requested schedule")) + '</small></span><span class="chip" data-tone="' + (on ? "ok" : "") + '">' + escape(on ? this.t("On") : this.t("Off")) + '</span></div>'
-      + '<div class="pl-two">' + timeBox("Start", view?.start || times.start) + timeBox("End", noEnd || view?.end || times.end) + '</div>'
-      + '<div class="qbar pl-q" aria-hidden="true">' + (noEnd ? "" : bar(view?.start || times.start, view?.end || times.end, on)) + '</div><div class="qbar-k">' + ['00:00','06:00','12:00','18:00','00:00'].map(v => '<span>' + escape(this.clockValue(v)) + '</span>').join('') + '</div></div>';
-    const plans = plan.plans || [], active = plan.active || [];
-    const tone = plan.pending ? "" : plan.mismatch ? "warn" : plans.length ? "ok" : "";
-    const label = plan.pending ? this.t("Waiting for the car") : plan.mismatch ? this.t("Differs") : plans.length ? this.t("Verified") : this.t("Not reported");
-    const rows = plans.map(item => {
-      const days = (item.days || []).length ? (item.days || []).map(day => this.t(DOW[day] || "")).join(", ") : "";
-      const extra = [span(item.start, item.end), days].filter(Boolean).join(" · ");
-      return '<div class="ed-row"><span><strong>' + escape((this.clockValue(item.start) || "?") + " – " + (item.end ? this.clockValue(item.end) : (view?.full_supported ? this.t("Until full") : this.t("No end reported")))) + '</strong>' + (extra ? '<small>' + escape(extra) + '</small>' : '') + '</span><span class="chip" data-tone="' + (active.includes(item.id) ? "ok" : "") + '">' + escape(active.includes(item.id) ? this.t("On") : this.t("Off")) + '</span></div>';
-    }).join("");
-    const reported = '<div class="ed-card"><div class="ed-row"><span><strong>' + escape(this.t("Vehicle reported plan")) + '</strong></span><span class="chip" data-tone="' + tone + '">' + escape(label) + '</span></div>'
-      + (rows || '<p class="note">' + escape(this.t("The car reports no plan.")) + '</p>')
-      + (plan.mismatch ? '<div class="banner"><ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon><span>' + escape(this.t("The car and Companion disagree whether the plan is on or off.")) + '</span></div>' : "")
-      + ((plan.mismatch_fields || []).includes("until_full") ? '<div class="banner"><ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon><span>' + escape(this.t("The Until full switch and the car's plan disagree.")) + '</span></div>' : "")
-      + ((plan.requested_differs || []).length ? '<div class="banner"><ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon><span>' + escape(this.t("The car's plan differs from what Companion last asked for.")) + '</span></div>' : "") + '</div>';
-    return requested + reported + '<p class="note">' + escape(this.t("The plan is set by the car. Companion reads it here; change it on the vehicle card so the car stays the single owner.")) + '</p>';
+    if (!plan) return '<p class="note" data-plan-readonly>' + escape(this.t("The charge plan could not be read.")) + '</p>';
+    if (plan.available === false) return '<div class="ed-card" data-plan-readonly><p class="note">' + escape(this.t("This car does not report a charge plan.")) + '</p></div>' + this.UI.kit.list(this.planReport());
+    const K = this.UI.kit, view = plan.plan || null, times = plan.times || {}, on = view ? view.enabled === true : plan.switch === "on";
+    const q = { on, start: String(view?.start || times.start || "").slice(0, 5), end: String(view?.end || times.end || "").slice(0, 5), full: view?.until_full === true };
+    const tile = (label, icon, text) => K.tile({ icon: this.icon(icon), label: this.t(label), text });
+    return '<div class="dk pe" data-plan-readonly>' + (this.planControls()?.planDial(q, this.icon("mdi:lightning-bolt")) || "")
+      + '<div class="dk-two">' + tile("Start", "mdi:play-circle-outline", q.start ? this.clockValue(q.start) : "") + tile("End", "mdi:stop-circle-outline", q.full ? this.t("Until full") : q.end ? this.clockValue(q.end) : "") + '</div>'
+      + K.list(this.planReport())
+      + '<p class="dk-note">' + escape(this.t("Read only: the car's plan switch and times were not found.")) + ' ' + (this.admin() ? '<button type="button" data-act="open:entity-map">' + escape(this.t("Map")) + '</button>' : "") + '</p></div>';
   }
 
   /* ---------- contextual quick editors ----------
@@ -3587,10 +3562,13 @@ class ControlCenter extends HTMLElement {
       /* The plan editor is the vehicle card's own plan logic (CompanionCharging: state, checks and the
          deepal.set_charge_schedule / Until full commands), resolved to this vehicle's entities like the card does. */
       const ctl = this.planControls();
-      if (!ctl || !ctl.planHas()) { body.innerHTML = '<div class="banner" data-tone="info" data-plan-readonly>' + this.icon("mdi:information-outline") + '<span>' + escape(this.t("Editing needs this car's charge schedule switch and its start and end time entities. They were not found, so the plan is shown read only.")) + '</span></div>' + this.planMarkup() + this.diagRow("plan", "What the car reports and what Companion sent"); return; }
+      if (!ctl || !ctl.planHas()) { body.innerHTML = this.planMarkup(); return; }
       this.planCtl = ctl; ctl.access = this.data.plan?.access;
-      this.editor = { kind, draft: { on: ctl.planOn(), start: ctl.planTime("charge_schedule_start"), end: ctl.planTime("charge_schedule_end"), full: ctl.planFull() }, error: "" };
-      sheet.insertAdjacentHTML("beforeend", this.sheetFooter(this.t("Save plan")));
+      const seen = ctl.planSeen();
+      this.editor = { kind, draft: { ...seen.car }, start: seen.car, seen, error: "" };
+      body.addEventListener("focusout", event => { if (event.target?.type === "time") setTimeout(() => this.hassChanged(), 300); }); /* what the car sent while the field was open; later than the tap that left it */
+      sheet.insertAdjacentHTML("beforeend", this.sheetFooter(this.t("Save")));
+      this.planReload("plan_read");
       return this.paintEditor();
     }
     body.innerHTML = '<div class="sk" style="height:180px"></div>';
@@ -3601,7 +3579,7 @@ class ControlCenter extends HTMLElement {
       this.data.charger = charger;
       const start = this.chargeTarget();
       this.editor = { kind, target: start, start, error: "" };
-      sheet.insertAdjacentHTML("beforeend", this.sheetFooter(this.t("Save target")));
+      sheet.insertAdjacentHTML("beforeend", this.sheetFooter(this.t("Save")));
       return this.paintEditor();
     }
     /* schedules, a single schedule and protection share the preconditioning snapshot; the comfort icons and level steps
@@ -3618,12 +3596,13 @@ class ControlCenter extends HTMLElement {
     if (kind === "comfort") {
       const start = { temperature: Number(config.default_temperature ?? 22), duration: Number(config.default_duration ?? 15), comfort: { ...(config.manual_comfort || {}) } };
       this.editor = { kind, draft: structuredClone(start), start, error: "" };
-      sheet.insertAdjacentHTML("beforeend", this.sheetFooter(this.t("Save defaults")));
+      sheet.insertAdjacentHTML("beforeend", this.sheetFooter(this.t("Save")));
       return this.paintEditor();
     }
     if (kind === "protection") {
       const battery = config.battery || {};
       this.editor = { kind, battery: { ...battery }, adv: { max_attempts: config.max_attempts, retry_delay: config.retry_delay, verify_timeout: config.verify_timeout }, open: !!options.advanced, error: "" };
+      this.editor.was = JSON.stringify([this.editor.battery, this.editor.adv]);
       sheet.insertAdjacentHTML("beforeend", this.sheetFooter(this.t("Apply")));
       return this.paintEditor();
     }
@@ -3631,13 +3610,20 @@ class ControlCenter extends HTMLElement {
   paintEditor() {
     const body = this.shadowRoot.querySelector(".cc-sheet .sh-body"); const ed = this.editor;
     if (!body || !ed) return;
-    const keep = body.scrollTop;
+    const keep = body.scrollTop, focus = this.focusMark(body);
     const html = ed.kind === "charge" ? this.chargeEditorMarkup(ed) : ed.kind === "schedules" ? this.schedulesMarkup() : ed.kind === "schedule-edit" ? this.scheduleEditorMarkup(ed) : ed.kind === "protection" ? this.protectionMarkup(ed) : ed.kind === "comfort" ? this.comfortDefaultsMarkup(ed) : ed.kind === "plan" ? this.planEditorMarkup(ed) : "";
     body.innerHTML = html + (ed.error ? '<p class="ed-err" role="alert">' + escape(ed.error) + '</p>' : "");
     if (ed.kind === "schedules") this.mountClimateNow(body);
     if (ed.kind === "schedule-edit") this.bindIntelligentRange(body);
     body.scrollTop = keep;
+    if (focus) body.querySelector(focus)?.focus?.({ preventScroll: true });
+    if (ed.error) body.querySelector(".ed-err")?.scrollIntoView?.({ block: "nearest" });
     this.applyState();
+  }
+  /* The control that has the focus, as a selector that finds the same control again after an editor was painted anew. */
+  focusMark(body) {
+    const el = this.shadowRoot.activeElement; if (!el || !body.contains(el)) return "";
+    return ["act", "ed", "edSet", "edDay", "edStep", "edComfort", "edCmf", "toggle", "v"].filter(key => el.dataset?.[key] !== undefined).map(key => "[data-" + key.replace(/[A-Z]/g, c => "-" + c.toLowerCase()) + '="' + CSS.escape(el.dataset[key]) + '"]').join("");
   }
   applyState() {
     const ed = this.editor; if (!ed) return;
@@ -3654,7 +3640,7 @@ class ControlCenter extends HTMLElement {
     const sheetKind = this.sheetKind, record = this.pcNow = { host, handle: null };
     slot.replaceWith(host);
     try {
-      const module = await import("./companion-precondition.js?v=2.1.3&rev=20261219-02");
+      const module = await import("./companion-precondition.js?v=2.1.4&rev=20261225-13");
       if (this.pcNow !== record || !this.sheetOpen || this.sheetKind !== sheetKind) return;
       const UI = this.UI;
       record.handle = module.mountPrecondition(inner, { request: (op, data) => this.req(op, data), t: UI.t, loaderHtml: UI.loaderHtml, loaderCss: sheetLoaderCss(), mode: "quick", admin: this.admin(), notify: (message, error) => this.page.status?.(message, error ? "error" : "success"), getHass: () => this.hass, onMore: null });
@@ -3672,7 +3658,7 @@ class ControlCenter extends HTMLElement {
       segs += '<rect class="sr-seg' + (lit ? ' on' : '') + '" x="' + (cx - 4.2) + '" y="' + (cx - r - 13) + '" width="8.4" height="26" rx="3.2" transform="rotate(' + (i * 360 / N).toFixed(2) + ' ' + cx + ' ' + cx + ')" style="--o:' + (lit ? (0.55 + 0.45 * i / N).toFixed(2) : 1) + '"></rect>';
     }
     return '<div class="sr" data-on="' + on + '" role="img" aria-label="' + escape(on ? this.t("Configured target") + " " + this.n(value, 0) + "%" : this.t("No charging target set")) + '"><svg viewBox="0 0 240 240" aria-hidden="true">' + segs + '</svg>'
-      + '<div class="sr-mid">' + this.icon("mdi:battery-charging-outline") + '<b>' + (on ? this.n(value, 0) + '<i>%</i>' : escape(this.t("Off"))) + '</b><span>' + escape(on ? this.t("Configured target") : this.t("No charging target set")) + '</span></div></div>';
+      + '<div class="sr-mid">' + this.icon("mdi:battery-charging-outline") + '<b>' + (on ? this.n(value, 0) + '<i>%</i>' : escape(this.t("None"))) + '</b><span>' + escape(this.t("Target")) + '</span></div></div>';
   }
   chargeInfo(target) {
     const snapshot = this.data.charger || {}, config = snapshot.config || {}, phase = snapshot.phase || "off";
@@ -3690,7 +3676,7 @@ class ControlCenter extends HTMLElement {
     const snapshot = this.data.charger || {}, config = snapshot.config || {};
     const phase = snapshot.phase || "off";
     const avail = phase === "unavailable" ? [this.t("Charger unavailable"), "warn"] : phase === "failed" ? [this.t("Could not stop the charger"), "bad"] : !config.device_id && !config.control ? [this.t("No charger configured"), "off"] : [this.t("Charger available"), "ok"];
-    const modeText = { off: this.t("Off"), dry: this.t("Dry run"), live: this.t("Live") }[config.mode || "off"] || this.t("Off");
+    const modeText = { off: this.t("Off"), dry: this.t("Dry run"), live: this.t("Live ").trim() }[config.mode || "off"] || this.t("Off");
     const range = this.targetRange(), target = ed.target, legacy = this.chargeTargetLegacy(target);
     /* The slider is for a new canonical save: Off has its own stop below the lowest target (so it never looks like a
        50 % target), a legacy value starts at the next standard step; the ring and the number keep showing the stored
@@ -3698,14 +3684,14 @@ class ControlCenter extends HTMLElement {
     const ui = window.__DEEPAL_COMPANION_UI, pos = ui.chargeTargetSliderValue(target, range), offPos = ui.chargeTargetOffPos(range);
     /* five equal presets: Off/70/80/90, and the full target or a canonical custom value being set */
     const custom = !legacy && target > 0 && ![70, 80, 90, range.max].includes(target) ? target : range.max;
-    const presets = [[0, this.t("Off")], [70, "70%"], [80, "80%"], [90, "90%"], [custom, this.n(custom, 0) + "%"]];
+    const presets = [[0, this.t("None")], [70, "70%"], [80, "80%"], [90, "90%"], [custom, this.n(custom, 0) + "%"]];
     const info = this.chargeInfo(target), dis = this.admin() ? "" : " disabled";
     /* Keep the revision of this module on the art URL: without it a changed image stays cached for 31 days. */
     const art = new URL("./images/control-center/charge-target-bg.webp" + new URL(import.meta.url).search, import.meta.url).href;
     this.shadowRoot.querySelector('.cc-sheet[data-kind="charge"]')?.style.setProperty("--ct-art", 'url("' + art + '")');
     return '<div class="ct" data-avail="' + avail[1] + '" data-mode="' + escape(config.mode || "off") + '" title="' + escape(avail[0] + " · " + this.t("{0} mode", modeText)) + '"><div class="ct-gauge ed-gauge">' + this.segRing(target) + '</div>'
-      + '<div class="ct-lim"><span>' + escape(this.t("Charge target")) + '</span><b data-ct-val>' + (target > 0 ? this.n(target, 0) + "%" : escape(this.t("Off"))) + '</b></div>'
-      + '<input class="rng ct-rng" type="range" min="' + offPos + '" max="' + range.max + '" step="1" data-ed="target" data-off="' + String(target === range.off) + '" value="' + pos + '" aria-label="' + escape(this.t("Charge target")) + '" aria-valuetext="' + escape(target > 0 ? this.n(target, 0) + "%" : this.t("Off")) + '"' + dis + ' style="--p:' + this.targetFill(pos, range) + '%">'
+      + '<div class="ct-lim"><span>' + escape(this.t("Charge target")) + '</span><b data-ct-val>' + (target > 0 ? this.n(target, 0) + "%" : escape(this.t("None"))) + '</b></div>'
+      + '<input class="rng ct-rng" type="range" min="' + offPos + '" max="' + range.max + '" step="1" data-ed="target" data-off="' + String(target === range.off) + '" value="' + pos + '" aria-label="' + escape(this.t("Charge target")) + '" aria-valuetext="' + escape(target > 0 ? this.n(target, 0) + "%" : this.t("None")) + '"' + dis + ' style="--p:' + this.targetFill(pos, range) + '%">'
       + '<div class="seg ct-presets" role="group" aria-label="' + escape(this.t("Presets")) + '">' + presets.map(([value, label]) => '<button type="button" data-ed-set="target" data-v="' + value + '" aria-pressed="' + String(target === value || (!target && !value)) + '"' + dis + '>' + escape(label) + '</button>').join("") + '</div>'
       + '<p class="ct-info" data-tone="' + info[1] + '">' + this.icon(info[1] === "ok" || info[1] === "off" ? "mdi:information-outline" : "mdi:alert-outline") + '<span data-ct-info>' + escape(info[0]) + '</span></p>'
       + (legacy ? '<p class="note" data-ct-legacy>' + escape(this.t("Stored target {0}% from an earlier version is still used. Choose a value from 50 to 100 % to change it.", this.n(target, 0))) + '</p>' : "")
@@ -3725,9 +3711,9 @@ class ControlCenter extends HTMLElement {
       const days = item.repeat === "once" ? [] : (item.days || []);
       const big = item.enabled;
       return '<article class="sc" data-on="' + item.enabled + '"><div class="sc-top"><strong>' + escape(item.name || this.t("Schedule")) + intelligentMark(item, { master: config.scheduling_enabled === true, t: (k, ...a) => this.t(k, ...a) }) + '</strong>' + this.switchMarkup("sched:" + item.id, item.name || this.t("Schedule"), item.enabled, busy || !admin) + '</div>'
-        + (big ? '<div class="nr-main"><div><b class="nr-time">' + escape(item.time || "–") + '</b><small>' + escape([this.t(item.mode === "ready_by" ? "Ready by" : "Start"), this.recurrence(item), next ? this.dayLabel(next * 1000) : ""].filter(Boolean).join(" · ")) + '</small></div></div>'
+        + (big ? '<div class="nr-main"><div><b class="nr-time">' + escape(this.clockValue(item.time) || "–") + '</b><small>' + escape([this.t(item.mode === "ready_by" ? "Ready by" : "Start"), this.recurrence(item), next ? this.dayLabel(next * 1000) : ""].filter(Boolean).join(" · ")) + '</small></div></div>'
           + (days.length ? '<div class="wd">' + DOW.map((label, i) => '<span data-on="' + days.includes(i) + '">' + escape(this.t(label).slice(0, 1)) + '</span>').join("") + '</div>' : "")
-          : '<small class="sc-sub">' + escape([item.time, this.recurrence(item)].filter(Boolean).join(" · ")) + '</small>')
+          : '<small class="sc-sub">' + escape([this.clockValue(item.time), this.recurrence(item)].filter(Boolean).join(" · ")) + '</small>')
         + '<div class="sc-foot"><span>' + escape((item.intelligent?.enabled ? (item.intelligent.strategy === "auto" ? "" : this.t(item.intelligent.strategy === "heat" ? "Heat" : "Cool") + " · ") + this.n(item.intelligent.target, 1) : this.n(item.temperature, 1)) + " °C · " + this.t("{0} min", this.n(item.duration, 0))) + '</span>' + (admin ? '<button type="button" class="lnk" data-act="sched-edit:' + escape(item.id) + '"><span>' + escape(this.t("Edit")) + '</span>' + this.icon("mdi:pencil-outline") + '</button>' : "") + '</div></article>';
     };
     const protect = config.battery || {};
@@ -3735,9 +3721,9 @@ class ControlCenter extends HTMLElement {
        checks), shown only in this list, never inside a schedule draft; below the list, the last runs in one line each. */
     const KIND = { start_confirmed: ["mdi:play-circle-outline", "Started", "ok"], stop_confirmed: ["mdi:stop-circle-outline", "Stopped", ""], start_blocked: ["mdi:shield-alert-outline", "Start blocked", "warn"], schedule_skipped: ["mdi:debug-step-over", "Schedule skipped", "warn"], schedule_missed: ["mdi:clock-alert-outline", "Schedule missed", "warn"], start_error: ["mdi:alert-circle-outline", "Start failed", "bad"], stop_error: ["mdi:alert-circle-outline", "Stop failed", "bad"], auto_shutdown: ["mdi:timer-off-outline", "Stopped automatically", ""], intelligent_activated: ["mdi:creation-outline", "Intelligent climate", "ok"], intelligent_skipped: ["mdi:creation-outline", "Skipped: cabin temperature within comfort interval", ""], battery_stop: ["mdi:battery-alert-variant-outline", "Stopped by battery protection", "warn"] };
     const runs = (data.history || []).filter(item => KIND[item.kind]).slice(0, 5);
-    const history = '<div class="ed-card cl-hist"><h4>' + escape(this.t("Recent runs")) + '</h4>' + (runs.length ? runs.map(item => { const [icon, label0, tone] = KIND[item.kind]; const label = item.kind.startsWith("intelligent_") ? (INTEL_LABEL[item.reason] || label0) : label0; const name = (config.schedules || []).find(sc => sc.id === item.schedule_id)?.name; return '<div class="ed-row" data-kind="' + escape(item.kind) + '"><span class="cl-hrow">' + this.icon(icon) + '<span><strong>' + escape(this.t(label)) + '</strong><small>' + escape([this.when(Number(item.time) * 1000), name || (item.source === "schedule" ? this.t("Schedule") : item.source ? this.t("Manual") : "")].filter(Boolean).join(" · ")) + '</small></span></span>' + (tone ? '<span class="chip" data-tone="' + tone + '">' + escape(this.t(tone === "ok" ? "OK" : tone === "bad" ? "Problem" : "Warning")) + '</span>' : "") + '</div>'; }).join("") : '<p class="note">' + escape(this.t("No runs yet.")) + '</p>') + '</div>';
+    const history = '<div class="ed-card cl-hist"><h4>' + escape(this.t("Recent runs")) + '</h4>' + (runs.length ? runs.map(item => { const [icon, label0, tone] = KIND[item.kind]; const label = item.kind.startsWith("intelligent_") ? (INTEL_LABEL[item.reason] || label0) : label0; const name = (config.schedules || []).find(sc => sc.id === item.schedule_id)?.name; return '<div class="ed-row" data-kind="' + escape(item.kind) + '"><span class="cl-hrow">' + this.icon(icon) + '<span><strong>' + escape(this.t(label)) + '</strong><small>' + escape([this.when(Number(item.time) * 1000), name || (item.source === "schedule" ? this.t("Schedule") : item.source === "departure" ? this.t("Departure") : item.source ? this.t("Manual") : "")].filter(Boolean).join(" · ")) + '</small></span></span>' + (tone ? '<span class="chip" data-tone="' + tone + '">' + escape(this.t(tone === "ok" ? "OK" : tone === "bad" ? "Problem" : "Warning")) + '</span>' : "") + '</div>'; }).join("") : '<p class="note">' + escape(this.t("No runs yet.")) + '</p>') + '</div>';
     return '<div class="cl-now" data-pc-now></div><div class="ed-card"><div class="ed-row"><span><strong>' + escape(this.t("Scheduled preconditioning")) + '</strong><small>' + escape(this.t("Master switch")) + '</small></span>' + this.switchMarkup("sched-master", this.t("Scheduled preconditioning"), config.scheduling_enabled === true, busy || !admin) + '</div>'
-      + '<div class="ed-row ed-sep"><span class="note">' + escape(this.t(on === 1 ? "{0} enabled schedule" : "{0} enabled schedules", on)) + '</span>' + (admin && list.length < 20 ? '<button type="button" class="btn1 sm" data-act="sched-new">' + this.icon("mdi:plus") + '<span>' + escape(this.t("New schedule")) + '</span></button>' : "") + '</div>'
+      + '<div class="ed-row ed-sep"><span class="note">' + escape(this.t("Active: {0}", on)) + '</span>' + (admin && list.length < 20 ? '<button type="button" class="btn1 sm" data-act="sched-new">' + this.icon("mdi:plus") + '<span>' + escape(this.t("New schedule")) + '</span></button>' : "") + '</div>'
       + (list.length ? '<div class="sc-list">' + list.map(card).join("") + '</div>' : '<div class="empty">' + this.icon("mdi:calendar-blank-outline") + '<span>' + escape(this.t("No schedules yet.")) + '</span></div>')
       + '</div>'
       + '<button type="button" class="ed-link" data-act="open:protection">' + this.icon(protect.enabled ? "mdi:shield-check-outline" : "mdi:shield-off-outline", "lead") + '<span><strong>' + escape(this.t("Battery protection")) + '</strong><small>' + escape(protect.enabled ? this.n(protect.min_soc, 0) + "% · " + this.t("Active") : this.t("Off")) + '</small></span>' + this.icon("mdi:chevron-right") + '</button>'
@@ -3747,7 +3733,7 @@ class ControlCenter extends HTMLElement {
   }
   async loadComfort() {
     if (this.comfortIcons) return;
-    try { const mod = await import("./companion-precondition.js?v=2.1.3&rev=20261219-02"); this.comfortIcons = mod.COMFORT_ICON_SVG; this.cycleComfort = mod.cycleComfortLevel; }
+    try { const mod = await import("./companion-precondition.js?v=2.1.4&rev=20261225-13"); this.comfortIcons = mod.COMFORT_ICON_SVG; this.cycleComfort = mod.cycleComfortLevel; }
     catch (_) { this.comfortIcons = {}; } /* without the module the editor still works, the buttons only lose their glyphs */
   }
   openSchedule(item) {
@@ -3769,56 +3755,83 @@ class ControlCenter extends HTMLElement {
       sheet.dataset.kind = "schedule-edit";
       sheet.dataset.size = "task"; sheet.closest(".cc-veil").dataset.size = "task";
       const sp = this.sheetSpec("schedule-edit"); this.sheetHeadPlain({ title: this.t(item ? "Edit schedule" : "New schedule"), subtitle: this.t(sp.subtitle), icon: sp.icon });
+      this.sheetArt("schedule-edit");
       sheet.querySelector(".sh-foot")?.remove();
-      sheet.insertAdjacentHTML("beforeend", this.sheetFooter(this.t("Save schedule"), item ? '<button type="button" class="btn2 danger icon-btn" data-act="sched-delete" aria-label="' + escape(this.t("Delete")) + '" title="' + escape(this.t("Delete")) + '">' + this.icon("mdi:trash-can-outline") + '</button>' : ""));
+      sheet.insertAdjacentHTML("beforeend", this.sheetFooter(this.t("Save"), item ? '<button type="button" class="btn2 danger icon-btn" data-act="sched-delete" aria-label="' + escape(this.t("Delete")) + '" title="' + escape(this.t("Delete")) + '">' + this.icon("mdi:trash-can-outline") + '</button>' : ""));
       sheet.querySelector(".sh-body").scrollTop = 0;
     }
     this.paintEditor();
   }
-  /* Schedule editor: Ready by / Start at, the time, Once (a date) or Repeat (weekdays), cabin temperature with a stepper and
-     a cool-to-warm slider, duration, the car's own graphical seat and steering-wheel controls and the enable switch. The
-     backend's ranges stay: 18–32 °C in 0.5 steps, 1 to the car's maximum minutes. */
+  /* Schedule editor: the time large on top, Ready by / Start at, the days, and one line for everything else that opens where
+     it stands: temperature, duration, the car's seat and steering-wheel controls, Intelligent Climate, Repeat or Once, the
+     name. The backend's ranges stay: 18–32 °C in 0.5 steps, 1 to the car's maximum minutes. While Intelligent Climate is on,
+     the temperature is its cabin target (the schedule's own temperature stays stored and is used again without it). */
   scheduleEditorMarkup(ed) {
-    const s = ed.draft, data = this.data.precondition || {};
-    const once = s.repeat === "once";
-    const days = s.days || [];
-    const temp = Number(s.temperature), dur = Number(s.duration);
-    const max = Number(data.max_minutes) || 15;
-    const tPct = ((Math.min(32, Math.max(18, temp)) - 18) / 14 * 100).toFixed(1), dPct = ((Math.min(max, Math.max(1, dur)) - 1) / Math.max(1, max - 1) * 100).toFixed(1);
-    const comfort = this.comfortMarkup(s.comfort || {}, data.comfort_options);
-    const seg = (field, items, cur) => '<div class="seg se-seg" role="group">' + items.map(([v, l, ic]) => '<button type="button" data-ed-set="' + field + '" data-v="' + v + '" aria-pressed="' + String(cur === v) + '">' + (ic ? this.icon(ic) : "") + escape(this.t(l)) + '</button>').join("") + '</div>';
-    const ico = name => '<span class="se-ico">' + this.icon(name) + '</span>';
-    const recur = once ? "" : this.recurrence({ ...s, repeat: days.length === 7 ? "daily" : "custom", days });
-    return '<div class="se">'
-      + '<div class="se-en" data-on="' + (s.enabled !== false) + '">' + this.icon("mdi:power") + '<span class="se-et"><strong data-en-title>' + escape(this.t(s.enabled !== false ? "Schedule enabled" : "Schedule disabled")) + '</strong><small data-en-sub>' + escape(this.t(s.enabled !== false ? "Ready for scheduled execution" : "Schedule will not run")) + '</small></span>' + this.switchMarkup("ed-enabled", this.t("Schedule enabled"), s.enabled !== false, false) + '</div>'
-      + '<div class="se-tile se-rep">' + ico("mdi:repeat") + seg("once", [["once", "Once"], ["repeat", "Repeat"]], once ? "once" : "repeat") + '</div>'
-      + (once ? '<label class="se-tile">' + ico("mdi:calendar-month-outline") + '<span><small>' + escape(this.t("Date")) + '</small><input type="date" data-ed="date" value="' + escape(s.date || "") + '"></span></label>'
-        : '<div class="se-days" role="group" aria-label="' + escape(this.t("Days")) + '">' + DOW.map((label, i) => '<button type="button" data-ed-day="' + i + '" aria-pressed="' + days.includes(i) + '">' + escape(this.t(label)) + '</button>').join("") + '</div>'
-          + '<p class="note se-rec">' + escape(recur || this.t("Choose at least one weekday")) + '</p>')
-      + '<label class="se-name"><span>' + escape(this.t("Schedule name")) + '</span><input type="text" maxlength="60" data-ed="name" value="' + escape(s.name || "") + '" placeholder="' + escape(this.t("Schedule")) + '"></label>'
-      + seg("mode", [["ready_by", "Ready by", "mdi:flag-checkered"], ["start", "Start at", "mdi:play-outline"]], s.mode)
-      + '<label class="se-tile">' + ico("mdi:clock-outline") + '<span><small>' + escape(this.t(s.mode === "ready_by" ? "Time (ready by)" : "Start time")) + '</small><input type="time" data-ed="time" value="' + escape(s.time || "") + '" required></span></label>'
-      + this.intelligentMarkup(s, data)
-      + this.climateCardsMarkup(s, data, s.mode === "ready_by" ? "Preparation time" : "Duration", s.intelligent?.enabled === true)
-      + this.batteryReminder(data)
-      + (data.config?.scheduling_enabled === false && s.enabled !== false ? '<p class="note se-warn">' + this.icon("mdi:pause-circle-outline") + escape(this.t("Scheduled preconditioning is switched off, so this schedule will not run until it is turned on.")) + '</p>' : "")
-      + (s.mode === "ready_by" ? '<p class="note">' + escape(this.t("Starts the preparation time before the ready time. The cabin may not reach the target by then.")) + '</p>' : "")
-      + '</div>';
+    const K = this.UI.kit, s = ed.draft, data = this.data.precondition || {}, options = data.comfort_options, o = this.climateFmt();
+    const once = s.repeat === "once", days = s.days || [], smart = s.intelligent?.enabled === true, live = this.scheduleTexts(s);
+    const fold = (key, icon, title, value, content) => K.row({ icon: this.icon(icon), title: this.t(title), tag: "button", attrs: { "data-act": "ed-fold:" + key, "aria-expanded": String(ed.fold === key) }, end: K.value(value, { chev: true, attrs: { "data-se-val": key } }) })
+      + (ed.fold === key ? '<div class="dk-fold">' + content() + '</div>' : "");
+    const step = field => delta => ({ "data-ed-step": field, "data-v": delta }), set = field => () => ({ "data-ed-set": field });
+    const seats = this.comfortMarkup(s.comfort || {}, options);
+    const rows = [
+      fold("temperature", "mdi:thermometer", "Temperature", live.temperature, () => temperatureRing({ ...o, temperature: live.degrees, short: true, size: 180, tempAttr: { "data-ed": smart ? "int-target" : "temperature" }, stepAttr: step("temperature") }) + temperatureChoice({ ...o, temperature: live.degrees, attr: set("temperature") })),
+      fold("duration", "mdi:timer-outline", "Duration", live.duration, () => durationChoice({ ...o, duration: Number(s.duration), max: data.max_minutes, attr: set("duration") }) + minuteStepper({ ...o, duration: Number(s.duration), attr: step("duration") })),
+      seats ? fold("comfort", "mdi:car-seat-heater", "Seats & steering wheel", comfortSummary(options, s.comfort, o.t), () => '<div class="pcc">' + seats + '</div>') : "",
+      K.row({ icon: this.icon("mdi:creation-outline"), title: this.t("Only when needed"), sub: this.t("Intelligent Climate"), end: this.switchMarkup("ed-intelligent", this.t("Intelligent Climate"), smart, false) }) + (smart ? '<div class="dk-fold">' + this.intelligentMarkup(s, data) + '</div>' : ""),
+      fold("repeat", "mdi:repeat", "Repeat", this.t(once ? "Once" : "Every week"), () => K.seg({ label: this.t("Repeat"), value: once ? "once" : "repeat", extra: { "data-ed-set": "once" }, items: [["repeat", this.t("Every week")], ["once", this.t("Once")]] })),
+      '<label class="dk-row">' + K.icon(this.icon("mdi:tag-outline")) + '<span class="dk-x">' + escape(this.t("Name")) + '</span><input class="dk-in" type="text" maxlength="60" data-ed="name" value="' + escape(s.name || "") + '" placeholder="' + escape(this.t("Schedule")) + '" aria-label="' + escape(this.t("Schedule name")) + '"></label>',
+      ed.isNew ? "" : K.row({ cls: "se-en", icon: this.icon("mdi:power"), title: this.t("Schedule enabled"), sub: this.t(s.enabled !== false ? "Ready for scheduled execution" : "Schedule will not run"), attrs: { "data-on": String(s.enabled !== false) }, subAttrs: { "data-en-sub": true }, end: this.switchMarkup("ed-enabled", this.t("Schedule enabled"), s.enabled !== false, false) }),
+    ];
+    return '<div class="se dk" data-pcc-scope>'
+      + '<label class="dk-clock"><small>' + escape(this.t(s.mode === "ready_by" ? "Ready by" : "Start at")) + '</small><b data-se-clock aria-hidden="true">' + K.clock(this.clockValue(s.time)) + '</b><input type="time" data-ed="time" value="' + escape(s.time || "") + '" required aria-label="' + escape(this.t(s.mode === "ready_by" ? "Ready by" : "Start at")) + '"></label>'
+      + K.chips([K.chip(live.summary, { attrs: { "data-se-sum": true } })])
+      + K.seg({ label: this.t("Mode"), value: s.mode, cls: "se-mode", extra: { "data-ed-set": "mode" }, items: [["ready_by", this.t("Ready by")], ["start", this.t("Start at")]] })
+      + (once ? K.time({ type: "date", icon: this.icon("mdi:calendar-month-outline"), label: this.t("Date"), text: s.date ? this.dateOnly(s.date) : "", value: s.date, cls: "se-date", attrs: { "data-ed": "date" } })
+        : '<div class="dk-days se-days" role="group" aria-label="' + escape(this.t("Days")) + '">' + DOW.map((label, i) => '<button type="button" data-ed-day="' + i + '" aria-pressed="' + days.includes(i) + '" aria-label="' + escape(this.t(label)) + '">' + escape(this.t(label).slice(0, 1)) + '</button>').join("") + '</div>')
+      + K.list(rows)
+      + (data.config?.scheduling_enabled === false && s.enabled !== false ? K.box(this.t("Scheduled preconditioning is switched off, so this schedule will not run until it is turned on."), { icon: this.icon("mdi:pause-circle-outline") }) : "")
+      + '<p class="dk-note" data-se-note' + (live.note ? "" : " hidden") + '>' + escape(live.note) + '</p>'
+      + this.batteryReminder(data) + '</div>';
   }
-  /* Cabin temperature (stepper and cool-to-warm slider), duration and the car's own comfort buttons: one set of controls
-     for a schedule and for the comfort defaults. */
-  /* Intelligent Climate: the switch row, and when it is on the cabin target, ONE interactive activation range and what the
-     schedule would do now. The range and the target move in place while dragged; nothing is redrawn or requested until the
-     schedule is saved. An existing Heat-only or Cool-only schedule keeps its behaviour until it is switched to automatic. */
+  /* The number and text helpers that the shared climate controls take. */
+  climateFmt() { return { t: (k, ...a) => this.t(k, ...a), n: (v, d) => this.n(v, d), icon: name => this.icon(name) }; }
+  /* Everything of a schedule draft that is written in words: used for the first paint and for every live change. */
+  scheduleTexts(s) {
+    const degrees = Number(s.intelligent?.enabled === true ? s.intelligent.target : s.temperature), minutes = Number(s.duration), days = s.days || [];
+    const temperature = this.n(degrees, Number.isInteger(degrees) ? 0 : 1) + " °C", duration = this.t("{0} min", this.n(minutes, 0));
+    const when = s.repeat === "once" ? this.recurrence(s) : this.recurrence({ ...s, repeat: days.length === 7 ? "daily" : "custom", days });
+    const at = /^(\d{2}):(\d{2})$/.exec(s.time || ""), begin = at ? (Number(at[1]) * 60 + Number(at[2]) - minutes + 1440) % 1440 : null;
+    return { degrees, temperature, duration, summary: when ? [when, temperature, duration].join(" · ") : this.t("Choose at least one weekday"),
+      note: s.mode === "ready_by" && begin !== null ? this.t("It starts at {0}, so the cabin may not reach the target in time.", this.clockValue(String(Math.floor(begin / 60)).padStart(2, "0") + ":" + String(begin % 60).padStart(2, "0"))) : "" };
+  }
+  liveSchedule() {
+    const ed = this.editor, root = this.shadowRoot.querySelector(".cc-sheet .sh-body"); if (ed?.kind !== "schedule-edit" || !root) return;
+    const live = this.scheduleTexts(ed.draft), put = (mark, text) => { const el = root.querySelector(mark); if (el && el.textContent !== text) el.textContent = text; };
+    const clock = root.querySelector("[data-se-clock]"), html = this.UI.kit.clock(this.clockValue(ed.draft.time)); if (clock && clock.innerHTML !== html) clock.innerHTML = html;
+    put("[data-se-sum] span", live.summary);
+    for (const key of ["temperature", "duration"]) { const el = root.querySelector('[data-se-val="' + key + '"]'); if (el?.firstChild) el.firstChild.nodeValue = live[key]; }
+    const date = root.querySelector(".se-date>b"); if (date) date.textContent = ed.draft.date ? this.dateOnly(ed.draft.date) : "—";
+    const note = root.querySelector("[data-se-note]"); if (note) { note.hidden = !live.note; note.textContent = live.note; }
+    if (ed.error) { ed.error = ""; root.querySelector(".ed-err")?.remove(); }
+  }
+  /* A new temperature or duration in the open editor: the draft and the same controls change, nothing is painted anew. */
+  setClimate(field, value) {
+    const ed = this.editor, s = ed.draft, smart = field === "temperature" && ed.kind === "schedule-edit" && s.intelligent?.enabled === true;
+    /* the cabin target of Intelligent Climate stays inside the interval that its activation range allows */
+    if (smart) s.intelligent = intelligentSet(s.intelligent, "target", value); else s[field] = climateStep(field, value, 0, Number(this.data.precondition?.max_minutes) || 15);
+    paintClimate(this.shadowRoot.querySelector(".cc-sheet [data-pcc-scope]"), field, smart ? s.intelligent.target : s[field], this.climateFmt());
+    if (ed.kind === "schedule-edit") { this.liveSchedule(); this.liveIntelligent(); }
+    this.applyState();
+  }
+  climateNow(field) { const ed = this.editor, s = ed.draft; return Number(field === "temperature" && ed.kind === "schedule-edit" && s.intelligent?.enabled === true ? s.intelligent.target : s[field]); }
+  /* Intelligent Climate, unfolded under its switch: ONE interactive activation range and what the schedule would do now. The
+     range and the target move in place while dragged; nothing is redrawn or requested until the schedule is saved. An existing
+     Heat-only or Cool-only schedule keeps its behaviour until it is switched to automatic. */
   intelligentMarkup(s, data) {
-    const cfg = s.intelligent || intelligentStart(data.config?.default_temperature), t = (k, ...a) => this.t(k, ...a), n = (v, d) => this.n(v, d), icon = name => this.icon(name);
+    const cfg = s.intelligent || intelligentStart(data.config?.default_temperature), o = this.climateFmt();
     const cabin = { temperature: data.cabin?.temperature, status: data.cabin?.status || "unavailable" };
     const reveal = !!this.editor?.reveal; if (this.editor) this.editor.reveal = false;
-    /* the cabin target is the same cool-to-warm temperature bar as everywhere else, bound to the intelligent target */
-    const targetHtml = cfg.enabled ? climateControls({ t, n, icon, temperature: Number(cfg.target), temperatureOnly: true, temperatureTitle: "Cabin target", tempAttr: 'data-ed="int-target"', durAttr: "", stepAttr: (field, delta) => 'data-ed-step="int:target" data-v="' + delta + '"' }) : "";
-    return intelligentControls({ t, n, icon, cfg, cabin, reveal, targetHtml, switchHtml: this.switchMarkup("ed-intelligent", t("Intelligent Climate"), cfg.enabled === true, false),
-      convertAttr: v => 'data-ed-set="int-strategy" data-v="' + v + '"', problem: intelligentProblem(cfg) })
-      + (cfg.enabled ? intelligentPreview({ t, n, icon, cfg, cabin }) : "");
+    return intelligentControls({ ...o, cfg, cabin, reveal, convertAttr: v => 'data-ed-set="int-strategy" data-v="' + v + '"', problem: intelligentProblem(cfg) }) + (cfg.enabled ? intelligentPreview({ ...o, cfg, cabin }) : "");
   }
   /* The preview of the open schedule, replaced alone (the editor is never redrawn while a handle or the target moves). */
   liveIntelligent() {
@@ -3839,24 +3852,17 @@ class ControlCenter extends HTMLElement {
     const b = data.config?.battery || {};
     return '<div class="ic-prot">' + this.icon(b.enabled ? "mdi:shield-check-outline" : "mdi:shield-off-outline") + '<span>' + escape(this.t("Battery protection")) + '</span><b>' + escape(b.enabled ? this.n(b.min_soc, 0) + "%" : this.t("Off")) + '</b></div>';
   }
-  climateCardsMarkup(s, data, durTitle, hideTemperature = false) {
-    return climateControls({ hideTemperature,
-      t: (k, ...a) => this.t(k, ...a), n: (v, d) => this.n(v, d), icon: name => this.icon(name),
-      temperature: Number(s.temperature), duration: Number(s.duration), maxDuration: Number(data.max_minutes) || 15, durationTitle: durTitle,
-      tempAttr: 'data-ed="temperature"', durAttr: 'data-ed="duration"', stepAttr: (field, delta) => 'data-ed-step="' + field + '" data-v="' + delta + '"',
-      comfort: this.comfortMarkup(s.comfort || {}, data.comfort_options), comfortNote: "(" + this.t("optional") + ")",
-    });
-  }
   /* Comfort defaults (Settings): what a manual Start uses and where a new schedule starts. Existing schedules keep their
      own values; nothing is sent to the car. */
   comfortDefaultsMarkup(ed) {
-    const data = this.data.precondition || {}, sched = (data.config?.schedules || data.schedules || []).length;
-    return '<div class="se">'
-      + '<div class="banner" data-tone="info">' + this.icon("mdi:information-outline") + '<span>' + escape(this.t("Defaults only: a manual Start uses them and a new schedule starts from them. Saving sends nothing to the car and does not change existing schedules.")) + '</span></div>'
-      + this.climateCardsMarkup(ed.draft, data, "Duration")
-      + '<div class="ed-card cd-scope"><div class="ed-row"><span><strong>' + escape(this.t("Existing schedules")) + '</strong><small>' + escape(this.t("Each keeps its own temperature, duration and comfort functions.")) + '</small></span><span class="chip cd-count">' + escape(this.t(sched === 1 ? "{0} schedule" : "{0} schedules", sched)) + '</span></div>'
-      + '<div class="ed-row"><span><strong>' + escape(this.t("Run now")) + '</strong><small>' + escape(this.t("Start and stop the climate, and see what the car reports, under Climate.")) + '</small></span>' + this.link("open:schedules", this.t("Climate"), "mdi:arrow-top-right") + '</div></div>'
-      + '</div>';
+    const K = this.UI.kit, data = this.data.precondition || {}, d = ed.draft, options = data.comfort_options, o = this.climateFmt(), exact = ed.fold === "exact";
+    return '<div class="se dk" data-pcc-scope>'
+      + temperatureRing({ ...o, temperature: Number(d.temperature), short: true, size: 180, tempAttr: { "data-ed": "temperature" }, stepAttr: delta => ({ "data-ed-step": "temperature", "data-v": delta }) })
+      + K.label(this.t("Duration"), '<button type="button" class="dk-lk" data-accent data-act="ed-fold:exact" aria-expanded="' + exact + '">' + escape(this.t("Exact minutes")) + '</button>')
+      + durationChoice({ ...o, duration: Number(d.duration), max: data.max_minutes, keep: [ed.start.duration], attr: () => ({ "data-ed-set": "duration" }) })
+      + (exact ? minuteStepper({ ...o, duration: Number(d.duration), attr: delta => ({ "data-ed-step": "duration", "data-v": delta }) }) : "")
+      + comfortRows({ ...o, options, comfort: d.comfort, open: ed.fold, foldAttr: area => ({ "data-act": "ed-fold:" + area }), levelAttr: (area, kind) => ({ "data-ed-comfort": area + ":" + kind }), wheel: this.switchMarkup("ed-wheel", this.t("Steering wheel heating"), d.comfort?.steering_wheel === "on", false) })
+      + K.note(this.t("Every new schedule starts from these values. Existing schedules do not change.")) + '</div>';
   }
   /* The car's own comfort controls, drawn with the vehicle card's seat and steering-wheel icons (companion-precondition.js):
      one tap steps a level (off, 1, 2, 3, off), heating warm and ventilation cool; a seat is heated or ventilated, never both.
@@ -3867,20 +3873,41 @@ class ControlCenter extends HTMLElement {
   }
 
 
-  /* Automation protection (target 19): the threshold (10–50 % in 5 % steps, "at or below"), the three policy switches,
-     and the retry/verification checks kept apart under Advanced. */
+  /* Automation protection: the threshold (10–50 % in 5 % steps, "at or below") as a ring with a mark where the battery is
+     now, the policy switches with the threshold in their own words, and the retry/verification checks folded away. */
+  protectionRing(b) {
+    const min = Number(b.min_soc), soc = this.data.precondition?.battery?.soc, known = soc !== null && soc !== undefined && Number.isFinite(Number(soc));
+    return { size: 222, from: 0, to: min / 100, mark: known ? Number(soc) / 100 : null, off: !b.enabled, tone: b.enabled ? "charge" : "neutral", icon: this.icon(b.enabled ? "mdi:shield-check-outline" : "mdi:shield-off-outline"),
+      value: this.n(min, 0), unit: "%", sub: this.t(b.enabled ? "minimum battery" : "protection is off"), label: this.t("Minimum level") + " " + this.n(min, 0) + "%" + (known ? ". " + this.t("Last reported battery: {0}%", this.n(soc, 0)) : "") };
+  }
+  /* What the rules mean for the battery as it was last reported; the backend decides again at every start. */
+  protectionNow(b) {
+    const now = this.data.precondition?.battery || {}, soc = now.soc;
+    if (soc === null || soc === undefined || !Number.isFinite(Number(soc))) return { text: this.t("No battery reading yet"), tone: "neutral" };
+    const reading = this.t(now.fresh === false ? "Last reading {0}%" : "Now {0}%", this.n(soc, 0)); if (!b.enabled) return { text: reading, tone: "neutral" };
+    const blocked = b.block_start && Number(soc) <= Number(b.min_soc) && !(now.charging && !b.while_charging);
+    return { text: reading + " · " + this.t(blocked ? "start not allowed" : "start allowed"), tone: blocked ? "warn" : "ok" };
+  }
+  protectionTexts(b) { const min = this.n(b.min_soc, 0); return { block_start: this.t("Don’t start at {0}% or below", min), auto_stop: this.t("Stop at {0}%", min) }; }
   protectionMarkup(ed) {
-    const b = ed.battery, a = ed.adv, soc = this.data.precondition?.battery?.soc;
-    const pct = ((Number(b.min_soc) - 10) / 40 * 100).toFixed(1);
-    const sw = (key, label, note, icon) => '<div class="ed-row' + (icon ? ' pr-row' : '') + '">' + (icon ? '<span class="pr-ico">' + this.icon(icon) + '</span>' : '') + '<span><strong>' + escape(label) + '</strong>' + (note ? '<small>' + escape(note) + '</small>' : '') + '</span>' + this.switchMarkup("pr:" + key, label, b[key] === true, !this.admin() || (key !== "enabled" && !b.enabled)) + '</div>';
-    const num = (key, label, unit, min, max, step) => '<label class="ed-row"><span><strong>' + escape(label) + '</strong><small>' + escape(min + "–" + max + " " + unit) + '</small></span><input class="num" type="number" inputmode="numeric" data-ed="adv:' + key + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + escape(String(a[key] ?? b[key] ?? "")) + '"' + (this.admin() ? "" : " disabled") + '></label>';
-    return '<div class="ed-card ed-hero pr-hero" data-on="' + (b.enabled === true) + '">' + sw("enabled", this.t("Battery protection"), this.t("Traction battery"), "mdi:battery-heart-variant")
-      + '<div class="nr-main"><div><span class="note">' + escape(this.t("Minimum level")) + '</span><b class="ed-xl">' + escape(this.n(b.min_soc, 0)) + '%</b></div><span class="w-ico">' + this.icon(b.enabled ? "mdi:shield-check-outline" : "mdi:shield-off-outline") + '</span></div>'
-      + '<input class="rng" type="range" min="10" max="50" step="5" data-ed="min_soc" value="' + escape(String(b.min_soc)) + '" style="--p:' + pct + '%" aria-label="' + escape(this.t("Minimum level")) + '"' + (this.admin() && b.enabled ? "" : " disabled") + '>'
-      + '<p class="note">' + escape(this.t("Protection threshold, not the current battery level.") + (Number.isFinite(Number(soc)) ? " " + this.t("Last reported battery: {0}%", this.n(soc, 0)) : "")) + '</p></div>'
-      + '<div class="ed-card"><h4>' + escape(this.t("Protection rules")) + '</h4>' + sw("block_start", this.t("Block START at or below minimum"), "", "mdi:play-circle-outline") + sw("auto_stop", this.t("Request STOP at minimum"), "", "mdi:stop-circle-outline") + sw("while_charging", this.t("Apply while charging"), "", "mdi:lightning-bolt-outline") + '</div>'
-      + '<div class="ed-card"><button type="button" class="ed-row ed-toggle" data-act="adv-toggle" aria-expanded="' + ed.open + '"><strong>' + escape(this.t("Advanced retries and checks")) + '</strong>' + this.icon(ed.open ? "mdi:chevron-up" : "mdi:chevron-down", "sh-ico") + '</button>'
-      + (ed.open ? num("max_age", this.t("Battery reading age"), "s", 300, 7200, 60) + num("max_attempts", this.t("Start attempts"), "", 1, 3, 1) + num("retry_delay", this.t("Retry delay"), "s", 10, 120, 5) + num("verify_timeout", this.t("Verification time"), "s", 30, 180, 5) : "") + '</div>';
+    const K = this.UI.kit, b = ed.battery, a = ed.adv, admin = this.admin(), now = this.protectionNow(b), texts = this.protectionTexts(b);
+    const row = (key, title, sub, icon) => K.row({ icon: icon ? this.icon(icon) : "", title, sub, attrs: { "data-pr-row": key }, end: this.switchMarkup("pr:" + key, title, b[key] === true, !admin || (key !== "enabled" && !b.enabled)) });
+    const num = (key, label, unit, min, max, step) => '<label class="dk-row"><span class="dk-x">' + escape(this.t(label)) + '<small>' + escape((this.n(min, 0) + "–" + this.n(max, 0) + " " + unit).trim()) + '</small></span><input class="num" type="number" inputmode="numeric" data-ed="adv:' + key + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + escape(String(a[key] ?? b[key] ?? "")) + '"' + (admin ? "" : " disabled") + '></label>';
+    return '<div class="dk pr" data-on="' + (b.enabled === true) + '"><div class="pr-ring">' + K.ring(this.protectionRing(b)) + '</div>'
+      + K.chips([K.chip(now.text, { tick: true, tone: now.tone, cls: "pr-now" })])
+      + '<input class="rng" type="range" min="10" max="50" step="5" data-ed="min_soc" value="' + escape(String(b.min_soc)) + '" style="--p:' + this.protectionFill(b) + '" aria-label="' + escape(this.t("Minimum level")) + '" aria-valuetext="' + escape(this.n(b.min_soc, 0) + "%") + '"' + (admin && b.enabled ? "" : " disabled") + '>'
+      + K.list([row("enabled", this.t("Battery protection"), "", ""), row("block_start", texts.block_start, this.t("Preconditioning does not begin"), "mdi:play-circle-outline"), row("auto_stop", texts.auto_stop, this.t("Sends STOP if it is running"), "mdi:stop-circle-outline"), row("while_charging", this.t("Also while charging"), this.t("Applies with the cable plugged in too"), "mdi:ev-station")])
+      + K.list(K.row({ title: this.t("Retries and checks"), sub: this.t("For advanced users"), tag: "button", attrs: { "data-act": "adv-toggle", "aria-expanded": String(!!ed.open) }, end: K.chev(true) })
+        + (ed.open ? num("max_age", "Battery reading age", "s", 300, 7200, 60) + num("max_attempts", "Start attempts", "", 1, 3, 1) + num("retry_delay", "Retry delay", "s", 10, 120, 5) + num("verify_timeout", "Verification time", "s", 30, 180, 5) : "")) + '</div>';
+  }
+  protectionFill(b) { return ((Number(b.min_soc) - 10) / 40 * 100).toFixed(1) + "%"; }
+  liveProtection(input) {
+    const root = this.shadowRoot.querySelector(".cc-sheet .pr"), b = this.editor.battery; if (!root) return;
+    const now = this.protectionNow(b), chip = root.querySelector(".pr-now"), texts = this.protectionTexts(b);
+    this.UI.kit.paint(root.querySelector(".dk-ring"), this.protectionRing(b));
+    chip.dataset.dk = now.tone; chip.querySelector("span").textContent = now.text;
+    for (const [key, text] of Object.entries(texts)) { const row = root.querySelector('[data-pr-row="' + key + '"]'); row.querySelector(".dk-x").firstChild.nodeValue = text; row.querySelector("input").setAttribute("aria-label", text); }
+    input.style.setProperty("--p", this.protectionFill(b)); input.setAttribute("aria-valuetext", this.n(b.min_soc, 0) + "%");
   }
   /* Draft edits: inputs only change the draft (and repaint what depends on it); nothing is written here. */
   onEditorInput(target, final) {
@@ -3888,8 +3915,11 @@ class ControlCenter extends HTMLElement {
     const key = target.dataset.ed; if (!key) return false;
     if (ed.kind === "plan" && (key === "pl-start" || key === "pl-end")) {
       ed.draft[key === "pl-start" ? "start" : "end"] = target.value;
-      if (final) this.paintEditor(); else { const sub = this.shadowRoot.querySelector(".cc-sheet [data-pe-sub]"); if (sub) sub.textContent = this.planCtl.planSub(ed.draft); const apply = this.shadowRoot.querySelector('.cc-sheet [data-act="sheet:apply"]'); if (apply) apply.disabled = !this.planCtl.planOk(ed.draft) || !this.planCtl.planChanged(ed.draft); }
-      return true;
+      /* the field keeps its focus: a browser reports every typed part of a time as a change */
+      const root = this.shadowRoot.querySelector(".cc-sheet .sh-body"), sub = root?.querySelector("[data-pe-sub]"); ed.error = ""; root?.querySelector(".ed-err")?.remove();
+      if (sub) sub.textContent = this.planCtl.planSub(ed.draft);
+      if (root) this.planCtl.planLive(root, ed.draft, this.icon("mdi:lightning-bolt"));
+      this.applyState(); return true;
     }
     if (ed.kind === "charge" && key === "target") {
       /* The slider moves by 1 %, but a new save uses the canonical steps (standard up to the fine boundary, then fine):
@@ -3904,26 +3934,17 @@ class ControlCenter extends HTMLElement {
     }
     /* the range is never replaced during a drag: the same element shows the value; the draft is kept on every step and
        the editor is redrawn once the gesture ends (change) */
-    if (ed.kind === "comfort" && (key === "temperature" || key === "duration")) { ed.draft[key] = Number(target.value); liveClimate(target, { t: (k, ...a) => this.t(k, ...a), n: (v, d) => this.n(v, d) }); this.applyState(); return true; }
+    if (ed.kind === "comfort" && key === "temperature") { this.setClimate(key, Number(target.value)); return true; }
     if (ed.kind === "schedule-edit") {
       const s = ed.draft;
-      if (key === "name") s.name = target.value;
-      else if (key === "time") s.time = target.value;
-      else if (key === "date") s.date = target.value;
-      else if (key === "temperature") s.temperature = Number(target.value);
-      else if (key === "duration") s.duration = Number(target.value);
-      if (key === "int-target") {
-        /* the target stays inside the interval the activation range allows; only the dragged value is held back */
-        const next = intelligentSet(s.intelligent, "target", Number(target.value)); s.intelligent = next;
-        if (Number(target.value) !== next.target) target.value = String(next.target);
-        liveClimate(target, { t: (k, ...a) => this.t(k, ...a), n: (v, d) => this.n(v, d) }); this.liveIntelligent(); return true;
-      }
-      if (key === "temperature" || key === "duration") { liveClimate(target, { t: (k, ...a) => this.t(k, ...a), n: (v, d) => this.n(v, d) }); return true; }
-      if (key !== "name" && final) this.paintEditor();
+      if (key === "temperature" || key === "int-target") { this.setClimate("temperature", Number(target.value)); return true; }
+      /* a browser reports every typed part of a time or a date as a change: the field keeps its focus and the words follow */
+      if (key === "name") s.name = target.value; else if (key === "time") s.time = target.value; else if (key === "date") s.date = target.value;
+      if (key !== "name") this.liveSchedule();
       return true;
     }
     if (ed.kind === "protection") {
-      if (key === "min_soc") { ed.battery.min_soc = Number(target.value); if (final) this.paintEditor(); else { const big = this.shadowRoot.querySelector(".cc-sheet .ed-xl"); if (big) big.textContent = this.n(ed.battery.min_soc, 0) + "%"; target.style.setProperty("--p", ((ed.battery.min_soc - 10) / 40 * 100).toFixed(1) + "%"); } return true; }
+      if (key === "min_soc") { ed.battery.min_soc = Number(target.value); this.liveProtection(target); return true; }
       if (key.startsWith("adv:")) { const name = key.slice(4), value = target.value === "" ? null : Number(target.value); if (name === "max_age") ed.battery.max_age = value; else ed.adv[name] = value; return true; }
     }
     return false;
@@ -3935,8 +3956,8 @@ class ControlCenter extends HTMLElement {
     /* the fill follows the thumb while it is dragged, and the accepted value when it is placed (keys, presets) */
     range.style.setProperty("--p", this.targetFill(pos ?? ui.chargeTargetSliderValue(value, lim), lim) + "%");
     range.dataset.off = String(value === lim.off);
-    range.setAttribute("aria-valuetext", value > 0 ? this.n(value, 0) + "%" : this.t("Off"));
-    const val = this.shadowRoot.querySelector(".cc-sheet [data-ct-val]"); if (val) val.textContent = value > 0 ? this.n(value, 0) + "%" : this.t("Off");
+    range.setAttribute("aria-valuetext", value > 0 ? this.n(value, 0) + "%" : this.t("None"));
+    const val = this.shadowRoot.querySelector(".cc-sheet [data-ct-val]"); if (val) val.textContent = value > 0 ? this.n(value, 0) + "%" : this.t("None");
     const info = this.shadowRoot.querySelector(".cc-sheet [data-ct-info]"); if (info) { const [text, tone] = this.chargeInfo(value); info.textContent = text; info.parentElement.dataset.tone = tone; }
     for (const button of this.shadowRoot.querySelectorAll('.cc-sheet [data-ed-set="target"]')) button.setAttribute("aria-pressed", String(Number(button.dataset.v) === value));
     const apply = this.shadowRoot.querySelector('.cc-sheet [data-act="sheet:apply"]'); if (apply) apply.disabled = value === this.editor.start;
@@ -3945,6 +3966,7 @@ class ControlCenter extends HTMLElement {
     const ed = this.editor; if (!ed) return false;
     if (button.dataset.edSet) {
       const field = button.dataset.edSet, v = button.dataset.v;
+      if (field === "temperature" || field === "duration") { this.setClimate(field, Number(v)); return true; }
       if (ed.kind === "charge") ed.target = Number(v);
       else if (ed.kind === "plan" && field === "pl-full") ed.draft.full = v === "1";
       else if (ed.kind === "schedule-edit" && field === "mode") ed.draft.mode = v;
@@ -3957,14 +3979,7 @@ class ControlCenter extends HTMLElement {
       days.has(day) ? days.delete(day) : days.add(day);
       ed.draft.days = [...days].sort((a, b) => a - b); ed.draft.repeat = "custom"; this.paintEditor(); return true;
     }
-    if (button.dataset.edStep && button.dataset.edStep.startsWith("int:")) {
-      ed.draft.intelligent = intelligentStep(ed.draft.intelligent, button.dataset.edStep.slice(4), Number(button.dataset.v));
-      this.paintEditor(); return true;
-    }
-    if (button.dataset.edStep) {
-      const s = ed.draft, next = Math.round((Number(s.temperature) + Number(button.dataset.v)) * 2) / 2;
-      s.temperature = Math.min(32, Math.max(18, next)); this.paintEditor(); return true;
-    }
+    if (button.dataset.edStep) { const field = button.dataset.edStep; this.setClimate(field, this.climateNow(field) + Number(button.dataset.v)); return true; }
     if (button.dataset.edCmf) {
       ed.draft.comfort = this.cycleComfort ? this.cycleComfort(this.data.precondition?.comfort_options, ed.draft.comfort || {}, button.dataset.edCmf) : ed.draft.comfort;
       this.paintEditor(); return true;
@@ -3983,12 +3998,12 @@ class ControlCenter extends HTMLElement {
       /* only the draft and the row itself change: no repaint, so focus and scroll stay where they are; Save schedule persists it */
       ed.draft.enabled = on;
       const row = input?.closest?.(".se-en");
-      if (row) { row.dataset.on = String(on); row.querySelector("[data-en-title]").textContent = this.t(on ? "Schedule enabled" : "Schedule disabled"); row.querySelector("[data-en-sub]").textContent = this.t(on ? "Ready for scheduled execution" : "Schedule will not run"); }
+      if (row) { row.dataset.on = String(on); row.querySelector("[data-en-sub]").textContent = this.t(on ? "Ready for scheduled execution" : "Schedule will not run"); }
       return true;
     }
     if (key === "ed-intelligent") { ed.draft.intelligent = { ...ed.draft.intelligent, enabled: on }; ed.reveal = on; this.paintEditor(); return true; }
     if (key === "pl-on" && ed.kind === "plan") { ed.draft.on = on; this.paintEditor(); return true; }
-    if (key === "ed-wheel") { const c = { ...(ed.draft.comfort || {}) }; if (on) c.steering_wheel = "on"; else delete c.steering_wheel; ed.draft.comfort = c; return true; }
+    if (key === "ed-wheel") { const c = { ...(ed.draft.comfort || {}) }; if (on) c.steering_wheel = "on"; else delete c.steering_wheel; ed.draft.comfort = c; this.applyState(); return true; }
     if (key.startsWith("pr:")) { ed.battery[key.slice(3)] = on; this.paintEditor(); return true; }
     return false;
   }
@@ -3996,6 +4011,11 @@ class ControlCenter extends HTMLElement {
      and the true stored state, and is never followed by a second write. */
   async applyEditor() {
     const ed = this.editor; if (!ed || ed.busy || !(ed?.kind === "plan" ? this.planCan() : this.admin()) || this.offline) return;
+    if (ed.kind === "plan") {
+      /* the car changed a field while the person was typing: never send the old value (the same rule as the vehicle card) */
+      const news = this.planCtl.planNews(ed.draft, ed.seen, false); if (news) ed.start = ed.seen.car;
+      if (news === "paint") { ed.error = this.planCtl.planProblem(ed.draft) || this.t("The plan changed in the car. Check it and press Save again."); this.paintEditor(); this.planReload("plan_debug_get"); return; }
+    }
     ed.busy = true; ed.error = ""; this.paintEditor();
     try {
       if (ed.kind === "plan") {
@@ -4052,7 +4072,7 @@ class ControlCenter extends HTMLElement {
   backToSchedules() {
     const sheet = this.shadowRoot.querySelector(".cc-sheet"); if (!sheet) return;
     this.sheetKind = "schedules"; this.parentSheet = null; this.sheetBack = null; sheet.dataset.kind = "schedules";
-    { const sp = this.sheetSpec("schedules"); sheet.dataset.size = sp.size; sheet.closest(".cc-veil").dataset.size = sp.size; this.sheetHeadPlain({ title: this.t(sp.title), subtitle: this.t(sp.subtitle), icon: sp.icon }); } sheet.querySelector(".sh-foot")?.remove();
+    { const sp = this.sheetSpec("schedules"); sheet.dataset.size = sp.size; sheet.closest(".cc-veil").dataset.size = sp.size; this.sheetHeadPlain({ title: this.t(sp.title), subtitle: this.t(sp.subtitle), icon: sp.icon }); this.sheetArt("schedules"); } sheet.querySelector(".sh-foot")?.remove();
     this.editor = { kind: "schedules" }; this.paintEditor();
   }
   async toggleSchedule(id, on) {
@@ -4196,28 +4216,75 @@ class ControlCenter extends HTMLElement {
     const range = this.periodRange();
     const charging = this.data.charging, fuel = this.data.fuel;
     const body = tab === "fuel" ? this.fuelWorkspace(fuel, range) : tab === "combined" ? this.combinedWorkspace(range) : this.chargeWorkspace(charging, range, state);
-    el.innerHTML = '<div class="en en2"><div class="en-bar">'
-      + '<div class="seg en-tabs" role="group" aria-label="' + escape(this.t("Energy")) + '">' + (fuelAvailable ? '<button type="button" data-eact="tab:combined" aria-pressed="' + String(tab === "combined") + '">' + this.icon("mdi:car-electric-outline") + escape(this.t("Combined")) + '</button>' : "") + '<button type="button" data-eact="tab:charging" aria-pressed="' + String(tab === "charging") + '">' + this.icon("mdi:ev-station") + escape(this.t("Charging")) + '</button>' + (fuelAvailable ? '<button type="button" data-eact="tab:fuel" aria-pressed="' + String(tab === "fuel") + '">' + this.icon("mdi:gas-station-outline") + escape(this.t("Fuel")) + '</button>' : "") + '</div>'
-      + '<div class="seg en-period" role="group" aria-label="' + escape(this.t("Period")) + '">' + [["week", "Week"], ["month", "Month"], ["d30", "Last 30 days"], ["custom", "Custom"]].map(([value, label]) => '<button type="button" data-eact="period" data-value="' + value + '" aria-pressed="' + String(value === "custom" ? !!(this.custom || this.drOpen) : !this.custom && !this.drOpen && this.period === value) + '">' + escape(this.t(label)) + '</button>').join("") + '</div>'
-      /* custom: the applied range with Edit, or the shared calendar while choosing; previous | label | next otherwise:
-         three fixed columns, so the label stays centred when an arrow is disabled (Last 30 days has no steps) */
-      + (this.custom && !this.drOpen && this.DR()
-        ? this.DR().row({ t: (key, ...args) => this.t(key, ...args), text: this.rangeText(this.custom.from, this.custom.to) })
-        : '<div class="en-step" role="group" aria-label="' + escape(this.t("Period")) + '"><button type="button" class="en-stepb" data-eact="step" data-value="-1" aria-label="' + escape(this.t("Previous period")) + '"' + (this.drOpen || this.period === "d30" ? " disabled" : "") + '>' + this.icon("mdi:chevron-left") + '</button><b data-en-range>' + escape(range.label) + '</b><button type="button" class="en-stepb" data-eact="step" data-value="1" aria-label="' + escape(this.t("Next period")) + '"' + (!this.drOpen && this.period !== "d30" && range.offset < 0 ? "" : " disabled") + '>' + this.icon("mdi:chevron-right") + '</button></div>')
-      + (this.drOpen ? '<div class="en-dr" data-dr-host></div>' : "")
-      + '</div>' + body + '</div>';
+    /* a repaint never drops the keyboard: the same control has the focus again */
+    const active = this.shadowRoot.activeElement, hold = active && el.contains(active) ? { ...active.dataset } : null;
+    const K = this.UI.kit;
+    el.innerHTML = '<div class="en en2">' + (fuelAvailable ? K.seg({ items: [["tab:combined", this.t("Combined")], ["tab:charging", this.t("Charging")], ["tab:fuel", this.t("Fuel")]], value: "tab:" + tab, label: this.t("Energy"), cls: "en-tabs", attr: "data-eact" }) : "") + body + '</div>';
     if (tab === "fuel") this.placeFuelEditor(el, fuel, range);
     el.scrollTop = keep; const list = el.querySelector(".en-list"); if (list) list.scrollTop = listKeep;
     if (this.drOpen && this.drSource === "history") this.mountRangeEditor();
+    else if (hold?.eact) {
+      const same = node => ["eact", "value", "which", "start", "day"].every(key => (node.dataset[key] || "") === (hold[key] || "")) && node.getClientRects().length && !node.disabled;
+      ([...el.querySelectorAll("[data-eact]")].find(same) || (["period", "step", "choose"].includes(hold.eact) ? el.querySelector('[data-eact="choose"]') : null))?.focus({ preventScroll: true });
+    }
   }
+  /* The period of the Energy windows: earlier, the days with the period's name, later (only when there is a later one) and
+     the calendar, which opens the choices: a week, a month or own dates in the shared calendar. */
+  energyPeriod(range, line = "") {
+    const K = this.UI.kit, text = this.periodText(range), own = !!this.custom || this.period === "d30", choosing = !!this.drOpen, open = choosing || !!this.energy?.choose;
+    return K.period({ title: text.title, sub: line || text.name, cls: "en-step", titleAttrs: { "data-en-range": true },
+      prev: own ? null : { "data-eact": "step", "data-value": "-1", disabled: choosing }, next: !own && range.offset < 0 ? { "data-eact": "step", "data-value": "1", disabled: choosing } : null,
+      calendar: { "data-eact": "choose", "aria-expanded": String(open) }, icon: this.icon("mdi:calendar-month-outline"), labels: { prev: this.t("Previous period"), next: this.t("Next period"), calendar: this.t("Choose the period") } })
+      + '<div class="en-choose"' + (open ? "" : " hidden") + '>' + K.seg({ items: [["week", this.t("Week")], ["month", this.t("Month")], ["custom", this.t("Custom")]], value: own || choosing ? "custom" : this.period, label: this.t("Period"), cls: "en-period", attr: "data-value", extra: { "data-eact": "period" } })
+      + (choosing ? '<div class="en-dr" data-dr-host></div>' : "") + '</div>';
+  }
+  /* "≥ 31.97": the sign is read aloud; on screen the amber "not priced" beside it says the same */
+  amountHtml(text) { const value = String(text ?? "—"), least = value.startsWith("≥ "); return (least ? '<span class="dk-sr">≥ </span>' : "") + escape(least ? value.slice(2) : value); }
+  energyPart(tone, label, value, lines, warn = "") {
+    return '<div class="en-part" data-k="' + tone + '"><small><i aria-hidden="true"></i>' + escape(label) + '</small><b>' + this.amountHtml(value) + '</b>' + lines.filter(Boolean).map(line => '<small>' + escape(line) + '</small>').join("") + (warn ? '<small data-warn>' + escape(warn) + '</small>' : "") + '</div>';
+  }
+  /* the one look of a missing price: it opens the first record that waits for one */
+  unpricedPill(count, tab) { return this.UI.kit.pill(this.t("{0} not priced", this.n(count, 0)), { tone: "warn", chev: true, attrs: { "data-eact": "unpriced", "data-value": tab } }); }
+  /* Figures that need more than one record (distance, cost per km, average use): a line each, or one quiet line while none of
+     them is known yet. rows: [icon, tone, title, value, line below]. */
+  energyFacts(rows, title) {
+    const K = this.UI.kit;
+    if (!rows.some(row => row[3])) return title ? K.list(K.row({ icon: this.icon("mdi:road-variant"), tone: "neutral", title, sub: this.t("Shown once there are trips and every price is known") }), { "data-en-facts": "none" }) : "";
+    return K.list(rows.map(([icon, tone, name, value, line]) => K.row({ icon: this.icon(icon), tone, title: name, sub: line, end: K.value(value || "–", { strong: !!value }) })), { "data-en-facts": "known" });
+  }
+  distanceFact() { const km = this.data.expenses?.total?.distance_km; return ["mdi:map-marker-distance", "neutral", this.t("Distance"), this.isAmount(km) ? this.n(km, 0) + " km" : "", this.isAmount(km) ? "" : this.t("No distance recorded")]; }
+  costPerKmFact() {
+    const total = this.data.expenses?.total, per = total?.cost_per_km, known = this.isAmount(per);
+    return ["mdi:cash-multiple", "finance", this.t("Cost per km"), known ? this.approx(this.data.expenses?.electricity?.cost_estimated, this.money(per, this.currency())) : "", known ? "" : this.t(Number(total?.unknown) ? "Needs every price" : "Needs a recorded distance")];
+  }
+  fuelUseFact() { const use = this.fuelUse(); return ["mdi:gas-station-outline", "fuel", this.t("Average fuel use"), use ? use + " L/100 km" : "", this.t(use ? "Between refuellings" : "Needs two refuellings")]; }
   /* Combined (plug-in hybrid): the same period's electricity and fuel together; each keeps its own unit and editor
      (Charging and Fuel tabs). Nothing here is a new calculation: the figures are the backend's period totals. */
   combinedWorkspace(range) {
     const cost = this.combinedMetric() === "cost";
-    return '<div class="en-cmb">' + this.combinedHero() + '<section class="en-card en-chart"><header><h3>' + escape(this.t(cost ? "Recorded expenses per day" : "Energy per day")) + '</h3>' + this.metricSeg("combined", cost ? "cost" : "energy", [["energy", "Energy"], ["cost", "Cost"]]) + '</header>' + (cost ? this.combinedChart(range) : this.combinedEnergyChart(range))
-      + '<div class="legend">' + (cost ? '<span><i style="background:var(--chart-accent, rgb(var(--pc-charge)))"></i>' + escape(this.t("Electricity")) + '</span><span><i style="background:var(--c-paid)"></i>' + escape(this.t("Fuel")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced (not in the bars)")) + '</span>'
-        : '<span><i class="k-free"></i>' + escape(this.t("Free")) + '</span><span><i class="k-paid"></i>' + escape(this.t("Paid")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced")) + '</span>') + '</div></section>'
-      + '<div class="en-foot"><button type="button" class="ghost" data-eact="tab:charging">' + this.icon("mdi:ev-station") + escape(this.t("Charging sessions")) + '</button><button type="button" class="ghost" data-eact="tab:fuel">' + this.icon("mdi:gas-station-outline") + escape(this.t("Refuellings")) + '</button></div></div>';
+    /* one empty state: a period without records has no chart to show */
+    const ex = this.expenseTotals(), none = ex && this.data.charging && this.data.fuel && !Number(ex.period.sessions || 0) && !ex.fuelCount;
+    return '<div class="en-cmb">' + this.combinedSum(range) + (none ? "" : '<section class="en-card en-chart"><header><h3>' + escape(this.t(cost ? "Recorded expenses per day" : "Energy per day")) + '</h3>' + this.metricSeg("combined", cost ? "cost" : "energy", [["energy", "Energy"], ["cost", "Cost"]]) + '</header>' + '<div class="en-plots">' + (cost ? this.combinedChart(range) : this.combinedEnergyChart(range)) + '</div>'
+      + '<div class="legend">' + (cost ? '<span><i style="background:var(--chart-accent, rgb(var(--pc-charge)))"></i>' + escape(this.t("Electricity")) + '</span><span><i style="background:var(--series-fuel)"></i>' + escape(this.t("Fuel")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced (not in the bars)")) + '</span>'
+        : (this.data.fuel?.summary?.count ? '<span><i style="background:var(--series-fuel)"></i>' + escape(this.t("Litres refuelled")) + '</span>' : "") + '<span><i class="k-free"></i>' + escape(this.t("Free")) + '</span><span><i class="k-paid"></i>' + escape(this.t("Paid")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced")) + '</span>') + '</div></section>')
+      + (this.data.expenses ? this.energyFacts([this.distanceFact(), this.costPerKmFact(), this.fuelUseFact()], this.t("Cost per km and average fuel use")) : "") + '</div>';
+  }
+  /* What the period cost: one total (the backend's, never added here), what it is made of, and how many records still wait for
+     a price. Two currencies are never added, so there is no total then. */
+  combinedSum(range) {
+    const K = this.UI.kit, ex = this.expenseTotals(), wrap = (inner, state = "") => '<section class="dk-card en-bar en-sum"' + (state ? ' data-state="' + state + '"' : "") + '>' + this.energyPeriod(range) + inner + '</section>';
+    if (!ex) return wrap(this.errorMarkup("expenses") || '<div class="dk-big">' + this.skeleton("150px") + '</div>');
+    const p = ex.period, s = ex.summary || {}, sessions = Number(p.sessions || 0), litres = Number(s.litres || 0), missing = ex.elecUnknown + ex.fuelUnknown;
+    if (!sessions && !ex.fuelCount) return wrap('<p class="en-none">' + escape(this.t("No charges or refuelling")) + '</p>', "empty");
+    const sum = Number(this.data.expenses.total.amount || 0), amount = sum ? this.approx(p.cost_estimated, this.money(sum, ex.currency)) : ex.partial ? "—" : this.money(0, ex.currency) || ex.total;
+    const free = !missing && Number(p.energy) > 0 ? Math.round((Number(p.free_energy || 0) / Number(p.energy)) * 100) : 0;
+    const end = missing ? this.unpricedPill(missing, ex.elecUnknown ? "charging" : "fuel") : free > 0 ? K.pill(this.t("{0}% free charging", this.n(free, 0)), { tone: "ok", tag: "span" }) : "";
+    const bar = !ex.mixed && ex.elecCost + ex.fuelCost > 0 ? '<div class="dk-bar" aria-hidden="true">' + (ex.elecCost > 0 ? '<i data-k="elec" style="flex:' + ex.elecCost + '"></i>' : "") + (ex.fuelCost > 0 ? '<i data-k="fuel" style="flex:' + ex.fuelCost + '"></i>' : "") + '</div>' : ex.mixed ? "" : '<div class="dk-bar" aria-hidden="true"><i data-rest style="flex:1"></i></div>';
+    const fuelValue = !ex.fuelCount || ex.fuelMissing || (ex.fuelUnknown && !ex.fuelCost) ? "—" : (ex.fuelUnknown ? "≥ " : "") + this.money(ex.fuelCost, ex.fuelCur), both = ex.elecUnknown > 0 && ex.fuelUnknown > 0;
+    const elecValue = sessions && !ex.elecUnknown && !Number(p.paid_sessions) && p.free_sessions ? this.money(0, ex.currency) || this.t("Free charging") : this.costValue(p);
+    return wrap('<div class="en-total"><div><small>' + escape(this.t("Total expenses")) + '</small>' + (ex.mixed ? '<p class="en-none">' + escape(this.t("Different currencies are not added")) + '</p>' : '<b class="dk-big" data-en-total>' + (ex.partial && sum ? '<span class="dk-sr">≥ </span>' : "") + escape(amount) + '</b>') + '</div>' + end + '</div>' + bar
+      + '<div class="en-parts">' + this.energyPart("elec", this.t("Electricity"), elecValue, [sessions ? this.n(p.energy, 1) + " kWh · " + this.t(sessions === 1 ? "{0} session" : "{0} sessions", this.n(sessions, 0)) : this.t("No charges")], both ? this.t("{0} not priced", this.n(ex.elecUnknown, 0)) : "")
+      + this.energyPart("fuel", this.t("Fuel"), fuelValue, [ex.fuelCount ? this.n(litres, 1) + " L · " + this.t(ex.fuelCount === 1 ? "{0} refuelling" : "{0} refuellings", this.n(ex.fuelCount, 0)) : this.t("No refuelling")], both ? this.t("{0} not priced", this.n(ex.fuelUnknown, 0)) : "") + '</div>');
   }
   kpiTile(icon, tone, label, value, sub = "") {
     return '<div class="stat kpi2" data-tone="' + tone + '"><span class="kpi2-ico">' + this.icon(icon) + '</span><div><b>' + value + '</b><span>' + escape(label) + '</span>' + (sub ? '<small>' + escape(sub) + '</small>' : "") + '</div></div>';
@@ -4262,43 +4329,50 @@ class ControlCenter extends HTMLElement {
     const locations = state.locations || [];
     const periodRows = (state.rows || []).filter(row => Number(row.s) >= range.start && Number(row.s) <= range.end);
     const rows = state.day != null ? periodRows.filter(row => this.dayKey(Number(row.s)) === state.day) : periodRows;
-    const prev = state.compare?.period, change = (now, before) => { const a = Number(now), b = Number(before); if (!Number.isFinite(a) || !Number.isFinite(b)) return ""; if (b === 0) return a === 0 ? " (=)" : ""; const pct = Math.round((a - b) / b * 100); return " (" + (pct > 0 ? "+" : pct < 0 ? "−" : "") + Math.abs(pct) + "%)"; };
-    const prevLabel = state.compare?.partial ? this.t("Same days last period") : this.t("Previous period");
-    const kpis = period ? [
-      this.kpiTile("mdi:lightning-bolt", "charge", this.t("Delivered"), escape(this.n(period.energy, 1)) + ' <small>kWh</small>', prev ? prevLabel + ": " + this.n(prev.energy, 1) + " kWh" + change(period.energy, prev.energy) : ""),
-      this.kpiTile("mdi:database-outline", "finance", this.t("Charging cost"), escape(this.costValue(period)), prev ? prevLabel + ": " + this.costValue(prev) : ""),
-      this.kpiTile("mdi:ev-plug-type2", "charge", this.t("Sessions"), escape(this.n(period.sessions, 0)), prev ? prevLabel + ": " + this.n(prev.sessions, 0) + change(period.sessions, prev.sessions) : ""),
-      this.kpiTile("mdi:gift-outline", "ok", this.t("Free charging"), escape(period.energy ? this.n((period.free_energy / period.energy) * 100, 0) + "%" : "–"), this.t("Share of delivered energy")),
-    ].join("") : '<div class="sk" style="height:72px"></div><div class="sk" style="height:72px"></div><div class="sk" style="height:72px"></div><div class="sk" style="height:72px"></div>';
+    const sum = this.chargeSum(range, period, state);
     const unpricedEnergy = period ? Math.max(0, (Number(period.energy) || 0) - (Number(period.free_energy) || 0) - (Number(period.paid_energy) || 0)) : 0;
     const breakdown = period ? '<section class="en-card en-break"><header><h3>' + escape(this.t("Cost and source")) + '</h3></header>'
-      + '<p class="en-sub">' + escape(this.t("Energy by price")) + '</p>' + this.shareBar([[this.t("Free"), Number(period.free_energy) || 0, "var(--c-free)"], [this.t("Paid"), Number(period.paid_energy) || 0, "var(--c-paid)"], [this.t("Not priced"), unpricedEnergy, "var(--c-unpriced)"]], "kWh")
+      + '<p class="en-sub">' + escape(this.t("Energy by price")) + '</p>' + this.shareBar([["Free", period.free_sessions, period.free_energy, "var(--c-free)"], ["Paid", period.paid_sessions, period.paid_energy, "var(--c-paid)"], ["Not priced", period.unpriced, unpricedEnergy, "var(--c-unpriced)"]].map(([name, count, kwh, colour]) => [this.t(name) + " (" + this.n(Number(count) || 0, 0) + ")", Number(kwh) || 0, colour]), "kWh")
       + '<p class="en-sub">' + escape(this.t("Energy source")) + '</p>' + this.shareBar(this.energySourceParts(period), "kWh") + (this.energySourceNote(period) ? '<p class="note en-srcnote">' + escape(this.energySourceNote(period)) + '</p>' : '')
-      + '<div class="en-facts"><span><b>' + escape(this.n(period.paid_sessions || 0, 0)) + '</b>' + escape(this.t("Paid")) + '</span><span><b>' + escape(this.n(period.free_sessions || 0, 0)) + '</b>' + escape(this.t("Free")) + '</span><span><b>' + escape(this.n(period.unpriced || 0, 0)) + '</b>' + escape(this.t("Not priced")) + '</span></div>'
       + (state.complete && state.mode === "range" && state.all ? (() => { const facts = this.periodFacts(state.all); return '<p class="en-sub">' + escape(this.t("Average paid price")) + '</p><p class="en-avg" data-en-avg><b>' + escape(facts.avg === null ? "—" : this.money(facts.avg, this.currency()) + "/kWh") + '</b><small>' + escape(facts.avg === null ? this.t("No paid charge with a known price in this period") : this.t("Over {0} paid charges; free and unpriced charges are left out", facts.paidCount)) + '</small></p>'
-        + (facts.byLocation.length ? '<p class="en-sub">' + escape(this.t("Energy by location")) + '</p>' + this.shareBar(facts.byLocation.map(([name, kwh], i) => [name, kwh, ["rgb(var(--pc-charge))", "var(--c-paid)", "rgb(var(--pc-climate))", "rgb(var(--pc-neutral))"][Math.min(i, 3)]]), "kWh") : ""); })() : "")
+        + (facts.byLocation.length ? '<p class="en-sub">' + escape(this.t("Energy by charging profile")) + '</p>' + this.shareBar(facts.byLocation.map(([name, kwh], i) => [name, kwh, ["rgb(var(--pc-charge))", "var(--c-paid)", "rgb(var(--pc-climate))", "rgb(var(--pc-neutral))"][Math.min(i, 3)]]), "kWh") : ""); })() : "")
       + '</section>' : "";
     const table = state.view === "table" && rows.length;
     const incomplete = !state.loading && !state.error && state.complete === false;
     const list = table ? this.sessionTable(rows) : '<div class="en-list">' + (rows.length ? rows.map(row => this.sessionRow(row)).join("") : state.loading ? '<div class="sk" style="height:56px"></div><div class="sk" style="height:56px"></div>' : incomplete || state.error ? "" : '<div class="empty">' + this.icon("mdi:ev-station") + '<span>' + escape(this.t(state.location ? "No charges at this location in this period" : "No charges in this period")) + '</span></div>') + '</div>';
     const status = state.loading === "busy" && rows.length ? '<p class="note en-status" role="status">' + escape(this.t("Loading sessions…")) + '</p>'
       : incomplete ? '<div class="banner en-status" data-tone="info" role="status" data-incomplete>' + this.icon("mdi:progress-clock") + '<span>' + escape(rows.length ? this.t("Some sessions of this period are not loaded yet.") : this.t("This period is not loaded yet. Older history is read in steps.")) + '</span></div>' : "";
-    return '<div class="en-kpis en-kpis2">' + kpis + '</div>'
+    const facts = this.data.expenses?.fuel ? [this.distanceFact()] : [this.distanceFact(), this.costPerKmFact()];
+    return sum
       + '<div class="en-grid"><section class="en-card en-chart"><header><h3>' + escape(this.t(state.chargeMetric === "cost" ? "Charging cost per day" : "Energy per day")) + '</h3>' + this.metricSeg("charge", state.chargeMetric === "cost" ? "cost" : "energy", [["energy", "Energy"], ["cost", "Cost"]]) + (state.chargeMetric === "cost" ? '' : '<span class="en-key"><span><i class="k-free"></i>' + escape(this.t("Free")) + '</span><span><i class="k-paid"></i>' + escape(this.t("Paid")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced")) + '</span></span>') + '</header>' + (state.chargeMetric === "cost" ? this.costChart("charging", range) : this.chargeChart(charging, range)) + '</section>'
-      + breakdown
-      + '<section class="en-card en-sess"><header><h3>' + escape(this.t("Sessions")) + '</h3><span class="note">' + escape(rows.length ? this.t(rows.length === 1 ? "{0} session" : "{0} sessions", rows.length) : "") + '</span><div class="seg en-view" role="group" aria-label="' + escape(this.t("View")) + '">' + [["list", "mdi:view-agenda-outline", "List"], ["table", "mdi:table", "Table"]].map(([v, icon, label]) => '<button type="button" data-eact="view" data-value="' + v + '" aria-pressed="' + String((state.view || "list") === v) + '" title="' + escape(this.t(label)) + '" aria-label="' + escape(this.t(label)) + '">' + this.icon(icon) + '</button>').join("") + '</div></header>'
-      + '<div class="en-filters"><label>' + escape(this.t("Location")) + '<select class="cc-select" data-eact="location"><option value="">' + escape(this.t("All locations")) + '</option>' + locations.map(location => '<option value="' + escape(location.id) + '"' + (state.location === location.id ? " selected" : "") + '>' + escape(location.name) + '</option>').join("") + '</select></label>'
+      + '<section class="en-card en-sess"><header><h3>' + escape(this.t("Charging sessions")) + '</h3><span class="note">' + escape(rows.length ? this.t(rows.length === 1 ? "{0} session" : "{0} sessions", rows.length) : "") + '</span><div class="seg en-view" role="group" aria-label="' + escape(this.t("View")) + '">' + [["list", "mdi:view-agenda-outline", "List"], ["table", "mdi:table", "Table"]].map(([v, icon, label]) => '<button type="button" data-eact="view" data-value="' + v + '" aria-pressed="' + String((state.view || "list") === v) + '" title="' + escape(this.t(label)) + '" aria-label="' + escape(this.t(label)) + '">' + this.icon(icon) + '</button>').join("") + '</div></header>'
+      + '<div class="en-filters"><label>' + escape(this.t("Charging profile")) + '<select class="cc-select" data-eact="location"><option value="">' + escape(this.t("All profiles")) + '</option>' + locations.map(location => '<option value="' + escape(location.id) + '"' + (state.location === location.id ? " selected" : "") + '>' + escape(location.name) + '</option>').join("") + '</select></label>'
       + '<label>' + escape(this.t("Sort by")) + '<select class="cc-select" data-eact="sort">' + [["newest", "Newest first"], ["oldest", "Oldest first"], ["highest", "Highest cost"], ["lowest", "Lowest cost"]].map(([value, label]) => '<option value="' + value + '"' + (state.sort === value ? " selected" : "") + '>' + escape(this.t(label)) + '</option>').join("") + '</select></label></div>'
       + (state.error ? '<div class="err" role="alert">' + escape(this.UI?.tError?.(state.error) || state.error) + '</div>' : "")
       + (state.day != null ? (() => { const kwh = rows.reduce((sum, row) => sum + (Number(row.pricing?.energy ?? row.kwh) || 0), 0), unknown = rows.some(row => row.pricing?.free !== true && (row.pricing?.cost === null || row.pricing?.cost === undefined)), cost = rows.reduce((sum, row) => sum + (Number(row.pricing?.cost) || 0), 0);
           return '<div class="en-day" data-en-day><span><b>' + escape(this.dateTime(state.day)) + '</b><small>' + escape(this.t(rows.length === 1 ? "{0} session" : "{0} sessions", rows.length) + " · " + this.n(kwh, 1) + " kWh · " + (!rows.length ? "—" : unknown ? (cost ? "≥ " + this.money(cost, this.currency()) : this.t("Not priced")) : cost ? this.money(cost, this.currency()) : this.t("Free charging"))) + '</small></span><button type="button" class="ghost" data-eact="day-clear">' + escape(this.t("Show the whole period")) + '</button></div>'; })() : "")
       + status + list
       + (state.more ? '<div class="acts"><button type="button" class="ghost" data-eact="more"' + (state.loading ? " disabled" : "") + '>' + escape(this.t(incomplete ? "Continue loading" : "Load more")) + '</button></div>' : "")
-      + '<div class="en-foot"><button type="button" class="ghost" data-act="open:sessions">' + this.icon("mdi:view-grid-outline") + escape(this.t("All sessions")) + '</button><button type="button" class="ghost" data-act="open:battery-history">' + this.icon("mdi:chart-line") + escape(this.t("Battery history")) + '</button><button type="button" class="ghost" data-act="open:tariffs">'  + this.icon("mdi:map-marker-outline") + escape(this.t("Locations and prices")) + '</button><button type="button" class="ghost" data-act="open:data">' + this.icon("mdi:delete-restore") + escape(this.t("Deleted charges")) + '</button></div></section></div>';
+      + '<div class="en-foot"><button type="button" class="ghost" data-act="open:sessions">' + this.icon("mdi:view-grid-outline") + escape(this.t("All sessions")) + '</button><button type="button" class="ghost" data-act="open:battery-history">' + this.icon("mdi:chart-line") + escape(this.t("Battery history")) + '</button><button type="button" class="ghost" data-act="open:tariffs">'  + this.icon("mdi:map-marker-outline") + escape(this.t("Charging profiles & tariffs")) + '</button><details class="en-more"><summary class="ghost">' + this.icon("mdi:dots-horizontal") + escape(this.t("More")) + '</summary><div><button type="button" class="ghost" data-act="open:data">' + this.icon("mdi:delete-restore") + escape(this.t("Deleted charges")) + '</button></div></details></div></section>' + breakdown + '</div>'
+      + (this.data.expenses ? this.energyFacts(facts, this.data.expenses.fuel ? "" : this.t("Distance and cost per km")) : "");
+  }
+  /* The charges of the period: the energy first, then what it cost and how many they were, against the period before. */
+  chargeSum(range, period, state) {
+    const wrap = (inner, name = "") => '<section class="dk-card en-bar en-sum"' + (name ? ' data-state="' + name + '"' : "") + '>' + this.energyPeriod(range) + inner + '</section>';
+    if (!period) return wrap(this.errorMarkup("charging") || '<div class="dk-big">' + this.skeleton("150px") + '</div>');
+    const prev = state.compare?.period, change = (now, before) => { const a = Number(now), b = Number(before); if (!Number.isFinite(a) || !Number.isFinite(b)) return ""; if (b === 0) return a === 0 ? " (=)" : ""; const pct = Math.round((a - b) / b * 100); return " (" + (pct > 0 ? "+" : pct < 0 ? "−" : "") + this.n(Math.abs(pct), 0) + "%)"; };
+    const count = value => this.t(Number(value) === 1 ? "{0} session" : "{0} sessions", this.n(Number(value) || 0, 0));
+    const before = prev ? '<p class="dk-note" data-en-before>' + escape(this.t(state.compare?.partial ? "Same days last period" : "Previous period") + ": " + (Number(prev.sessions) ? [this.n(prev.energy, 1) + " kWh" + change(period.energy, prev.energy), this.costValue(prev), count(prev.sessions)].map(part => part.replace(/ /g, "\u00a0")).join(" · ") : this.t("No charges"))) + '</p>' : "";
+    if (!Number(period.sessions)) return wrap('<p class="en-none">' + escape(this.t("No charges in this period")) + '</p>' + before, "empty");
+    const free = !period.unpriced && Number(period.energy) > 0 ? Math.round((Number(period.free_energy || 0) / Number(period.energy)) * 100) : 0;
+    const end = period.unpriced ? this.unpricedPill(period.unpriced, "charging") : free > 0 ? this.UI.kit.pill(this.t("{0}% free charging", this.n(free, 0)), { tone: "ok", tag: "span" }) : "";
+    const price = this.isAmount(period.average_paid_price) && !period.unpriced ? this.money(period.average_paid_price, this.currency()) + "/kWh" : "";
+    return wrap('<div class="en-total"><div><small>' + escape(this.t("Delivered")) + '</small><b class="dk-big">' + escape(this.n(period.energy, 1)) + '<i>kWh</i></b></div>' + end + '</div>'
+      + '<div class="en-parts">' + this.energyPart("cost", this.t("Charging cost"), this.costValue(period), [price]) + this.energyPart("count", this.t("Sessions"), this.n(period.sessions, 0), []) + '</div>' + before);
   }
   /* The same sessions as a table (date, location, type, energy, source, cost); a row opens the same details. */
   sessionTable(rows) {
-    const head = ["Date", "Location", "Type", "Energy", "Source", "Cost"].map(label => '<th scope="col">' + escape(this.t(label)) + '</th>').join("");
+    const head = ["Date", "Charging profile", "Type", "Energy", "Source", "Cost"].map(label => '<th scope="col">' + escape(this.t(label)) + '</th>').join("");
     return '<div class="en-table-wrap"><table class="en-table"><thead><tr>' + head + '</tr></thead><tbody>' + rows.map(row => {
       const pricing = row.pricing || {}, cost = pricing.cost, free = pricing.free === true, when = Number(row.s) || 0;
       const state = free ? "free" : cost === null || cost === undefined ? "unpriced" : "paid", energy = pricing.energy ?? row.kwh;
@@ -4356,11 +4430,11 @@ class ControlCenter extends HTMLElement {
       + this.kpiTile("mdi:timer-outline", "neutral", this.t("Duration"), escape(dur), mins === null ? "" : this.t("h:mm"))
       + this.kpiTile("mdi:database-outline", "finance", this.t("Cost"), escape(costText)) + '</div>'
       + '<section class="en-card sd-curve"><header><h3>' + escape(this.t("Charging curve")) + '</h3><span class="chip">' + escape(type) + '</span></header><div class="sd-plot" data-curve>' + (row.id ? '<div class="sk" style="height:220px"></div>' : '<p class="note">' + escape(this.t("No charging curve was recorded for this session.")) + '</p>') + '</div></section>'
-      + '<section class="en-card sd-facts">' + fact(this.t("Location"), row.assignment?.profile?.name || this.t("No location")) + fact(this.t("Start"), this.timeText(start)) + fact(this.t("End"), end ? this.timeText(end) : "")
+      + '<section class="en-card sd-facts">' + fact(this.t("Charging profile"), row.assignment?.profile?.name || this.t("No charging profile")) + fact(this.t("Start"), this.timeText(start)) + fact(this.t("End"), end ? this.timeText(end) : "")
       /* battery levels the charging engine recorded at the start and end of this charge; unknown when not recorded */
       + fact(this.t("Battery at start"), Number.isFinite(Number(row.from)) && row.from !== null ? this.n(row.from, 0) + " %" : this.t("Unknown")) + fact(this.t("Battery at end"), Number.isFinite(Number(row.to)) && row.to !== null ? this.n(row.to, 0) + " %" : this.t("Unknown"))
       + fact(this.t("Charge type"), type) + fact(this.t("Energy source"), this.energySourceLabel(this.energyClass(pricing, row.kwh), false, pricing)) + '</section>'
-      + (this.admin() && !row.live ? '<div class="sd-acts"><button type="button" class="ghost sd-del" data-eact="sdelete">' + this.icon("mdi:delete-outline") + escape(this.t("Delete charge")) + '</button><button type="button" class="btn1 sd-edit" data-eact="sedit">' + this.icon("mdi:pencil-outline") + escape(this.t("Edit price and location")) + '</button></div>' : '') + '</div>';
+      + (this.admin() && !row.live ? '<div class="sd-acts"><button type="button" class="ghost sd-del" data-eact="sdelete">' + this.icon("mdi:delete-outline") + escape(this.t("Delete charge")) + '</button><button type="button" class="btn1 sd-edit" data-eact="sedit">' + this.icon("mdi:pencil-outline") + escape(this.t("Edit charging session")) + '</button></div>' : '') + '</div>';
     if (row.id && !state.curve) this.mountSessionCurve(row);
   }
   /* The charge's price and location: the same editor the Classic Sessions page opens (energy ChargingCosts, one save
@@ -4371,7 +4445,7 @@ class ControlCenter extends HTMLElement {
     const body = this.shadowRoot.querySelector(".cc-sheet .sh-body"); if (!body) return;
     const back = () => this.endSessionEdit(row);
     state.editing = row;
-    this.sheetHead({ title: this.t("Edit price and location"), subtitle: this.dateTime(Number(row.s)) + " · " + this.timeText(Number(row.s)), icon: "mdi:map-marker-outline", back });
+    this.sheetHead({ title: this.t("Edit charging session"), subtitle: this.dateTime(Number(row.s)) + " · " + this.timeText(Number(row.s)), icon: "mdi:map-marker-outline", back });
     body.innerHTML = '<div class="sd sd-ed"><div class="sk" style="height:180px"></div></div>';
     try {
       await this.UI.loadEnergy();
@@ -4412,7 +4486,7 @@ class ControlCenter extends HTMLElement {
     const range = this.periodRange();
     try { const charging = await this.req("charging_dashboard", { start_time: range.start_time, end_time: range.end_time }); if (charging) this.data.charging = charging; }
     catch (_) { /* the totals keep their last value; the row itself is already up to date */ }
-    try { const expenses = await this.req("expenses_get", { start_time: range.start_time, end_time: range.end_time }); if (expenses) this.data.expenses = expenses; }
+    try { const expenses = await this.req("expenses_get", { start_time: range.start_time, end_time: range.end_time, distance: true }); if (expenses) this.data.expenses = expenses; }
     catch (_) { /* the expenses keep their last value */ }
     const state = this.energy;
     if (state?.mode === "range" && state.all) state.rows = this.sortSessions(this.locationSessions(state.all, state.location), state.sort); /* a new location may move the row out of the filter */
@@ -4434,7 +4508,7 @@ class ControlCenter extends HTMLElement {
   async mountSessionCurve(row) {
     const state = this.energy;
     try {
-      const [module, data] = await Promise.all([import("./charging-curve.js?v=2.1.3&rev=20261219-02"), this.req("session_curve", { session_id: row.id })]);
+      const [module, data] = await Promise.all([import("./charging-curve.js?v=2.1.4&rev=20261225-13"), this.req("session_curve", { session_id: row.id })]);
       if (!this.energy || this.energy.detail !== row) return;
       const box = this.shadowRoot.querySelector(".cc-sheet [data-curve]"); if (!box) return;
       box.replaceChildren();
@@ -4445,16 +4519,31 @@ class ControlCenter extends HTMLElement {
     }
   }
   fuelWorkspace(fuel, range) {
-    const currency = this.currency();
-    const summary = fuel?.summary;
-    const rows = (fuel?.rows || []).filter(row => row && !row.deleted && row.status !== "dismissed" && Number(row.t ?? row.time) >= range.start && Number(row.t ?? row.time) <= range.end).sort((a, b) => (b.t ?? b.time) - (a.t ?? a.time));
-    /* one empty state when nothing was refuelled in the period, instead of empty tiles, an empty chart and an empty list */
-    if (fuel && !rows.length) return '<div class="en-empty">' + this.icon("mdi:gas-station-outline") + '<strong>' + escape(this.t("No refuelling in this period")) + '</strong><span>' + escape(this.t("Fuel bought, not fuel consumed. Companion never guesses a missing price.")) + '</span></div>' + this.fuelEditorHost();
-    const priced = rows.filter(row => row.total !== null && row.total !== undefined).length;
-    return '<div class="en-kpis en-kpis2">' + (summary ? [this.kpiTile("mdi:gas-station-outline", "neutral", this.t("Litres refuelled"), escape(this.n(summary.litres, 1)) + ' <small>L</small>'), this.kpiTile("mdi:database-outline", "finance", this.t("Fuel expenses"), escape(this.isAmount(summary.cost) ? this.money(summary.cost, currency) : "—")), this.kpiTile("mdi:counter", "neutral", this.t("Refuellings"), escape(this.n(summary.count, 0))), this.kpiTile("mdi:tag-outline", "finance", this.t("Average price"), escape(this.isAmount(summary.average_price) ? this.money(summary.average_price, currency) : "—"))].join("") : "") + '</div>'
-      + '<div class="en-grid"><section class="en-card en-chart"><header><h3>' + escape(this.t(this.energy?.fuelMetric === "cost" ? "Fuel expenses per day" : "Litres per day")) + '</h3>' + this.metricSeg("fuel", this.energy?.fuelMetric === "cost" ? "cost" : "quantity", [["quantity", "Quantity"], ["cost", "Cost"]]) + '</header>' + (this.energy?.fuelMetric === "cost" ? this.costChart("fuel", range) : this.fuelChart(fuel, range)) + '<p class="note">' + escape(this.t("Fuel bought, not fuel consumed. Companion never guesses a missing price.")) + '</p></section>'
-      + '<section class="en-card en-break"><header><h3>' + escape(this.t("Prices")) + '</h3></header>' + this.shareBar([[this.t("Priced"), priced, "var(--c-paid)"], [this.t("Not priced"), rows.length - priced, "var(--c-unpriced)"]], "") + '</section>'
-      + this.fuelEditorHost() + '</div>';
+    const K = this.UI.kit, currency = this.fuelCurrency(fuel), summary = fuel?.summary, cost = this.energy?.fuelMetric === "cost";
+    const rows = this.fuelRows(fuel, range), count = Number(summary?.count || 0);
+    const paid = !count ? "" : this.isAmount(summary.cost) && (Number(summary.cost) || !summary.unpriced_count) ? (summary.unpriced_count ? "≥ " : "") + this.money(summary.cost, currency) : summary.mixed ? this.t("Different currencies are not added") : "";
+    const line = !fuel ? "" : count ? [this.n(summary.litres, 1) + " L", paid].filter(Boolean).join(" · ") : this.t("No refuelling");
+    const average = this.isAmount(summary?.average_price) ? this.money(summary.average_price, currency) + "/L" : "";
+    return '<div class="en-fu">' + this.tankRing() + '<section class="dk-card en-bar en-sum" data-en-fuel>' + this.energyPeriod(range, line) + (fuel ? "" : this.errorMarkup("fuel") || '<div>' + this.skeleton("60%") + '</div>') + '</section>' + this.fuelEditorHost()
+      /* one empty state when nothing was refuelled in the period, instead of an empty chart as well */
+      + (rows.length ? '<section class="en-card en-chart"><header><h3>' + escape(this.t(cost ? "Fuel expenses per day" : "Litres per day")) + '</h3>' + this.metricSeg("fuel", cost ? "cost" : "quantity", [["quantity", "Quantity"], ["cost", "Cost"]]) + '</header>' + (cost ? this.costChart("fuel", range) : this.fuelChart(fuel, range)) + '<p class="note">' + escape(this.t("Fuel bought, not fuel consumed. Companion never guesses a missing price.")) + '</p></section>' : "")
+      + (fuel ? this.energyFacts([["mdi:tag-outline", "finance", this.t("Average price"), average, average ? "" : this.t(count ? "The price is missing" : "No refuelling in this period")], this.fuelUseFact()]) : "") + '</div>';
+  }
+  fuelRows(fuel, range) { return (fuel?.rows || []).filter(row => row && !row.deleted && row.status !== "dismissed" && Number(row.t ?? row.time) >= range.start && Number(row.t ?? row.time) <= range.end).sort((a, b) => (b.t ?? b.time) - (a.t ?? a.time)); }
+  /* a numeric sensor of this car as the profile maps it; null when there is no reading */
+  carNumber(key) {
+    const UI = this.UI, id = UI?.resolveId?.(this.hass, this.page?.config || {}, key), state = id ? this.hass?.states?.[id] : null;
+    const value = state && String(state.state).trim() !== "" ? Number(state.state) : NaN;
+    return Number.isFinite(value) ? { value, unit: state.attributes?.unit_of_measurement || "" } : null;
+  }
+  /* What is in the tank now. A car that reports only litres shows litres without a filled ring: how full that is, is not known. */
+  tankRing() {
+    const K = this.UI.kit, level = this.carNumber("sensor.fuel_level"), litres = this.carNumber("sensor.fuel_volume"), reach = this.carNumber("sensor.fuel_range");
+    if (!level && !litres) return "";
+    const part = level ? Math.max(0, Math.min(1, level.value / 100)) : 0, low = level && level.value <= 10, value = level ? this.n(level.value, 0) : this.n(litres.value, 1), unit = level ? "%" : "L", text = this.t("in the tank");
+    const range = reach ? this.t("{0} range", this.n(reach.value, 0) + " " + (reach.unit || "km")) : "";
+    return '<div class="en-tank">' + K.ring({ n: 48, size: 200, tone: low ? "warn" : "fuel", to: part, at: low ? null : () => "var(--series-fuel)", icon: this.icon("mdi:gas-station-outline"), value, unit, sub: text, label: value + " " + unit + " " + text, attrs: { "data-en-tank": true } })
+      + K.chips([range ? K.chip(range, { icon: this.icon("mdi:road-variant"), tone: "fuel" }) : "", level && litres ? K.chip(this.n(litres.value, 1) + " L", { icon: this.icon("mdi:water-outline"), tone: "fuel" }) : ""]) + '</div>';
   }
 
   /* Refuellings: the card's own fuel history editor (window.__DEEPAL_COMPANION_FUEL.mountHistory, the same component as
@@ -4462,7 +4551,7 @@ class ControlCenter extends HTMLElement {
      validation and refuel_* requests. The CC only hands it the period's refuel_list snapshot and a reload that rereads
      that list, so the Fuel tiles, the Overview's Total expenses and the editor follow every save. */
   fuelEditorHost() {
-    return window.__DEEPAL_COMPANION_FUEL?.mountHistory ? '<section class="en-card en-sess en-fuel-ed"><div data-fuel-host></div></section>' : "";
+    return window.__DEEPAL_COMPANION_FUEL?.mountHistory ? '<section class="en-fuel-ed"><div data-fuel-host></div></section>' : "";
   }
   fuelEditorOpen() { return !!this.fuelMount?.inner.querySelector(".fh-edit"); }
   placeFuelEditor(el, fuel, range) {
@@ -4471,16 +4560,15 @@ class ControlCenter extends HTMLElement {
     if (!this.fuelMount) {
       const host = document.createElement("div"); host.className = "en-fuel-host";
       const root = this.healthShadow(host), inner = document.createElement("div"); root.append(inner);
-      const style = document.createElement("style"); /* the layout the Classic Sessions page gives the same component (energy.js .enpanel rules), on the sheet's own surface */
-      style.textContent = ":host{background:transparent!important}.fh-hd{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px}.fh-hd b{font-size:15px;font-weight:700}.fh-hd small{font-size:12px;color:var(--ds-fg2)}.fh-hd .fh-pend{margin-left:auto}.fh-acts{display:flex;gap:8px}.fh-acts>button{flex:1 1 0;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:6px}.fh-acts .i{--is:16px;width:16px;height:16px}";
+      const style = document.createElement("style"); /* the shared rows of every window */
+      style.textContent = ":host{background:transparent!important;overflow:visible!important}" + this.UI.kit.css;
       root.append(style);
       const cc = this, hass = () => Object.assign(Object.create(cc.hass || {}), { companionRequest: (op, data) => cc.req(op, data) });
       this.fuelMount = { host, inner, card: { get _hass() { return hass(); }, get _rawHass() { return cc.hass; }, get _companion() { return cc.owner?.(); } } };
     }
     const mount = this.fuelMount;
     spot.replaceWith(mount.host);
-    const rows = (fuel.rows || []).filter(row => row && !row.deleted && row.status !== "dismissed" && Number(row.t ?? row.time) >= range.start && Number(row.t ?? row.time) <= range.end).sort((a, b) => (b.t ?? b.time) - (a.t ?? a.time));
-    FU.mountHistory(mount.inner, mount.card, { data: { ...fuel, rows }, host: mount.inner, reload: () => this.reloadFuel() });
+    FU.mountHistory(mount.inner, mount.card, { data: { ...fuel, rows: this.fuelRows(fuel, range) }, host: mount.inner, plain: true, reload: () => this.reloadFuel() });
   }
   /* after a refuelling save: one refuel_list read for the same period, then the Overview (Total expenses) and the Fuel
      workspace repaint with the period, tab and scroll kept */
@@ -4490,7 +4578,7 @@ class ControlCenter extends HTMLElement {
       const fresh = await this.req("refuel_list", { start_time: range.start_time, end_time: range.end_time });
       if (mine !== this.fuelGen || this.destroyed) return;
       this.data.fuel = fresh; delete this.errors.fuel;
-      try { const expenses = await this.req("expenses_get", { start_time: range.start_time, end_time: range.end_time }); if (mine === this.fuelGen && expenses) this.data.expenses = expenses; } catch (_) { /* the expenses keep their last value */ }
+      try { const expenses = await this.req("expenses_get", { start_time: range.start_time, end_time: range.end_time, distance: true }); if (mine === this.fuelGen && expenses) this.data.expenses = expenses; } catch (_) { /* the expenses keep their last value */ }
     } catch (error) { if (mine !== this.fuelGen || this.destroyed) return; this.errors.fuel = error?.message || String(error); }
     this.paint();
     if (this.energy) this.paintEnergy({ force: true });
@@ -4588,7 +4676,7 @@ class ControlCenter extends HTMLElement {
     if (!this.sortableLoad) {
       this.sortableLoad = new Promise((resolve, reject) => {
         const script = document.createElement("script");
-        script.src = "/deepal_companion/frontend/sortable.min.js?v=2.1.3&rev=20261219-02";
+        script.src = "/deepal_companion/frontend/sortable.min.js?v=2.1.4&rev=20261225-13";
         script.onload = () => window.Sortable ? resolve(window.Sortable) : reject(Error("The drag engine did not start"));
         script.onerror = () => reject(Error("The drag engine could not be loaded"));
         document.head.append(script);
@@ -4803,6 +4891,7 @@ class ControlCenter extends HTMLElement {
       if (this.edit.category === "desktop") {
         const spans = this.desktopSpans(order);
         for (const node of grid.querySelectorAll("[data-widget]")) if (spans[node.dataset.widget]) node.style.setProperty("--dspan", spans[node.dataset.widget]);
+        if (this.midSwap(spans)) grid.dataset.mid = "swap"; else delete grid.dataset.mid;
       }
     }
     if (grid) grid.removeAttribute("data-drag-compact");
@@ -4870,7 +4959,7 @@ class ControlCenter extends HTMLElement {
     this.pendingReveal = button.dataset.sr ? this.searchById?.get(button.dataset.sr) || null : null;
     try {
       if (action === "customize") { this.beginEdit(); return; }
-      if (action === "add-dashboard") { import("./companion-dashboard.js?v=2.1.3&rev=20261219-02").then(module => module.showDashboardAdd(this.page)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
+      if (action === "add-dashboard") { import("./companion-dashboard.js?v=2.1.4&rev=20261225-13").then(module => module.showDashboardAdd(this.page)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
       if (action.startsWith("view:")) { this.go(action.slice(5)); return; }
       if (action === "close" || action === "sheet:cancel") { this.closeSheet(); return; }
       if (action === "dismiss") { this.closeSheet(false, false, true); return; }
@@ -4884,6 +4973,7 @@ class ControlCenter extends HTMLElement {
       if (action.startsWith("sched-edit:")) { const item = (this.data.precondition?.config?.schedules || []).find(s => s.id === action.slice(11)); if (item) this.openSchedule(item); return; }
       if (action === "sched-delete") { this.deleteSchedule(); return; }
       if (action === "attn-ack") { this.acknowledge(button.dataset.id, button.dataset.key); return; }
+      if (action.startsWith("ed-fold:")) { if (this.editor) { const key = action.slice(8); this.editor.fold = this.editor.fold === key ? "" : key; this.paintEditor(); } return; }
       if (action === "adv-toggle") { if (this.editor) { this.editor.open = !this.editor.open; this.paintEditor(); } return; }
       if (action.startsWith("retry:")) {
         const key = action.slice(6);
@@ -4908,7 +4998,7 @@ class ControlCenter extends HTMLElement {
       if (action.startsWith("open:")) {
         const kind = action.slice(5);
         /* Explore opens the detailed workspace on the range chosen here */
-        if ((kind === "energy" || kind === "fuel") && this.custom && !this.drOpen) this.keepRangeOnce = true;
+        if ((kind === "energy" || kind === "fuel") && !this.drOpen) { if (this.custom) this.keepRangeOnce = true; else if (button.closest('[data-k="expenses"],.w-energy')) this.keepPeriodOnce = true; }
         this.open(kind).then(() => this.revealPending()).catch(error => this.page.status?.(error?.message || String(error), "error"));
         return;
       }
@@ -4920,10 +5010,16 @@ class ControlCenter extends HTMLElement {
     if (act === "session") { this.openSession(control.dataset.start); return; }
     if (act === "sedit") { this.editSession(state.detail); return; }
     if (act === "sdelete") { this.deleteSession(state.detail); return; }
-    if (act.startsWith("tab:")) { state.tab = act.slice(4); this.paintEnergy(); return; }
+    if (act.startsWith("tab:")) { state.tab = act.slice(4); this.paintEnergy(); this.sheetHead(null); return; }
     if (act === "metric" && control.dataset.which === "combined") { this.setCombinedMetric(control.dataset.value); this.paintEnergy(); return; }
     if (act === "metric") { state[control.dataset.which === "fuel" ? "fuelMetric" : "chargeMetric"] = control.dataset.value === "cost" ? "cost" : control.dataset.which === "fuel" ? "quantity" : "energy"; this.paintEnergy(); return; }
     if (act === "more") { this.loadSessions(true); return; }
+    if (act === "unpriced") { this.showUnpriced(control.dataset.value); return; }
+    if (act === "choose") {
+      const open = !(state.choose || this.drOpen); state.choose = open;
+      if (!open) this.closeRangeEditor(); else if (this.custom) { this.openRangeEditor("history"); return; }
+      this.paintEnergy(); return;
+    }
     if (act === "day-clear") { state.day = null; this.paintEnergy(); return; }
     if (act === "view") { state.view = control.dataset.value === "table" ? "table" : "list"; this.paintEnergy(); return; }
     if (act === "step") {
@@ -4937,7 +5033,8 @@ class ControlCenter extends HTMLElement {
     if (act === "period") {
       /* Custom opens the shared calendar first: the applied range stays on screen until Apply */
       if (value === "custom") { this.openRangeEditor("history"); return; }
-      if (value === this.period && !this.custom) return;
+      state.choose = false;
+      if (value === this.period && !this.custom) { this.closeRangeEditor(); this.paintEnergy(); return; }
       this.choiceSeq++;
       this.period = value; this.periodOffset = 0; this.custom = null; this.drOpen = false; this.drEditor = null;
       this.saveRangePreference("history", this.rangeChoice("history", { mode: value }));
@@ -5027,7 +5124,7 @@ class ControlCenter extends HTMLElement {
     if (event.shiftKey && (active === first || !veil.contains(active))) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && (active === last || !veil.contains(active))) { event.preventDefault(); first.focus(); }
   }
-  async saveNotifications(key, on, focusKey) {
+  async saveNotifications(key, on, focusKey, undone = false) {
     const source = this.data.notifications;
     if (!source?.value || this.saving.notifications) return;
     /* The Quick alerts widget is rebuilt in its own slot, never the whole Overview: the page, the other widgets and the
@@ -5058,7 +5155,7 @@ class ControlCenter extends HTMLElement {
         /* a merge needs the merged value only: one read of this widget, never a reload of every widget */
         try { const fresh = await this.req("notifications_get", {}); if (fresh) this.data.notifications = fresh; } catch (_) { /* the saved value above stands */ }
       }
-      else this.page.status?.(this.t("Saved"), "success");
+      else this.page.status?.(this.t("Saved"), "success", undone ? null : { label: this.t("Undo"), run: () => { if (!this.destroyed) this.saveNotifications(key, !on, null, true); } });
     } catch (error) {
       const text = this.UI?.tError?.(error?.message) || error?.message || String(error);
       this.notices.notifications = text; this.page.status?.(text, "error");
@@ -5096,5 +5193,5 @@ export function mountControlCenter(panel, stage) {
   center.panel = panel;
   stage.append(center);
   const handle = center.mountControlCenter();
-  return { ...handle, get destroyed() { return !!center.destroyed; }, openRoute(route) { center.openRoute(route); }, destroy() { center.destroy(); center.remove(); } };
+  return { ...handle, get destroyed() { return !!center.destroyed; }, openRoute(route) { center.openRoute(route); }, hassChanged() { center.hassChanged(); }, destroy() { center.destroy(); center.remove(); } };
 }

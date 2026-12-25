@@ -1,9 +1,9 @@
 const assert=require('assert');
-const segParity=require('./seg_parity.cjs');
-/* Regression: the Charger limit is one small block under the profiles on Charging Profiles (no page of its own, so the menu stays seven tabs). Checks: the block sits on the Charging Profiles page; the status chip; choosing the
-   charger fills in the stop control and its direction by itself; the choices save at once (device, control, direction,
-   mode); the mode is locked until a control exists; "Charge anyway" only shows while the charger is stopped; nothing
-   overflows at 320 px. The page talks to a mocked backend, so no charger is ever touched.
+/* Regression: Charger Setup is three steps (the charger, how charging stops, the mode) and the optional sensors. Checks: one step
+   is open at a time and a closed one says what was chosen; choosing the charger fills in the stop control and its direction by
+   itself; every choice saves at once (device, control, direction, mode); the later steps are locked until a control exists;
+   "Charge anyway" only shows while the charger is stopped; nothing overflows at 320 px. The page talks to a mocked backend, so
+   no charger is ever touched.
    Run: CHARGER_PAGE_ONLY=1 node tests/test_browser.cjs */
 const BOX='.cl';
 module.exports=async page=>{
@@ -46,33 +46,47 @@ module.exports=async page=>{
   await require('./cc_nav.cjs').open(page,'charger-setup');
   await page.waitForFunction(box=>{const x=window.__dq(box);return !!x&&x.querySelectorAll('#cl-device option').length===3;},BOX);
   const S=sel=>panel.locator(BOX+' '+sel);
+  const head=key=>S('[data-step='+key+']>.cl-head'),line=key=>head(key).evaluate(h=>[h.querySelector('.cl-t').textContent,h.querySelector('small').textContent,h.querySelector('.cl-end').textContent,h.getAttribute('aria-expanded')]);
+  const step=async key=>{if(await head(key).getAttribute('aria-expanded')!=='true')await head(key).click();await S('[data-step='+key+']>.cl-body').waitFor();};
+  const radios=()=>S('[data-f=on_stops] [role=radio]').evaluateAll(bs=>bs.map(b=>[b.querySelector('span').firstChild.textContent,b.getAttribute('aria-checked')]));
 
-  assert.equal(await S('.cl-title').textContent(),'Charger limit','the block has its title');
+  assert.deepEqual(await line('charger'),['1. The charger','Choose your charger','','true'],'the first step is open');
+  assert.deepEqual([await line('stop'),await line('mode')],[['2. How does charging stop?','Choose the charger first','Afterwards','false'],['3. Mode','Trial or for real','Afterwards','false']],'the other two wait and say so');
+  assert.deepEqual([await head('stop').isDisabled(),await head('mode').isDisabled()],[true,true],'they cannot be opened yet');
+  assert.equal(await S('.cl-steps').getAttribute('aria-label'),'Step 1 of 3');
   assert.equal(await panel.locator('.cc-sheet[data-kind="charger-setup"] .cl').count(),1,'the charger limit is the Charger Setup workspace of the Control Center');
   assert.equal(await panel.locator('nav [data-mode]').count(),0,'no panel menu: the Control Center is the only navigation');
-  assert.equal(await S('.cl-chip').textContent(),'Off','nothing is running yet');
+  assert.equal(await S('.cl-chip').isHidden(),true,'nothing is running yet: no status');
   assert.equal(await S('[data-r=control]').isHidden(),true,'no stop control before a charger is chosen');
   assert.equal(await S('[data-r=polarity]').isHidden(),true);
   assert.equal(await S('[data-r=profile]').isHidden(),true,'no charger type before a charger is chosen');
-  const polHintHiddenBefore=await S('.cl-polhint').isHidden();
-  assert.equal(await S('[data-r=power]').isHidden(),true,'the power sensor waits for a charger too');
-  assert.equal(await S('[data-r=energy]').isHidden(),true,'the energy sensor waits for a charger too');
+  assert.equal(await S('[data-step=sensors]').isHidden(),true,'the power and energy sensors wait for a charger too');
   assert.equal(await S('[data-f=mode] button').first().isDisabled(),true,'the mode is locked until there is a control');
 
   /* choosing the charger fills the rest by itself */
   await S('#cl-device').selectOption('d1');
   await page.waitForFunction(box=>window.__dq(box+' #cl-control').value==='lock.v2c_lock',BOX);
   assert.deepEqual(await page.evaluate(()=>window.__cl.sets[0]),{device_id:'d1'},'only the charger is sent, the backend resets the control');
-  assert.deepEqual(await S('[data-f=on_stops] button').allTextContents(),['Locked','Unlocked'],'a lock says Locked / Unlocked');
-  assert.equal(await S('[data-f=on_stops] button[aria-pressed=true]').textContent(),'Locked','it stops when locked');
   assert.equal(await S('[data-val=control]').textContent(),'Locked','the live value beside Stop control says the lock state');
-  assert.equal(await S('[data-val=device]').count(),1);
-  assert.equal(await S('[data-val=device]').textContent(),'','the charger row has no live value');
+  assert.equal(await S('[data-val=device]').count(),0,'the charger row has no live value');
   assert.equal(await S('[data-f=mode] button').first().isDisabled(),false,'the mode is available now');
-  assert.equal(await S('[data-r=power]').isVisible(),true,'the power sensor shows once a charger is chosen');
-  assert.equal(await S('[data-r=energy]').isVisible(),true,'the energy sensor shows once a charger is chosen');
-  const polHint=await S('.cl-polhint').evaluate(p=>({text:p.textContent,visible:p.getClientRects().length>0,size:parseFloat(getComputedStyle(p).fontSize)}));
-  assert.deepEqual({text:polHint.text,visible:polHint.visible,sizeOk:polHint.size<=12,hiddenBefore:polHintHiddenBefore},{text:'Choose the position that stops charging.',visible:true,sizeOk:true,hiddenBefore:true},'the caption under Stops charging when it is has its exact text, is hidden until a control is chosen, and is 12 px or less');
+  assert.deepEqual((await line('charger')).slice(1),['V2C Trydan \u00b7 V2C lock','','true'],'the open step names the charger and its control');
+  assert.equal(await S('.cl-steps').getAttribute('aria-label'),'Step 2 of 3');
+  /* Continue opens the next step and saves nothing: every choice was saved when it was made */
+  const saves=()=>page.evaluate(()=>window.__cl.sets.length),before=await saves();
+  await S('[data-next=stop]').click();
+  assert.deepEqual([(await line('charger'))[3],(await line('charger'))[2],(await line('stop'))[3]],['false','Change','true'],'one step is open at a time');
+  assert.equal(await saves(),before,'Continue saves nothing');
+  assert.equal(await page.evaluate(box=>{const h=window.__dq(box+' [data-step=stop]>.cl-head');return h.getRootNode().activeElement===h;},BOX),true,'the keyboard moves on to the step that opened');
+  assert.deepEqual(await radios(),[['When the lock unlocks','false'],['When the lock locks','true']],'a lock says it in words; it stops when locked');
+  assert.equal(await S('.cl-polhint').isHidden(),true,'no guess, nothing to explain');
+  await page.evaluate(()=>{window.__cl.control_guess=true;});
+  await panel.evaluate(root=>root.shadowRoot.querySelector('deepal-companion-control-center').sheetHandle.refresh());
+  await page.waitForFunction(box=>!window.__dq(box+' .cl-polhint').hidden,BOX);
+  assert.equal(await S('.cl-polhint').textContent(),'Companion guessed this from the names. Check that this position stops charging.','a guess is called a guess');
+  await page.evaluate(()=>{window.__cl.control_guess=false;});
+  await step('sensors');assert.equal(await S('#cl-power').isVisible()&&await S('#cl-energy').isVisible(),true,'the sensors are there once a charger is chosen');
+  await step('charger');
 
   /* the Charger type dropdown sits directly above the Stop control: Auto by default; Feyree swaps the polarity row for one read-only line */
   assert.deepEqual(await S('#cl-profile option').allTextContents(),['Auto (switch or lock)','Feyree (Tuya Local)'],'two charger types');
@@ -83,7 +97,8 @@ module.exports=async page=>{
   await page.waitForFunction(()=>window.__cl.config.profile==='feyree');
   assert.deepEqual(await page.evaluate(()=>window.__cl.sets.at(-1)),{profile:'feyree'},'only the type is sent, the backend picks the command');
   await page.waitForFunction(box=>window.__dq(box+' #cl-control').value==='select.wb_toggle',BOX);
-  assert.equal(await S('[data-f=on_stops]').isHidden(),true,'no Locked / On row for a command charger');
+  await step('stop');
+  assert.equal(await S('[data-f=on_stops]').isHidden(),true,'no position to choose for a command charger');
   assert.equal(await S('.cl-polhint').textContent(),'Stops with \u201cStop charging\u201d \u00b7 restarts with \u201cStart charging\u201d','one read-only line');
   assert.equal(await S('.cl-pick').isHidden(),true,'no pickers when both commands were identified');
   await page.evaluate(()=>{window.__cl.command.identified=false;window.__cl.command.stop=null;window.__cl.config.stop_option=null;});
@@ -95,19 +110,21 @@ module.exports=async page=>{
   await page.waitForFunction(()=>window.__cl.config.stop_option==='Stop charging');
   assert.deepEqual(await page.evaluate(()=>window.__cl.sets.at(-1)),{stop_option:'Stop charging'});
   await page.waitForFunction(box=>window.__dq(box+' .cl-pick').hidden,BOX);
+  await step('charger');
   await S('#cl-profile').selectOption('auto');
   await page.waitForFunction(()=>window.__cl.config.profile==='auto'&&window.__cl.config.control==='lock.v2c_lock');
   await page.waitForFunction(box=>window.__dq(box+' [data-f=on_stops]').hidden===false,BOX);
-  assert.equal(await S('.cl-polhint').textContent(),'Choose the position that stops charging.','Auto looks as before');
 
   /* a switch says On / Off, and the direction saves at once */
   await S('#cl-control').selectOption('switch.v2c_charge');
   await page.waitForFunction(()=>window.__cl.config.control==='switch.v2c_charge');
-  assert.deepEqual(await S('[data-f=on_stops] button').allTextContents(),['On','Off']);
   assert.equal(await S('[data-val=control]').textContent(),'Off','the live value beside Stop control: the switch is off');
   assert.equal(await S('[data-val=control]').getAttribute('data-muted'),'false','a live value is not muted');
-  await S('[data-f=on_stops] button').nth(1).click();
+  await step('stop');
+  assert.deepEqual((await radios()).map(x=>x[0]),['When the switch turns off','When the switch turns on'],'a switch says it in its own words');
+  await S('[data-f=on_stops] button').first().click();
   await page.waitForFunction(()=>window.__cl.config.on_stops===false);
+  assert.deepEqual((await radios()).map(x=>x[1]),['true','false'],'the choice is marked');
   /* Test stop: off with a short reason while the car is not charging; confirm first; the result shows when the backend has it */
   assert.equal(await S('.cl-tbtn').textContent(),'Test stop');
   assert.equal(await S('.cl-tbtn').isDisabled(),true,'not charging: the test button is off');
@@ -139,6 +156,7 @@ module.exports=async page=>{
   assert.equal(await S('#cl-control').inputValue(),'switch.v2c_charge','the select keeps its value while the live value repaints');
   await page.evaluate(()=>{window.testHass.states['switch.v2c_charge'].state='off';});
 
+  await step('charger');
   /* 'Choose another...' is the last option of the device's controls; it lists every lock, switch and input_boolean (name and entity id), and the pick is saved as the stop control */
   assert.deepEqual(await S('#cl-control option').evaluateAll(os=>os.map(o=>o.value)),['','lock.v2c_lock','switch.v2c_charge','__other__'],'the device controls, then Choose another last');
   await S('#cl-control').selectOption('__other__');
@@ -154,6 +172,7 @@ module.exports=async page=>{
   assert.equal(await S('#cl-control').inputValue(),'switch.garage_pump','a control from another device stays selected');
 
   /* the power and energy sensors: None first, then every sensor of that class; choosing None saves null */
+  await step('sensors');
   assert.deepEqual(await S('#cl-power option').allTextContents(),['None / not used','Power Total','Show all\u2026'],'none first, then the power sensors that fit, then Show all');
   await S('#cl-power').selectOption('__all__');
   await page.waitForFunction(box=>!!window.__dq(box+' #cl-power option[value="sensor.grid_power"]'),BOX);
@@ -176,13 +195,16 @@ module.exports=async page=>{
   /* changing the charger keeps the power and energy sensors the owner picked, when the new charger offers none (the mock's offers) */
   await S('#cl-power').selectOption('sensor.power_total');
   await page.waitForFunction(()=>window.__cl.config.power==='sensor.power_total');
+  await step('charger');
   await S('#cl-device').selectOption('d2');
   await page.waitForFunction(box=>window.__dq(box+' #cl-control').value==='switch.wb_pause',BOX);
   assert.deepEqual(await page.evaluate(()=>window.__cl.sets.at(-1)),{device_id:'d2'},'the device change sends only the charger');
   assert.equal(await S('#cl-power').inputValue(),'sensor.power_total','the power sensor keeps its value after a device change');
   assert.equal(await S('#cl-energy').inputValue(),'sensor.charge_energy_once','the energy sensor keeps its value after a device change');
+  await step('sensors');
   await S('#cl-power').selectOption('');
   await page.waitForFunction(()=>window.__cl.config.power===null);
+  await step('charger');
   await page.evaluate(()=>{window.__cl.offers={d1:{power:'sensor.power_total'}};});
   await S('#cl-device').selectOption('d1');
   await page.waitForFunction(box=>window.__dq(box+' #cl-control').value==='lock.v2c_lock',BOX);
@@ -193,12 +215,14 @@ module.exports=async page=>{
   await page.waitForFunction(box=>{const v=window.__dq(box+' [data-val=energy]');return !!v&&v.textContent==='Unavailable'&&v.dataset.muted==='true';},BOX,{timeout:8000});
   await page.evaluate(()=>{window.testHass.states['sensor.charge_energy_once'].state='12.4';});
   await page.waitForFunction(box=>window.__dq(box+' [data-val=energy]').textContent==='12.4 kWh',BOX,{timeout:8000});
+  await step('sensors');
   assert.equal(await S('#cl-energy').evaluate(e=>Math.round(e.getBoundingClientRect().height)),44,'the selects are 44 px tall');
+  assert.deepEqual(await line('sensors'),['Power and energy','Power Total \u00b7 Charge Energy Once','','true'],'the optional step names its sensors');
 
   /* The charge target has its own editor in the Control Center (Charger Setup is device mapping and safety only), so the
      target tile of this block is not offered here. The block still follows the card's charge_target, which is saved through
      the panel's one patch path: this helper is that same call. */
-  assert.equal(await S('.cl-tile').isVisible(),false,'Charger Setup does not offer the target tile (the Charge target editor does)');
+  assert.equal(await S('.cl-tile,input[type=range]').count(),0,'Charger Setup does not offer the target (the Charge target editor does)');
   const setTarget=value=>page.evaluate(async v=>{const p=document.querySelector('deepal-companion-panel');await p.patch({charge_target:v});await p.queue;await p.shadowRoot.querySelector('deepal-companion-control-center').sheetHandle.refresh();},value);
   await setTarget(90);
   await page.waitForFunction(()=>document.querySelector('deepal-companion-panel').config.charge_target===90);
@@ -209,22 +233,17 @@ module.exports=async page=>{
   await setTarget(80);
   await page.waitForFunction(()=>document.querySelector('deepal-companion-panel').config.charge_target===80);
   /* modes */
+  await step('mode');
   assert.deepEqual(await S('[data-f=mode] button').allTextContents(),['Off','Dry run','Live']);
   await S('[data-f=mode] button').nth(1).click();
   await page.waitForFunction(()=>window.__cl.config.mode==='dry');
-  /* the sliding pill is one element that persists across the group rebuilds and sits under the pressed mode button */
-  {const read=()=>page.evaluate(box=>{const seg=window.__dq(box+' [data-f=mode]');const v=seg.querySelector(':scope > .vpill');const on=seg.querySelector(':scope > button.on');window.__pillRef=window.__pillRef||v;return {hp:seg.classList.contains('hp'),vpill:!!v,same:v===window.__pillRef,tx:v?v.style.transform:'',left:on?on.offsetLeft:-1,pressed:on?on.textContent.trim():''};},BOX);
-    const r=await read();assert.equal(r.hp,true);assert.equal(r.vpill,true);assert.equal(r.pressed,'Dry run');assert.ok(r.tx.includes(String(r.left)),'pill at '+r.tx+' vs button '+r.left);
-    await page.waitForFunction(box=>{const seg=window.__dq(box+' [data-f=mode]');return !!seg.querySelector(':scope > .vpill');},BOX);
-    const r2=await read();assert.equal(r2.same,true,'pill element was rebuilt');
-    /* the three choices (presets, stop direction, mode) have the Settings .seg pill: same transition, size, radius, colour, button font and height */
-    await segParity(page,['deepal-companion-panel','deepal-companion-control-center','.cc-sheet .canon'],[BOX+' [data-f=mode]']);
-  }
-  /* the chip and the ring use one goal: after the 90 % preset the chip says 90 % even though the backend still answers 80 */
+  assert.deepEqual(await S('[data-f=mode] button').evaluateAll(bs=>bs.map(b=>b.getAttribute('aria-pressed'))),['false','true','false'],'the chosen mode is marked');
+  assert.equal(await S('[data-f=mode] button').evaluateAll(bs=>bs.every(b=>b.getBoundingClientRect().height>=43.5)&&Math.max(...bs.map(b=>b.offsetWidth))-Math.min(...bs.map(b=>b.offsetWidth))<=1),true,'three equal buttons, 44 px tall');
+  /* the status and the hint use one goal: after the 90 % preset the chip says 90 % even though the backend still answers 80 */
   await setTarget(90);
   await page.waitForFunction(()=>document.querySelector('deepal-companion-panel').config.charge_target===90);
   await page.waitForFunction(box=>/Waiting for 90%/.test(window.__dq(box+' .cl-chip').textContent),BOX);
-  assert.equal(await S('.cl-tv').textContent(),'90%','the big value and the chip agree');
+  assert.equal(await S('.cl-hint').textContent(),'Dry run only tells you what it would do. The card shows the same target.');
   await setTarget(80);
   await page.waitForFunction(()=>document.querySelector('deepal-companion-panel').config.charge_target===80);
   await page.waitForFunction(box=>/Waiting for 80%/.test(window.__dq(box+' .cl-chip').textContent),BOX);
@@ -232,18 +251,16 @@ module.exports=async page=>{
   await page.evaluate(()=>{document.querySelector('deepal-companion-panel').config.charge_target=100;});
   await panel.evaluate(root=>root.shadowRoot.querySelector('deepal-companion-control-center').sheetHandle.refresh());
   await page.waitForFunction(box=>window.__dq(box+' .cl-hint').textContent==='A limit at 100% does nothing. Choose a lower target.',BOX);
-  assert.equal(await S('.cl-tv').textContent(),'100%','a saved 100 % is shown as 100 %');
-  assert.equal(await S('.cl-tile').getAttribute('data-over'),'true','the ring is drawn muted at 100 %');
   await page.evaluate(()=>{window.__clPhase=window.__cl.phase;window.__cl.phase='no_target';});
   await panel.evaluate(root=>root.shadowRoot.querySelector('deepal-companion-control-center').sheetHandle.refresh());
   await page.waitForFunction(box=>window.__dq(box+' .cl-chip').textContent==='Target is 100%, nothing to stop',BOX);
   await page.evaluate(()=>{window.__cl.phase=window.__clPhase;});
   await setTarget(80);
   await page.waitForFunction(()=>document.querySelector('deepal-companion-panel').config.charge_target===80);
-  assert.equal(await S('.cl-tile').getAttribute('data-over'),'false');
   assert.equal(await S('.cl-act').isHidden(),true,'Charge anyway is hidden while charging is allowed');
   await S('[data-f=mode] button').nth(2).click();
   await page.waitForFunction(()=>window.__cl.config.mode==='live');
+  assert.equal((await line('mode'))[1],'Live');
 
   /* stopped: Charge anyway appears and works (the page refreshes by itself every 15 s; ask for it now) */
   await page.evaluate(()=>{window.__cl.phase='stopped';window.__cl.engaged=true;});
@@ -255,59 +272,33 @@ module.exports=async page=>{
   await page.waitForFunction(box=>/Paused until you plug in again/.test(window.__dq(box+' .cl-chip').textContent),BOX);
   assert.equal(await S('.cl-act').isHidden(),true,'paused: nothing more to press');
 
-  /* layout at 1440 px: a tile on the left (about 40 %) and the settings column on the right (about 60 %), measured with getBoundingClientRect.
-     Everything is chosen by now (device, control, power, energy), so all four selects are on screen. */
+  /* layout: one column of steps that share both edges; the selects are 44 px, keep their label and live value on one line, and
+     stack on a phone. Every step is measured open, at 1440 and at 320 px, in both cases without sideways overflow. */
+  await step('sensors');
   await S('#cl-power').selectOption('sensor.power_total');
   await page.waitForFunction(()=>window.__cl.config.power==='sensor.power_total');
   const geo=()=>page.evaluate(()=>{
-    const q=s=>window.__dq('.cl '+s);
-    const R=e=>{const b=e.getBoundingClientRect();return {l:b.left,r:b.right,t:b.top,b:b.bottom,w:b.width,h:b.height};};
-    const box=q('.cl-box');
-    return {
-      device:R(q('#cl-device')),profile:R(q('#cl-profile')),control:R(q('#cl-control')),power:R(q('#cl-power')),energy:R(q('#cl-energy')),
-      deviceLabel:R(q('label[for=cl-device]')),powerLabel:R(q('label[for=cl-power]')),polLabel:R(q('[data-r=polarity] .cl-label')),
-      controlLabel:R(q('label[for=cl-control]')),controlVal:R(q('[data-val=control]')),powerVal:R(q('[data-val=power]')),energyLabel:R(q('label[for=cl-energy]')),energyVal:R(q('[data-val=energy]')),
-      polSeg:R(q('[data-f=on_stops]')),polRow:R(q('[data-r=polarity]')),modeSeg:R(q('[data-f=mode]')),modeLabel:R(q('[data-r=mode] .cl-label')),mode:R(q('.cl-mode')),
-      tile:R(q('.cl-tile')),right:R(q('.cl-right')),hint:R(q('.cl-hint')),ring:R(q('.cl-ring-box')),
-      arc:q('.cl-arc').getAttribute('stroke-dasharray'),arcPath:q('.cl-arc').getAttribute('pathLength'),arcHidden:q('.cl-arc').hidden,
-      columns:getComputedStyle(box).gridTemplateColumns.split(' ').length,boxW:R(box).w,boxPad:parseFloat(getComputedStyle(box).paddingLeft)
-    };
+    const R=e=>{const b=e.getBoundingClientRect();return {l:b.left,r:b.right,t:b.top,b:b.bottom,w:b.width,h:b.height};},all=s=>[...window.__dqa('.cl '+s)].filter(e=>e.getClientRects().length);
+    return {fits:window.__dq('.cl').scrollWidth<=window.__dq('.cl').clientWidth+1,steps:all('.cl-step').map(R),heads:all('.cl-head').map(R),
+      fields:all('.cl-row>select').map(e=>({...R(e),id:e.id,label:R(e.closest('.cl-row').querySelector('label')),val:[...e.closest('.cl-row').querySelectorAll('.cl-val:not([hidden])')].map(R)[0]||null}))};
   });
-  await page.setViewportSize({width:1440,height:1050});
-  await page.waitForTimeout(300);
-  /* Charger Setup is device mapping and safety only: one column, no target tile. The ring and slider belong to the Charge
-     target editor (tested with it). What stays here is the form geometry. */
-  const g=await geo();
-  assert.equal(g.columns,1,'one column in Charger Setup (no target tile beside the form)');
-  for(const k of ['control','power','energy']){
-    const lab=g[k+'Label'],val=g[k+'Val'];
-    assert(Math.abs(lab.t-val.t)<=2,'the '+k+' label and its live value share a top, '+lab.t.toFixed(1)+' vs '+val.t.toFixed(1));
-    assert(val.l>=lab.r-1,'the '+k+' live value sits to the right of its label');
-    assert(Math.abs(lab.h-16)<=1,'the '+k+' label row stays one line (16 px), got '+lab.h.toFixed(1));
+  for(const width of [1440,320]){
+    await page.setViewportSize({width,height:width===320?800:1050});await page.waitForTimeout(300);
+    for(const [key,ids] of [['charger',['cl-device','cl-profile','cl-control']],['stop',[]],['mode',[]],['sensors',['cl-power','cl-energy']]]){
+      await step(key);const g=await geo(),at=key+' at '+width+' px: ';
+      assert.equal(g.fits,true,at+'no sideways overflow');assert.equal(g.steps.length,4);
+      assert(g.steps.every(x=>Math.abs(x.l-g.steps[0].l)<=1&&Math.abs(x.r-g.steps[0].r)<=1),at+'the steps share both edges');
+      assert(g.heads.every(x=>x.h>=44),at+'every step line is at least 44 px tall');
+      assert.deepEqual(g.fields.map(f=>f.id),ids,at+'only the open step shows its fields');
+      for(const f of g.fields){
+        assert(Math.abs(f.h-44)<=1,at+f.id+' is 44 px tall, got '+f.h);
+        assert(Math.abs(f.label.l-f.l)<=1&&f.label.b<=f.t+1,at+f.id+' has its label above it');
+        if(f.val)assert(Math.abs(f.val.t-f.label.t)<=2&&f.val.l>=f.label.r-1&&Math.abs(f.val.r-f.r)<=1,at+'the live value of '+f.id+' ends the label line');
+      }
+      const pair=g.fields.slice(-2);
+      if(pair.length===2){if(width===320)assert(pair[0].b<=pair[1].t+1&&Math.abs(pair[0].w-pair[1].w)<=1,at+'the selects stack');else assert(Math.abs(pair[0].t-pair[1].t)<=1&&pair[1].l>pair[0].r&&Math.abs(pair[0].w-pair[1].w)<=1,at+'two equal selects side by side');}
+    }
   }
-  assert(Math.abs(g.controlVal.r-g.control.r)<=1,'the live value ends at the same right edge as its select');
-  assert.equal(g.powerVal.h>0,true,'the power value is shown once a sensor is chosen');
-  for(const k of ['device','profile','control','power','energy'])assert(Math.abs(g[k].h-44)<=1,k+' select is 44 px tall, got '+g[k].h);
-  assert(Math.abs(g.device.t-g.profile.t)<=1&&Math.abs(g.control.t-g.power.t)<=1,'the two selects of each row share a top');
-  assert(Math.abs(g.device.w-g.profile.w)<=1&&Math.abs(g.control.w-g.power.w)<=1&&Math.abs(g.energy.w-g.device.w)<=1,'the selects share a width');
-  assert(g.profile.l-g.device.l>100,'the second column starts to the right of the first');
-  assert(Math.abs(g.control.l-g.device.l)<=1&&Math.abs(g.energy.l-g.device.l)<=1&&Math.abs(g.power.l-g.profile.l)<=1,'each column shares one left edge');
-  assert(g.profile.b<=g.control.t+1&&g.device.b<=g.control.t+1,'the charger type is on the row above the stop control');
-  assert(Math.abs(g.deviceLabel.l-g.device.l)<=1&&Math.abs(g.modeSeg.l-g.device.l)<=1&&Math.abs(g.modeLabel.l-g.device.l)<=1,'the labels and the mode control share the form left edge');
-  const gap1=g.powerLabel.t-g.device.b,gap2=g.polLabel.t-g.energy.b;
-  assert(Math.abs(gap1-gap2)<=1,'the gap between the two rows of selects equals the gap to the stop direction, '+gap1.toFixed(1)+' vs '+gap2.toFixed(1));
-  assert(gap1>=12&&gap1<=16,'the gap is one of the 12-16 px gaps, got '+gap1.toFixed(1));
-  /* 320 px */
-  await page.setViewportSize({width:320,height:800});
-  await page.waitForTimeout(300);
-  assert.equal(await panel.locator(BOX).evaluate(b=>b.scrollWidth<=b.clientWidth+1),true,'no horizontal overflow at 320 px');
-  const n=await geo();
-  assert.equal(n.columns,1,'one column at 320 px');
-  for(const k of ['control','power','energy']){assert(n[k+'Label'].h<=17,'at 320 px the '+k+' label row does not wrap, got '+n[k+'Label'].h.toFixed(1));assert(n[k+'Val'].r<=n[k].r+1&&n[k+'Val'].l>=n[k+'Label'].r-1,'at 320 px the live value stays in the label row');}
-  assert(Math.abs(n.device.l-n.control.l)<=1&&Math.abs(n.device.l-n.power.l)<=1&&Math.abs(n.device.l-n.energy.l)<=1&&Math.abs(n.device.l-n.profile.l)<=1,'at 320 px every select shares one left edge');
-  assert(n.device.b<=n.profile.t+1&&n.profile.b<=n.control.t+1&&n.control.b<=n.power.t+1&&n.power.b<=n.energy.t+1,'at 320 px the selects stack, the charger type directly above the stop control');
-  for(const k of ['device','profile','control','power','energy'])assert(Math.abs(n[k].w-n.device.w)<=1,'at 320 px each select is full width');
-  assert.equal(await panel.locator(BOX).evaluate(b=>b.scrollWidth<=b.clientWidth+1),true,'still no horizontal overflow with the stacked layout');
   await page.setViewportSize({width:1440,height:1050});
-  console.log('PASS: the Charger limit block on Charging Profiles: title, chip, the charger fills in the control and direction, the power and energy sensors and the Choose another list (saved at once, None saves null), the three selects hidden until a charger is chosen and 44 px tall, Charge anyway only while stopped; at 1440 px the 2 x 2 selects share edges, widths, heights and row gaps, the tile matches the settings top and Mode hint bottom, the ring arc equals the target and follows the slider; at 320 px one column, the ring about 200 px, no overflow.');
+  console.log('PASS: Charger Setup in three steps: one open at a time, closed ones say what was chosen, later ones wait for a control; the charger fills in the control and direction, everything saves at once, the sensors and the Choose another list, Test stop asks first, Charge anyway only while stopped; at 1440 and 320 px the steps share edges, the selects are 44 px tall and nothing overflows.');
 };

@@ -8,7 +8,7 @@ const EV = {
   charge_done: {
     g: "charge", icon: "mdi:battery-check-outline", label: "Charging complete", sub: "When charging stops and the battery has reached the limit.",
     d: { on: true, delay: 2, repeat: 0, max: 1, sev: "info", thr: 80, away: false, parked: false, actions: [] }, ctl: ["delay", "sev", "thr"], acts: ["dismiss"],
-    thr: { label: "Counts as complete from", unit: "%", min: 50, max: 100, step: 1, sub: "Sent when the cable is removed at or above this level, or when the battery is full. If it stops earlier, see “Plugged in, but not charging”." },
+    thr: { label: "Counts as complete from", short: "From", unit: "%", min: 50, max: 100, step: 1, sub: "Sent when the cable is removed at or above this level, or when the battery is full. If it stops earlier, see “Plugged in, but not charging”." },
     delayHelp: "Minutes charging must have stopped before you are notified.",
     vars: ["name", "battery", "range"], title: "{name} · Charging complete", text: "Battery {battery}%, range {range} km.",
   },
@@ -102,14 +102,8 @@ const EV = {
     delayHelp: "Minutes the range must stay below the limit before you are notified.",
     vars: ["name", "fuel_range", "battery"], title: "{name} · Low fuel", text: "Fuel range {fuel_range} km.",
   },
-  climate: {
-    g: "other", icon: "mdi:fan", label: "Climate left on", sub: "The climate control stays on for a long time.",
-    d: { on: false, delay: 30, repeat: 0, max: 1, sev: "info", away: false, parked: true, actions: ["dismiss"] }, ctl: ["delay", "repeat", "sev", "away", "parked", "actions"], acts: ["dismiss"],
-    delayHelp: "Minutes the climate control must stay on before the notification is sent.",
-    vars: ["name", "battery", "minutes"], title: "{name} · Climate on for {minutes} min", text: "The climate control is still on.",
-  },
   comfort: {
-    g: "other", icon: "mdi:car-seat-heater", label: "Comfort functions left on", sub: "Seat heating or ventilation or steering-wheel heating is on while the vehicle is locked and parked.", needsComfort: true,
+    g: "other", icon: "mdi:car-seat-heater", label: "Comfort functions left on", sub: "Climate, seat heating or ventilation, or steering-wheel heating is on while the vehicle is locked and parked.", needsComfort: true,
     d: { on: true, delay: 10, repeat: 0, max: 1, sev: "info", away: false, parked: true, actions: ["dismiss"] }, ctl: ["delay", "repeat", "sev", "away", "parked", "actions"], acts: ["dismiss"],
     delayHelp: "Minutes the functions must stay on before the notification is sent.",
     vars: ["name", "battery", "minutes", "items"], title: "{name} · Comfort functions on for {minutes} min", text: "Still on: {items}.",
@@ -192,6 +186,7 @@ const eid = (s) => (EID_RE.test(String(s)) ? String(s) : "sensor.invalid"); /* e
 const plain = (s) => String(s).replace(/[{}]/g, "").trim() || "Deepal S05"; /* name in alias: without Jinja brackets */
 const jq = (s) => JSON.stringify(String(s)); /* text as a literal Jinja/YAML */
 const tags = (...l) => l.map((t) => `{%- ${t} -%}`).join("\n"); /* Jinja commands without whitespace in the output */
+const REMOTE_CLIMATE = 20;
 /* Comfort functions: [key, name, is active if...] — numeric levels count when > 0 */
 const COMFORT = [
   ["number.front_left_seat_heating_level", "Driver seat heating", "num"], ["number.front_right_seat_heating_level", "Passenger seat heating", "num"],
@@ -251,13 +246,12 @@ function gate(x, e, s) {
 }
 /* The same conditions, one by one, with the values right now: "Why isn't it sending?" lists them so the user sees which one is not true.
    Every line has a short explanation (the "?" in the panel): what the sensor is, when it changes and why it is used. */
-const BASE_LABEL = { unlocked: "Doors are unlocked", open: "Something is open", lights: "Lights are on", climate: "Climate is running", comfort: "A comfort function is on" };
+const BASE_LABEL = { unlocked: "Doors are unlocked", open: "Something is open", lights: "Lights are on", comfort: "A comfort function is on" };
 const BASE_HELP = {
   unlocked: "True while the doors are unlocked. Changes can take up to 5 minutes to show.",
   open: "True while a door, window (above 0%), bonnet or trunk is open. The car reports about every 5 minutes.",
   lights: "True while the low or high beam is on.",
-  climate: "True while the cabin climate is running.",
-  comfort: "True while seat heating, seat ventilation or steering-wheel heating is on and the car is locked.",
+  comfort: "True while the climate (after 20 minutes without a break), seat heating, seat ventilation or steering-wheel heating is on and the car is locked.",
 };
 const LATER = "Counted from the sensor’s last change. A Home Assistant restart resets it.";
 function ruleChecks(x, evId) {
@@ -310,7 +304,7 @@ function available(hass, cfg, evId) {
   const sp = EV[evId];
   if (!sp.needsFuel && !sp.needsKey && !sp.needsComfort && !sp.needsLeft) return true;
   const x = context(hass, cfg);
-  if (sp.needsComfort) return COMFORT.some(([k]) => x.has(eid(x.id(k))));
+  if (sp.needsComfort) return x.has(x.E.climon) || x.has(x.E.clim) || COMFORT.some(([k]) => x.has(eid(x.id(k))));
   if (sp.needsLeft) return x.has(x.E.left);
   if (sp.needsKey) return x.has(x.E.key); /* it makes no sense without the key sensor */
   return cfg.powertrain !== "ev" && x.has(x.E.fuelr);
@@ -359,8 +353,12 @@ function logic(x, evId, e) {
     case "charge_eta": return { pre: tags("set p = states('" + E.left + "').split(':')", "set mins = ((p[0] | int(0)) * 60 + (p[1] | int(0))) if p | count >= 2 else 0"),
       expr: `${charging} and mins > 0 and mins <= ${e.thr}`, left: "{{ mins }}" };
     case "comfort": {
+      /* Climate counts after REMOTE_CLIMATE minutes without a break: a remote start ends by itself after 15, so only a forgotten climate is reported.
+         notifications.py migrate_climate_alert writes the same lines into alerts saved before. */
+      const on = x.has(E.climon) ? E.climon : x.has(E.clim) ? E.clim : "", runs = on === E.climon ? `is_state('${on}', 'on')` : `states('${on}') not in ['off', 'unavailable', 'unknown']`;
+      const climate = on ? [`if ${runs} and ${sinceChange(on, ">=", Math.max(0, REMOTE_CLIMATE - e.delay) * 60)}`, `set ns.l = [${jq(T("Climate"))}] + ns.l`, "endif"] : [];
       const list = COMFORT.filter(([k]) => x.has(eid(x.id(k)))).map(([k, nm, t]) => `[${jq(eid(x.id(k)))}, ${jq(T(nm))}, ${jq(t)}]`).join(", ");
-      return { pre: tags("set ns = namespace(l=[])", `for e, nm, t in [${list}]`, "if (t == 'bin' and is_state(e, 'on')) or (t == 'num' and states(e) | float(0) > 0)", "set ns.l = ns.l + [nm]", "endif", "endfor"),
+      return { pre: tags("set ns = namespace(l=[])", `for e, nm, t in [${list}]`, "if (t == 'bin' and is_state(e, 'on')) or (t == 'num' and states(e) | float(0) > 0)", "set ns.l = ns.l + [nm]", "endif", "endfor", ...climate),
         expr: `ns.l | count > 0 and is_state('${E.lock}', 'locked')`, items: "{{ ns.l | join(', ') }}" };
     }
     case "unlocked": return { expr: `is_state('${E.lock}', 'unlocked')${x.has(E.lockbin) ? ` and is_state('${E.lockbin}', 'on')` : ""}` }; /* if present, it is also confirmed by the lock sensor (on = unlocked) */
@@ -368,7 +366,6 @@ function logic(x, evId, e) {
     case "lights": return { expr: `is_state('${E.low}', 'on') or is_state('${E.high}', 'on')` };
     case "battery_low": return { expr: `states('${E.batt}') | float(100) > 0 and states('${E.batt}') | float(100) < ${e.thr} and not ${charging}` };
     case "fuel_low": return { expr: `states('${E.fuelr}') | float(100000) > 0 and states('${E.fuelr}') | float(100000) < ${e.thr}` };
-    case "climate": return { expr: x.has(E.climon) ? `is_state('${E.climon}', 'on')` : `states('${E.clim}') not in ['off', 'unavailable', 'unknown']` };
     case "offline": return { expr: `states('${E.cloud}') in ['off', 'unavailable']` };
     case "open": {
       /* window: when an opening-percentage sensor also exists, it must show > 0 — otherwise the binary sensor gives a false "open" */

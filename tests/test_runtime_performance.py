@@ -1,10 +1,12 @@
 """Observable database-call and cache regressions, using explicit HA doubles."""
 import asyncio
 from copy import deepcopy
+from datetime import datetime
 import importlib
 import types
 import unittest
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from test_lifecycle import integration
 from test_recorder_resilience import snapshot_from_db
@@ -79,21 +81,49 @@ class RuntimePerformanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(result["chart_rows"]), 31)
         self.assertNotIn("rows", result)
 
+    async def test_dashboard_days_are_the_local_days_of_home_assistant(self):
+        """A charge belongs to the day of the Home Assistant time zone, not to the UTC day, on both sides of local midnight."""
+        module = importlib.import_module("companion_lifecycle.runtime")
+        athens = ZoneInfo("Europe/Athens")
+        local = lambda *when: datetime(*when, tzinfo=athens).timestamp()
+        async def days(starts, now):
+            runtime = self.runtime(len(starts))
+            for row, start in zip(self.rows, starts):
+                row["s"], row["e"] = int(start * 1000), int(start * 1000) + 1800000
+            with patch.object(module.dt_util, "as_local", lambda value: value.astimezone(athens), create=True), patch.object(module.time, "time", return_value=now):
+                result = await runtime.charging_dashboard()
+            return sorted((day["s"] / 1000, day["sessions"]) for day in result["chart_rows"])
+        # 23:30 and 00:30 in Athens are the same UTC day (20:30 and 21:30 in summer) but two local days.
+        self.assertEqual(await days([local(2026, 7, 9, 23, 30), local(2026, 7, 10, 0, 30)], local(2026, 7, 10, 12)),
+                         [(local(2026, 7, 9), 1), (local(2026, 7, 10), 1)])
+        # 01:30 and 03:30 in Athens are two UTC days (22:30 and 00:30) but one local day.
+        self.assertEqual(await days([local(2026, 7, 10, 1, 30), local(2026, 7, 10, 3, 30)], local(2026, 7, 10, 12)), [(local(2026, 7, 10), 2)])
+        # The 31-day window also counts from the local midnight: a day that began 31 days ago is still shown, a minute later it is not.
+        edge = local(2026, 7, 10, 1, 30)
+        self.assertEqual(await days([edge], local(2026, 7, 10) + 31 * 86400), [(local(2026, 7, 10), 1)])
+        self.assertEqual(await days([edge], local(2026, 7, 10) + 31 * 86400 + 60), [])
+
     async def test_odometer_distance_joins_the_recorder_and_the_archive(self):
         """Either source alone is enough, an odometer in miles is converted, and no reading at all is unknown, never 0."""
         def car(recorder, archive, unit="km", entity="sensor.odo"):
-            async def recorded(*_):
+            async def recorded(*_, units):
                 if recorder is None:
                     raise RuntimeError("no recorder")
-                return recorder
+                return [(t, value, "") for t, value in recorder]
 
             async def read_history(load):
                 if archive is None:
                     raise RuntimeError("damaged")
-                return load(types.SimpleNamespace(history=lambda vehicle, ids, start, end: {ids[0]: archive}))
+                return load(types.SimpleNamespace(odometer_rows=lambda vehicle, names, start, end: [(row["lu"], row["s"], "") for row in archive]))
+
+            async def read_db(load):
+                return load(types.SimpleNamespace(entity_names=lambda vehicle, name: [(name, -float("inf"), float("inf"))]))
+
+            async def ready():
+                pass
             state = types.SimpleNamespace(attributes={"unit_of_measurement": unit})
             return types.SimpleNamespace(vehicle="car", entities={"odo": entity} if entity else {}, _recorder_states=recorded,
-                                         hub=types.SimpleNamespace(read_history=read_history), hass=types.SimpleNamespace(states=types.SimpleNamespace(get=lambda _: state)))
+                                         names=types.SimpleNamespace(ready=ready), hub=types.SimpleNamespace(read_history=read_history, read_db=read_db), hass=types.SimpleNamespace(states=types.SimpleNamespace(get=lambda _: state)))
         points = lambda *rows: [{"lu": t, "s": s} for t, s in rows]
         distance = lambda runtime: Runtime.odometer_distance(runtime, 100, 200)
         self.assertEqual(await distance(car([(90, "1000"), (110, "unknown")], points((150, "1030"), (190, "1080")))), 80)
@@ -255,6 +285,7 @@ class RuntimePerformanceTests(unittest.IsolatedAsyncioTestCase):
         self.calls = []
         self.requests = []
         rows, assignments = [], {}
+        self.rows = rows  # a test may move these charges in time
         profile = {"id": "home", "name": "Home", "source": "total", "entity": "sensor.meter", "price": .25, "free": False, "efficiency": 90}
         for i in range(count):
             start = 1700000000000 + i * 7200000

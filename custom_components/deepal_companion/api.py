@@ -243,8 +243,16 @@ async def refuel_request(hass, runtime, vehicle, op, data):
         def load(snap):
             rows = snap.refuels(vehicle, start, end)
             return {"rows": rows, "summary": _summary(rows, currency), "total": snap.refuel_summary(vehicle, 0, time.time() + 86400),
-                    "pending": snap.pending_refuels(vehicle)["count"], "average": snap.fuel_average(vehicle, odometer)}
+                    "pending": snap.pending_refuels(vehicle)["count"], "average": snap.fuel_average(vehicle, odometer, missing=missing)}
+        missing, names = [], getattr(runtime, "names", None)
+        if names is not None:
+            await names.ready()
         result = await hub.read_db(load)
+        if names is not None and result["average"] is None and missing:  # refuelled before the archive began: Home Assistant's own statistics
+            from .odometer import values_at
+            measured = await values_at(runtime, missing)
+            if len(measured) == len(set(missing)):
+                result["average"] = await hub.read_db(lambda snap: snap.fuel_average(vehicle, odometer, measured=measured))
         enabled = getattr(runtime, "refuel_enabled", None)
         result.update(available=True, detection=bool(callable(enabled) and enabled()), currency=currency)
         # the Per day amounts of the Energy sheet: added up here, never in the browser
@@ -302,6 +310,48 @@ async def expenses_request(hass, runtime, vehicle, data):
         prev_end = timestamp(data.get("previous_end_time"), start)
         result["previous"] = await period(timestamp(data.get("previous_start_time"), prev_end - (end - start)), prev_end, False)
     return result
+
+
+async def trips_request(hass, runtime, user, op, data):
+    """The trips of the car, worked out from the archived readings (trips.py). Reads are open to every user of the vehicle; a
+    line on the map also needs read access to the car's tracker, and the position switch an administrator (checked by the
+    caller). Times are epoch seconds, distances kilometres; None means the car did not report it."""
+    manager = getattr(runtime, "trips", None)
+    if manager is None:
+        raise ValueError("Companion is still starting. Try again in a moment.")
+    from .trips import day_totals, totals
+    zone, available = ha_zone(hass), manager.available()
+    if op == "trips_list":
+        end = timestamp(data.get("end_time"), time.time())
+        start = timestamp(data.get("start_time"), end - 7 * 86400)
+        if end < start or end - start > MAX_PERIOD_DAYS * 86400 + MAX_PERIOD_SLACK:
+            raise ValueError("Choose a period of up to 366 days")
+        rows = await manager.period(start, end)
+        known = available or bool(rows)
+        return {"available": known, "has_fuel": _has_fuel(runtime), "start": start, "end": end, "rows": await manager.with_lines(rows, user),
+                "totals": totals(rows) if known else {"trips": None, "km": None}, "day_totals": day_totals(rows, zone)}
+    if op == "trips_get":
+        trip = await manager.find(data.get("id"))
+        if trip is None:
+            raise ValueError("This trip was not found")
+        line = await manager.line(trip, user)
+        return {"trip": {**trip, "has_line": line is not None}, "has_fuel": _has_fuel(runtime), "line": line}
+    if op == "trips_today":
+        found = await manager.today(zone)
+        rows, last = found.pop("rows"), found["last"]
+        known = available or last is not None
+        found["last"] = (await manager.with_lines([last], user))[0] if last else None
+        return {"available": known, "has_fuel": _has_fuel(runtime), **found, **(totals(rows) if known else {"trips": None, "km": None}),
+                "running": bool(last and last["running"])}
+    if op == "trips_positions_get":
+        return await manager.positions.view(user.is_admin)
+    if op == "trips_positions_set":
+        await manager.positions.switch(data.get("on"))
+        return await manager.positions.view(user.is_admin)
+    if op == "trips_positions_delete":
+        deleted = await manager.positions.delete()
+        return {**await manager.positions.view(user.is_admin), "deleted": deleted}
+    raise ValueError("Unknown Companion operation")
 
 
 def _summary(rows, currency=""):
@@ -448,7 +498,7 @@ async def request(hass, connection, msg):
             return
         if op in {"config_patch", "view", "costs_set", "costs_reprice", "backup", "charge_profile_assign", "sessions_import",
                   "session_delete", "session_restore", "sessions_deleted", "session_mode", "curve_exclude",
-                  "refuel_save", "refuel_create", "refuel_remove"} and not connection.user.is_admin:
+                  "refuel_save", "refuel_create", "refuel_remove", "trips_positions_set", "trips_positions_delete"} and not connection.user.is_admin:
             raise PermissionError("Administrator access is required to change shared Companion data")
         if op == "notifications_unread":
             # Every user of the vehicle reads only their own unread count. Templates, devices and activity
@@ -588,13 +638,23 @@ async def request(hass, connection, msg):
             from .plan_health import debug_view, plan_access
             result = debug_view(runtime)
             result["access"] = plan_access(runtime, connection.user)
+        elif op == "plan_read":
+            # An opened plan window: the same view, after the car's plan list was read. Reading only, so whoever may see the vehicle may ask.
+            from .plan_health import plan_access, read_view
+            result = await read_view(runtime)
+            result["access"] = plan_access(runtime, connection.user)
         elif op == "plan_access":
             from .plan_health import plan_access
             result = plan_access(runtime, connection.user)
         elif op == "plan_set":
             # The same authorization for the vehicle card and the Control Center: entity control permission, checked here.
             from .plan_health import set_plan
-            result = await set_plan(hass, runtime, connection.user, data, connection.context(msg))
+            departure = getattr(runtime, "departure", None)
+            save = lambda: set_plan(hass, runtime, connection.user, data, connection.context(msg))  # noqa: E731
+            result = await (save() if departure is None else departure.person_plan(save))  # a plan a person saves always stays
+        elif op.startswith("departure_"):
+            from .departure import request as departure_request
+            result = await departure_request(runtime, op, data, connection.user, connection.context(msg))
         elif op == "config_get":
             result = await hub.read_db(lambda snap: snap.config(vehicle, msg.get("view_id")))
             _add_capability(result, runtime)
@@ -606,6 +666,8 @@ async def request(hass, connection, msg):
             result = await maintenance_request(runtime, hass, op, data, bool(connection.user.is_admin))
         elif op.startswith("refuel_"):
             result = await refuel_request(hass, runtime, vehicle, op, data)
+        elif op.startswith("trips_"):
+            result = await trips_request(hass, runtime, connection.user, op, data)
         elif op == "charge_prompt_dismiss":
             session = data.get("session_id")
             if not isinstance(session, str):
@@ -617,7 +679,7 @@ async def request(hass, connection, msg):
             if not isinstance(session, str) or not isinstance(profile, str):
                 raise ValueError("Expected charging session and profile IDs")
             await hub.db("assign_charge_profile", vehicle, session, profile)
-            await runtime.refresh()
+            await _refresh_after_write(runtime)
             result = {}
         elif op == "config_patch":
             patch = data.get("patch", {})
@@ -645,6 +707,7 @@ async def request(hass, connection, msg):
             expected_revision = data.get("expected_revision")
             if not isinstance(expected_revision, list) or len(expected_revision) != 2 or any(isinstance(n, bool) or not isinstance(n, int) for n in expected_revision):
                 raise ValueError("Settings revision missing. Reload before saving.")
+            # "cockpit" is no longer offered; a page or backup from before 2.1.4 may still send it, and the card shows the profile layout
             if "companion_design" in patch and patch["companion_design"] not in ("", "mobile", "tablet", "energy", "minimal", "cockpit", "ultra"):
                 raise ValueError("Invalid card design")
             if "companion_width" in patch:
@@ -709,7 +772,13 @@ async def request(hass, connection, msg):
             if end - start > 366*86400:
                 raise ValueError("Request at most 366 days of readings per query")
             # One read snapshot on its own connection: a long history read never holds the archive write lock.
-            result = await hub.read_history(lambda snap: snap.history(vehicle, ids, start, end))
+            mapped, names = getattr(runtime, "entities", {}), getattr(runtime, "names", None)
+            if names is not None and mapped.get("odo") in ids:
+                await names.ready()
+            shown = {e: hass.states.get(e) for e in ids if e == mapped.get("odo") or e == mapped.get("fuel_range")}
+            units = {e: state.attributes.get("unit_of_measurement") for e, state in shown.items() if state}
+            paired = (mapped["odo"], mapped["batt"]) if {mapped.get("odo"), mapped.get("batt")} <= set(ids) else None
+            result = await hub.read_history(lambda snap: snap.history(vehicle, ids, start, end, units=units, paired=paired))
         elif op == "sessions_import":
             rows = data.get("rows")
             if not isinstance(rows, list) or len(rows) > 500:
@@ -741,7 +810,7 @@ async def request(hass, connection, msg):
                 if not isinstance(data.get("dc"), bool):
                     raise ValueError("Choose AC or DC")
                 result = await hub.db("set_session_mode", vehicle, data["session_id"], data["dc"])
-            await runtime.refresh()
+            await _refresh_after_write(runtime)
         elif op == "sessions_deleted":
             result = {"rows": await hub.db("deleted_sessions", vehicle), "undo_days": UNDO_DAYS}
         elif op == "curve_exclude":
@@ -752,7 +821,7 @@ async def request(hass, connection, msg):
                 raise ValueError("Choose a time range inside the charge")
             entities = [runtime.entities.get(role) for role in ("ac", "dc")]
             await hub.db("exclude_readings", vehicle, entities, start / 1000, end / 1000)
-            await runtime.refresh()
+            await _refresh_after_write(runtime)
             result = {}
         elif op == "sessions_page":
             before, limit = data.get("before"), data.get("limit", 5)
@@ -810,7 +879,8 @@ async def request(hass, connection, msg):
         connection.send_result(msg["id"], result)
         if op in {"config_patch", "view", "costs_set", "costs_reprice", "charge_prompt_dismiss", "charge_profile_assign",
                   "session_delete", "session_restore", "session_mode", "curve_exclude",
-                  "refuel_save", "refuel_create", "refuel_remove"}:
+                  "refuel_save", "refuel_create", "refuel_remove", "trips_positions_set", "trips_positions_delete",
+                  "departure_prepare", "departure_cancel", "departure_restore"}:
             hub.changed(vehicle)
     except PermissionError as err:
         connection.send_error(msg["id"], "unauthorized", str(err))

@@ -182,5 +182,22 @@
   "Wheels and wheel nuts": "Τροχοί και παξιμάδια τροχών",
     "{0} day": "{0} \u03b7\u03bc\u03ad\u03c1\u03b1",
     "{0} day overdue": "{0} \u03b7\u03bc\u03ad\u03c1\u03b1 \u03ba\u03b1\u03b8\u03c5\u03c3\u03c4\u03ad\u03c1\u03b7\u03c3\u03b7",
-  "No permission to control this": "Δεν υπάρχει άδεια για αυτόν τον έλεγχο"
+  "No permission to control this": "Δεν υπάρχει άδεια για αυτόν τον έλεγχο",
+  "Departure: the cable is not plugged in": "Αναχώρηση: το καλώδιο δεν είναι συνδεδεμένο",
+  "Charging for your departure at {0} should have started. Plug in the cable.": "Η φόρτιση για την αναχώρησή σου στις {0} έπρεπε να έχει ξεκινήσει. Σύνδεσε το καλώδιο.",
+  "Departure: the charge plan was not sent": "Αναχώρηση: το πρόγραμμα φόρτισης δεν στάλθηκε",
+  "The charge plan for your departure at {0} could not be sent to the car. Check the charge plan.": "Το πρόγραμμα φόρτισης για την αναχώρησή σου στις {0} δεν μπόρεσε να σταλεί στο αυτοκίνητο. Έλεγξε το πρόγραμμα φόρτισης.",
+  "Departure: the charge plan is not confirmed": "Αναχώρηση: το πρόγραμμα φόρτισης δεν επιβεβαιώθηκε",
+  "The car has not confirmed the charge plan for your departure at {0}. Check the charge plan.": "Το αυτοκίνητο δεν επιβεβαίωσε το πρόγραμμα φόρτισης για την αναχώρησή σου στις {0}. Έλεγξε το πρόγραμμα φόρτισης.",
+  "Departure: charging has not started": "Αναχώρηση: η φόρτιση δεν ξεκίνησε",
+  "The car is not charging for your departure at {0}. Check the cable and the charger.": "Το αυτοκίνητο δεν φορτίζει για την αναχώρησή σου στις {0}. Έλεγξε το καλώδιο και τον φορτιστή.",
+  "Your normal charge plan was not put back": "Το κανονικό σου πρόγραμμα φόρτισης δεν επανήλθε",
+  "It was {0} to {1}. Open Departure to put it back, or set it yourself.": "Ήταν {0} έως {1}. Άνοιξε την Αναχώρηση για να το επαναφέρεις ή όρισέ το εσύ.",
+  "It was from {0} until full. Open Departure to put it back, or set it yourself.": "Ήταν από τις {0} μέχρι πλήρη φόρτιση. Άνοιξε την Αναχώρηση για να το επαναφέρεις ή όρισέ το εσύ.",
+  "It was off. Open Departure to put it back, or switch the plan off yourself.": "Ήταν ανενεργό. Άνοιξε την Αναχώρηση για να το επαναφέρεις ή απενεργοποίησε εσύ το πρόγραμμα.",
+  "An older charge plan is still on": "Ένα παλιότερο πρόγραμμα φόρτισης είναι ακόμα ενεργό",
+  "The car keeps an older plan that could not be removed. Save the charge plan once more to try again.": "Το αυτοκίνητο κρατά ένα παλιότερο πρόγραμμα που δεν έφυγε. Αποθήκευσε ξανά το πρόγραμμα φόρτισης για νέα προσπάθεια.",
+  "Departure: an older charge plan is still on": "Αναχώρηση: ένα παλιότερο πρόγραμμα φόρτισης είναι ακόμα ενεργό",
+  "Your normal charge plan is back, but the car also keeps an older plan that is on. To remove it, switch the charge plan off and save, then set it again.": "Το κανονικό σου πρόγραμμα φόρτισης επανήλθε, αλλά το αυτοκίνητο κρατά ενεργό και ένα παλιότερο. Για να φύγει, κλείσε το πρόγραμμα φόρτισης και αποθήκευσε, και μετά όρισέ το ξανά.",
+  "Your charge plan is off again, but the car keeps an older plan that is on. To remove it, switch the charge plan on and save, then switch it off.": "Το πρόγραμμα φόρτισης είναι πάλι κλειστό, αλλά το αυτοκίνητο κρατά ενεργό ένα παλιότερο. Για να φύγει, άνοιξε το πρόγραμμα φόρτισης και αποθήκευσε, και μετά κλείσ' το."
 }

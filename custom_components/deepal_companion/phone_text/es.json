@@ -182,5 +182,22 @@
   "Wheels and wheel nuts": "Ruedas y tuercas de rueda",
     "{0} day": "{0} d\u00eda",
     "{0} day overdue": "{0} d\u00eda de retraso",
-  "No permission to control this": "Sin permiso para controlar esto"
+  "No permission to control this": "Sin permiso para controlar esto",
+  "Departure: the cable is not plugged in": "Salida: el cable no está enchufado",
+  "Charging for your departure at {0} should have started. Plug in the cable.": "La carga para tu salida a las {0} debería haber empezado. Enchufa el cable.",
+  "Departure: the charge plan was not sent": "Salida: el plan de carga no se envió",
+  "The charge plan for your departure at {0} could not be sent to the car. Check the charge plan.": "No se pudo enviar al coche el plan de carga para tu salida a las {0}. Revisa el plan de carga.",
+  "Departure: the charge plan is not confirmed": "Salida: el plan de carga no está confirmado",
+  "The car has not confirmed the charge plan for your departure at {0}. Check the charge plan.": "El coche no ha confirmado el plan de carga para tu salida a las {0}. Revisa el plan de carga.",
+  "Departure: charging has not started": "Salida: la carga no ha empezado",
+  "The car is not charging for your departure at {0}. Check the cable and the charger.": "El coche no está cargando para tu salida a las {0}. Revisa el cable y el cargador.",
+  "Your normal charge plan was not put back": "Tu plan de carga normal no se restableció",
+  "It was {0} to {1}. Open Departure to put it back, or set it yourself.": "Era de {0} a {1}. Abre Salida para restablecerlo o configúralo tú.",
+  "It was from {0} until full. Open Departure to put it back, or set it yourself.": "Era desde las {0} hasta completar. Abre Salida para restablecerlo o configúralo tú.",
+  "It was off. Open Departure to put it back, or switch the plan off yourself.": "Estaba desactivado. Abre Salida para restablecerlo o desactiva tú el plan.",
+  "An older charge plan is still on": "Un plan de carga anterior sigue activado",
+  "The car keeps an older plan that could not be removed. Save the charge plan once more to try again.": "El coche conserva un plan anterior que no se pudo quitar. Guarda otra vez el plan de carga para volver a intentarlo.",
+  "Departure: an older charge plan is still on": "Salida: un plan de carga anterior sigue activado",
+  "Your normal charge plan is back, but the car also keeps an older plan that is on. To remove it, switch the charge plan off and save, then set it again.": "Tu plan de carga normal está de vuelta, pero el coche conserva también un plan anterior activado. Para quitarlo, desactiva el plan de carga y guarda, y después configúralo de nuevo.",
+  "Your charge plan is off again, but the car keeps an older plan that is on. To remove it, switch the charge plan on and save, then switch it off.": "Tu plan de carga vuelve a estar desactivado, pero el coche conserva un plan anterior activado. Para quitarlo, activa el plan de carga y guarda, y después desactívalo."
 }

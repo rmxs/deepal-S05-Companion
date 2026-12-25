@@ -1,6 +1,6 @@
-/* The costs tab, one timeline: a period navigator (one month, or the shared custom date range), one period total split
+/* The costs tab, one timeline: the period it shares with History (week, month or a custom range), one period total split
    Electricity · Fuel, one chart of the cost per bucket (charging and refuelling columns together) and one list of the
-   period's charges and refuellings ("This month" for a month). Charging profiles stay on the Energy tab.
+   period's charges and refuellings. Every row opens its editor in place, and so do the charging profiles.
    Every amount is the backend's. The total, its electricity and fuel parts, the unpriced count and the cost per km are
    expenses_get (tl.expenses), never added up here; without that answer they stay unknown. The columns of the chart place
    each session's pricing.cost and each refuelling in its bucket. A missing price is never 0. Fuel appears only when the
@@ -75,7 +75,7 @@ function costTimelineTop(charges,tl,ctx){
       +'<div><dt>'+esc(T("Total cost"))+'</dt><dd>'+esc(money(0))+'</dd></div></dl>'
       +'<p class="cct-free-note">'+esc(T("Every charging session in this period is free."))+'</p></section>';
   }
-  if(!max&&!steps.some(w=>w.miss))return html+'<p class="cc-hint cct-empty">'+esc(tl.mode==="custom"?T("No costs recorded in this period."):T("No costs recorded this month."))+'</p></div>';
+  if(!max&&!steps.some(w=>w.miss))return html+'<p class="cc-hint cct-empty">'+esc(tl.mode==="custom"?T("No costs recorded in this period."):tl.mode==="month"?T("No costs recorded this month."):T("No costs recorded in this period."))+'</p></div>';
   /* one wide column per bucket: electricity below, fuel stacked on top, the bucket total above; a bucket with only unpriced
      items says "—", never 0; a priced part is never thinner than 3 units */
   const n=Math.max(1,steps.length),L=8,R=332,B=140,slot=(R-L)/n,w=Math.min(56,slot*.62),scale=max?104/max:0;
@@ -107,10 +107,11 @@ function costTimelineCharges(charges,tl,ctx){
   return charges.filter(g=>!g.live&&g.s>=s&&g.s<e).map(g=>{
     const p=g.pricing||{},energy=Number.isFinite(p.energy)?p.energy:Number.isFinite(g.kwh)&&g.kwh>0?g.kwh:null,name=tl.name?.(g)||"";
     const when=(F?.dm?F.dm(g.s):"")+" · "+(F?.hm?F.hm(g.s).replace(/ /g,"\u00a0"):""),batteryOnly=!Number.isFinite(p.energy)&&energy!==null,sub=[energy!==null?(batteryOnly?T("{0} kWh added to battery (estimated)",kwh.format(energy)):(p.estimated===false?"":"≈ ")+kwh.format(energy)+" kWh"):"",name].filter(Boolean).join(" · ")||T("Charging");
-    const cost=Number.isFinite(p.cost)?p.cost:null,free=p.free===true,waiting=cost===null&&g.origin==="recorder"&&!g.pricing,missingText=waiting?T("Waiting to be archived"):T("Not priced"),tag=(text,free)=>'<span class="fh-mk cct-tag'+(free?' free':'')+'">'+esc(text)+'</span>';
+    const cost=Number.isFinite(p.cost)?p.cost:null,free=p.free===true,waiting=cost===null&&g.origin==="recorder"&&!g.pricing,missingText=waiting?T("Waiting to be archived"):T("Not priced"),tag=(text,free)=>'<span class="fh-mk cct-tag'+(free?' free':cost===null&&!waiting?' miss':'')+'">'+esc(text)+'</span>';
     const value=cost===null?tag(missingText):free?tag(T("Free"),true):'<b>'+(p.cost_estimated?"≈ ":"")+esc(money(cost))+'</b>';
     const said=[when,sub,cost===null?missingText:free?T("Free"):money(cost)].join(", ");
-    return {t:g.s,html:'<div class="fh-row cct-c" role="listitem" data-charge="'+esc(String(g.s))+'" tabindex="0" aria-label="'+esc(said)+'"><span class="fh-ic">'+ico("bolt")+'</span><div class="fh-m"><b>'+esc(when)+'</b><small>'+esc(sub)+'</small></div><div class="fh-v">'+value+'</div><span></span></div>'};
+    const open=tl.canEdit?'<button type="button" class="fh-ed" data-cc="session" data-start="'+esc(String(g.s))+'" aria-label="'+esc(T("Edit the price of {0}",when))+'" title="'+esc(T("Edit charging session"))+'">'+ico("pen")+'</button>':'<span></span>';
+    return {t:g.s,id:String(g.s),html:'<div class="fh-row cct-c'+(tl.canEdit?" can":"")+'" role="listitem" data-charge="'+esc(String(g.s))+'"'+(tl.canEdit?'':' tabindex="0"')+' aria-label="'+esc(said)+'"><span class="fh-ic">'+ico("bolt")+'</span><div class="fh-m"><b>'+esc(when)+'</b><small>'+esc(sub)+'</small></div><div class="fh-v">'+value+'</div>'+open+'</div>'};
   });
 }
 function costTimelineCount(n){return n===1?T("1 entry"):T("{0} entries",n);}
@@ -120,22 +121,11 @@ function costTimelineList(items,tl){
   const rows=items.slice().sort((a,b)=>b.t-a.t);
   return (tl.css?'<style>'+tl.css+'</style>':"")+'<section class="fh-fuel cct-list" aria-label="'+esc(T("Transactions"))+'"><div class="fh-hd"><b>'+esc(T("Transactions"))+'</b><small>'+esc(costTimelineCount(rows.length))+'</small></div><div class="fh-list" role="list">'+rows.map(r=>r.html).join("")+'</div></section>';
 }
-/* the period navigator: Monthly | Custom, then the month's arrows and name, or the applied range with its day count and
-   edit button. The editor itself is mounted by the caller in [data-dr-host]. */
-function costNav(tl,ctx){
-  const M=window.__DEEPAL_COMPANION_DATE_RANGE,custom=tl.mode==="custom"&&!!tl.range,lang=ctx.lang,tz=ctx.fmt?.timeZone;
-  const monthLabel=ctx.fmt?.monthYear?.((Number.isFinite(tl.month)?tl.month:0)+86400000)||new Intl.DateTimeFormat(lang||"en",{month:"long",year:"numeric",...(tz?{timeZone:tz}:{})}).format(new Date((Number.isFinite(tl.month)?tl.month:0)+86400000));
-  const text=custom&&M?M.label(tl.range.from,tl.range.to,lang,tz,tl.range.from.slice(0,4)!==tl.range.to.slice(0,4),ctx.fmt):custom?"—":"";
-  const mode='<div class="cct-mode" role="group" aria-label="'+esc(T("Period"))+'"><button type="button" data-cct-mode="month" class="'+(custom?"":"on")+'" aria-pressed="'+!custom+'">'+esc(T("Monthly"))+'</button><button type="button" data-cct-mode="custom" class="'+(custom?"on":"")+'" aria-pressed="'+!!custom+'">'+(M?M.ICON:"")+'<span>'+esc(T("Custom"))+'</span></button></div>';
-  const dates=custom
-    ?'<div class="cct-dates">'+(M?M.row({t:T,text}):'<b>'+esc(text)+'</b>')+'</div><p class="hint cct-days">'+esc(T("{0} days selected",tl.range.days||(M?M.days(tl.range.from,tl.range.to):0)))+'</p>'
-    :'<div class="cct-dates"><button type="button" class="btn" data-cct-month="'+tl.prev+'" aria-label="'+esc(T("Previous month"))+'">'+ico("chevl")+'</button><b>'+esc(monthLabel)+'</b><button type="button" class="btn" data-cct-month="'+tl.next+'" aria-label="'+esc(T("Next month"))+'"'+(Number.isFinite(tl.now)&&tl.next>tl.now?" disabled":"")+'>'+ico("chevr")+'</button></div>';
-  return mode+dates+(tl.editor?'<div class="en-custom cct-custom" data-dr-host></div>':"");
-}
+/* the shared period selector (paintNav in energy.js), the totals with their chart, the list, then the charging profiles */
 function renderCostTimeline(charges,tl,ctx){
-  return '<div class="cct"><div class="cct-nav" data-cct-nav>'+costNav(tl,ctx)+'</div>'
+  return '<div class="cct"><section class="en-card en-period cct-period"><div class="en-nav"></div></section>'
     +'<div class="cct-top">'+costTimelineTop(charges,tl,ctx)+'</div><div class="cct-fuel">'+(tl.fuel&&!tl.fuel.error?"":costTimelineList(costTimelineCharges(charges,tl,ctx),tl))+'</div>'
-    +(tl.canEdit?'<div class="cct-acts"><button type="button" class="cc-button" data-cc="profiles" data-cc-tab="energy">'+esc(T("Charging profiles & tariffs"))+'</button></div>':"")+'</div>';
+    +(tl.canEdit?'<div class="cct-acts"><button type="button" class="cc-button" data-cc="profiles">'+ico("plug")+esc(T("Charging profiles & tariffs"))+'</button></div>':"")+'</div>';
 }
 EN.costTimelineTop=costTimelineTop;EN.costTimelineCharges=costTimelineCharges;EN.renderCostTimeline=renderCostTimeline; /* for tests */
-EN.costBounds=costBounds;EN.costUnit=costUnit;EN.costSteps=costSteps;EN.costTimelineData=costTimelineData;EN.costNav=costNav;
+EN.costBounds=costBounds;EN.costUnit=costUnit;EN.costSteps=costSteps;EN.costTimelineData=costTimelineData;

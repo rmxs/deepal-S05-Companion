@@ -13,9 +13,9 @@ const styles=`
 .health-verdict>div{min-width:0}.health-verdict .health-chip{padding:0;background:none;font-size:19px;gap:8px}.health-verdict .health-chip ha-icon{--mdc-icon-size:26px}.health-verdict .health-meta{margin:3px 0 0}
 .health-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .health-tile{min-width:0;padding:10px 12px;border-radius:14px;border:1px solid var(--cp-off-line);background:var(--cp-off-bg)}
-.health-tile span{display:block;font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--secondary-text-color)}.health-tile b{display:block;margin-top:2px;font-size:17px;overflow-wrap:anywhere}
-.health-sec{grid-column:1/-1;margin:6px 2px 0;font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--secondary-text-color)}.health-sec em{font-style:normal;margin-left:6px;color:var(--primary-text-color)}
-.health-row.health-compact{grid-template-columns:24px minmax(0,1fr) auto;align-items:center;padding:8px 12px;border-left-width:1px}.health-compact ha-icon{--mdc-icon-size:20px}.health-compact p{display:none}.health-okchip{padding:2px 9px;border-radius:8px;font-size:11px;font-weight:700;letter-spacing:.04em;color:rgb(var(--health-color));background:rgba(var(--health-color),.14)}
+.health-tile span{display:block;font-size:11px;color:var(--secondary-text-color)}.health-tile b{display:block;margin-top:2px;font-size:17px;overflow-wrap:anywhere}
+.health-sec{grid-column:1/-1;margin:6px 2px 0;font-size:13px;font-weight:600;color:var(--secondary-text-color)}.health-sec em{font-style:normal;margin-left:6px;color:var(--primary-text-color)}
+.health-row.health-compact{grid-template-columns:24px minmax(0,1fr) auto;align-items:center;padding:8px 12px;border-left-width:1px}.health-compact ha-icon{--mdc-icon-size:20px}.health-compact p{display:none}.health-away p{display:block}.health-away{--health-color:var(--rgb-secondary-text-color,140,140,140)}.health-okchip{padding:2px 9px;border-radius:8px;font-size:11px;font-weight:700;letter-spacing:.04em;color:rgb(var(--health-color));background:rgba(var(--health-color),.14)}
 .health-compact.health-click{grid-template-columns:24px minmax(0,1fr) auto 24px}
 .health-actions{display:flex;gap:10px}.health-actions button{flex:1;min-height:44px;border-radius:14px;border:1px solid var(--cp-off-line);background:transparent;color:var(--primary-text-color);font:inherit;font-weight:600;cursor:pointer}
 .health-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -64,7 +64,7 @@ const styles=`
 @media(max-width:760px){.health-list{grid-template-columns:minmax(0,1fr)}}
 .health-seg{display:flex;padding:3px;border-radius:14px;border:1px solid var(--cp-off-line);background:var(--cp-off-bg)}
 .health-seg button{flex:1;min-width:0;min-height:44px;border:0;border-radius:11px;background:none;color:var(--secondary-text-color);font:inherit;font-weight:600;cursor:pointer}
-.health-seg button[aria-selected=true]{background:rgba(var(--ds-ac,52,211,153),.16);color:var(--primary-text-color)}
+.health-seg button[aria-selected=true]{background:rgba(var(--ds-ac,52,211,153),.18);color:var(--cp-accent-text,var(--cp-accent));box-shadow:inset 0 0 0 1px rgba(var(--ds-ac,52,211,153),.55)}
 .health-seg button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
 .health-view{display:grid;gap:12px;min-width:0}.health-view[hidden]{display:none}
 .health-off{--health-color:var(--ds-fg2,var(--secondary-text-color))}
@@ -74,7 +74,7 @@ const styles=`
 .health-srow ha-icon{--mdc-icon-size:20px;color:rgb(var(--health-color));grid-row:span 2}
 .health-srow .health-sname{display:flex;align-items:center;gap:6px;min-width:0}
 .health-srow strong{font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.health-used{flex:none;padding:0 6px;border-radius:6px;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--secondary-text-color);border:1px solid var(--cp-off-line)}
+.health-used{flex:none;padding:0 6px;border-radius:6px;font-size:11px;font-weight:700;color:var(--secondary-text-color);border:1px solid var(--cp-off-line)}
 .health-srow code{grid-column:2;min-width:0;font:11px var(--code-font-family,monospace);color:var(--secondary-text-color);overflow-wrap:anywhere}
 .health-srow .health-sval{max-width:min(40vw,220px);overflow:hidden;text-overflow:ellipsis;font-size:13px;font-weight:600;text-align:right;white-space:nowrap}
 .health-srow .health-sval.bad{color:rgb(var(--health-color))}
@@ -96,9 +96,13 @@ const TITLES={
   recipients:'Notification devices',delivery:'Last notification',
   pricing:'Charging prices',sensors:'Sensors',recorder:'Recorder',storage:'Storage',plan:'Charge plan',preconditioning:'Preconditioning'
 };
+/* A long technical name (notify.mobile_app_phone) changes line after a dot or an underscore, never inside a word. */
+const softNames=(node,text)=>{node.replaceChildren(...String(text??'').split(/([A-Za-z0-9]+(?:[._][A-Za-z0-9]+)+)/).flatMap((part,i)=>i%2&&/[A-Za-z]/.test(part)?part.match(/[^._]+[._]?/g).flatMap((bit,n)=>n?[document.createElement('wbr'),bit]:[bit]):[part]));};
 const short=id=>String(id||'').slice(-6);
 const clock=(sec,hass)=>{const f=window.__DEEPAL_COMPANION_UI.format(hass),ms=sec*1000,same=f.date(ms)===f.date(Date.now()),time=f.hm(ms,true);return same?time:f.dm(ms)+' '+time;};
 const span=(start,end,clock=v=>v)=>(clock(start||'?')||'?')+'-'+(end?clock(end):'full');
+/* Stored times of a check ({times:[seconds],more}): the date and time in the format of the person who looks; "?" for a damaged one. */
+const times=(value,hass)=>{const f=window.__DEEPAL_COMPANION_UI.format(hass);return value.times.map(sec=>Number.isFinite(sec)?f.date(sec*1000)+' '+f.hm(sec*1000):'?').join(', ')+(value.more?', …':'');};
 const planClockFor=hass=>{const F=window.__DEEPAL_COMPANION_UI?.format?.(hass);return v=>{if(!v)return '';try{return F?.clock?.(v)||v;}catch(_){return v;}};};
 const planText=(p,hass)=>{const cl=planClockFor(hass);return short(p.id)+(p.active?' on ':' off ')+span(p.start,p.end,cl);};
 function describe(row,hass){
@@ -107,6 +111,8 @@ function describe(row,hass){
     case 'state':return String(row.entity||'?').split('.').pop()+': '+(row.old??'?')+' > '+(row.new??'?');
     case 'service':return row.service+' '+JSON.stringify(row.data||{});
     case 'plan_added':case 'plan_changed':case 'plan_removed':return 'Car plan '+row.event.slice(5)+': '+short(row.plan_id)+' '+span(row.start,row.end,cl)+(row.active?' (on)':' (off)');
+    case 'plan_delete':return 'Older plan '+(row.result==='failed'?'could not be deleted: ':'deleted: ')+short(row.plan_id)+(row.error?' ('+row.error+')':'');
+    case 'plan_left':return 'Older plan still on: '+String(row.plan_id).split(', ').map(short).join(', ');
     default:return row.event;
   }
 }
@@ -158,7 +164,7 @@ export async function mountHealth(panel,stage,options={}){
     /* Words such as on, off, locked or unavailable go through t() (it returns the word itself when no translation exists); numbers stay as they are. */
     const raw=row.state==null?'unavailable':String(row.state),shown=/^[-+]?[\d.,\s]+$/.test(raw)?raw:t(raw);
     value.textContent=word||shown+(row.unit&&row.state!=null&&!['unavailable','unknown'].includes(raw)?' '+row.unit:'');value.title=value.textContent;
-    const code=document.createElement('code');code.textContent=row.entity;
+    const code=document.createElement('code');softNames(code,row.entity);
     const when=document.createElement('time');when.textContent=row.last_updated?ago(row.last_updated):row.status==='missing'?t('Not found'):'—';
     if(row.last_updated)when.dateTime=new Date(row.last_updated*1000).toISOString();
     el.append(icon,name,value,code,when);return el;
@@ -198,16 +204,16 @@ export async function mountHealth(panel,stage,options={}){
     if(focusClass)list.querySelector('.'+focusClass)?.focus({preventScroll:true});
   }
   function checkRow(check){
-    const row=document.createElement('article');row.className='health-row health-'+check.status+(check.status==='ok'?' health-compact':'');row.dataset.check=check.id;if(focusIds.includes(check.id))row.classList.add('health-focus');
+    const row=document.createElement('article');row.className='health-row health-'+check.status+(check.status==='ok'?' health-compact':'')+(check.chip?' health-away':'');row.dataset.check=check.id;if(focusIds.includes(check.id))row.classList.add('health-focus');
     const icon=document.createElement('ha-icon');icon.setAttribute('icon',ICON[check.status]||ICON.warning);icon.setAttribute('aria-hidden','true');
     const body=document.createElement('div'),title=document.createElement('strong');
     const names=TITLES[check.id];title.textContent=names?t(names):t(check.title);body.append(title);
-    if(check.detail){const p=document.createElement('p');p.textContent=check.detail_key?t(check.detail_key,...(check.args||[]).map(a=>a==='unavailable'||a==='unknown'?t(a):a)):t(check.detail);body.append(p);}
+    if(check.detail){const p=document.createElement('p');softNames(p,check.detail_key?t(check.detail_key,...(check.args||[]).map(a=>Array.isArray(a?.times)?times(a,panel._hass):a==='unavailable'||a==='unknown'?t(a):a)):t(check.detail));body.append(p);}
     if(check.fix&&check.status!=='ok'){const p=document.createElement('p');p.className='health-fix';p.textContent=t(check.fix);body.append(p);}
     /* A past event (dismiss_key) may be hidden by an administrator until a new one happens; the backend decides and confirms. */
     if(check.dismiss_key&&check.status!=='ok'&&lastResult?.can_dismiss){const b=document.createElement('button');b.type='button';b.className='health-dismiss';b.textContent=t('Dismiss');b.disabled=dismissBusy;b.onclick=e=>{e.stopPropagation();dismiss(check);};body.append(b);}
     row.append(icon,body);
-    if(check.status==='ok'){const okc=document.createElement('span');okc.className='health-okchip';okc.textContent=check.dismissed?t(check.occurrence?'Acknowledged':'Dismissed'):t('OK');row.append(okc);}
+    if(check.status==='ok'){const okc=document.createElement('span');okc.className='health-okchip';okc.textContent=check.dismissed?t(check.occurrence?'Acknowledged':'Dismissed'):t(check.chip||'OK');row.append(okc);}
     return row;
   }
   /* One closed dropdown for every passing check: "N checks passed", chevron, compact rows when open. */

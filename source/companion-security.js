@@ -5,7 +5,7 @@
 function lockSheetMarkup({ state, pending, statusText, statusSub, ask: question, late }) {
   const s = state, p = pending, locked = s === "locked", unl = s === "unlocked";
   const text = p ? statusText : locked ? T("Locked") : unl ? T("Unlocked") : s ? s : T("Unavailable");
-  const rgb = p || unl ? "var(--ds-warn)" : locked ? "var(--ds-ac)" : "var(--ds-bad)";
+  const rgb = p ? "var(--ds-warn)" : unl ? "var(--ds-warnlock)" : locked ? "var(--ds-ac)" : "var(--ds-bad)";
   const sub = p ? T("Waiting for confirmation from the vehicle") : statusSub;
   const off = !!p || !(locked || unl);
   const ask = question && !p ? question : null; /* the question opens below the switch inside this window: no second popup */

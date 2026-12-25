@@ -26,11 +26,32 @@ module.exports=async page=>{
    await page.evaluate(async()=>{const rows=await window.testHass.callWS({type:'deepal_companion/request',op:'sessions',data:{}}),key=String(Math.round(rows[0].s/1000));window.costs.sessions[key]={profile:{id:'home',name:'Old Home',source:'battery',price:.22,free:false,efficiency:90},capacity:18.4};});
    await nav('history');const removed=panel.locator('.removed-profile-action').first();await removed.waitFor();const retained=await page.evaluate(()=>JSON.stringify(window.costs.sessions));
    await removed.click();assert((await panel.locator('.session-price-dialog .cc-removed-profile').textContent()).includes('cost are kept'));await panel.locator('.session-price-dialog [data-cc=cancel]').click();assert.equal(await page.evaluate(()=>JSON.stringify(window.costs.sessions)),retained);
-   await panel.locator('[data-action=session-view-table]').click();await panel.locator('td[data-label=Location] .removed-profile-action').waitFor();await panel.locator('[data-action=session-view-grid]').click();
+   /* only an administrator may change a charge: nobody else sees the pencil, the curve stays */
+   const editors=async()=>({edit:await panel.locator('[data-action=edit-session]').count(),removed:await panel.locator('.removed-profile-action').count(),curves:await panel.locator('.session-curve-button:not(.session-delete-button)').count()});
+   const asAdmin=on=>panel.evaluate((p,on)=>{p._hass={...p._hass,user:{...(p._hass.user||{}),is_admin:on}};},on);
+   const show=async view=>{await panel.locator('[data-action=session-view-'+view+']').click();await page.waitForTimeout(300);};
+   for(const view of ['table','grid']){
+     await asAdmin(true);await show(view);const admin=await editors();
+     await asAdmin(false);await show(view==='table'?'grid':'table');await show(view);const user=await editors();
+     assert(admin.edit>0,'an administrator has the pencil ('+view+')');assert.deepEqual(user,{edit:0,removed:0,curves:admin.curves},'other users have only the curve ('+view+')');
+     assert.equal(await panel.evaluate(async p=>{const cc=p.shadowRoot.querySelector('deepal-companion-control-center'),host=cc.sheetHandle.host;await host.editSession(host.archiveRows[0].s);return !!host.sessionDialog;}),false,'the editor does not open either');
+   }
+   await asAdmin(true);await panel.locator('[data-action=session-view-grid]').click();
+   await panel.locator('[data-action=session-view-table]').click();await panel.locator('td[data-label="Charging profile"] .removed-profile-action').waitFor();await panel.locator('[data-action=session-view-grid]').click();
    await page.evaluate(value=>{window.costs.profiles=[structuredClone(value.profiles.find(p=>p.id==='work'))];},saved);
    await panel.locator('.removed-profile-action').first().click();await panel.locator('.session-price-dialog [name=profile]').evaluate(select=>select._compPicker.dispatchEvent(new CustomEvent('value-changed',{detail:{value:'work'},bubbles:true})));await panel.locator('.session-price-dialog [data-cc=save-session]').click();await panel.locator('.session-price-dialog').waitFor({state:'detached'});assert.equal(await panel.locator('.removed-profile-action').count(),0);
    await page.evaluate(value=>{window.costs=structuredClone(value);},saved);
    await nav('chargers');await nav('history');await panel.locator('[data-action=edit-session]').first().click();const dialog=panel.locator('.session-price-dialog');
+   /* 2.1.4: the editor names what it edits (profile, energy, cost), not a location */
+   assert.equal(await dialog.getAttribute('aria-label'),'Edit charging session');
+   assert.match(await dialog.locator('.cc-editor-head b').textContent(),/^Edit charging session · \S/);
+   assert.match(await dialog.locator('.cc-location').textContent(),/^Charging profile/);
+   assert.equal(await dialog.locator('.cc-location+.cc-hint, .cc-removed-profile+.cc-hint').first().textContent(),'The selected charging profile supplies the price or free charging.');
+   assert.equal(await dialog.locator('[data-cc=save-session]').textContent(),'Save changes');
+   assert.equal(await dialog.locator('[data-cc=cancel]').textContent(),'Cancel changes');
+   assert.equal(await dialog.locator('[name=profile] option[value=__manual__]').textContent(),'Manual charge (no profile)');
+   /* nothing chosen: the placeholder speaks of a charging profile (the "...first." error is checked in isolation, see the 2.1.4 audit). Manual charge (no profile) stays a valid choice (saved below) */
+   assert.equal(await dialog.locator('[name=profile] option[value=""]').textContent(),'Choose a charging profile');
    /* the close X draws its stroke in the panel and is labelled for screen readers */
    {const x=dialog.locator('.cc-close').first();assert.equal(await x.getAttribute('aria-label'),'Close');const st=await x.locator('svg').first().evaluate(el=>getComputedStyle(el).stroke);assert.notEqual(st,'none');}
    await dialog.locator('[name=profile]').evaluate(select=>select._compPicker.dispatchEvent(new CustomEvent('value-changed',{detail:{value:'work'},bubbles:true})));

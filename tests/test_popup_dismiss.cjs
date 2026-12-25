@@ -4,9 +4,25 @@ module.exports=async page=>{
  const open=async()=>{await page.evaluate(async()=>{const c=document.getElementById('mobile');c._closeSheet();c._diagSheet=true;c._force();await new Promise(r=>setTimeout(r,450));});await page.waitForFunction(()=>{const b=document.getElementById('mobile')._el.box.querySelector('.hd [data-close]');return b&&b.getBoundingClientRect().width>0;});};
  const isOpen=()=>page.evaluate(()=>{const c=document.getElementById('mobile');return !!c._diagSheet&&c._el.sheet.classList.contains('show');});
  const xpos=async()=>{const b=await page.evaluate(()=>{const r=document.getElementById('mobile')._el.box.querySelector('.hd [data-close]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});return b;};
- const closed=async why=>{await page.waitForFunction(()=>{const c=document.getElementById('mobile');return !c._diagSheet;});assert.equal(await page.evaluate(()=>document.getElementById('mobile')._el.box.querySelectorAll('[data-close]').length>=0),true,why);};
+ const closed=async why=>{await page.waitForFunction(()=>{const c=document.getElementById('mobile');return !c._diagSheet;},null,{timeout:5000}).catch(()=>assert.fail(why+': the window did not close'));
+  /* and it leaves the screen too, not only the card's own note of it */
+  await page.waitForFunction(()=>!document.getElementById('mobile')._el.sheet.classList.contains('show'),null,{timeout:5000}).catch(()=>assert.fail(why+': the window is still shown'));};
  const shownBefore=await page.evaluate(()=>{const e=document.getElementById('cards'),d=e.style.display;e.style.display='grid';return d;});
  try{
+  /* the location window shares its box with the others: opened again after another window it shows the location, not what was there before, and × closes it */
+  await page.setViewportSize({width:390,height:844});
+  await page.evaluate(()=>{const c=document.getElementById('mobile'),t='device_tracker.s05_location';window.__cfg=c._c;window.testHass.states[t]={entity_id:t,state:'unknown',attributes:{},last_updated:new Date().toISOString()};c._c={...c._c,location_on:true,location_mode:'hero',location_hide:false,location_entity:t};c._force();});
+  const place=async why=>{await page.evaluate(()=>document.getElementById('mobile')._onAction('location'));await page.waitForTimeout(450);
+   assert.deepEqual(await page.evaluate(()=>{const c=document.getElementById('mobile'),b=c._el.box;return [c._topSheet(),b.querySelector('[role=tab][aria-selected=true]')?.textContent,b.querySelectorAll('.hd').length,b.textContent.includes('Location not available')];}),['_tripSheet','Now',1,true],'the location button opens Map and trips at Now '+why);
+   const p=await page.evaluate(()=>{const r=document.getElementById('mobile')._el.box.querySelector('[data-close]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
+   await page.mouse.click(p.x,p.y);await page.waitForFunction(()=>!document.getElementById('mobile')._topSheet(),null,{timeout:2000});await page.waitForTimeout(450);};
+  await place('first');
+  for(const other of ['_depSheet','_diagSheet','_lockSheet','_nfSheet']){
+   await page.evaluate(k=>{const c=document.getElementById('mobile');c[k]=true;c._force();},other);await page.waitForTimeout(450);
+   await page.evaluate(()=>document.getElementById('mobile')._closeSheet());await page.waitForTimeout(450);
+   await place('after '+other);
+  }
+  await page.evaluate(()=>{const c=document.getElementById('mobile');c._c=window.__cfg;delete window.testHass.states['device_tracker.s05_location'];c._force();});
   for(const width of [1440,390]){
    await page.setViewportSize({width,height:844});
    await open();assert(await isOpen(),'sheet opens at '+width);

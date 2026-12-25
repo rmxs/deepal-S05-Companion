@@ -3,6 +3,15 @@
    lookups (deps): hasFuel(), chargerLimitTile(), plan() -> {on, text} | null, numeric(id) -> {v, stale}, str(id), fmtNum(n, d),
    unit(id), entityId(id), entity(id). Taps and keys on the tiles (data-ent, data-plan, data-tap, data-hold) stay with the card's
    shared handlers; INFO_ITEMS stays in card.js because Statistics and the settings use it too. */
+/* The strip is one surface with a persistent scrolling track (#itrack). Each tile is a framed icon, then the value (the unit smaller)
+   over its label. Values are worded exactly as before; only their markup is split into number and unit. */
+/* text is the shown value, unit its unit when the caller has it separately; a value with no digit, or a long one, uses the smaller text size */
+function infoValue(text, unit, extra = "") {
+  const t = unit ? `${text} ${unit}` : String(text);
+  return `<div class="v"${/\d/.test(t) && t.length <= 11 ? "" : " data-txt"}${text === "--" ? " data-na" : ""}>${esc(text)}${unit ? ` <span class="u">${esc(unit)}</span>` : ""}${extra}</div>`;
+}
+/* a value that already carries its unit in a translated template ("16,605 km"): split it only when it is a number and a short unit */
+function infoSplit(v) { const m = /^(-?\d[\d.,'\u00a0\u202f]*)\s+(\S{1,5})$/.exec(String(v)); return m ? [m[1], m[2]] : [String(v), ""]; }
 function infoTilesMarkup(c, deps) {
   const tiles = [];
   for (const id of c.info_order.filter(id=>(c.info||[]).includes(id))) {
@@ -12,28 +21,151 @@ function infoTilesMarkup(c, deps) {
     if ((id === "fuel_level" || id === "fuel_volume") && !deps.hasFuel()) continue;
     if (id === "charge_plan") {
       const plan = deps.plan(); if (!plan) continue;
-      tiles.push(`<div class="tile" data-plan role="button" tabindex="0">${ico("plan")}<div><div class="v">${esc(plan.text)}</div><div class="l">${esc(T("Charge plan"))}</div></div>${plan.on ? '<i class="cpd"></i>' : ""}</div>`);
+      tiles.push(`<div class="tile" data-plan role="button" tabindex="0">${ico("plan")}<div>${infoValue(plan.text)}<div class="l" title="${esc(T("Charge plan"))}"><span>${esc(T("Charge plan"))}</span></div></div>${plan.on ? '<i class="cpd"></i>' : ""}</div>`);
       continue;
     }
     const { v: n } = it[3] === null ? { v: null } : deps.numeric(it[0]);
     const s = deps.str(it[0]);
     if (s === null && n === null) continue;
-    const val = it[3] === null ? (s === null ? "--" : stateText(s)) : n === null ? "--" : `${deps.fmtNum(n, it[3])} ${deps.unit(it[0])}`.trim();
-    tiles.push(`<div class="tile" data-ent="${esc(deps.entityId(it[0]))}" role="button" tabindex="0">${ico(it[2])}<div><div class="v">${esc(val)}</div><div class="l">${esc(T(it[1]))}</div></div></div>`);
+    const value = it[3] === null ? infoValue(s === null ? "--" : stateText(s)) : n === null ? infoValue("--") : infoValue(deps.fmtNum(n, it[3]), String(deps.unit(it[0]) || "").trim());
+    tiles.push(`<div class="tile" data-ent="${esc(deps.entityId(it[0]))}" role="button" tabindex="0">${ico(it[2])}<div>${value}<div class="l" title="${esc(T(it[1]))}"><span>${esc(T(it[1]))}</span></div></div></div>`);
   }
   for (const x of c.info_custom || []) {
     const o = deps.entity(x.entity), n = o ? parseFloat(o.state) : NaN;
-    const val = !o || BAD.includes(o.state) ? "--" : Number.isFinite(n) ? `${deps.fmtNum(n, 1)} ${o.attributes?.unit_of_measurement || x.unit || ""}`.trim() : stateText(o.state);
-    tiles.push(`<div class="tile" data-ent="${esc(x.entity)}" role="button" tabindex="0"${x.tap_action ? ` data-tap="${esc(JSON.stringify(x.tap_action))}"` : ""}${x.hold_action ? ` data-hold="${esc(JSON.stringify(x.hold_action))}"` : ""}>${ico(x.icon || "info")}<div><div class="v">${esc(val)}</div><div class="l">${esc(x.label || o?.attributes?.friendly_name || x.entity)}</div></div></div>`);
+    const label = x.label || o?.attributes?.friendly_name || x.entity;
+    const value = !o || BAD.includes(o.state) ? infoValue("--") : Number.isFinite(n) ? infoValue(deps.fmtNum(n, 1), String(o.attributes?.unit_of_measurement || x.unit || "").trim()) : infoValue(stateText(o.state));
+    tiles.push(`<div class="tile" data-ent="${esc(x.entity)}" role="button" tabindex="0"${x.tap_action ? ` data-tap="${esc(JSON.stringify(x.tap_action))}"` : ""}${x.hold_action ? ` data-hold="${esc(JSON.stringify(x.hold_action))}"` : ""}>${ico(x.icon || "info")}<div>${value}<div class="l" title="${esc(label)}"><span>${esc(label)}</span></div></div></div>`);
   }
   return tiles;
 }
-/* The section is hidden when it has no tiles or the user hid it. */
+/* The section is hidden when it has no tiles or the user hid it. The track keeps its scroll position: it is written only when the markup changed. */
 function infoTilesPaint(host, tiles, hidden) {
-  host.innerHTML = tiles.join("");
+  const track = host.querySelector(".itrack"), html = tiles.join("");
+  if (track && track._h !== html) {
+    const prev = track._t; track._h = html; track._t = tiles;
+    if (!(prev && prev.length === tiles.length && track.children.length === tiles.length && infoTilesPatch(host, track, prev, tiles))) { infoMarqueeReset(host); track.innerHTML = html; host._mqDirty = true; }
+  }
   host.toggleAttribute("data-off", !tiles.length || hidden);
 }
+/* A live update (same items, new values) changes only what differs: the tile's attributes, icon and value stay in the existing tile and its
+   label node is left alone, so a running label marquee, a focused tile and the scroll position are not disturbed. A tile whose label changed is
+   replaced (its marquee is measured again). Returns false when the shape differs, so the caller rewrites the whole track. */
+function infoTilesPatch(host, track, prev, tiles) {
+  const tpl = document.createElement("template");
+  for (let i = 0; i < tiles.length; i++) {
+    if (prev[i] === tiles[i]) continue;
+    tpl.innerHTML = tiles[i]; const n = tpl.content.firstElementChild, o = track.children[i], nl = n && n.querySelector(".l"), ol = o && o.querySelector(".l");
+    if (!n || !o || !nl || !ol || nl.title !== ol.title || nl.textContent !== ol.textContent || n.className !== o.className) {
+      if (!n || !o) return false;
+      o.replaceWith(n); host._mqDirty = true; continue;
+    }
+    for (const a of [...o.attributes]) if (!n.hasAttribute(a.name)) o.removeAttribute(a.name);
+    for (const a of n.attributes) if (o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value);
+    const ob = o.querySelector(":scope > div"), nb = n.querySelector(":scope > div"), ov = ob && ob.querySelector(":scope > .v"), nv = nb && nb.querySelector(":scope > .v");
+    if (!ob || !nb || !ov || !nv) { o.replaceWith(n); host._mqDirty = true; continue; }
+    if (ov.outerHTML !== nv.outerHTML) { if (ov.textContent.length !== nv.textContent.length) host._mqDirty = true; ov.replaceWith(nv); } /* a longer value may push the last item off the edge */
+    const oi = o.querySelector(":scope > svg, :scope > ha-icon, :scope > .ico"), ni = n.querySelector(":scope > svg, :scope > ha-icon, :scope > .ico");
+    if (oi && ni && oi.outerHTML !== ni.outerHTML) oi.replaceWith(ni);
+    const oc = o.querySelector(":scope > .cpd"), nc = n.querySelector(":scope > .cpd");
+    if (!!oc !== !!nc) { if (nc) o.append(nc); else oc.remove(); }
+  }
+  return true;
+}
+/* Every item is as wide as its own words (styles/info-tiles.css). When they do not all fit, the strip scrolls: data-l and data-r fade the
+   side that has more, and if an item ends exactly at the edge every item gets a few more pixels, so the next one always shows.
+   Called after every render and on resize and scroll (the card's _scUpd). The first call binds the listeners of this strip once; the
+   card's destroy disconnects the observer. */
+function infoTilesLayout(host, card) {
+  const track = host && host.querySelector(".itrack"); if (!track) return;
+  if (!host._ib) infoTilesBind(host, track, card);
+  if (!host._ibw && card.isConnected) infoTilesWatch(host, card);
+  const avail = track.clientWidth; if (!track.children.length || !avail) return;
+  if (host._mqDirty) { host._mqDirty = false; infoPeek(track, avail); infoMarqueeUpdate(host, track); } /* the names are measured at their final width */
+  const max = track.scrollWidth - avail, more = max > 2;
+  track.toggleAttribute("data-scroll", more);
+  track.toggleAttribute("data-l", more && track.scrollLeft > 2);
+  track.toggleAttribute("data-r", more && track.scrollLeft < max - 2);
+}
+function infoPeek(track, avail) {
+  /* cut means its icon or its words are, not only the empty space after them */
+  const x0 = track.children[0].offsetLeft, cut = (extra) => [...track.children].some((t) => { const l = t.offsetLeft - x0; return l < avail - 28 && l + t.offsetWidth - 14 - extra > avail + 6; });
+  track.style.setProperty("--e", "0px"); track.removeAttribute("data-tight");
+  if (track.scrollWidth > avail + 2) { track.setAttribute("data-tight", ""); if (track.scrollWidth <= avail + 2) return; track.removeAttribute("data-tight"); } /* tighter spacing only when that shows them all */
+  for (const extra of [0, 4, 8, 12, 16, 20, 24, 28]) { track.style.setProperty("--e", extra + "px"); if (track.scrollWidth <= avail + 2 || cut(extra)) return; }
+  track.style.setProperty("--e", "0px");
+}
+/* What infoTilesDestroy releases (resize and reduced motion): set up again by the first layout after the card returns to the page. */
+function infoTilesWatch(host, card) {
+  host._ibw = true;
+  if (typeof ResizeObserver === "function") { host._scRO = new ResizeObserver((list) => { const w = Math.round(list[list.length - 1].contentRect.width); if (w !== host._mqW) { host._mqW = w; host._mqDirty = true; } card._scSoon(); }); host._scRO.observe(host); }
+  if (window.matchMedia) { host._mqMedia = matchMedia("(prefers-reduced-motion: reduce)"); host._mqOnMedia = () => { host._mqDirty = true; card._scSoon(); }; host._mqMedia.addEventListener("change", host._mqOnMedia); }
+}
+function infoTilesBind(host, track, card) {
+  host._ib = true;
+  track.addEventListener("scroll", () => card._scSoon(), { passive: true });
+  const smooth = () => (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+  const to = (left) => track.scrollTo({ left: Math.max(0, Math.min(left, track.scrollWidth - track.clientWidth)), behavior: smooth() });
+  /* mouse drag: touch and trackpad scroll natively. A drag never counts as a tap: the click that follows it is swallowed. */
+  let drag = null, swallow = false, timer = 0;
+  track.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "mouse" || e.button !== 0 || !track.hasAttribute("data-scroll")) return;
+    drag = { x: e.clientX, left: track.scrollLeft, id: e.pointerId, moved: false };
+  });
+  track.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x;
+    if (!drag.moved && Math.abs(dx) > 5) { drag.moved = true; track.dataset.dragging = ""; try { track.setPointerCapture(drag.id); } catch (_) { /* the pointer is already gone */ } }
+    if (drag.moved) track.scrollLeft = drag.left - dx;
+  });
+  const end = () => {
+    if (!drag) return; const d = drag; drag = null;
+    try { track.releasePointerCapture(d.id); } catch (_) { /* already released */ }
+    delete track.dataset.dragging;
+    if (d.moved) { swallow = true; clearTimeout(timer); timer = setTimeout(() => { swallow = false; }, 80); const x0 = track.children[0] ? track.children[0].offsetLeft : 0, at = track.scrollLeft; to([...track.children].map((t) => t.offsetLeft - x0).reduce((p, x) => (Math.abs(x - at) < Math.abs(p - at) ? x : p), 0)); }
+  };
+  track.addEventListener("pointerup", end); track.addEventListener("pointercancel", end); track.addEventListener("lostpointercapture", end);
+  track.addEventListener("click", (e) => { if (swallow) { e.stopPropagation(); e.preventDefault(); swallow = false; } }, true);
+  /* keyboard: Tab reaches every item (focus scrolls it into view); the arrow keys move between neighbours */
+  track.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const items = [...track.children], i = items.indexOf(e.target.closest(".tile")), next = i < 0 ? null : items[i + (e.key === "ArrowRight" ? 1 : -1)];
+    if (next) { e.preventDefault(); next.focus(); }
+  });
+}
 
+/* Label marquee: a label wider than its line moves, everything else stays still. One Web Animation per overflowing label (transform only,
+   no layout, no timers), paused by a single IntersectionObserver while the label is off screen, clipped by the carousel or in a hidden card.
+   Measured only when the markup or the strip's width changed (host._mqDirty). Reduced motion keeps the ellipsis; the full text is always in
+   the DOM and in the title. Speed and pauses are the owner's: MQ_SPEED px/s, MQ_PAUSE ms at each end, then a smooth return. */
+const MQ_SPEED = 22, MQ_PAUSE = 2000, MQ_FADE = 14;
+function infoMarqueeReset(host) {
+  const m = host._mq; if (!m) return;
+  for (const e of m.map.values()) e.anim.cancel();
+  m.map.clear(); m.io.disconnect();
+}
+function infoMarqueeUpdate(host, track) {
+  const reduce = !!(host._mqMedia && host._mqMedia.matches), canAnimate = !reduce && typeof Element.prototype.animate === "function" && typeof IntersectionObserver === "function";
+  let m = host._mq;
+  if (m) for (const [l, e] of m.map) if (!l.isConnected) { e.anim.cancel(); m.io.unobserve(l); m.map.delete(l); }
+  for (const label of track.querySelectorAll(".l")) {
+    const span = label.firstElementChild; if (!span) continue;
+    const text = span.offsetWidth, room = label.clientWidth, over = room > 0 && text > room + 1, old = m && m.map.get(label);
+    if (!over || !canAnimate) { if (old) { old.anim.cancel(); m.io.unobserve(label); m.map.delete(label); } label.toggleAttribute("data-mq", false); continue; }
+    const dist = text - room + MQ_FADE;
+    if (old && old.dist === dist) continue;
+    if (!m) m = host._mq = { map: new Map(), io: new IntersectionObserver((list) => { for (const x of list) { const e = m.map.get(x.target); if (e) { if (x.isIntersecting) e.anim.play(); else e.anim.pause(); } } }) };
+    if (old) old.anim.cancel();
+    const travel = dist / MQ_SPEED * 1000, total = 2 * MQ_PAUSE + 2 * travel, a = MQ_PAUSE / total, b = (MQ_PAUSE + travel) / total, c = (2 * MQ_PAUSE + travel) / total;
+    const anim = span.animate([{ transform: "translateX(0)", offset: 0 }, { transform: "translateX(0)", offset: a, easing: "ease-in-out" }, { transform: "translateX(" + (-dist) + "px)", offset: b }, { transform: "translateX(" + (-dist) + "px)", offset: c, easing: "ease-in-out" }, { transform: "translateX(0)", offset: 1 }], { duration: total, iterations: Infinity });
+    anim.pause(); m.map.set(label, { anim, dist }); label.toggleAttribute("data-mq", true); m.io.observe(label);
+  }
+}
+function infoTilesDestroy(host) {
+  if (!host) return;
+  if (host._scRO) { host._scRO.disconnect(); host._scRO = null; }
+  if (host._mqMedia) { host._mqMedia.removeEventListener("change", host._mqOnMedia); host._mqMedia = null; }
+  infoMarqueeReset(host); host._mq = null; host._ibw = false; host._mqDirty = true;
+}
 /* Next Service tile and its read-only details sheet. The backend (maintenance.py) calculates every deadline; this code only words
    and places what it sends. Days and kilometres of the tile always belong to the same maintenance item. deps: fmtNum(n, d), fmtDate(iso), and for the sheet fmtLong(iso). */
 const MS_TONE = { due_soon: "warn", due: "warn", overdue: "bad" };
@@ -59,72 +191,85 @@ function maintenanceTile(ms, deps) {
   else { value = msDays(ms.remaining_days); if (ms.time_only && ms.due_date) sub = deps.fmtDate(ms.due_date); }
   const tone = MS_TONE[ms.status] || "", att = ms.attention > 0;
   const label = T("Next service") + (att ? " · " + T("{0} more need attention", ms.attention) : "");
-  return `<div class="tile" data-ms${tone ? ` data-tone="${tone}"` : ""} role="button" tabindex="0" aria-label="${esc(label + ": " + value + (sub ? ", " + (spoken || sub) : ""))}">${ico("wrench")}<div><div class="v">${esc(value)}${sub ? ` <span class="sub">${esc(sub)}</span>` : ""}</div><div class="l">${esc(T("Next service"))}</div></div>${att ? '<i class="cpd" aria-hidden="true"></i>' : ""}</div>`;
+  const [vn, vu] = infoSplit(value), extra = sub ? ` <span class="sub">${esc(sub)}</span>` : "";
+  return `<div class="tile" data-ms${tone ? ` data-tone="${tone}"` : ""} role="button" tabindex="0" aria-label="${esc(label + ": " + value + (sub ? ", " + (spoken || sub) : ""))}">${ico("wrench")}<div>${infoValue(vn, vu, extra)}<div class="l" title="${esc(T("Next service"))}"><span>${esc(T("Next service"))}</span></div></div>${att ? '<i class="cpd" aria-hidden="true"></i>' : ""}</div>`;
 }
 /* ── The Service Timeline: one compact summary and the service groups, the same markup and styles in the card's sheet and in
    the Control Center's Maintenance workspace (through __DEEPAL_COMPANION_UI.maintenance). The backend decides which items
    share a deadline (service_groups in maintenance.py), their order and every figure; this only words and places them.
    d: { t, num(n), date(iso), icon(name, class), itemIcon(id), chip(status) optional, pick: true when an item opens its editor }. */
 const MV_STATUS = { ...MS_STATUS, ok: "On track" };
+const mvPill = (status, d) => KIT.pill(d.t(MV_STATUS[status] || status), { tone: MS_TONE[status] || (status === "ok" ? "ok" : ""), tag: "span" });
 const mvChip = (status, d) => `<span class="mv-chip" data-tone="${MS_TONE[status] || (status === "ok" ? "ok" : "off")}">${esc(d.t(MV_STATUS[status] || status))}</span>`;
 function mvDays(n, d) { return n < 0 ? d.t(n === -1 ? "{0} day overdue" : "{0} days overdue", d.num(-n)) : d.t(n === 1 ? "{0} day remaining" : "{0} days remaining", d.num(n)); }
 function mvKm(n, d) { return n < 0 ? d.t("{0} km overdue", d.num(-n)) : d.t("{0} km remaining", d.num(n)); }
-function maintenanceSummary(ms, d) {
-  const time = msHas(ms.remaining_days) ? `<div data-meter="time"${ms.remaining_days < 0 ? ' data-tone="bad"' : ""}>${d.icon("calendar")}<span><b>${esc(mvDays(ms.remaining_days, d))}</b><small>${esc(d.date(ms.due_date))}</small></span></div>` : "";
-  const known = msHas(ms.remaining_km), far = ms.time_only ? "" : known || msHas(ms.due_km) || ms.mileage_unavailable
-    ? `<div data-meter="distance"${known && ms.remaining_km < 0 ? ' data-tone="bad"' : ""}>${d.icon("road")}<span><b>${esc(known ? mvKm(ms.remaining_km, d) : d.t("Mileage unavailable"))}</b>${msHas(ms.due_km) ? `<small>${esc(d.t("Due at {0} km", d.num(ms.due_km)))}</small>` : ""}</span></div>` : "";
-  /* the share of the interval that is used, from the backend and only when it has a real baseline; never worked out here */
-  const used = msHas(ms.progress) ? Math.round(ms.progress * 100) : null;
-  return `<section class="mv-sum" data-hero data-tone="${MS_TONE[ms.status] || ""}"><div class="mv-top"><span class="mv-eb">${esc(d.t("Next scheduled service"))}</span>${mvChip(ms.status, d)}</div><h3>${esc(d.t(ms.name))}</h3>
-    <div class="mv-meters">${time}${far}</div>${used === null ? "" : `<div class="mv-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-label="${esc(d.t("Service interval used"))}"><i style="width:${used}%"></i></div>`}
-    ${ms.attention ? `<p class="mv-attn">${d.icon("alert")}<span>${esc(d.t(ms.attention === 1 ? "{0} other item needs earlier attention: {1}" : "{0} other items need earlier attention: {1}", ms.attention, d.t(ms.attention_item || "")))}</span></p>` : ""}</section>`;
+/* One deadline as a ring: what is left of its interval. The share, the status and the figure all come from the backend; a
+   figure that is not known leaves the ring empty and is never shown as 0. */
+function mvRing(ms, d, days) {
+  const left = days ? ms.remaining_days : ms.remaining_km, used = days ? ms.days_used : ms.km_used, known = msHas(left), late = known && left < 0;
+  const tone = MS_TONE[(days ? ms.days_status : ms.km_status) || (late ? "overdue" : left === 0 ? "due" : "ok")] || (days ? "service" : "ok");
+  const at = days ? d.date(ms.due_date) : msHas(ms.due_km) ? d.t("at {0} km", d.num(ms.due_km)) : "";
+  const say = !known ? d.t("Mileage unavailable") : days ? mvDays(left, d) : mvKm(left, d);
+  const word = days && left === 0, unit = days ? (Math.abs(left) === 1 ? (late ? "day overdue" : "day left") : late ? "days overdue" : "days left") : late ? "km overdue" : "km left";
+  const ring = KIT.ring({ n: 44, size: 150, tone, off: !known, to: late ? 1 : known && msHas(used) ? Math.max(left > 0 ? 1 / 44 : 0, 1 - used) : 0, word,
+    value: !known ? "\u2014" : word ? d.t("Today") : d.num(Math.abs(left)), sub: !known ? d.t("no reading") : word ? "" : d.t(unit), label: [say, at].filter(Boolean).join(", ") });
+  return `<div data-meter="${days ? "time" : "distance"}"${late ? ' data-tone="bad"' : ""}>${ring}${at ? `<p class="dk-note" data-center aria-hidden="true">${esc(at)}</p>` : ""}</div>`;
 }
-/* `open` holds what the reader opened or closed (key -> boolean); without a choice only the nearest group with a deadline is open. */
+function maintenanceSummary(ms, d) {
+  const time = msHas(ms.remaining_days), far = !ms.time_only && (msHas(ms.remaining_km) || msHas(ms.due_km) || ms.mileage_unavailable);
+  return `<section class="dk-card mv-sum" data-hero data-tone="${MS_TONE[ms.status] || ""}" aria-label="${esc(d.t("Next scheduled service"))}"><div class="dk-hl"><div><h3>${esc(d.t(ms.name))}</h3><p class="dk-note">${esc(d.t(time && far ? "Whichever comes first" : "Next scheduled service"))}</p></div>${mvPill(ms.status, d)}</div>
+    <div class="mv-rings">${time ? mvRing(ms, d, true) : ""}${far ? mvRing(ms, d, false) : ""}</div>
+    ${ms.attention ? KIT.box(d.t(ms.attention === 1 ? "{0} other item needs earlier attention: {1}" : "{0} other items need earlier attention: {1}", ms.attention, d.t(ms.attention_item || "")), { icon: d.icon("alert") }) : ""}</section>`;
+}
+/* Nothing to count from yet: one question instead of an empty page. record / fresh / list are the ready buttons of the place that shows it. */
+function maintenanceEmpty(ms, d, { record = "", fresh = "", list = "", note = "" } = {}) {
+  const off = ms && ms.item === null; /* every item is switched off: a recorded service would not start a deadline */
+  return `<section class="mv-empty" data-hero>${KIT.ring({ n: 44, size: 150, tone: "service", icon: d.icon("wrench") })}<div><h3>${esc(d.t(off ? "No item is followed" : "When was the last service?"))}</h3><p class="dk-note" data-center>${esc(d.t(off ? "Switch on the items you want to follow in the schedule." : "The next one is worked out from there."))}</p></div>${note ? `<p class="dk-note" data-center>${esc(note)}</p>` : off ? list : record + fresh}</section>`;
+}
+/* `open` holds what the reader opened or closed (key -> boolean). Without a choice every group starts closed, on the card and on
+   the Maintenance page alike. */
 function maintenanceGroups(groups, items, d, open = new Map()) {
   const byId = new Map((items || []).map((x) => [x.id, x])), name = (id) => d.t(byId.get(id)?.name || id);
-  return `<div class="mv-groups">${groups.map((g, i) => {
+  return `<div class="mv-groups dk-list">${groups.map((g) => {
     const n = g.items.length, setup = g.key === "setup", tone = MS_TONE[g.status] || (g.status === "ok" ? "" : "off"), count = d.t(n === 1 ? "{0} item" : "{0} items", d.num(n));
     const title = setup ? d.t("Setup required") : g.time_only ? (n === 1 ? name(g.items[0]) : d.t("Time-based service")) : msHas(g.due_km) ? d.t("{0} km service", d.num(g.due_km)) : d.t("Scheduled service");
     const sub = [g.due_date ? d.date(g.due_date) : "", count].filter(Boolean).join(" · ");
     const row = (id) => { const inner = `${d.itemIcon(id)}<span>${esc(name(id))}</span>`; return d.pick ? `<button type="button" class="mv-item" data-item="${esc(id)}">${inner}${d.icon("chevron", "mv-go")}</button>` : `<div class="mv-item">${inner}</div>`; };
-    return `<details class="mv-g" data-mg="${esc(g.key)}" data-tone="${tone}"${(open.has(g.key) ? open.get(g.key) : i === 0 && !setup) ? " open" : ""}><summary><i class="mv-dot" aria-hidden="true"></i><span class="mv-gt"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${tone && !setup ? mvChip(g.status, d) : ""}${d.icon("chevron", "mv-ch")}</summary><div class="mv-items">${g.items.map(row).join("")}</div></details>`;
+    return `<details class="mv-g" data-mg="${esc(g.key)}" data-tone="${tone}"${open.get(g.key) ? " open" : ""}><summary><i class="mv-dot" aria-hidden="true"></i><span class="mv-gt"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${tone && !setup ? mvChip(g.status, d) : ""}${KIT.chev(true)}</summary><div class="mv-items">${g.items.map(row).join("")}</div></details>`;
   }).join("")}</div>`;
 }
 /* which groups are open now, read before the markup is written again */
 function maintenanceOpen(root, seen) { for (const g of root.querySelectorAll("details[data-mg]")) seen.set(g.dataset.mg, g.open); return seen; }
 function maintenanceCss() {
   const ink = (v) => `color-mix(in srgb,rgb(var(--ds-${v})) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))`;
-  return `.mv-sum,.mv-g{border:1px solid var(--cp-off-line,var(--divider-color));border-radius:var(--cp-block-r,16px);background:var(--cp-off-bg)}
-.mv-sum{display:grid;gap:10px;padding:14px;min-width:0}.mv-sum p{margin:0}
-.mv-top{display:flex;align-items:center;justify-content:space-between;gap:10px}.mv-eb{font-size:12px;font-weight:600;color:var(--ds-fg2,var(--secondary-text-color))}
-.mv-sum h3{margin:-6px 0 0;font-size:19px;line-height:1.25;font-weight:720;letter-spacing:-.01em;color:var(--ds-fg,var(--primary-text-color));overflow-wrap:anywhere}
+  return `.mv-sum{gap:16px}.mv-sum h3{margin:0;font-size:18px;line-height:1.25;font-weight:720;letter-spacing:-.01em;color:var(--primary-text-color);overflow-wrap:anywhere}.mv-sum .dk-hl .dk-note{margin-top:2px}
+.mv-rings{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:12px;width:100%;max-width:460px;margin:0 auto}.mv-rings>div{display:grid;align-content:start;gap:10px;min-width:0}
+.mv-rings .dk-ring{width:min(150px,100%)}.mv-rings .dk-mid b:is([data-len=m],[data-len=s]){font-size:16.5cqi}.mv-rings .dk-mid b[data-len=w]{font-size:15cqi}.mv-rings .dk-mid small{font-size:clamp(11.5px,8.4cqi,13.5px);line-height:1.2;color:var(--primary-text-color)}
+.mv-empty{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:6px 0 0}.mv-empty h3{margin:0;font-size:18px;line-height:1.3;font-weight:720;text-align:center;color:var(--primary-text-color);text-wrap:balance}.mv-empty .dk-note[data-center]{margin-top:5px}.mv-empty .dk-mid :is(.i,ha-icon){--is:34px;--mdc-icon-size:34px}a.dk-go{text-decoration:none}
 .mv-chip{flex:none;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:650;white-space:nowrap;color:var(--ds-fg2,var(--secondary-text-color));background:var(--cp-off-bg);box-shadow:inset 0 0 0 1px var(--cp-off-line,var(--divider-color))}
 ${["ok", "warn", "bad"].map((v) => `.mv-chip[data-tone=${v}]{color:color-mix(in srgb,${ink(v)} 78%,var(--primary-text-color,currentColor));background:rgba(var(--ds-${v}),.1);box-shadow:inset 0 0 0 1px rgba(var(--ds-${v}),.36)}`).join("")}
-.mv-meters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:10px 16px}.mv-meters>div{display:flex;align-items:flex-start;gap:10px;min-width:0}
-.mv-meters :is(.i,ha-icon){--is:20px;--mdc-icon-size:20px;flex:none;color:${"rgb(var(--pc-service))"}}.mv-meters b{display:block;font-size:15.5px;font-weight:680;font-variant-numeric:tabular-nums;color:var(--ds-fg,var(--primary-text-color));overflow-wrap:anywhere}
-.mv-meters small{display:block;margin-top:1px;font-size:12.5px;color:var(--ds-fg2,var(--secondary-text-color));font-variant-numeric:tabular-nums}.mv-meters [data-tone=bad] b{color:${ink("bad")}}
-.mv-bar{height:5px;border-radius:999px;background:color-mix(in srgb,var(--primary-text-color,currentColor) 10%,transparent);overflow:hidden}.mv-bar i{display:block;height:100%;border-radius:inherit;background:rgb(var(--ds-ok))}.mv-sum[data-tone=warn] .mv-bar i{background:rgb(var(--ds-warn))}.mv-sum[data-tone=bad] .mv-bar i{background:rgb(var(--ds-bad))}
-.mv-attn{display:flex;align-items:center;gap:8px;font-size:12.5px;color:${ink("warn")}}.mv-attn :is(.i,ha-icon){--is:17px;--mdc-icon-size:17px;flex:none}
-.mv-groups{display:grid;gap:8px;min-width:0}.mv-g{min-width:0;overflow:hidden}
-.mv-g>summary{display:flex;align-items:center;gap:11px;min-height:56px;padding:8px 12px;box-sizing:border-box;list-style:none;cursor:pointer}.mv-g>summary::-webkit-details-marker{display:none}.mv-g>summary:focus-visible{outline:2px solid var(--cp-accent);outline-offset:-2px;border-radius:inherit}
+.mv-g{min-width:0}
+.mv-g>summary{display:flex;align-items:center;gap:12px;min-height:58px;padding:9px 14px;box-sizing:border-box;list-style:none;cursor:pointer}.mv-g>summary::-webkit-details-marker{display:none}.mv-g>summary:focus-visible{outline:2px solid var(--cp-accent);outline-offset:-3px;border-radius:14px}
 .mv-dot{flex:none;width:9px;height:9px;border-radius:50%;background:rgb(var(--ds-ok))}.mv-g:is([data-mg=setup],[data-tone=off]) .mv-dot{background:var(--ds-fg2,var(--secondary-text-color))}.mv-g[data-tone=warn] .mv-dot{background:rgb(var(--ds-warn))}.mv-g[data-tone=bad] .mv-dot{background:rgb(var(--ds-bad))}
-.mv-gt{flex:1;min-width:0}.mv-gt b{display:block;font-size:14px;font-weight:650;color:var(--ds-fg,var(--primary-text-color));overflow-wrap:anywhere}.mv-gt small{display:block;margin-top:1px;font-size:12px;color:var(--ds-fg2,var(--secondary-text-color))}
-.mv-ch{--is:18px;--mdc-icon-size:18px;flex:none;color:var(--ds-fg2,var(--secondary-text-color));transition:transform .2s ease}.mv-g[open]>summary .mv-ch{transform:rotate(90deg)}@media (prefers-reduced-motion:reduce){.mv-ch{transition:none}}
-.mv-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));column-gap:22px;margin-left:16px;padding:0 12px 8px 14px;border-left:1px solid var(--cp-off-line,var(--divider-color));margin-bottom:10px}
+.mv-gt{flex:1;min-width:0}.mv-gt b{display:block;font-size:14px;font-weight:650;color:var(--ds-fg,var(--primary-text-color));overflow-wrap:anywhere}.mv-gt small{display:block;margin-top:2px;font-size:12px;color:var(--ds-fg2,var(--secondary-text-color))}
+.mv-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));column-gap:22px;margin:0 14px 12px 18px;padding:0 0 0 16px;border-left:1px solid var(--cp-off-line,var(--divider-color))}
 .mv-item{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:4px 0;border:0;background:none;color:var(--ds-fg,var(--primary-text-color));font:inherit;font-size:13.5px;text-align:left}.mv-item>span{flex:1;min-width:0;overflow-wrap:anywhere}.mv-item :is(.i,ha-icon){--is:17px;--mdc-icon-size:17px;flex:none;color:var(--ds-fg2,var(--secondary-text-color))}
 button.mv-item{min-height:44px;cursor:pointer}button.mv-item:focus-visible{outline:2px solid var(--cp-accent);outline-offset:-2px;border-radius:8px}`;
 }
 /* The card's read-only sheet. `write` is the card's box writer; what the reader opened stays open through a data update and
    starts fresh each time the sheet opens. */
-const MV_ICONS = { calendar: "plan", road: "road", alert: "alert", chevron: "chevr" };
+const MV_ICONS = { alert: "alert", chevron: "chevr", wrench: "wrench" };
 const MV_ITEM_ICONS = [[/oil/, "drop"], [/filter/, "fan"], [/spark|hv_|battery|electrical/, "bolt"], [/thermostat|coolant/, "thermo"], [/fuel|carbon/, "fuel"], [/brake|handbrake/, "brake"], [/tyre|wheel/, "tire"], [/steering/, "steering"], [/ac_|condenser|climate/, "snow"], [/engine/, "engine"], [/drivetrain/, "car"]];
 function maintenanceSheetPaint(box, ms, deps, write) {
   const live = box._html && box._first && box.firstElementChild === box._first && box.querySelector(".mv-groups");
   const seen = live ? maintenanceOpen(box, new Map()) : new Map();
   const d = { t: T, num: (n) => deps.fmtNum(n, 0), date: deps.fmtLong, icon: (n, c) => ico(MV_ICONS[n], c), itemIcon: (id) => ico((MV_ITEM_ICONS.find(([re]) => re.test(id)) || [0, "wrench"])[1]) };
-  const ready = ms && ms.item && ms.status !== "setup_required";
-  const body = !ms || !ms.item ? `<p class="mshint">${esc(T("Setup required"))}</p>`
-    : (ready ? maintenanceSummary(ms, d) : `<p class="mshint">${esc(T("Enter the vehicle history in Setup so the deadlines can be calculated."))}</p>`)
-      + (ms.groups ? (ms.groups.length ? `<h4>${esc(T("Service timeline"))}</h4>${maintenanceGroups(ms.groups, ms.items, d, seen)}` : "") : `<p class="mshint">${esc(T("Restart Home Assistant to load the updated Companion backend."))}</p>`);
-  write(`${sheetHd("wrench", T("Maintenance"), "")}<div class="msbody">${body}<a class="msopen" href="/deepal-companion#maintenance">${esc(T("Open Maintenance page"))}</a></div>`);
+  /* the card only reads: every button is a link to the place in the Control Center that does it */
+  const go = (kind, text, quiet) => `<a class="dk-go"${quiet ? " data-quiet" : ""} href="/deepal-companion#${kind}"><span>${esc(T(text))}</span></a>`;
+  const off = !ms || ms.status === "disabled", ready = !off && ms.item && ms.status !== "setup_required", open = go("maintenance", "Open Maintenance page", true);
+  const groups = !off && ms.groups && ms.groups.some((g) => g.key !== "setup") ? KIT.label(T("Service timeline")) + maintenanceGroups(ms.groups, ms.items, d, seen) : "";
+  const body = off ? KIT.note(T(ms ? "Maintenance is disabled" : "Loading\u2026")) + open
+    : ready ? maintenanceSummary(ms, d) + groups + (ms.groups ? "" : KIT.note(T("Restart Home Assistant to load the updated Companion backend."))) + open
+      : maintenanceEmpty(ms, d, { record: go("control-center/record", "Record Service"), fresh: go("control-center/maintenance-new", "It is new, none has been done", true), list: open, note: deps.admin === false ? T("Only an administrator can change maintenance.") : "" }) + groups;
+  write(`${sheetHd("wrench", T("Maintenance"), "")}<div class="msbody dk">${body}</div>`);
 }

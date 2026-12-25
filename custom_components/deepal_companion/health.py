@@ -14,7 +14,7 @@ TANK_RANGE = (20, 120)     # litres accepted for fuel_tank_l; the same as refuel
 WAL_LIMIT = 100 * 1024 * 1024
 LABELS = {"batt": "Battery level", "ac": "AC charge current", "dc": "DC charge current", "odo": "Odometer",
           "pow": "Power status", "fuel": "Fuel level", "charging": "Charging", "plug": "Charger plugged",
-          "volume": "Fuel volume", "cloud": "Cloud connection"}
+          "volume": "Fuel volume", "fuel_range": "Fuel range", "cloud": "Cloud connection"}
 FUEL_ROLES = {"fuel", "volume"}
 RANK = {"ok": 0, "warning": 1, "error": 2}
 # An unmapped entity with one of these words in its translation key (else as a whole word in its id or name) only exists on a
@@ -23,11 +23,20 @@ FUEL_WORD = re.compile(r"(?<![a-z0-9])(fuel|petrol|gasoline)(?![a-z0-9])")
 INVENTORY_ORDER = {"missing": 0, "unavailable": 1, "ok": 2, "disabled": 3, "not_used": 4}
 
 
+class When(str):
+    """Stored times as a value of a Msg. The English text has them in Home Assistant's time zone; the page gets the seconds and
+    shows them in the date and time format of the person who looks."""
+    def __new__(cls, runtime, *seconds, more=False):
+        obj = super().__new__(cls, ", ".join(local_text(runtime, at) for at in seconds) + (", …" if more else ""))
+        obj.wire = {"times": [clean_seconds(at) for at in seconds], "more": more}
+        return obj
+
+
 class Msg(str):
     """English text for API users, plus the template and values so the panel can translate it."""
     def __new__(cls, template, *args):
         obj = super().__new__(cls, template.format(*args))
-        obj.key, obj.args = template, [str(a) for a in args]
+        obj.key, obj.args = template, [a.wire if isinstance(a, When) else str(a) for a in args]
         return obj
 
 
@@ -263,6 +272,7 @@ def charger_limit_checks(cl):
         if not cl.state.get("engaged") and cl.plugged() is not True:
             # a portable charger that is away or switched off: nothing to stop, so not a warning
             row = item("charger_limit", "ok", "Charger limit", "The charger is offline. The limit works again when it is back.")
+            row["chip"] = "Not connected"  # shown in place of OK; it is still not a problem
         else:
             row = item("charger_limit", "warning", "Charger limit", "The charger control is unavailable, so the limit cannot work.", fix)
         # One outage may be acknowledged (it stays in Health). The key names this outage and its severity, so the next outage,
@@ -373,6 +383,15 @@ def shutdown_key(event):
     return "{0}|{1}".format(event.get("at"), event.get("write", ""))
 
 
+def clean_seconds(value):
+    """A stored time as a number, None for a damaged one."""
+    try:
+        datetime.fromtimestamp(float(value), timezone.utc)
+        return float(value)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
 def local_text(runtime, seconds):
     """A stored time in Home Assistant's own time zone; "?" for a damaged value, so no time is invented."""
     try:
@@ -412,7 +431,7 @@ async def build_health(runtime):
             total = len(events) + history["dropped"]
             if total == 1:
                 detail = Msg("Home Assistant stopped before Companion finished saving at {0}, so readings from that time may be missing.",
-                             local_text(runtime, events[0].get("at")))
+                             When(runtime, events[0].get("at")))
             else:
                 try:
                     seen = (await hub.db("get", vehicle, DISMISS_KEY, {})).get("interrupted_shutdown")
@@ -420,9 +439,9 @@ async def build_health(runtime):
                     seen = None
                 keys = [shutdown_key(event) for event in events]
                 new = len(events) - 1 - keys.index(seen) if seen in keys else total
-                latest = ", ".join(local_text(runtime, event.get("at")) for event in reversed(events[-5:]))
+                latest = When(runtime, *(event.get("at") for event in reversed(events[-5:])), more=total > 5)
                 detail = Msg("Home Assistant stopped before Companion finished saving {0} times ({1} not yet acknowledged), so readings from those times may be missing. Latest: {2}",
-                             total, new, latest + (", …" if total > 5 else ""))
+                             total, new, latest)
             rows.append(item(
                 "interrupted_shutdown", "warning", "Archive completeness", detail,
                 "Check the archive; this warning is not cleared automatically and a later restart does not prove recovery.",
@@ -438,7 +457,7 @@ async def build_health(runtime):
             rows.append(item(
                 "history_blocks", "warning", "Saved history",
                 Msg("{0} stored hours of history are damaged ({1} to {2}) and are left out.", damage["count"],
-                    local_text(runtime, damage["first"]), local_text(runtime, damage["last"])),
+                    When(runtime, damage["first"]), When(runtime, damage["last"])),
                 "Restore the database from a backup made before the damage. Companion leaves the damaged data unchanged.",
                 dismiss="{0}|{1}|{2}".format(damage["count"], damage["first"], damage["last"])))
         return rows

@@ -1,6 +1,7 @@
 /* The Overview Preconditioning widget: the page must not move when its switches are used, and the widget shows its
    header, Next Run, schedules, battery protection and footer in every state. Every backend answer is mocked. */
 const assert = require('assert');
+const settled = require('./settled.cjs');
 const fs = require('fs');
 const path = require('path');
 
@@ -11,8 +12,8 @@ module.exports = async page => {
   const q = sel => `${R}.querySelector(${JSON.stringify(sel)})`;
   const ev = s => page.evaluate(s);
   const OUT = path.resolve(__dirname, '../screenshots/precondition');
-  fs.mkdirSync(OUT, { recursive: true });
-  const size = async (width, height = 900) => { await page.setViewportSize({ width, height }); await page.waitForTimeout(300); };
+  if (process.env.TEST_PICTURES) fs.mkdirSync(OUT, { recursive: true });
+  const size = async (width, height = 900) => { await page.setViewportSize({ width, height }); await settled(page, 300); };
   const read = () => ev(`(() => {
     const c = ${C}, box = c.scroller(), w = c.shadowRoot.querySelector('.w-pre');
     if (!w) return { missing: true };
@@ -33,6 +34,7 @@ module.exports = async page => {
       overflow: w.scrollWidth - w.clientWidth };
   })()`);
   const shot = async name => {
+    if (!process.env.TEST_PICTURES) return; /* pictures only on request, see picture.cjs */
     const box = await ev(`(() => { const w = ${q('.w-pre')}; if (!w) return null; w.scrollIntoView({ block: 'center' }); const b = w.getBoundingClientRect(); return { x: Math.max(0, Math.round(b.left) - 8), y: Math.max(0, Math.round(b.top) - 8), width: Math.round(Math.min(b.width, innerWidth - 8) + 16), height: Math.round(Math.min(b.height, innerHeight - 8) + 16) }; })()`);
     if (!box) return;
     await page.waitForTimeout(250);
@@ -143,7 +145,7 @@ module.exports = async page => {
   await page.waitForTimeout(250);
   const none = await read();
   assert.match(none.main, /No schedules yet/, 'no schedules has its own message: ' + none.main);
-  assert.equal(none.note, '0 of 0 schedules on', 'the footer counts nothing: ' + none.note);
+  assert.equal(none.note, 'Active: 0 of 0', 'the footer counts nothing: ' + none.note);
   await shot('02-master-on-no-schedules-390');
   await ev(`(() => { const c = ${C}; const past = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
     window.ccState.precondition.schedules = [
@@ -159,13 +161,13 @@ module.exports = async page => {
   assert.equal(many.rows[2].exp, 'true', 'an expired one-time schedule is marked');
   assert.match(many.rows[0].sub, /Ready by/, 'the row names Ready by: ' + many.rows[0].sub);
   assert.match(many.rows[1].sub, /Start/, 'the row names Start: ' + many.rows[1].sub);
-  assert.match(many.note, /2 of 3 schedules on/, 'the footer counts the enabled ones: ' + many.note);
+  assert.match(many.note, /^Active: 2 of 3$/, 'the footer counts the enabled ones: ' + many.note);
   assert.equal(many.sqBg?.border, '1px', 'each schedule row is an internal surface: ' + many.sqBg.border);
   assert.ok(parseFloat(many.sqBg.radius) >= 10, 'the row keeps a rounded surface: ' + many.sqBg.radius);
   assert.ok(parseFloat(many.sqBg.bg.split(',').pop()) > 0, 'the row carries a surface background: ' + many.sqBg.bg);
   assert.equal(many.footTop?.[0], '1px', 'a divider sits above the footer: ' + many.footTop?.[0]);
   assert.equal(many.footTop?.[1], '12px', 'the footer keeps its 12 px padding: ' + many.footTop?.[1]);
-  assert.equal(many.footTop?.[2], 'wrap', 'the footer may wrap only when the width needs it: ' + many.footTop?.[2]);
+  assert.equal(many.footTop?.[2], 'nowrap', 'the footer stays on one line in every language: ' + many.footTop?.[2]);
   await shot('06-multiple-390');
 
   /* ── 7. Geometry at every width, and a long localised label ── */

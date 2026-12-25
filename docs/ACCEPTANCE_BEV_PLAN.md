@@ -29,7 +29,7 @@ and Companion never shows an invented end time.
 | --- | --- |
 | Vehicle | Deepal S05 **BEV** (powertrain `ev`) |
 | Deepal Alternative | v1.9.0 or newer, with `custom_components.deepal.charge_schedule` present |
-| Deepal Companion | 2.1.2, frontend revision of this round |
+| Deepal Companion | 2.1.4, frontend revision `20261224-03` |
 | Plan entities | schedule switch, start time, end time (the plan entity set) |
 | Until full switch | **absent** on this car. If it exists, this procedure does not apply (use Until full) |
 | Permissions | the tester's Home Assistant user may control all three plan entities (no administrator needed) |
@@ -58,16 +58,16 @@ Failure: an error toast, a plan log row `failed`, a shown end time of 09:00, or 
 
 ## 5. Pass B — fixed plan shorter than 30 minutes
 
-The minimum window is 5 minutes and the maximum is 1435 minutes.
+The minimum window is 30 minutes and the maximum is 1435 minutes. Deepal Alternative refuses a shorter window on
+the S05 (1.11.0: "at least 30 minutes"), so Companion says it before anything is sent.
 
 1. Set **07:00–07:15**, schedule on, save.
-2. Expected request: `set_charge_schedule` with `start_time: 07:00`, `end_time: 07:15`, `enabled: true`.
-3. Expected: the car accepts it and charges for 15 minutes starting at 07:00.
-4. If the Deepal side refuses a window under 30 minutes: the UI shows the service error, the plan log has
-   `failed`, and nothing is shown as saved. Record the exact message. Companion must **not** retry by itself.
-
-This is the one open product question (the 30-minute rule is a comment about the Deepal app, not a proven
-service contract). A refusal is a finding, not a defect of this build: report the message.
+2. Expected: the message "The end time must be at least 30 minutes after the start time." and **no** service call.
+   The plan in the car stays as it is.
+3. Set **07:00–07:30** and save. Expected request: `set_charge_schedule` with `start_time: 07:00`,
+   `end_time: 07:30`, `enabled: true`.
+4. A shorter window that was stored earlier by the app or the car can still be switched **off**. Expected request:
+   `enabled: false` with its own times.
 
 ## 6. Pass C — switch the plan off
 

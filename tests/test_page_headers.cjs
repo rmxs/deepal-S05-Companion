@@ -33,22 +33,22 @@ module.exports=async page=>{
    assert.ok(head.text.length>=3,kind+': the heading has text');
    assert.ok(head.inside,kind+' at '+width+' px: the heading stays inside the sheet '+JSON.stringify(head));
    assert.ok(head.close,kind+': the sheet has a close control');
-   if(width===1440)titles[kind]=head.text;
+   if(width===1440)titles[kind]=head.text;else assert.equal(head.text,titles[kind],kind+': the same heading at both widths');
   }
  }
- const names=Object.values(titles);
- assert.equal(new Set(names).size,names.length-[...names].filter((n,i)=>names.indexOf(n)!==i).length,'headings are consistent');
- /* Car logs: every event is listed in its day (no dropdown); warnings and routine events are all visible. Health sits on its own
+ /* No two workspaces share a heading: a wrong title (the one of the window opened before) shows up as a duplicate. */
+ const owner={};
+ for(const [kind,text] of Object.entries(titles)){assert.equal(owner[text],undefined,'"'+text+'" is the heading of both '+owner[text]+' and '+kind);owner[text]=kind;}
+ /* Car logs: the board of the day with a row for each part of the car and one for warnings. Health sits on its own
     sheet. The page root of both is a plain container (no extra box, border, background or padding). */
  await page.setViewportSize({width:1440,height:1050});
  await nav.close(page);await nav.open(page,'activity');
- await page.waitForFunction(()=>!!window.__dq('.carlog .tl-item'),null,{timeout:15000});
- const logs=await page.evaluate(()=>{const root=window.__dq('.carlog'),cs=getComputedStyle(root),items=[...window.__dqa('.carlog-dgb.open .tl-item')];
-   return {dropdown:window.__dqa('.carlog-normal').length,items:items.length,visible:items.filter(n=>n.checkVisibility({checkVisibilityCSS:true,contentVisibilityAuto:true})).length,warn:window.__dqa('.tl-item.important,.tl-item.critical').length,
+ await page.waitForFunction(()=>!!window.__dq('.carlog .cb-grid'),null,{timeout:15000});
+ const logs=await page.evaluate(()=>{const root=window.__dq('.carlog'),cs=getComputedStyle(root),warn=window.__dqa('.cb-c').at?.(-1)??[...window.__dqa('.cb-c')].pop();
+   return {rows:window.__dqa('.cb-n').length,warn:warn?.textContent,
      inBox:!!root.closest('.box'),border:cs.borderTopWidth,background:cs.backgroundColor,padding:cs.paddingTop};});
- assert.equal(logs.dropdown,0,'car log: no normal-events dropdown');
- assert(logs.items>=3&&logs.visible===logs.items,'car log: every event of an open day is visible');
- assert(logs.warn>=1,'car log: warnings are listed');
+ assert(logs.rows>=5,'car log: the board has a row for each part of the car');
+ assert.match(logs.warn,/^\d/,'car log: the warnings row has its count');
  assert.deepEqual({inBox:logs.inBox,border:logs.border,background:logs.background,padding:logs.padding},{inBox:false,border:'0px',background:'rgba(0, 0, 0, 0)',padding:'0px'},'car log: the page root is a plain container');
  await nav.close(page);await nav.open(page,'diagnostics');
  await page.waitForFunction(()=>!!window.__dq('.health'),null,{timeout:15000});

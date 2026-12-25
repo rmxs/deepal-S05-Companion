@@ -766,6 +766,34 @@ def merge_door_windows(rows):
     return result
 
 
+def keep_closings(raw, rows):
+    """merge_door_windows leaves out a window movement that belongs to a door. When it leaves out only the closing of a window
+    that was opened by itself, a day board would show that window open for ever: that closing is put back."""
+    kept, opened, extra = {id(r) for r in rows}, {}, []
+    for row in sorted((r for r in raw if r.get("kind") in ("window_open", "window_closed")), key=lambda r: r["time"]):
+        part = (row.get("title") or "").rsplit(" ", 1)[0]
+        if row["kind"] == "window_open":
+            if id(row) in kept:
+                opened[part] = True
+        elif opened.pop(part, False) and id(row) not in kept:
+            extra.append(row)
+    return rows + extra
+
+
+CARRY = {"unlocked": "lock", "locked": "lock", "charging_start": "charging", "charging_end": "charging", "precondition": "precondition"}
+
+
+def carried(rows, start):
+    """The newest row of each part before `start`: what was already open, unlocked or running when the day began."""
+    found = {}
+    for row in sorted((r for r in rows if r["time"] < start), key=lambda r: r["time"], reverse=True):
+        kind = row.get("kind")
+        key = CARRY.get(kind) or ((row.get("title") or "").rsplit(" ", 1)[0] if kind in GROUPED_KINDS else None)
+        if key:
+            found.setdefault(key, row)
+    return list(found.values())
+
+
 def group_security(rows):
     """Rows from one parking or opening (doors, windows, trunk, hood, lock) that happen within GROUP_GAP seconds of each
     other share a session id, so the page shows one summary event that opens into its steps. Nothing is stored; the
@@ -828,7 +856,8 @@ def count_entries(rows, cat):
 async def view(runtime, params=None):
     """What the Car logs page needs: one page of rows newest first, tile counts, a short summary, and what is wrong now.
 
-    params: cat (security|charging|others), range (today|7|30), before (time of the oldest row already shown), limit."""
+    params: cat (security|charging|others), range (today|7|30), before (time of the oldest row already shown), limit.
+    start and end (seconds) ask for one day instead of a range; the answer then has `carry`, the state at the start of it."""
     params = params if isinstance(params, dict) else {}
     log = getattr(runtime, "car_log", None)
     now = time.time()
@@ -841,10 +870,15 @@ async def view(runtime, params=None):
     sessions = await read_sessions(runtime)
     rows += archived_charges(sessions, log.since, list(log.rows))
     rows += refuel_rows(await read_refuels(runtime))
-    rows = attach_energy(group_security(merge_door_windows(rows)), sessions)
+    first, last = number(params.get("start")), number(params.get("end"))
+    day = first is not None and last is not None and last > first
+    merged = merge_door_windows(rows)
+    if day:
+        merged = keep_closings(rows, merged)
+    rows = attach_energy(group_security(merged), sessions)
     rows.sort(key=lambda r: r["time"], reverse=True)
     window = {"today": day_start(now), "7": now - 7 * 86400}.get(str(params.get("range")), now - RETENTION)
-    in_range = [r for r in rows if r["time"] >= window]
+    in_range = [r for r in rows if (first <= r["time"] < last if day else r["time"] >= window)]
     counts = {cat: count_entries(in_range, cat) for cat in ("security", "charging", "others")}
     cat = params.get("cat") if params.get("cat") in counts else None
     shown = [r for r in in_range if cat is None or r["cat"] == cat]
@@ -861,4 +895,4 @@ async def view(runtime, params=None):
     summary = {"security": {"locked": status["locked"], "since": int(last_lock["time"]) if last_lock else None},
                "charging": {"count": sum(1 for ok in month if ok), "kwh": round(kwh, 1)}}
     return {"ready": True, "status": status, "rows": page, "more": more, "next_before": page[-1]["time"] if more else None,
-            "counts": counts, "summary": summary, "active": log.active(now), "since": int(log.since), **base}
+            **({"carry": carried(rows, first)} if day else {}), "counts": counts, "summary": summary, "active": log.active(now), "since": int(log.since), **base}

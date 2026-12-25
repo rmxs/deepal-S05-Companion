@@ -42,6 +42,7 @@ class FakeCar:
     def __init__(self, test):
         self.t, self.on, self.report, self.soc, self.charging = test, False, T0 - 60, 60.0, False
         self.fail, self.ignore, self.delay, self.calls, self.blind = [], 0, 10, [], False
+        self.modes = ["off", "heat_cool"]
         self.contexts = []  # (service, entity, context) of every climate command
 
     async def call(self, domain, service, data, context=None):
@@ -58,6 +59,8 @@ class FakeCar:
         if self.ignore:
             self.ignore -= 1
             return
+        if service == "set_temperature" and not self.on and "hvac_mode" not in data:
+            return  # Deepal Alternative 1.10.0 and newer: a temperature alone is stored, the A/C stays off
         self.pending = (self.t.now + self.delay, not (service == "set_hvac_mode" or data.get("hvac_mode") == "off"))
 
     def advance(self):
@@ -77,7 +80,7 @@ class States:
             return st("unknown") if entity.startswith("binary") else st("unavailable")
         return {
             "binary_sensor.s05_climate_on": st("on" if c.on else "off"),
-            "climate.s05_cabin_climate": st("heat_cool" if c.on else "off", {"temperature": 22}),
+            "climate.s05_cabin_climate": st("heat_cool" if c.on else "off", {"temperature": 22, **({"hvac_modes": c.modes} if c.modes else {})}),
             "sensor.s05_last_updated": st(datetime.fromtimestamp(c.report, timezone.utc).isoformat()),
             "sensor.s05_battery_level": st("unavailable" if c.soc is None else str(c.soc), changed=c.soc_changed),
             "binary_sensor.s05_charging": st("on" if c.charging else "off"),
@@ -140,9 +143,14 @@ class CommandTests(Base):
         await self.settle()
         s = self.ctl.state
         self.assertEqual(s["status"], "ACTIVE")
-        self.assertEqual(self.car.calls, [("set_temperature", {"entity_id": "climate.s05_cabin_climate", "temperature": 22.0})])
+        self.assertEqual(self.car.calls, [("set_temperature", {"entity_id": "climate.s05_cabin_climate", "temperature": 22.0, "hvac_mode": "heat_cool"})])
         self.assertEqual(s["deadline"] - s["session_start"], 900)
         self.assertGreater(self.ctl.state["last_report"], s["last_command"] - 1)
+
+    async def test_the_start_asks_for_a_mode_only_when_the_entity_has_it(self):
+        for modes, sent in ((["off", "heat_cool"], "heat_cool"), (None, "heat_cool"), (["off", "cool"], None)):
+            self.car.modes = modes
+            self.assertEqual(self.ctl._start_data(22).get("hvac_mode"), sent, modes)
 
     async def test_http_success_alone_is_not_confirmation(self):
         self.car.ignore = 3  # gateway accepts, vehicle never reports ON
@@ -191,6 +199,26 @@ class CommandTests(Base):
         await self.settle()
         self.assertEqual(len(self.car.calls), 3)
         self.assertGreaterEqual(self.now - start, 2 * 20)  # retry delay between every attempt
+
+    async def test_the_wait_before_a_retry_ends_when_the_command_is_replaced_or_companion_stops(self):
+        for on, ask in ((False, lambda: self.ctl.request_start(22, 15)), (True, lambda: self.ctl.request_stop())):
+            for end in (lambda: setattr(self.ctl, "gen", self.ctl.gen + 1), lambda: setattr(self.ctl, "stopped", True)):
+                self.ctl.stopped, self.car.on, self.car.calls, self.car.fail = False, on, [], [RuntimeError("timeout")]
+                self.ctl.state.update(status="ACTIVE" if on else "INACTIVE", owner="companion" if on else None, last_command=self.now)
+                self.ctl.config["retry_delay"] = 300
+                real, waits = self.ctl.sleep, []
+
+                async def sleep(seconds):
+                    await real(seconds)
+                    if self.car.calls:
+                        waits.append(seconds)
+                        end()
+                self.ctl.sleep = sleep
+                await ask()
+                await self.settle()
+                self.ctl.sleep = real
+                self.assertEqual(len(self.car.calls), 1)
+                self.assertLessEqual(sum(waits), pc.POLL, "it ends within one short step, not after the whole delay")
 
     async def test_retry_rechecks_state_and_does_not_resend(self):
         self.car.delay = 70  # confirmation arrives after the verification window
@@ -1606,15 +1634,14 @@ class IntelligentTests(Base):
         self.assertEqual(self.car.calls, [])
         self.assertEqual(self.kinds().count("intelligent_skipped"), 1)
 
-    async def test_heat_and_cool_strategies(self):
-        await self.due_run(self.intel(strategy="heat"), 27.0)
-        self.assertEqual(self.car.calls, [])
-        self.assertEqual(next(h for h in self.ctl.history if h["kind"] == "intelligent_skipped")["reason"], "heating_not_needed")
-
-    async def test_cool_strategy_skips_a_cold_cabin(self):
-        await self.due_run(self.intel(strategy="cool"), 5.0)
-        self.assertEqual(self.car.calls, [])
-        self.assertEqual(next(h for h in self.ctl.history if h["kind"] == "intelligent_skipped")["reason"], "cooling_not_needed")
+    async def test_a_strategy_skips_the_side_it_does_not_serve(self):
+        for strategy, cabin, reason in (("heat", 27.0, "heating_not_needed"), ("cool", 5.0, "cooling_not_needed")):
+            with self.subTest(strategy):
+                self.ctl.history.clear()
+                self.ctl.state["fired"] = {}
+                await self.due_run(self.intel(strategy=strategy), cabin)
+                self.assertEqual(self.car.calls, [])
+                self.assertEqual(next(h for h in self.ctl.history if h["kind"] == "intelligent_skipped")["reason"], reason)
 
     async def test_boundary_values_skip(self):
         for value in (18.0, 26.0):
@@ -1727,6 +1754,22 @@ class IntelligentTests(Base):
         await self.settle()
         self.assertEqual([c[1]["temperature"] for c in self.car.calls if c[0] == "set_temperature"], [71.6])
         self.assertEqual(self.ctl.state["temperature"], 22.0)  # the stored and shown target stays degrees C
+
+    async def test_the_climate_line_is_celsius_whatever_the_home_shows(self):
+        """The page writes both readings with one unit: a Fahrenheit sensor and a Fahrenheit climate entity are converted first."""
+        def reading(value, unit):
+            return SimpleNamespace(state=value, attributes={"unit_of_measurement": unit})
+        original = self.ctl.get
+        main = self.ctl.get("climate.cabin_climate")
+        for home, sensor, target in (("°F", reading("68", "°F"), 71.6), ("°F", reading("20", "°C"), 71.6), ("°C", reading("20", "°C"), 22)):
+            with self.subTest(home=home, sensor=sensor.attributes):
+                self.hass.config.units = SimpleNamespace(temperature_unit=home)
+                shown = SimpleNamespace(state="auto", attributes={**(main.attributes or {}), "temperature": target})
+                self.ctl.get = lambda key: sensor if key == "sensor.inside_temperature" else shown if key == "climate.cabin_climate" else original(key)
+                view = self.ctl.climate()
+                self.assertEqual((view["current"], view["target"]), (20.0, 22.0))
+        sensor = reading("unavailable", "°F")
+        self.assertIsNone(self.ctl.climate()["current"], "a missing reading stays missing")
 
     async def test_celsius_installation_sends_the_target_unchanged(self):
         self.hass.config.units = SimpleNamespace(temperature_unit="°C")

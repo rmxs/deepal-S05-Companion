@@ -32,22 +32,18 @@ class DateRange(unittest.TestCase):
         # whole days in winter: no DST change between them
         self.assertEqual(out["end"] - out["start"], 8 * 86400)
 
-    def test_spring_forward_day_is_not_24_hours(self):
+    def test_ranges_with_the_spring_clock_change(self):
         # EU DST starts on the last Sunday of March: 2026-03-29 is a 23-hour day in Athens.
-        out = resolve("2026-03-29", "2026-03-29", ATHENS, NOW)
-        self.assertEqual(out["days"], 1)
-        self.assertEqual(out["end"] - out["start"], 23 * 3600)
+        for name, first, days, hours in (("that day alone", "2026-03-29", 1, 23), ("with the day before", "2026-03-28", 2, 47)):
+            with self.subTest(name):
+                out = resolve(first, "2026-03-29", ATHENS, NOW)
+                self.assertEqual((out["days"], out["end"] - out["start"]), (days, hours * 3600))
 
     def test_fall_back_day_is_not_24_hours(self):
         # EU DST ends on the last Sunday of October: 2026-10-25 is a 25-hour day in Athens.
         later = datetime(2026, 11, 15, tzinfo=ZoneInfo(ATHENS))
         out = resolve("2026-10-25", "2026-10-25", ATHENS, later)
         self.assertEqual(out["end"] - out["start"], 25 * 3600)
-
-    def test_range_that_contains_a_dst_change(self):
-        out = resolve("2026-03-28", "2026-03-29", ATHENS, NOW)
-        self.assertEqual(out["days"], 2)
-        self.assertEqual(out["end"] - out["start"], 47 * 3600)
 
     def test_leap_day(self):
         now = datetime(2028, 3, 5, tzinfo=ZoneInfo(ATHENS))

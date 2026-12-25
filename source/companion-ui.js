@@ -96,6 +96,10 @@ window.__DEEPAL_COMPANION_UI = {
   /* the shared popup lifecycle (ui/ui-tools.js): the same spring, backdrop, drag and question dialog as the card's sheets */
   popupCss: POPUP_CSS,
   controlsCss: CONTROLS_CSS, /* one button and one tab switch for every workspace */
+  /* days, distances and the month calendar of Map and trips, for the Car logs */
+  get days() { return { css: TRIPS_CSS, text: tripText, calendar: tripCalendar, shift: tripShift, month: tripMonth, between: tripDays }; }, /* read on first use: companion-trips.js comes later in the bundle */
+  ico, /* the card's own drawings by name, as markup */
+  kit: KIT, /* rings, day dial, rows, choice bar, tiles and the picture slot (ui/design-kit.js); its stylesheet is kit.css */
   drawer: (layer, options) => UI.drawer(layer, options),
   noChain: (layer) => UI.noChain(layer),
   outsideClose: (dialog, close) => UI.outsideClose(dialog, close),
@@ -105,7 +109,7 @@ window.__DEEPAL_COMPANION_UI = {
   toMinutes: (hhmm) => UI.toMinutes(hhmm),
   fromMinutes: (minutes) => UI.fromMinutes(minutes),
   /* the Service Timeline shown by the card's Maintenance sheet and the Maintenance workspace (companion-info-tiles.js) */
-  maintenance: { css: () => maintenanceCss(), summary: maintenanceSummary, groups: maintenanceGroups, open: maintenanceOpen },
+  maintenance: { css: () => maintenanceCss(), summary: maintenanceSummary, empty: maintenanceEmpty, groups: maintenanceGroups, open: maintenanceOpen },
   /* Pages outside the card (dashboard, notifications) use the same translation dictionary as the card. */
   watchLanguage(root) { I18N.watch(root); },
   /* A page that writes translated text itself (not watched text) redraws it when the dictionary changes; returns the unsubscribe. */
@@ -130,7 +134,7 @@ window.__DEEPAL_COMPANION_UI = {
   credit: CARD_CREDIT,
   normalize: config => mergeConfig(config, {}),
   resolveId,
-  /* Vehicle location: one model and one window for every surface (the card, the Appearance Studio preview and the
+  /* Map and trips: one model and one window for every surface (the card, the Appearance Studio preview and the
      Control Center). The card bundle owns the code; a page outside the card reads it here instead of keeping a second
      copy of the zones, the mode or the map adapter. */
   location: {
@@ -142,22 +146,8 @@ window.__DEEPAL_COMPANION_UI = {
     action: (hass, config) => locAction(hass, config),
     actionView: (hass, config) => locActionView(hass, config),
     ago: (ms) => locAgo(ms),
-    /* The shared window in a host outside the card. `head: false` leaves the title and the close button to the host's
-       own sheet. The handle repaints the window and drops its map with it. */
-    mount(host, options = {}) {
-      if (!host) return null;
-      const part = new CompanionLocationPart({
-        el: () => (options.el ? options.el() : { box: host }),
-        config: () => (typeof options.config === "function" ? options.config() : options.config) || {},
-        hass: () => (typeof options.hass === "function" ? options.hass() : options.hass) || null,
-        vehicle: () => (typeof options.vehicle === "function" ? options.vehicle() : options.vehicle) || "",
-        preview: () => false, head: () => options.head !== false,
-        connected: () => true, dark: () => true, force: () => {}, open: () => {},
-        sheetOpen: () => true,
-      });
-      part.sheet(host);
-      return { refresh: () => part.sheet(host), destroy: () => part.destroy() };
-    },
+    /* The Map and trips window in a host outside the card that has its own title and close button. */
+    mount: (host, options) => (host ? tripsMount(host, options) : null),
   },
   /* The card's own list of states that mean "no value"; the Control Center reads the same list. */
   noValue: BAD,
@@ -168,6 +158,7 @@ window.__DEEPAL_COMPANION_UI = {
   dateLabel: (iso, hass, opts) => haDateLabel(iso, hass, opts),
   clock: (hhmm, hass) => haClock(hhmm, hass),
   money: (hass, value, currency, digits) => haMoney(hass, value, currency, digits),
+  currencySymbol,
   numberLocale: hass => haNumberLocale(hass),
   loadEnergy,
   notificationContext: {T, resolveId, TIRES, DIAG, OPEN_ITEMS},
@@ -178,9 +169,13 @@ window.__DEEPAL_COMPANION_UI = {
   startReorder, mountChartZoom, inputHint, chartTapHint,
   /* The accent and the text colour written on it (the card's own table), for pages outside the card. */
   accent(key,dark){const row=ACCENTS.find(a=>a[0]===key)||ACCENTS[0];return {rgb:row[dark?2:3],ink:row[dark?4:5]};},
+  /* Light themes: a white switch knob on a deeper track in the theme colour. Dark themes keep the shared tokens. */
+  switchTones,
   applyPalette(element,config={}){
     const colors={ok:UI.hex2rgb(config.lvl_green||DEFAULTS.lvl_green,'52,211,153'),warn:UI.hex2rgb(config.lvl_yellow||DEFAULTS.lvl_yellow,'250,204,21'),bad:UI.hex2rgb(config.lvl_red||DEFAULTS.lvl_red,'248,113,113'),info:'121,173,255'};
     for(const [key,value]of Object.entries(colors)){element.style.setProperty('--companion-'+key,value);element.style.setProperty('--ds-'+key,value);}
+    /* the panel's switches follow a green the user chose, darker so that the white knob stays clear on it */
+    if(colors.ok===UI.hex2rgb(DEFAULTS.lvl_green,'52,211,153'))element.style.removeProperty('--ds-ok-sw');else element.style.setProperty('--ds-ok-sw','color-mix(in srgb,rgb('+colors.ok+') 62%,#000)');
   },
   design: (config,name) => companionDesign(config,name),
   enhanceChoices(root,hass){
@@ -249,6 +244,7 @@ window.__DEEPAL_COMPANION_UI = {
       if(mode==='lights'&&(lamp.l||lamp.r))for(const sd of ['left','right'])put(`binary_sensor.front_${sd}_door`,'on'); /* the front doors open while the signals flash, so both mirrors show theirs */
       if(this.LAMP_DEMOS[mode]&&mode==='lights')for(const p of ['front','rear'])for(const sd of ['left','right'])put(`sensor.${p}_${sd}_window_opening`,demo.w,{unit_of_measurement:'%'});
       for(const [key,flag] of [['position_lamp','p'],['low_beam','b'],['high_beam','h'],['left_turn_signal','l'],['right_turn_signal','r']])put('binary_sensor.'+key,lamp[flag]?'on':'off');
+      put('binary_sensor.rear_fog_lamp','off');
       put('cover.trunk',mode==='doors'?'open':'closed',{current_position:mode==='doors'?100:0});
       if(mode==='doors')OPEN_ITEMS.filter(([key])=>/_door$/.test(key)||/\.(hood|trunk)$/.test(key)).forEach(([key])=>put(key,'on'));
     }

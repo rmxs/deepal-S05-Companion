@@ -1,5 +1,160 @@
 # Changelog
 
+## 2.1.4 — Stable
+
+Deepal Companion 2.1.4 brings **Departure** (say once when you leave), **Map and trips**, a new look for every window, new Car View scenes with a lock light under the car, a new top view, charts you can move with one finger, and better daily petrol estimates for plug-in hybrids. After updating, restart Home Assistant and refresh the page (see **Upgrade** in the [installation guide](docs/INSTALLATION.md)).
+
+### Improvements
+- **Preconditioning works again with Deepal Alternative 1.10.0 and newer.** Since that version a temperature alone no longer turns the climate on, so **Start preconditioning**, the schedules and the cabin of a departure ended with a failure message. Companion now asks for the climate to turn on together with the temperature, also when you change the temperature on the card while the climate is off. Older versions keep working.
+- **Departure.** Tell Companion once when you leave, and it prepares the car for that time: charged to your target, with the cabin at the temperature you like and, when the car has it, the driver's seat heated. Open it with the **Departure** line in the Charge plan and Climate windows, or add the **Departure** control button. Nothing is sent to the car before you press **Prepare it**.
+  - The window shows when charging starts, when it is ready and when the cabin starts. The time is estimated from your own earlier charges, and it says when there is not enough time or the cable is not plugged in.
+  - Your normal charge plan is put back 5 minutes after the departure, or at once when you cancel. If you change the plan yourself in the meantime, yours stays. If the normal plan already fits, nothing is changed.
+  - You get a message when the cable is not plugged in, the car does not take the plan, charging does not start, or your normal plan could not be put back.
+  - It works for one departure at a time; repeated departures are not part of this version.
+- **Xmas mode, for the holidays.** From 1 December to 7 January the Car View has a small round button with a tree at the bottom right of the image. It turns on a winter evening with falling snow, a lit tree, snow and coloured lights on the car, and a wreath. It is off until you tap it, the choice stays on that device, and after 7 January it goes away by itself. It is not shown on photos, in the top view or while the cable is plugged in, and it stands still when your device asks for less motion.
+- **Charge plan.** The end time must now be at least 30 minutes after the start time, as Deepal Alternative asks for the S05. Companion tells you before anything is sent; before, a shorter plan ended with an error. A shorter plan that the car already has can still be switched off.
+- **Always one active charge plan (S05).** The car can keep an older plan on behind a new one, and then charges at both times. After you save a plan from Home Assistant, Companion reads the car's list and, once the new plan is confirmed, deletes the older plans that are still on. Plans that are off stay, and nothing is deleted after a change in the Deepal app or in the car. You get a message only if an older plan stays on. Not tried on a real car yet.
+- **Health, charge plan.** The plans that the car keeps are read again about 40 seconds after a change, instead of up to 5 minutes later. This does not wake the car.
+- **Charge plan window.** Opening it on the card or in the Control Center now reads the plan from the car, so a change made in the Deepal app or in the car shows within seconds instead of up to 5 minutes later. The open window also follows the car by itself; a value you changed stays as you set it, the others keep following. This only reads: nothing is sent and the car is not woken.
+- **Modern Cockpit removed.** This card design can no longer be chosen. A card that used it now shows the usual layout of its profile; your other settings stay. Choose another design in **Card & appearance > Design style**.
+- **Live notifications on iPhone.** A live notification for charging, climate or open doors could stay on the iPhone after it had ended, when the phone reported it late to Home Assistant. Companion now notices this and removes it, also after a restart. Android was not affected.
+- **New icon.** Companion has a new icon in Home Assistant: the car inside a house.
+- **New pictures in the guides.** Every picture in the README and the guides was made again from this version, now with phone screens, and there are new ones for Departure, Trips and the top view.
+- **Map and trips.** A new choice for the card shows where the car is, since when, and how many trips and kilometres it did today. Turn it on in **Card & appearance > Layout > Map and trips > Display mode > Summary**; it is off until you choose it. A tap opens a window with the car on the map, directions to it, and the trips of each day with time, distance, battery and petrol. A car that does not report its position gets a week view with a bar for each day.
+  - **Now and Trips** are two tabs of one window. The location button opens it at Now. A new **Trips** control button opens it at Trips, also when the map is off; it is off until you switch it on in **Card & appearance > Layout > Control buttons**.
+  - **Choose dates.** The calendar is now part of the window: tap the first day and then the last day. The phone's own calendar, which filled the screen and did nothing, is gone.
+  - **No more jumping.** Map and trips and Car logs keep one height when you choose another day, tab or moment.
+  - **Calendar button.** The round button beside the period shows its calendar again; it was drawn empty.
+  - **One name.** The feature is called **Map and trips** in all settings, buttons and windows. Searching for Location still finds it.
+  - Trips are worked out from the readings Companion already keeps, so earlier trips appear too. Nothing extra is asked from the car. Figures the car did not report show a dash, and average use is marked as an estimate.
+  - **Save trip lines** (administrators only, off by default) also keeps where the car drove, so each trip has its own coloured line on the map. Lines stay for 90 days, only in your Home Assistant, and **Delete saved lines** removes them all. It needs a car that reports its position.
+  - This version upgrades the Companion database. An older version cannot open it, so make a backup before you update if you may want to go back.
+- **A new look for the windows of the card and the Control Center.** They now share one design: the same header with icon, title and close button, one clear figure at the top, large touch areas, and new background pictures for charging, climate, schedules, battery protection, fuel, maintenance and quiet hours. In the light theme, green, yellow and red texts are darker, so they are easier to read. What your settings do has not changed.
+- **New icons.** The control buttons and the information strip have new outline icons, all with the same line width. The trunk shows the rear of the car with the tailgate closed or open, the windows and the lock show their state, the charge plan has a clock with a bolt, and the steering wheel has the shape of the S05 wheel.
+- **Energy period choice.** Week, Month and Custom now have the same width in the Energy window; before, Custom was squeezed. A longer word in another language gets the room it needs.
+- **Location button, wrong window.** After another window had been open, the location button showed that window again (for example Departure), and its close button could stop working. It now always shows the location, and closes normally.
+- **Location button, own switch.** The control button now follows its own switch in every display mode of Map and trips. Before, it showed only with **Popup**, although the switch was on. If you do not want it, turn it off in **Card & appearance > Layout > Control buttons**.
+- **An acknowledged charger warning stays away.** A refresh that was already running could bring it back for a moment.
+- **Window titles.** The line under a title sits close to it again in every Control Center window.
+- **One alert instead of two.** "Climate left on" is now part of **Comfort functions left on**: it also tells you when the climate stays on in a locked, parked car. A remote start does not send it, because climate counts only after 20 minutes without a break. Your saved alerts are updated by themselves.
+- **Car logs: one day at a glance.** The long list is now a board that opens at **Today**: one row for each part of the car (unlocked, doors, windows, trunk, driving, charging, warnings), the day from left to right, and how often at the right.
+  - Tap or slide to a time and the card below says what happened there, for how long and how often. **Every change with its time** opens the exact list.
+  - Arrows and a calendar go to another day. Something that stayed open over midnight is drawn from the start of the day.
+  - One line on top says how the car is now, and driving has its own purple. The window keeps one height. The windows row shows a car window instead of the window of a house.
+  - Restart Home Assistant after the update, so that the state at midnight is known.
+- **Light themes.** The pictures behind the windows keep their own colours, very faint, so the text stays easy to read. Switches have a white knob on a deeper track in your theme colour, instead of a black one. Dark themes look as before.
+  - **Charge target, Charge plan, Battery protection and Quiet hours** show a ring. A charge target that is not set now says **None** everywhere instead of **Off**. The Charge plan and Quiet hours rings are a 24-hour clock with the number of hours in the middle.
+  - **Charger setup** is now three steps: choose the charger, how charging stops, and the mode. One step is open at a time and a finished step says what you chose.
+  - **Charging profiles & tariffs**: one line for each place with its price. A place without a price shows **Set price**.
+  - **Energy** and **Fuel & refuelling** start with the figure that matters (total expenses, or how full the tank is), and items without a price can be tapped.
+  - **Preconditioning, Comfort defaults and the schedule editor** use the same temperature ring with − and + buttons and the same quick choices.
+  - **Alert Center**: rules are grouped and folded by category, and **Delivery** lists your phones, with a clear mark for a phone that Home Assistant no longer has.
+  - **Health** shows the overall result first, then each area. **Data management** has one line for each action.
+  - **Notifications** on the card: grouped by day. Identical notifications are folded into one line, a tap opens the details, and a refuelling without a price can be priced from there.
+  - **Maintenance**: one ring for the days and one for the kilometres left, each with its own colour. The service groups start closed, in the card's window and on the Maintenance page of the Control Center; the ones you open stay open while the page updates. The card's window scrolls as a whole when you open one.
+  - **Statistics**: the current value and the period stay in place while the chart loads, with a clear message when there are no readings yet or loading fails.
+- **One line in every language.** Buttons, tabs, states and the links under a tile no longer continue on a second line or lose their last letters in Greek, German, Spanish or Italian. A word that the icon or the title already says is left out: Preconditioning shows **64%** next to the battery icon, and the links under Charging sessions, Quick alerts and Maintenance say **See all** and **Details**. Headings and labels are no longer turned into capitals, which put accents on Greek capital letters. Long words are no longer broken in the middle, and on a laptop the Preconditioning tile of the Overview is wider.
+- **The Energy window now opens on Today.** It shows the battery and range now, about how many days of your usual driving the battery covers, when a running charge will finish, charges and refuellings that still need a price (tap one of your charging profiles to price a charge), this month's cost and the last 7 days.
+- **Energy** is now **History**: the figures of the period first, then each day and the charging sessions. The battery and petrol chart and **How it is calculated** are folded at the end. New figures: average consumption and, on plug-in hybrids, petrol used.
+- **One period everywhere.** The Energy window and the Control Center offer **Week**, **Month** and **Custom**. Weeks and months are now calendar weeks and months instead of the last 7 or 30 days; **Last 30 days** is a button inside **Custom**. History and Costs share the same choice.
+- **Costs**: tap any charge or refuelling to change its price. **Charging profiles & tariffs** opens there, without moving you to another tab.
+- **Control Center, Energy**: Combined shows distance, cost per km and average fuel use under the totals, Charging shows the distance, and free charging is listed once. **Deleted charges** moved into **More**.
+- Car View, top view: the car now stands on a road seen from above, by day or by night following the sun. At night the road shows only the lights that are on in the car; a car that does not report its lights keeps a lit road. The road shows while the car is on; a parked car stands in a marked parking bay.
+- Car View: the time-of-day backgrounds (morning, noon, evening, night) are new pictures of a modern glass building with a white circle on the floor for the car, in place of the drawn skies. The circle under the car lights up in your theme colour (green by default) when the car is locked and orange when it is unlocked, like a light strip set into the floor, with a soft glow that fades over the ground. The background follows the car and **Image zoom**, so the circle stays around the wheels on the card and on the full page. The unlocked status, lock button, door handles and message use the same orange.
+- Car View, top view: every light the car reports is now drawn: position lamps, tail lights, headlights, turn signals with the mirrors, hazard lights and the rear fog lamp. With a door or the tailgate open, its lights move with it.
+- Car View, top view: an open window now shows how far it is open, instead of always looking fully open.
+- Car View, 3/4 view: the headlights now light the floor in front of the car, stronger with the high beam, and the tail lights give a soft red glow behind it. The white haze over the front bumper is gone.
+- Car View, 3/4 view: a short welcome light plays once when the car is unlocked. It does not play when you open the page, or when your device asks for less motion.
+- Car View: all turn signal lamps have the same amber, and the white line at the far front corner goes off while the signal on that side flashes, as on the near side.
+- Car View: in the top view, a plugged-in car shows a wall charger and cable going into the charging port; unplugging removes them. The top view appears only when you choose it. On the dedicated full page the floor and road are centred under the car. While charging, the cable in the top view shows the cable flow effect, when that effect is chosen. The 3/4 view keeps your chosen background.
+- Redesigned the information strip at the bottom of the card, where you can also add your own devices. Each item has its icon in a small frame, the value next to it with a smaller unit, and the name underneath. An item takes only the width its words need. When everything fits, all items are shown whole; when you add more, the next one shows at the edge and that side fades, so you can see there is more. Swipe, drag with the mouse, use a trackpad or the arrow keys to move along it. A very long name glides slowly sideways and rests at both ends (it stays still with reduced motion, and the full name is always in the tooltip). Values, units, actions and settings are unchanged.
+- Charts: after zooming, move through the history with one finger on a touchscreen or by holding the left mouse button and dragging on a desktop. Two fingers still pinch to zoom, normal vertical scrolling and the surrounding popup keep working while zoomed, Ctrl + scroll (⌘ + scroll) zooms around the pointer, a horizontal trackpad swipe moves a zoomed chart, and Shift + Left/Right Arrow pan a focused zoomed chart. This works on Battery & Petrol History, the live and saved charging curves and the Costs daily chart. The hint now reads **Pinch to zoom · Drag to move** (desktop: **Ctrl/⌘ + scroll to zoom · Drag to move**).
+- Charging curve: the line still follows every reading, but dots appear only at the start, the end and real changes of 1 A or more, so small wobbles no longer fill the line with dots. While the current is steady the scale fits the charging range (for example 44 to 46 A) so small changes can be seen; a stop brings back the scale from 0. The reading shown when you tap the chart now sits in the empty space above the chart, left of the zoom hint, and no longer covers the line.
+- Car View charging scene: the cable glow and the light that travels along the cable are now twice as thick, so they are easy to see on a phone.
+- Plug-in hybrids: daily petrol use in the Energy history and **Per day** table is now estimated from vehicle range and fuel readings, so a day with several trips no longer gets one large litre step. The line uses **≈**, an open estimate is marked **Awaiting fuel reading**, and earlier estimates are adjusted automatically when a new fuel measurement arrives. Fuel that cannot be assigned to a day is shown as **Unallocated fuel** under the table, and a note appears when some estimates are incomplete. Without fuel-range history, the table keeps the quantity-based daily figures. The **How it is calculated** note explains the estimate.
+- Energy chart: a trip that used any petrol is now labelled **Driving · Petrol**, because it may have been partly electric.
+- Energy tile: the charge-time line no longer touches the gauge on narrow tiles when the time has a long hour.
+- Energy tile, **Half gauge**: your charge target is now marked on the gauge, as on the ring.
+- Climate and Energy tiles: a new pair of designs in **Card & appearance**. Your tiles stay as they are until you choose another design.
+  - **Temperature ring** (Controls → Climate tile): the inside temperature on a ring from cool to warm, with the on/off button in its middle. While the climate is on, the ring shows the way to the target, with a mark at the target.
+  - **Two rings** (Charging → Energy tile): one whole ring for the battery and one for petrol, each with its range below. An electric car has one large ring. While charging, the part still to be filled moves, up to your charge target.
+  - You can combine each of them with the older designs. The choices of the Climate tile now have small pictures, like those of the Energy tile.
+- Climate tile, **Target with − / +**: shows which seats and whether the steering wheel are being heated or ventilated, as the large circle does. Tap the symbols to open Seats.
+- Climate and Energy tiles: the small round buttons are easier to hit with a finger.
+- For developers: the project's own checks run faster, also confirm the question before a vehicle command and the administrator-only settings, and no longer depend on the time of day. Nothing changes in Home Assistant.
+
+### Bug Fixes
+- **Charge plan changed in the car while you edit it.** If the plan changes in the car while its window is open here, **Save** no longer sends the older times. The window shows the new plan, says so, and asks you to press **Save** again.
+- **Database that cannot be opened.** When the Companion database is damaged, locked by another program or made by a newer version, Home Assistant now says what is wrong under **Settings → Repairs**. Nothing is written to it, and a short lock is tried again by itself.
+- **Recent activity shows the day.** An entry from another day now says **Yesterday** or its date under the time; before, it showed only the time and looked like today.
+- **Error messages in the Control Center can be closed.** An error message stays until you have read it, and it now has a close button; before, it stayed on the screen with no way to close it.
+- **Undo for Quick alerts.** After you turn an alert on or off in the Control Center, the message offers **Undo** for 8 seconds.
+- **First day of the week.** Energy, Trips and the charts begin the week on the day set in your Home Assistant profile.
+- **Fahrenheit.** The colours of the climate tile and the temperature wheel are right in °F, and preconditioning no longer writes °C values next to °F.
+- **Miles.** The range bar and its description no longer say km in a home that uses miles.
+- **Car View, top view:** the short welcome light also plays when you look at the car from above.
+- **Portable charger.** When it is not plugged in, Health says **Not connected** in a quiet colour instead of a warning.
+- **Clearer texts.** The card says **All closed**, the Energy filter says **All profiles**, maintenance rows say **Recommended change**, and the last English labels in Charges are translated.
+- **Narrow phones.** The quick buttons of Settings and long technical names in Health no longer break in the middle of a word, and the card's messages no longer cover the lock line.
+- **Lights in the car picture.** The parking lights and the headlights go out when the last report of the car is older than ten minutes or the connection is lost, as the turn signals already did.
+- **Short connection breaks.** The card says **Offline** instead of asking you to check the prefix. "Vehicle not found" is now only for a prefix that has no entities.
+- **Miles and Fahrenheit.** Every design of the energy and climate tiles, the total range and the temperature wheel write the unit of your Home Assistant. Some wrote km and °C for everyone.
+- **Quick preconditioning** says why the last start or stop did not work.
+- **Easier to press and read on a phone.** Larger touch areas for the header buttons, the tabs and the day bars of Trips. Long words under the control buttons are no longer cut on narrow phones; in Spanish two of them are now shorter words.
+- **Greek, Spanish and Italian texts.** Greek speaks to you in one way everywhere and always writes "service". "Battery History" is translated in every language.
+- **Message after opening the windows or the trunk.** The card sometimes said **Something was left open** right after you opened the windows or the trunk with its own button. It now says **Windows opened** or **Trunk opened**. A door, window or trunk that someone else opens is still told as before.
+- **Unsaved changes stay.** In the Control Center a swipe down, a new language or opening the same page again no longer closes a window with changes you have not saved.
+- **Messages on the card.** For 8 seconds after you pressed any button, a door left open or a car unlocked by someone else was not told. Now only the change you asked for yourself is left out. A press that the car refused no longer hides a later opening.
+- **Several cards on one page.** A key pressed in one card no longer also works in another.
+- **Charger limit.** If you cancel, change the limit or restart Home Assistant while Companion waits for the charger, the old command is no longer sent afterwards. When **Charge anyway** fails, the card now says so.
+- **Refuelling cost.** A total typed with a thousands separator, such as **15.000**, is saved as fifteen thousand and not as 15. The price per litre shows its currency, and the fuel level before and after follows your number format.
+- **Costs and Energy say when something could not be read.** Missing charges, refuellings or fuel history looked like none at all; now a line says which part is missing.
+- **Editing a charge** is only shown to administrators, because only they can save it.
+- **Health times** follow the date and time format of the person who looks at them.
+- **Narrow phones.** Texts that were cut on a 320-pixel screen now fit, and the Alert Center editor no longer grows wider than the screen.
+- **Greek** texts now speak to you in the same way everywhere.
+- **Charge plan shorter than 30 minutes.** **Save** was off without a reason. The window now says why under the times, on the card and in the Control Center, and the ring no longer says **every day** for hours that cannot be saved.
+- **Range window.** When Home Assistant cannot load the history, the window now says so instead of **No readings yet**. If only the chart is missing, the other figures stay.
+- **Health.** The petrol range sensor is shown as **Fuel range** and no longer by its internal name.
+- **Climate temperature.** The large temperature and the wheel now follow the number format of Home Assistant, for example 22,0.
+- **Greek and Italian.** The number of active rules now has the right ending.
+- **Renamed sensors keep their history.** After a sensor was renamed in Home Assistant, the distance and **cost per km** of older periods could be wrong or missing. Companion now recognises each sensor by its fixed key, in every language, and reads the readings under the old and the new name together: distances, cost per km, trips, the Energy window, the fuel average and charging curves.
+- **Cost per km**: the distance of a period also uses Home Assistant's own long-term statistics, so it is right for the time before Companion began to record it.
+- Charging profiles follow their charger meter when it is renamed. Past charges keep their price.
+- Charger meter: the last reading of a charge could rarely be left out of its energy.
+- The fuel average is now right when the odometer counts in miles.
+- Removing readings from a charging curve now also works for charges recorded under an older sensor name.
+- Control Center, Recent activity: on narrow phones a long time no longer breaks a word of the text next to it.
+- Car View: all turn signal lamps now blink together, also when the hazard lights start with one side or a front door opens, and the last blink is no longer cut short.
+- Car View: a turn signal no longer keeps blinking for hours because the last report is old. It stops when the car has not reported for 10 minutes or the connection is lost.
+- Car View: open windows no longer close by themselves in the picture when the connection drops.
+- Car View, top view: the light in front of the car now also shows when the car reports only the high beam.
+- Car View: with reduced motion on your device, the headlight line no longer blinks with the turn signal.
+- Climate tile on narrow phones: the power button no longer covers the temperature, and the tile no longer grows when seat or steering wheel heating starts. The arc that shows a command is waiting is now fully visible.
+- Energy tile on narrow phones: the title no longer slides under the buttons and the ranges are no longer cut, also while charging. The small texts of the **Liquid** style are larger.
+- Energy tile: a missing or empty battery or petrol value no longer leaves a coloured dot, and in the light theme the petrol percentage and the target temperature are easier to read.
+- **Per day** table: short trips no longer show misleading averages. A day under 5 km shows only its total kWh, and petrol is shown in litres. Under the table, **≈ x L/100 km (average)** is now the petrol used in the period you are viewing divided by all its kilometres, for periods over 50 km.
+- Plug-in hybrids: the Energy page downloads much less. The daily petrol estimate was also downloading weeks of charging-current history that it never used.
+- The Energy page opens much faster on phones. Working out which day each reading belongs to took most of the time.
+- Control Center, Energy: tapping **Total expenses** now keeps the period of the tile, the window title follows the tab you choose, the Combined chart sits below its totals, and refuellings use their own currency and the fuel colour.
+- Costs: a price you are typing for a refuelling is no longer lost when you tap another row; the editor stays open and asks you to save or close it first.
+- Today: **Show more in Costs** opens the last 30 days, so every item it counted is in the list. **Fuel history** on the card opens the period that contains the detected refuelling.
+- Energy window: the **Week**, **Month** and **Custom** buttons no longer stick out of their frame on tablets and computers in German, Greek, Italian and Spanish.
+- Costs on a phone: the label of an item without a price is now under its text, so the date stays on one line and no text is cut. The note under an open refuelling is shown in full too.
+- Today on a narrow phone: battery, petrol and the two ranges are shown two by two.
+- German, Greek and Italian: tyre pressures now show the unit **bar** everywhere, instead of the word for a bar-shaped control.
+- Charging Sessions: the totals are no longer shown twice. The cards show the selected period; the all-time energy and cost are on one line below them and appear only when they differ from the period. The line under the chart no longer repeats the cost.
+- Climate: the 24° quick choice is now called **Warm**, the same as in Preconditioning.
+- Greek: minutes, hours and kilometres are written the same way in every window (**λεπ.**, **ώ.**, **km**), and the length of a charge in Charging Sessions is now translated in every language.
+- Today: four weeks of history are no longer downloaded again every two minutes while the car is parked. A drive or a fuel change still updates the page at its next refresh.
+- Energy window: the loading sign is now shown over the figures being replaced, and a saved period is no longer lost when you change tab quickly.
+- Fixed fuel history warnings appearing for periods unaffected by missing sensor data. When an estimate has only reached its limit until the next fuel reading, the note now says **Some fuel estimates are awaiting updated fuel readings**.
+- Plug-in hybrids: petrol used after refuelling during a drive is now counted on its day instead of staying **Unallocated**, and a range update that arrives within a few seconds after its fuel reading now counts with that reading.
+- Charging view: the studio background no longer ends in a hard edge above the bottom of the card; it now fades into it.
+- Clarified charging session editor labels to better reflect profile, energy and cost corrections.
+- Charging session editor: the profile dropdown, its error message, the removed-profile note, the list filter, the table column, the session details and the charging profile picker on the card now all say **charging profile**. A saved change says **Charging session updated.** and a failed one **Failed to save changes.**; the old "Account" messages are gone because charges are stored by Home Assistant, not in a user account.
+- Charging curve: a zoomed view kept from an earlier charge no longer leaves the plot empty when a new charge replaces the data; the whole new charge is shown again.
+
 ## 2.1.3 — Stable
 
 Deepal Companion 2.1.3 adds Intelligent Climate schedules, a new Maintenance timeline, a charging scene in Car View and a search that finds every setting. It also makes dates, times and numbers follow your Home Assistant preferences everywhere, and tidies popups, charts and charging history. After updating, restart Home Assistant and refresh the page (see **Upgrade** in the [installation guide](docs/INSTALLATION.md)).
@@ -32,6 +187,7 @@ Deepal Companion 2.1.3 adds Intelligent Climate schedules, a new Maintenance tim
 
 ### Bug Fixes
 
+- **Plug-in hybrid fuel readings outside a drive are no longer lost.** A fuel-volume drop recorded while the car is parked stays in the history as unallocated fuel instead of disappearing, and the Fuel Range sensor is archived for plug-in hybrids so long-range estimates keep their history. Electric cars are unchanged.
 - **No second “Charging complete” after a reload.** When Deepal Alternative reloads, or the car's sensors are briefly unavailable and return with the same values, alerts no longer treat that as new. A real change while the sensors were unavailable, such as a charge that finished meanwhile, is still reported.
 - **Energy charts count each reading once.** Combining Home Assistant's history with Companion's archive no longer lists the same reading twice, so a single faulty reading cannot inflate the battery or fuel used per day. Totals on clean data are unchanged.
 - **Charge plan with Until full.** **Save plan** no longer fails with “Choose a start and end time” when the car already has Until full on. An Until full plan is saved with only a start time, switching it off no longer turns it back on, and the Control Center can save it too. This has not been confirmed on a real car.

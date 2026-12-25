@@ -19,12 +19,15 @@ const BLOCK = /\/\*tokens:begin\*\/[\s\S]*?\/\*tokens:end\*\//g;
 // A definition has a literal value; an alias such as --design-bad: var(--ds-bad-sp) only points at the token.
 const DECL = /--(ds|cost|design)-(ok|warn|bad|info|ac)(-sp)?\s*:(?!\s*var\()/;
 const FALLBACK = /var\(\s*--(ds|cost|design)-(ok|warn|bad|info|ac)(-sp)?\s*,\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)\s*\)/g;
+// The card's light windows carry their own darker status colours; build-tokens.cjs --check above proves the block equals `onLight`.
+const LIGHT = /\/\*lightwindow:begin\*\/[\s\S]*?\/\*lightwindow:end\*\//g;
 const problems = [];
-let blocks = 0, fallbacks = 0;
+let blocks = 0, fallbacks = 0; const lightBlocks = [];
 for (const f of files) {
   const text = fs.readFileSync(f, "utf8");
   blocks += (text.match(BLOCK) || []).length;
-  const outside = text.replace(BLOCK, "");
+  if (LIGHT.test(text)) lightBlocks.push(f); LIGHT.lastIndex = 0;
+  const outside = text.replace(BLOCK, "").replace(LIGHT, "");
   // 2) no definition outside a generated block
   if (DECL.test(outside)) problems.push(`${f}: status colour defined outside a tokens block`);
   // 3) literal fallbacks equal the token value
@@ -48,6 +51,7 @@ for (const f of files) {
   }
 }
 assert(seriesFallbacks > 0, "expected at least one chart-series fallback");
+assert.deepStrictEqual(lightBlocks, ["source/card.js"], "only the card has a light window block");
 assert.strictEqual(blocks, 3, `expected 3 generated blocks, found ${blocks}`);
 assert.deepStrictEqual(problems, [], "\n" + problems.join("\n"));
 console.log(`Colour token drift test passed (${blocks} blocks, ${fallbacks} status fallbacks, ${seriesFallbacks} series fallbacks checked).`);

@@ -9,6 +9,30 @@ module.exports=async page=>{
   await page.waitForFunction(()=>{const svg=document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .canon')?.shadowRoot.querySelector('.history-line-chart svg.en-ch');return (svg?.viewBox.baseVal.width||0)>700;},null,{timeout:10000});
   assert((await line.evaluate(svg=>svg.viewBox.baseVal.width))>700,'History chart must use the dashboard width: '+JSON.stringify(await line.evaluate(svg=>({view:svg.viewBox.baseVal.width,svg:svg.clientWidth,body:svg.closest('.en-body')?.clientWidth,host:svg.closest('.enpanel')?.clientWidth,viewport:innerWidth,loading:svg.closest('.stage')?.className}))));
   await line.focus();await page.keyboard.press('ArrowLeft');assert.equal(await panel.locator('.history-line-chart .en-tip').isVisible(),true);
+  /* 2.1.4 chart navigation in the real Control Center Battery History workspace */
+  const historyHost=panel.locator('.history-line-chart .en-cw'),tip=panel.locator('.history-line-chart .en-tip'),zoomBar=panel.locator('.history-line-chart .en-leg .dc-chart-zoom');
+  const historyDomain=async()=>({start:Number(await historyHost.getAttribute('data-zoom-start')),end:Number(await historyHost.getAttribute('data-zoom-end'))});
+  assert.equal(await zoomBar.count(),1,'Battery History keeps one zoom control bar in the legend row');
+  const fullDomain=await historyDomain();assert(fullDomain.end>fullDomain.start&&await historyHost.getAttribute('data-zoomed')===null);
+  const historyBox=await line.boundingBox();
+  await page.mouse.move(historyBox.x+historyBox.width*.5,historyBox.y+historyBox.height*.5);assert.equal(await tip.isVisible(),true,'Mouse hover shows the Battery History tooltip');
+  await line.evaluate((svg,box)=>svg.dispatchEvent(new WheelEvent('wheel',{deltaY:-100,ctrlKey:true,clientX:box.x+box.width*.5,bubbles:true,cancelable:true})),historyBox);
+  assert.equal(await historyHost.getAttribute('data-zoomed'),'1','Ctrl + wheel marks Battery History zoomed');
+  const zoomedHistory=await historyDomain();assert(zoomedHistory.end-zoomedHistory.start<fullDomain.end-fullDomain.start,'Ctrl + wheel zooms Battery History');
+  await line.focus();await page.keyboard.press('Shift+ArrowRight');const keyRight=await historyDomain();assert(keyRight.start>zoomedHistory.start,'Shift + ArrowRight pans later');await page.keyboard.press('Shift+ArrowLeft');const keyLeft=await historyDomain();assert(keyLeft.start<keyRight.start,'Shift + ArrowLeft pans earlier');
+  await page.mouse.move(historyBox.x+historyBox.width*.5,historyBox.y+historyBox.height*.5);await page.mouse.down();await page.mouse.move(historyBox.x+historyBox.width*.5+70,historyBox.y+historyBox.height*.5,{steps:4});
+  assert.equal(await historyHost.getAttribute('data-dragging'),'1','Mouse drag marks the active chart drag');assert.equal(await tip.isVisible(),false,'Tooltip hides while dragging');assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).userSelect),'none','Text selection is locked only during the drag');
+  await page.mouse.up();const draggedHistory=await historyDomain();assert(draggedHistory.start<keyLeft.start,'Mouse drag right pans Battery History to earlier data');assert.equal(await historyHost.getAttribute('data-dragging'),null);assert.equal(await page.evaluate(()=>document.documentElement.style.userSelect),'','Selection lock releases after the drag');assert.equal(await tip.isVisible(),false,'No stale tooltip after a drag');
+  await page.waitForTimeout(100);await page.mouse.click(historyBox.x+historyBox.width*.5,historyBox.y+historyBox.height*.5);assert.equal(await tip.isVisible(),true,'Tap/click after navigation inspects a point');assert((await tip.textContent()).trim().length>0,'Tooltip has text');
+  await page.locator('.history-line-chart [data-chart-zoom=reset]').click();const resetDomain=await historyDomain();assert.equal(resetDomain.start,fullDomain.start);assert.equal(resetDomain.end,fullDomain.end);assert.equal(await historyHost.getAttribute('data-zoomed'),null,'Reset restores the full domain');
+  /* Closing the popup during a gesture must clean up listeners, pointer capture and the selection lock; reopening shows one fresh chart */
+  await line.evaluate((svg,box)=>svg.dispatchEvent(new WheelEvent('wheel',{deltaY:-100,ctrlKey:true,clientX:box.x+box.width*.5,bubbles:true,cancelable:true})),historyBox);
+  await page.mouse.move(historyBox.x+historyBox.width*.5,historyBox.y+historyBox.height*.5);await page.mouse.down();await page.mouse.move(historyBox.x+historyBox.width*.5+20,historyBox.y+historyBox.height*.5);
+  await nav.close(page);await page.mouse.up();
+  assert.equal(await page.evaluate(()=>document.documentElement.style.userSelect),'','Closing mid-drag releases the selection lock');assert.equal(await panel.locator('.history-line-chart').count(),0,'Closed popup removes the chart');
+  await nav.open(page,'battery-history');await panel.locator('.history-line-chart svg.en-ch').waitFor();await page.waitForTimeout(150);
+  assert.equal(await panel.locator('.history-line-chart .en-leg .dc-chart-zoom').count(),1,'Reopened popup has one zoom bar, not duplicated');assert.equal(await panel.locator('.history-line-chart .en-cw').getAttribute('data-zoomed'),null,'Reopened chart starts at the full domain');assert.equal(await panel.locator('.history-line-chart .en-cw').getAttribute('data-dragging'),null,'Reopened chart starts idle');
+  const reopened=await panel.locator('.history-line-chart .en-cw').evaluate(host=>({zoomed:host.dataset.zoomed,wheelZoom:getComputedStyle(host).touchAction,bars:host.parentElement.querySelectorAll('.dc-chart-zoom').length}));assert.equal(reopened.bars,1);assert.equal(reopened.wheelZoom,'pan-y','Reopened chart keeps touch-action pan-y');
   await nav.close(page);
   await require('./cc_nav.cjs').legacy(page,'history');await panel.locator('.charge-session-list').waitFor();
   const track=await panel.locator('.charge-battery [role=progressbar]').first().evaluate(bar=>({track:getComputedStyle(bar).backgroundColor,fill:getComputedStyle(bar.firstElementChild).backgroundImage,surface:getComputedStyle(bar.closest('.charge-session')).backgroundColor}));
@@ -49,7 +73,7 @@ module.exports=async page=>{
     const sum=(cost,unpriced,free,paid=3-free)=>({total:3,priced:3,unpriced:0,cost:999,energy:10,chart_rows:[],period:{sessions:3,paid_sessions:paid,free_sessions:free,unpriced,cost,energy:10,paid_energy:5,free_energy:5}});
     root.request=(op,data,owner)=>op==='charging_dashboard'&&data?.start_time?new Promise(res=>held.push({data,res})):saved.request.call(root,op,data,owner);
     EN.syncRecorderCharges=async()=>{};root.sessionsHost.filterSessions=async()=>{};
-    const day=864e5,now=Date.now(),A={start:now-7*day,end:now,period:7},B={start:now-30*day,end:now,period:30},money=root.sessionFormat().money,foot=()=>root.sessionsHost.costGraph.querySelector('.energy-foot span:last-child').textContent,out={};
+    const day=864e5,now=Date.now(),A={start:now-7*day,end:now,period:7},B={start:now-30*day,end:now,period:30},money=root.sessionFormat().money,foot=()=>['[data-kpi=cost]','[data-kpi-note=cost]'].map(s=>root.sessionsHost.shadowRoot.querySelector(s).textContent).join(' · '),out={};
     try{
       root.sessionsHost.loadCostChartPeriod(A);root.sessionsHost.loadCostChartPeriod(B);held[1].res(sum(30,2,0));await tick();await tick();held[0].res(sum(7,0,1));await tick();await tick();out.two=foot();
       held.length=0;root.sessionsHost.recorderRecovery=false;const stage=root.sessionsHost.costGraph.parentElement;

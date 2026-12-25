@@ -29,6 +29,7 @@ OVERLAP = 3 * 3600         # seconds: a manual refuelling this close to a detect
 LITRE_UNITS = {"", "l", "litre", "litres", "liter", "liters", "lt", "ltr"}  # source/energy.js LITRE_UNITS mirrors this set
 AVERAGE_DAYS = 365         # the fuel average looks back this far
 AVERAGE_MIN_KM = 50.0      # fewer kilometres between the first and the last refuelling give no average
+AVERAGE_UNSURE = .05       # the part of the distance that may be uncertain when it comes from the hourly statistics
 AVERAGE_MAX = 50.0         # L/100 km: a higher result means a missed refuelling or a bad odometer reading
 
 
@@ -473,21 +474,32 @@ class RefuelStorage:
     def refuel_summary(self, vehicle, start, end, db=None):
         return summarise(self.refuels(vehicle, start, end, db=db))
 
-    def fuel_average(self, vehicle, odometer_entity, now=None, db=None):
-        """fuel_average over the refuellings of the last AVERAGE_DAYS, with the archived odometer readings."""
+    def fuel_average(self, vehicle, odometer_entity, now=None, db=None, missing=None, measured=None):
+        """fuel_average over the refuellings of the last AVERAGE_DAYS, with the archived odometer readings. A list given as
+        `missing` receives the moments without a reading; `measured` {t: (km, how uncertain)} answers them (odometer.values_at).
+        An average that would rest on a distance uncertain by more than AVERAGE_UNSURE stays unknown."""
         from .storage import DamagedBlock
+        from .trips import kilometres
+        unsure = []
         now = time.time() if now is None else now
         if not odometer_entity:
             return None
         with self._use(db) as conn:
+            names = self.entity_names(vehicle, odometer_entity, db=conn)
+
             def odometer(t):
-                for row in reversed(self._history_rows(conn, vehicle, odometer_entity, t - 3 * 86400, t, apply_exclusions=False)):
-                    km = _number(row.get("state"))
-                    if km is not None and km > 0:
+                for row in reversed(self.named_rows(conn, vehicle, names, t - 3 * 86400, t, apply_exclusions=False)):
+                    km = kilometres(row["state"], row["unit"])
+                    if km:
                         return km
-                return None
+                if missing is not None:
+                    missing.append(t)
+                km, uncertain = (measured or {}).get(t, (None, 0))
+                unsure.append(uncertain)
+                return km
             try:
-                return fuel_average(self.refuels(vehicle, now - AVERAGE_DAYS * 86400, now + 86400, db=conn), odometer)
+                found = fuel_average(self.refuels(vehicle, now - AVERAGE_DAYS * 86400, now + 86400, db=conn), odometer)
+                return found if found and sum(unsure) <= AVERAGE_UNSURE * found["km"] else None
             except DamagedBlock:
                 return None  # the average needs the odometer history complete: unknown, and the refuelling list still loads
 
@@ -540,6 +552,11 @@ class RefuelStorage:
         seconds, litres, total = check_time(t, now), check_litres(litres), check_total(total)
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            # The same entry sent twice (a slow answer, two taps) is one refuel, also when it is forced.
+            same = db.execute("SELECT id FROM refuels WHERE vehicle=? AND source='manual' AND deleted IS NULL AND t=? "
+                              "AND COALESCE(litres_corrected,litres_estimated)=? AND total IS ?", (vehicle, seconds, litres, total)).fetchone()
+            if same:
+                return {"row": public(self._refuel_row(db, vehicle, same["id"]))}
             near = self._near_refuel(db, vehicle, seconds, OVERLAP, {"sensor", PERCENT})
             if near and not force and not near["deleted"] and not near["dismissed"]:
                 return {"overlap": public(near)}
@@ -574,7 +591,7 @@ class RefuelStorage:
         """The last two valid litre readings before a time (a short read for seeding the detector). With a tank
         capacity the entity is the fuel level (%), turned into litres."""
         with self._use(db) as conn:
-            rows = self._history_rows(conn, vehicle, entity, before - 30 * 86400, before - 1e-6, apply_exclusions=False)
+            rows = self.named_rows(conn, vehicle, self.entity_names(vehicle, entity, db=conn), before - 30 * 86400, before - 1e-6, apply_exclusions=False)
         series = [(r["t"], percent_reading(r["state"], r["unit"], capacity) if capacity else reading(r["state"], r["unit"])) for r in rows]
         return [(t, v) for t, v in series if v is not None][-2:]
 
@@ -583,7 +600,7 @@ class RefuelStorage:
         so the long scan never holds the archive write lock."""
         now = time.time() if now is None else now
         with self._use(db) as conn:
-            rows = self._history_rows(conn, vehicle, entity, now - RECOVERY_DAYS * 86400, now, apply_exclusions=False)
+            rows = self.named_rows(conn, vehicle, self.entity_names(vehicle, entity, db=conn), now - RECOVERY_DAYS * 86400, now, apply_exclusions=False)
         series = [(r["t"], reading(r["state"], r["unit"])) for r in rows]
         return [(t, v) for t, v in series if v is not None]
 
@@ -606,6 +623,6 @@ class RefuelStorage:
         """Fuel level readings (%) of the last RECOVERY_DAYS as litres, oldest first (a read only)."""
         now = time.time() if now is None else now
         with self._use(db) as conn:
-            rows = self._history_rows(conn, vehicle, entity, now - RECOVERY_DAYS * 86400, now, apply_exclusions=False)
+            rows = self.named_rows(conn, vehicle, self.entity_names(vehicle, entity, db=conn), now - RECOVERY_DAYS * 86400, now, apply_exclusions=False)
         series = [(r["t"], percent_reading(r["state"], r["unit"], capacity)) for r in rows]
         return [(t, v) for t, v in series if v is not None]

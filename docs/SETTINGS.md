@@ -6,10 +6,10 @@ Open **Deepal Companion** from the sidebar. The paths below use the English menu
 
 ## Searching the settings
 
-**Settings → Search settings** looks through every setting, not only the main categories: the windows, every tab, section and setting of **Card & appearance**, and the settings inside Charger setup, Alert Center, Automation protection, Comfort defaults, Maintenance, Data management and Health. It reads names, descriptions, common synonyms (for example GPS and map for Vehicle location) and the translated names, ignoring capitals and accents; a part of a word is enough.
+**Settings → Search settings** looks through every setting, not only the main categories: the windows, every tab, section and setting of **Card & appearance**, and the settings inside Charger setup, Alert Center, Automation protection, Comfort defaults, Maintenance, Data management and Health. It reads names, descriptions, common synonyms (for example GPS and map for Map and trips) and the translated names, ignoring capitals and accents; a part of a word is enough.
 
-- A name that matches ranks above a description that mentions the word, so **Location** lists **Vehicle location** first.
-- Each result shows its icon, its name, a short description and where it lives, for example *Settings › Card & appearance › Layout › Vehicle location*.
+- A name that matches ranks above a description that mentions the word, so **Location** lists **Map and trips** first.
+- Each result shows its icon, its name, a short description and where it lives, for example *Settings › Card & appearance › Layout › Map and trips*.
 - Choose a result: the right window opens (on the right tab and section), scrolls to the setting and marks it for a moment.
 - Settings that are switched off, and settings of the other vehicle type, follow the same rules as the pages themselves: a fuel setting is offered only for a plug-in hybrid.
 - **×** (or **Esc**) clears the search and shows the normal Settings page. **↓** moves into the results, **↑** back, **Enter** opens the first result.
@@ -36,7 +36,7 @@ Every settings section starts closed. Tap a section title to open or close it, o
 | Sections | Show/hide and reorder Vehicle image, Status (on the image), Control buttons, Status, Charging, Temperature & battery, Info, Charging costs and Refuelling (plug-in hybrids only; the strip appears only when a refuelling is waiting). Charging curve and Charging reminder are in **Advanced → Charging records** |
 | On the image | Show/hide Name, Plate, Total range, Cloud connection, Last update (the age badge on the refresh button) and the Settings button (the gear at the bottom right of the image) |
 | Top-right buttons | Show/hide and reorder Notifications, View, Diagnostics and Refresh |
-| Control buttons | Show/hide and reorder Lock, Windows, Trunk, Climate, Preconditioning, Tyres, Cabin, Flash, Sound signal and Locate |
+| Control buttons | Show/hide and reorder Lock, Windows, Trunk, Climate, Preconditioning, Tyres, Cabin, Flash, Sound signal, Locate and Departure (off until you switch it on) |
 | Button layout | Main buttons + More, Main buttons + More on the image (More opens a panel under the image, or takes a free slot in the row), All buttons in More on the image, Swipe pages, or Rows (5 per row) |
 | Button labels | No labels, Status only, Title only or Title + status |
 | Main buttons | Three, four or five buttons in the main row (for Swipe pages: buttons per page) |
@@ -65,7 +65,7 @@ Appearance has three sections: **Style**, **Car image and Car View** and **Messa
 | --- | --- |
 | Image style | Photos or Car View |
 | Default Car View | 3/4 or Top |
-| Car View background | Black, Automatic, Neon city, Morning, Afternoon, Evening or Night. Neon city is a palm-lined coastal city that follows day, afternoon and night. Morning and afternoon are a deeper blue sky, evening is a dusk sky, night keeps the moon and stars. Automatic follows the sun. |
+| Car View background | Black, Automatic, Neon city, Morning, Afternoon, Evening or Night. Neon city is a palm-lined coastal city that follows day, afternoon and night. Morning, Afternoon, Evening and Night are pictures of a modern glass building; the circle under the car lights up in your theme colour when the car is locked and orange when it is unlocked. Automatic follows the sun. The background applies to the 3/4 view; the top view has its own parking bay and road. |
 
 ### Messages
 
@@ -84,7 +84,7 @@ The view button changes the view on the device you are using. The default view s
 
 | Setting | Available choices |
 | --- | --- |
-| Climate tile | Target with − / +, or Large circle |
+| Climate tile | Target with − / +, Large circle, or Temperature ring (the inside temperature on a ring from cool to warm, with the on/off button in the middle) |
 | Temperature selector | Wheel or Bar |
 | Confirm temperature change while climate is off | On/off |
 
@@ -113,7 +113,7 @@ The image’s charging details remain visible when the separate Charging section
 | Setting | Available choices |
 | --- | --- |
 | Alternate charging text | Alternate Charging now and reported time left |
-| Energy tile style | Ring, Half gauge or Liquid. Ring and Liquid also mark the charge limit: blue while the Charger limit is on, grey while it is off, none at 100 % |
+| Energy tile style | Ring, Half gauge, Liquid or Two rings (one whole ring for the battery and one for petrol, each with its range). All four also mark the charge limit: blue while the Charger limit is on, grey while it is off, none at 100 % |
 | Charge plan button | On/off. Shows the clock button on the Energy tile for setting the charging schedule |
 | Cost selector while charging | On/off. Shows the cost selector while the car charges |
 
@@ -244,7 +244,7 @@ Advanced holds the settings most people set once. It has four categories: **App*
 
 ## Charging Sessions
 
-- **Location filter:** All locations, Not set or a saved location.
+- **Charging profile filter:** All charging profiles, Not set or a saved charging profile.
 - **Sort:** newest, oldest, highest cost or lowest cost.
 - **View:** Grid or Table.
 - **Load more:** fetch six additional sessions from the database.
@@ -281,18 +281,20 @@ Three words are used for charging, and each means one thing:
 | **Charger limit** | The mechanism that enforces the Charge target: it stops your own charger when the battery reaches it. You set it up under **Settings → Charger setup** |
 | **Charge plan** | The charging schedule that is sent to the car (start and end time, or start only) |
 
-The **Charger limit**, under **Settings → Charger setup**, stops charging at the **Charge target**, which you set in the Charge target editor (**Off**, or a slider from **50 to 100 %**: steps of 5 up to 95, then 1 % steps; the slider has its own **Off** stop at the far left, so Off never looks like 50 %, and Cancel keeps the saved value). The accepted values come from the backend, so the editor, the slider, the steppers and the arrow keys always agree with what a save accepts. **100 %** is a valid full target: the charger is not stopped early, and the block says so. A stored 45 or 77 % from an earlier version keeps its limit and is shown as a legacy target until you save a value from 50 to 100 %. The card's ring, estimate and notices use the same target. Companion needs no charger brand: you only pick your charger and it finds the rest. Settings need Home Assistant administrator rights; everyone can see the status. The same status also shows as the **Charger limit** tile in the card's info row, which you can hide or move under Card Settings → Layout → Info.
+The **Charger limit**, under **Settings → Charger setup**, stops charging at the **Charge target**, which you set in the Charge target editor (**None**, or a slider from **50 to 100 %**: steps of 5 up to 95, then 1 % steps; the slider has its own **None** stop at the far left, so it never looks like 50 %, and Cancel keeps the saved value). The accepted values come from the backend, so the editor, the slider, the steppers and the arrow keys always agree with what a save accepts. **100 %** is a valid full target: the charger is not stopped early, and the block says so. A stored 45 or 77 % from an earlier version keeps its limit and is shown as a legacy target until you save a value from 50 to 100 %. The card's ring, estimate and notices use the same target. Companion needs no charger brand: you only pick your charger and it finds the rest. Settings need Home Assistant administrator rights; everyone can see the status. The same status also shows as the **Charger limit** tile in the card's info row, which you can hide or move under Card Settings → Layout → Info.
+
+Charger setup is three steps, one open at a time; a finished step shows what you chose and **Change** opens it again. Every choice is saved at once, and the later steps open when there is a stop control. The two sensors are under **Power and energy**.
 
 | Setting | Available choices |
 | --- | --- |
-| Charge target | The desired battery percentage: **Off**, or the slider (**50–100 %**: steps of 5 up to 95, then 1 % steps). **100 %** means full and never stops early. A legacy 45/77 % still works and is shown until you choose a new value. Shared by every display profile of the car and shown on the card |
-| Charger | The device of your wallbox. Choosing it fills in the stop control, the power and energy sensors, and which way it stops, from the device's own lock or switch. Changing it resets only the stop control and its direction; the power and energy sensors you chose are kept |
+| Charge target | The desired battery percentage: **None**, or the slider (**50–100 %**: steps of 5 up to 95, then 1 % steps). **100 %** means full and never stops early. A legacy 45/77 % still works and is shown until you choose a new value. Shared by every display profile of the car and shown on the card |
+| Step 1: Charger | The device of your wallbox. Choosing it fills in the stop control, the power and energy sensors, and which way it stops, from the device's own lock or switch. Changing it resets only the stop control and its direction; the power and energy sensors you chose are kept |
 | Charger type | **Auto (switch or lock)** (default) works as before. **Feyree (Tuya Local)** is for a wallbox that takes Start and Stop commands. Companion picks the charger's Start/Stop charging command (a dropdown or buttons), its power sensor and its status sensor. A line shows which command stops and which restarts the charge. Two small pickers appear only if the commands cannot be found. The stop is confirmed by the power and status sensors. For a Tuya cloud integration EV charger, choose **Auto (switch or lock)** (not yet tested on hardware): its on/off switch is the stop control, and Companion uses its status sensor (such as charger_charging, charger_pause or charger_end), its power sensor (kW) and its session energy sensor, not the total energy counter |
 | Stop control | The lock or switch that stops the charging, from any device (for a Feyree (Tuya Local) charger, the charger's Start/Stop charging command). Filled in automatically from the charger, and you can change it. **Choose another…** (last in the list) lists every lock and switch except the car's own door lock |
 | Power sensor (optional) | A power sensor from any device. Filled in automatically from the charger when it has one, and you can change it. **None / not used** clears it. kW is converted automatically. Its current value shows beside its name |
 | Energy sensor (optional) | An energy sensor from any device. Filled in automatically from the charger, preferring a "this charge" counter over a lifetime total, and you can change it. Wh is converted automatically. Its current value shows beside its name. The card shows the energy after the limit has stopped the charger |
-| Stops charging when it is | **Locked / Unlocked** for a lock, **On / Off** for a switch. Filled in by itself from the entity type and name. A short note under it says when Companion guessed the position from the names |
-| Mode | **Off**, **Dry run** (decides and tells you, never touches the charger) or **Live** |
+| Step 2: How does charging stop? | **When the lock locks / unlocks** for a lock, **When the switch turns on / off** for a switch. Filled in by itself from the entity type and name. A short note says when Companion guessed the position from the names. **Test stop** tries it on a running charge, after asking you |
+| Step 3: Mode | **Off**, **Dry run** (decides and tells you, never touches the charger) or **Live** |
 
 How it behaves:
 
@@ -400,14 +402,15 @@ Three controls look similar and do different jobs. Keep them apart:
 
 | Control | What it decides | Where you set it | Who needs it |
 |---|---|---|---|
-| **Charge target** | The battery level you want, as a number (Off, or 50–100 %: steps of 5 up to 95, then 1 % steps). The card's ring, the estimate and the notices use it | **Quick access → Charge target**, the Charger limit tile, or the card's Charge target control | Everyone |
+| **Charge target** | The battery level you want, as a number (None, or 50–100 %: steps of 5 up to 95, then 1 % steps). The card's ring, the estimate and the notices use it | **Quick access → Charge target**, the Charger limit tile, or the card's Charge target control | Everyone |
 | **Charger limit** | Whether Companion switches **your own charger** off when the car reaches the target | **Settings → Charger setup** (the block on Charging Profiles & tariffs) | Owners of a switchable charger. Administrators set it |
 | **Charge plan** | The window the **car** may charge in: start at, end by, or **Until full** on the plug-in hybrid and on the S05 EV with a start-only plan | The **Charge plan** tile, the Energy tile, or **Quick access → Charge plan** | Everyone; a fixed window needs the car's own schedule support |
 
 Practical rules:
 
-- The **Charge target** is a number; the **Charger limit** is the switch that acts on it. The limit does nothing when the target is Off or 100 %, because a full target never stops early.
+- The **Charge target** is a number; the **Charger limit** is the switch that acts on it. The limit does nothing when the target is None or 100 %, because a full target never stops early.
 - The **Charge plan** belongs to the car. Companion sends it and reads it back; it does not act as a charger switch.
+- **Departure** uses the Charge plan for one day and then puts your normal plan back. It has no settings of its own; see [Prepare one departure](USAGE.md#prepare-one-departure).
 - A saved 45 or 77 % target from an older version keeps its enforcement and is shown as a legacy target until you save a value from 50 to 100 %. The slider and the presets now accept exactly that range, so the panel never offers a value the backend refuses.
 - All three need administrator rights to change; everyone can read them. Each one is stored per vehicle, and the target also applies to every card profile of that car.
 
@@ -431,11 +434,11 @@ Times you can change have their own settings, for example **Wait before showing*
 
 ### Periods and the custom date range
 
-Five places offer the same calendar: the Energy window's history (**Weekly**, **Monthly**, **Custom**), the **Costs** tab of the same window (**Monthly**, **Custom**, with the month arrows kept), **Energy Insights** on the Control Center's Overview (**This month**, **30 days**, **Custom**), the Control Center's Energy history sheet (**Week**, **Month**, **Last 30 days**, **Custom**), and the period statistics of the All sessions page (**Weekly**, **Monthly**, **Custom**). **Custom** opens a calendar with a **From** and a **To** date, the number of days, and **Cancel** and **Apply**. Both days count, future dates are refused, and no data is requested until you press **Apply**. The range follows the Home Assistant time zone and whole calendar days, so clock changes, a leap day and a year change are handled. A range can cover at most one year (366 days). One year is Companion's own limit, not a Home Assistant restriction: it is kept in one place for the calendar and for both backend period reads, and a 366-day range stays valid when a clock change makes it an hour longer. A longer range is refused with a plain message. The choice is saved per Home Assistant user, per car and per place, so it survives a page refresh and a reopened window, and the Energy tab, the Costs tab, the Overview, the Control Center's Energy history and the All sessions statistics each remember their own. Choosing a preset keeps the last dates you applied and **Custom** opens them again. Two saves at the same time cannot overwrite each other, and a range that arrives late never replaces the period you just chose. The Control Center's period charts use one column per day up to 45 days, per week up to 120 and per month beyond, so a one-year range stays readable and its totals are unchanged.
+These places offer the same calendar: the **History** and **Costs** tabs of the Energy window, which share one choice (**Week**, **Month**, **Custom**), **Energy Insights** on the Control Center's Overview and the Control Center's Energy window (the same three, with **Last 30 days** inside **Custom**), and the period statistics of the All sessions page (**Weekly**, **Monthly**, **Custom**). **Custom** opens a calendar with a **From** and a **To** date, the number of days, and **Cancel** and **Apply**. Both days count, future dates are refused, and no data is requested until you press **Apply**. The range follows the Home Assistant time zone and whole calendar days, so clock changes, a leap day and a year change are handled. A range can cover at most one year (366 days). One year is Companion's own limit, not a Home Assistant restriction: it is kept in one place for the calendar and for both backend period reads, and a 366-day range stays valid when a clock change makes it an hour longer. A longer range is refused with a plain message. The choice is saved per Home Assistant user, per car and per place, so it survives a page refresh and a reopened window, and the Energy tab, the Costs tab, the Overview, the Control Center's Energy history and the All sessions statistics each remember their own. Choosing a preset keeps the last dates you applied and **Custom** opens them again. Two saves at the same time cannot overwrite each other, and a range that arrives late never replaces the period you just chose. The Control Center's period charts use one column per day up to 45 days, per week up to 120 and per month beyond, so a one-year range stays readable and its totals are unchanged.
 
 ### Chart navigation
 
-Pinch with two fingers to zoom the Energy history, energy-delivery and charging-curve time axes. Move both fingers together to pan while zoomed, and use the small reset icon to show the full range. Ctrl/Command + mouse wheel also zooms. One finger inspects readings; zooming changes the view without changing saved data or period totals.
+Pinch with two fingers to zoom the Energy history, energy-delivery and charging-curve time axes. While zoomed, drag with one finger (or hold the left mouse button and drag) to move, and use the small reset icon to show the full range. Ctrl/Command + mouse wheel also zooms. A tap inspects a reading; zooming changes the view without changing saved data or period totals.
 
 Live notification activity combines each start/end lifecycle into one entry. Expand its details to inspect triggering openings/unlocked state, captured sensor values and report times, and the end reason. “Only when parked” counts the car as parked when its odometer has stayed the same for **Count as parked after** (6 minutes by default, 1–60 minutes); it does not confirm gear P. A long stop or delayed API reports may therefore qualify. Without an odometer, engine/power status is used. Historical entries cannot recover trigger evidence that was never recorded.
 
@@ -483,7 +486,7 @@ absent, so an upgraded profile needs no migration for a new key. The table is co
 | `info_order` | ["odometer","outside_temp","inside_temp","humidity","fu… |
 | `location_on` | off |
 | `location_entity` | "" |
-| `location_mode` | "expand" |
+| `location_mode` | "expand" (also "embed", "popup", "hero", "trips") |
 | `location_hide` | off |
 | `info_custom` | [] |
 | `entities` | {} |

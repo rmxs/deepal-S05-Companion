@@ -159,6 +159,35 @@ def recipients(config):
     return out
 
 
+async def tell(engine, rule, title, message, *, group, tag=None, notifier=None):
+    """One message to the phones of the alerts, and its row in Activity. Shared by the Charger limit and Departure, which
+    have no phones or quiet hours of their own. rule: {"id", "name", "severity", "data"}; engine: the notification engine or None."""
+    deliveries, critical = [], rule["severity"] == "critical"
+    if engine is not None and engine.config.get("enabled", True):
+        send = notifier or engine.send_to_recipient
+        payload = {"title": title, "message": message, "data": {**rule["data"], "group": group, **({"tag": tag} if tag else {})}}
+        # Quiet hours of the alerts: the message still goes out (the stop already happened), but passive and without sound. A failure stays loud.
+        quiet = getattr(engine, "limit_quiet", None)
+        if not critical and callable(quiet) and quiet():
+            apply_silent(payload["data"])
+        for device in recipients(engine.config):
+            try:
+                await send(device, payload)
+                deliveries.append({"device": device, "status": "accepted"})
+            except Exception as exc:  # noqa: BLE001
+                deliveries.append({"device": device, "status": "error", "error": str(exc)[:200]})
+    if engine is not None and hasattr(engine, "record"):
+        status = "error" if critical else ("sent" if deliveries else rule["id"])
+        details = {"title": title, "message": message}
+        if deliveries:
+            details["deliveries"] = deliveries
+        try:
+            await engine.record(rule, status, **details)
+            await engine.persist()
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("%s activity could not be recorded", rule["name"])
+
+
 # -- discovery (pure: easy to test without Home Assistant) -------------------------------------------------------------
 def classify(entries):
     """entries: [{"entity_id", "name", "device_class"}] of one charger device -> the best stop control, its direction,
@@ -544,6 +573,7 @@ class ChargerLimit:
         self.stopped = False
         self._guess = None
         self._testing = False      # a 'Test stop' is running
+        self._resuming = 0         # 'Charge anyway' was pressed and waits for the lock: a stop in progress gives way
         self._stopping = False     # a real stop is being sent and confirmed (retries and the extra watch included)
         self._test_task = None
 
@@ -978,7 +1008,9 @@ class ChargerLimit:
         return "waiting"
 
     async def _tick_cb(self, _now=None):
-        await self.evaluate()
+        if self.stopped:
+            return
+        self._spawn(self.evaluate())  # a task of ours, so stop() cancels it like the ones of _changed
 
     async def _changed(self, _event):
         if self.stopped:
@@ -986,6 +1018,8 @@ class ChargerLimit:
         self._spawn(self.evaluate())
 
     async def evaluate(self):
+        if self.stopped:
+            return
         if self.lock.locked():
             self.again = True
             return
@@ -999,6 +1033,8 @@ class ChargerLimit:
                 _LOGGER.exception("Charger limit for %s failed", self.runtime.vehicle)
 
     async def _evaluate(self):
+        if self._resuming:
+            return  # 'Charge anyway' is next: it decides
         cfg, st, now = self.config, self.state, self.clock()
         before = dict(st)
         plugged = self.plugged()
@@ -1085,6 +1121,8 @@ class ChargerLimit:
 
     # -- the charger
     async def send(self, stop, config=None):
+        if self.stopped:
+            raise ValueError("Companion has stopped")  # unloaded: the next start releases what is still engaged
         cfg = config or self.config
         domain = cfg["control"].split(".")[0]
         if domain == "select":
@@ -1129,6 +1167,20 @@ class ChargerLimit:
         finally:
             self._stopping = False
 
+    def _give_way(self):
+        """A stop in progress ends now: 'Charge anyway' was pressed, or Companion was unloaded."""
+        return self.stopped or (self._stopping and self._resuming > 0)
+
+    async def _pause(self, seconds):
+        """Wait in short steps, so a stop can give way."""
+        end = self.clock() + seconds
+        while self.clock() < end and not self._give_way():
+            await self.sleep(min(POLL, end - self.clock()))
+
+    def _cancelled(self, record):
+        """The stop gave way. It stays 'engaged': the command may still arrive, so whoever is next releases the charger."""
+        record.update(finished=self.clock(), result="cancelled")
+
     async def _stop_charging(self, target):
         st = self.state
         record = self._record(target)
@@ -1140,11 +1192,16 @@ class ChargerLimit:
             if await self._try_stop(record, attempt):
                 await self._stop_done(target, record, "stopped")
                 return
+            if self._give_way():
+                return self._cancelled(record)
             if self.control_state() is False:  # confirmed not stopped: nothing is engaged any more
                 st["engaged"] = False
                 await self.persist()
             if attempt < MAX_ATTEMPTS:
-                await self.sleep(RETRY_DELAY)
+                await self._pause(RETRY_DELAY)
+                if self._give_way():
+                    st["engaged"] = not self.stopped  # 'Charge anyway' releases it: a late stop may still arrive
+                    return self._cancelled(record)
         # a slow charger or power sensor: keep watching a while longer, without sending again
         st.update(engaged=True, engaged_target=target, expect_until=self.clock() + WATCH_MORE + EXPECT)
         await self.persist()
@@ -1154,6 +1211,8 @@ class ChargerLimit:
             st["expect_until"] = self.clock() + EXPECT
             await self._stop_done(target, record, "stopped_after_wait")
             return
+        if self._give_way():
+            return self._cancelled(record)
         record["watch"]["until"] = self.clock()
         key, args, short = self._why(self.sample(), record["tries"][-1]["error"])
         record.update(finished=self.clock(), result="failed", reason={"key": key, "args": args}, reason_text=key.format(*args), check=short)
@@ -1204,7 +1263,7 @@ class ChargerLimit:
                 self._keep(samples, self.sample())
             if self.reads_stopped():
                 return True
-            if self.clock() >= deadline:
+            if self.clock() >= deadline or self._give_way():
                 return False
             await self.sleep(POLL)
 
@@ -1286,14 +1345,15 @@ class ChargerLimit:
         return {"config": deepcopy(self.config), "phase": self.phase(), "target": self.target(),
                 "state": {k: deepcopy(st.get(k)) for k in keys}, "last_attempt": deepcopy(st.get("last_attempt"))}
 
-    async def release(self, reason, *, quiet=False, config=None):
+    async def release(self, reason, *, quiet=False, config=None, sure=False):
         """Put the control back to 'charging allowed'. Only ever called for a stop that Companion engaged (or a pending one).
-        If the control cannot be confirmed as released, it is kept as 'release pending' and tried again on every check."""
+        If the control cannot be confirmed as released, it is kept as 'release pending' and tried again on every check.
+        sure: send the command even when the control already reads 'charging allowed' (a stop may still be on its way)."""
         st, cfg = self.state, config or self.config
         st["expect_until"] = self.clock() + EXPECT
         st["engaged"] = False
         st["engaged_target"] = None
-        released = await self._release_control(cfg)
+        released = await self._release_control(cfg, sure)
         was_pending = st["release_pending"]
         st["release_pending"] = not released
         st["release_config"] = None if released else {k: cfg.get(k) for k in ("control", "on_stops", "stop_option", "start_option", "start_button", "power", "status")}
@@ -1306,19 +1366,19 @@ class ChargerLimit:
                                         "mode": "The charger limit is no longer live.",
                                         "settings": "The charger settings changed."}[reason])
 
-    async def _release_control(self, cfg):
+    async def _release_control(self, cfg, sure=False):
         """Send 'charging allowed' and check it. True when the control reads 'charging allowed' (or there is no control).
         A control that cannot be read is not sent to: it stays pending until it reads again."""
         if not cfg.get("control"):
             return True
         if self.command(cfg):
-            return await self._release_command(cfg)
+            return await self._release_command(cfg, sure)
         error = "no answer"
         for attempt in range(1, MAX_ATTEMPTS + 1):
             reading = is_on(self.get(cfg["control"]))
             if reading is None:
                 return False
-            if reading != cfg["on_stops"]:
+            if reading != cfg["on_stops"] and not (sure and attempt == 1):
                 return True
             try:
                 await self.send(False, cfg)
@@ -1332,12 +1392,12 @@ class ChargerLimit:
         _LOGGER.warning("Charger limit could not release %s: %s", cfg["control"], error)
         return False
 
-    async def _release_command(self, cfg):
+    async def _release_command(self, cfg, sure=False):
         """Send the start command and watch the power and status sensors. Start is only ever sent here, for a stop that was engaged.
         When the car is unplugged or full a Start that changes nothing (or errors) is logged once and counts as released."""
         if self.command_missing(cfg):
             return False
-        if self.command_charging(cfg) is True:
+        if self.command_charging(cfg) is True and not sure:
             return True
         error = "no answer"
         for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -1485,14 +1545,21 @@ class ChargerLimit:
         return {"last": view, "block": block, "block_text": TEST_BLOCKED.get(block) if block else None}
 
     async def resume(self):
-        """'Charge anyway': let the charger charge now and leave the limit alone until the next plug-in."""
-        async with self.lock:
-            st = self.state
-            if st["engaged"] or st["release_pending"]:
-                await self.release("resume", quiet=True)
-            # a release that failed again inside "Charge anyway" is still wanted: it keeps being retried (never for a stop the owner made)
-            st.update(manual=True, failed=None, failed_reason=None, reached_since=None, release_wanted=bool(st["release_pending"]))
-            await self.persist()
+        """'Charge anyway': let the charger charge now and leave the limit alone until the next plug-in.
+        A stop that is still being sent or checked gives way at once (it could go on for ten minutes)."""
+        self._resuming += 1
+        try:
+            async with self.lock:
+                st = self.state
+                if st["engaged"] or st["release_pending"]:
+                    record = st.get("last_attempt")
+                    cut = st["engaged"] and isinstance(record, dict) and record.get("result") == "cancelled"
+                    await self.release("resume", quiet=True, sure=cut)
+                # a release that failed again inside "Charge anyway" is still wanted: it keeps being retried (never for a stop the owner made)
+                st.update(manual=True, failed=None, failed_reason=None, reached_since=None, release_wanted=bool(st["release_pending"]))
+                await self.persist()
+        finally:
+            self._resuming -= 1
         return self.snapshot()
 
     # -- messages
@@ -1508,33 +1575,8 @@ class ChargerLimit:
         message = self.tx(PHONE[kind], *(self.tx(a) if isinstance(a, str) else a for a in args))
         self.state["last"] = {"kind": kind, "time": self.clock(), "title": title}
         _LOGGER.info("Charger limit %s: %s", kind, title)
-        engine = getattr(self.runtime, "notifications", None)
-        deliveries = []
-        if engine is not None and engine.config.get("enabled", True):
-            send = self.notifier or engine.send_to_recipient
-            devices = recipients(engine.config)
-            payload = {"title": title, "message": message, "data": {"notification_icon": icon, "group": "deepal_companion_charger"}}
-            # Quiet hours of the alerts: the message still goes out (the stop already happened), but passive and without sound. A failure stays loud.
-            quiet = getattr(engine, "limit_quiet", None)
-            if severity != "critical" and callable(quiet) and quiet():
-                apply_silent(payload["data"])
-            for device in devices:
-                try:
-                    await send(device, payload)
-                    deliveries.append({"device": device, "status": "accepted"})
-                except Exception as exc:  # noqa: BLE001
-                    deliveries.append({"device": device, "status": "error", "error": str(exc)[:200]})
-        if engine is not None and hasattr(engine, "record"):
-            rule = {"id": "charger_limit", "name": "Charger limit", "severity": severity, "data": {"notification_icon": icon}}
-            status = "error" if severity == "critical" else ("sent" if deliveries else "charger_limit")
-            details = {"title": title, "message": message}
-            if deliveries:
-                details["deliveries"] = deliveries
-            try:
-                await engine.record(rule, status, **details)
-                await engine.persist()
-            except Exception:  # noqa: BLE001
-                _LOGGER.exception("Charger limit activity could not be recorded")
+        rule = {"id": "charger_limit", "name": "Charger limit", "severity": severity, "data": {"notification_icon": icon}}
+        await tell(getattr(self.runtime, "notifications", None), rule, title, message, group="deepal_companion_charger", notifier=self.notifier)
 
     # -- the page
     def snapshot(self):

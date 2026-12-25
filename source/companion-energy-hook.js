@@ -1,7 +1,7 @@
       if (hass.companionRequest) {
         const archiveRows = await hass.companionRequest("sessions", {
           start_time: new Date(t0).toISOString(), end_time: new Date(tEnd).toISOString()
-        }).catch(() => []);
+        }).catch(() => { m.chargesUnread = true; return []; }); /* said on the page: missing charges must not look like none */
         const archived = archiveRows.filter(g => g.e - g.s >= MIN_CHG);
         // Preserve older Recorder sessions and prefer canonical backend records on overlap.
         m.chg = [

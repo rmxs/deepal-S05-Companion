@@ -24,6 +24,7 @@ Every run that builds or tests holds validate.lock in the working tree's default
 it; a lock left by a dead process is reclaimed. Each run prints RUN_ID and writes runs/<run_id>/report.json (--run-id names it),
 and rewrites that report after every check, so a timeout, a stop signal or a hard kill keeps the checks that finished (the rest
 are listed NOT_EXECUTED and --failed picks them up).
+The quick checks (registry, generated files, revision) and the build run first; when one of them fails, nothing else starts.
 The lock records pid and process creation time: --lock-status prints AVAILABLE, ACTIVE, STALE (owner gone or pid reused)
 or UNKNOWN (cannot be confirmed: blocked), never waiting; --reclaim-stale-lock removes only a confirmed STALE lock. Never
 poll the lock file in a loop. Ctrl+C, SIGTERM and SIGBREAK stop the tests and release the lock; a hard kill leaves a STALE
@@ -48,6 +49,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 REGISTRY_REL = "scripts/test-registry.json"
@@ -80,7 +82,7 @@ def harness_scan(repo: pathlib.Path, registry: dict) -> tuple[set, dict]:
     """Modes (*_ONLY) the harness reads, and for each referenced test file its routes (mode names or DEFAULT)."""
     text = read(repo, registry["harness"])
     modes = set(re.findall(r"process\.env\.([A-Z_]+_ONLY)", text))
-    ref = re.compile(r"(?:require\(['\"]\./|runModule\(page,\s*['\"]|runStandalone\(['\"])([\w.-]+\.cjs)")
+    ref = re.compile(r"(?:require\(['\"]\./|runModule\(page,\s*['\"]|runStandalone\(['\"]|runOnOwnPage\(['\"])([\w.-]+\.cjs)")
     routes: dict[str, set] = {}
     for line in text.splitlines():
         mode = re.search(r"if\s*\(\s*process\.env\.([A-Z_]+_ONLY)\s*\)", line)
@@ -207,6 +209,59 @@ def test_file_texts(repo: pathlib.Path, skip: tuple = ()) -> dict:
 
 
 # --------------------------------------------------------------------------------------------------- registry check
+VACUOUS_RX = re.compile(r"\.length\s*>=\s*0(?![.\d])|\|\|\s*true\s*[,)]")
+
+
+def coverage_claims(repo: pathlib.Path, registry: dict, routes: dict) -> list[str]:
+    """A check that is left out because another one runs its file must really be run by that other one."""
+    known, problems = by_id(registry), []
+    for t in registry["tests"]:
+        cover = known.get(t.get("covered_by") or "")
+        if not cover or t.get("kind") in ("browser_mode", "python_module", "python_suite"):
+            continue
+        for arg in t.get("cmd") or []:
+            if not arg.startswith("tests/") or arg in (cover.get("cmd") or []):
+                continue
+            if any(a.startswith("scripts/") and arg in _file_text(repo / a, "replace") for a in cover.get("cmd") or []):
+                continue  # the covering script starts it itself (scripts/build.cjs)
+            where = routes.get(arg.split("/")[-1], set())
+            wanted = "DEFAULT" if cover["kind"] == "browser_harness" else cover.get("mode")
+            if wanted not in where:
+                problems.append(f"{t['id']} says {cover['id']} runs it, but that run never starts {arg}")
+    return problems
+
+
+def python_class_problems(path: pathlib.Path) -> list[str]:
+    """Two test classes with one name (the second hides the first) and a class that inherits, and so repeats, tests."""
+    try:
+        tree = ast.parse(_file_text(path, "replace"))
+    except SyntaxError as error:
+        return [f"tests/{path.name}: cannot be parsed ({error.msg})"]
+    classes, problems = [n for n in tree.body if isinstance(n, ast.ClassDef)], []
+    names = collections.Counter(c.name for c in classes)
+    problems += [f"tests/{path.name}: class {n} is defined {count} times, so only the last one runs" for n, count in names.items() if count > 1]
+    own = {c.name for c in classes if any(isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef)) and x.name.startswith("test") for x in c.body)}
+    imported = {a.asname or a.name for n in tree.body if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("test_") for a in n.names}
+    for c in classes:
+        for base in c.bases:
+            if isinstance(base, ast.Name) and (base.id in own or base.id in imported):
+                problems.append(f"tests/{path.name}: class {c.name} inherits the tests of {base.id} and runs them again; move the shared setup to a class without tests")
+    return problems
+
+
+def vacuous_conditions(path: pathlib.Path) -> list[str]:
+    """Conditions that can never be false, such as `x.length >= 0` or `|| true`."""
+    return [f"tests/{path.name}:{n}: this condition can never fail: {m.group(0).strip()}"
+            for n, line in enumerate(_file_text(path, "replace").splitlines(), 1) for m in VACUOUS_RX.finditer(line)]
+
+
+def unmapped_files(repo: pathlib.Path, registry: dict) -> list[str]:
+    """Files of tests/ and scripts/ that no area rule names: a change to one would select every check."""
+    areas = [re.compile(a["pattern"]) for a in registry.get("areas", [])]
+    files = [p for p in (repo / "tests").rglob("*") if p.is_file()] + [p for p in (repo / "scripts").glob("*") if p.is_file()]
+    return sorted(rel for rel in (p.relative_to(repo).as_posix() for p in files) if not any(rx.search(rel) for rx in areas))
+
+
 def check_registry(repo: pathlib.Path, registry: dict) -> list[str]:
     """Every problem that would let a test go unrun or a command run wrongly. Empty list = complete."""
     problems = []
@@ -287,6 +342,17 @@ def check_registry(repo: pathlib.Path, registry: dict) -> list[str]:
             mode_only = [m for m, where in routes.items() if t["mode"] in where and "DEFAULT" not in where]
             if mode_only:
                 problems.append(f"{t['id']} claims default coverage but these modules run only in modes: {mode_only}")
+    problems += coverage_claims(repo, registry, routes)
+    for path in sorted((repo / "tests").glob("test_*.py")):
+        problems += python_class_problems(path)
+    for path in sorted((repo / "tests").glob("*.cjs")):
+        problems += vacuous_conditions(path)
+    problems += [f"no area rule names {rel}: say in \"areas\" which checks a change to it needs" for rel in unmapped_files(repo, registry)]
+    shared = set(registry.get("groups", {}).get("frontend_all", []))
+    for t in tests:
+        if shared and t.get("mandatory") and t.get("scope") == "local" and t.get("kind") in ("node", "browser_harness", "browser_mode", "browser_standalone") \
+                and t["id"] not in shared | {i for g in ("build_tooling", "test_harness") for i in registry["groups"].get(g, [])}:
+            problems.append(f"{t['id']} is mandatory but not in the group frontend_all, so a shared frontend change would not run it")
     problems += component_problems(repo, registry)
     # CI workflow and package.json.
     problems += check_ci(repo, registry)
@@ -540,7 +606,7 @@ def snapshot_create(repo: pathlib.Path, registry: dict, output: pathlib.Path, na
     texts = {}
     comp_files = [r for c in (registry.get("components") or {}).values() if isinstance(c, dict)
                   for r in (c.get("sources") or []) + (c.get("generated") or [])]
-    for rel in list((registry.get("visual_classification") or {}).get("files", {})) + comp_files:
+    for rel in list((registry.get("visual_classification") or {}).get("files", {})) + comp_files + [CONST_REL]:
         try:
             texts[rel] = (repo / rel).read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError):
@@ -563,6 +629,10 @@ def snapshot_changes(repo: pathlib.Path, registry: dict, output: pathlib.Path, n
         visual = visual_change(repo, registry, snap, old, new, change)
         if visual:
             change["classification"] = visual
+        base_const = (snap.get("texts") or {}).get(CONST_REL)
+        if change["path"] == CONST_REL and change["change"] == "modified" and base_const is not None \
+                and hashlib.sha256(base_const.encode("utf-8")).hexdigest() == old.get(CONST_REL) and constants_id(base_const) == current_constants(repo):
+            change["classification"] = "REVISION_ONLY"
     generated_provenance(repo, registry, snap, old, new, changes)
     return changes
 
@@ -770,6 +840,7 @@ class Plan:
         self.escalations = []      # why a focused selection grew into a broad one (each needs an explicit --escalate reason)
         self.escalated_by = None   # the owner's reason, when one was given
         self.registry_changed = False
+        self.constants_validated = False  # every check already passed with the present const.py, apart from its revision line
 
     def add(self, tid: str, reason: str):
         self.ids.add(tid)
@@ -801,6 +872,23 @@ def resolve_test_file(rel: str, registry: dict, routes: dict) -> list[str]:
     return ids
 
 
+def naming_test_ids(rel: str, registry: dict, routes: dict, texts: dict) -> list[str]:
+    """Test ids of every test file that names this helper or data file, directly or through another helper."""
+    ids, seen, stack = [], {rel}, [rel]
+    while stack:
+        name = stack.pop().split("/")[-1]
+        rx = re.compile(r"(?<![\w-])" + re.escape(name.removesuffix(".py")) + r"(?![\w-])")  # Python imports drop the ending
+        for test_rel, text in texts.items():
+            if test_rel in seen or not rx.search(text):
+                continue
+            seen.add(test_rel)
+            found = resolve_test_file(test_rel, registry, routes)
+            ids += found
+            if not found or not test_rel.split("/")[-1].startswith("test_"):
+                stack.append(test_rel)
+    return sorted(set(ids))
+
+
 def frontend_importers(repo: pathlib.Path) -> dict:
     """Frontend file (path from the repository root) -> every frontend file that imports it, directly or not.
     Reads static imports and dynamic import("./x.js?...") calls between files in the frontend folder."""
@@ -826,6 +914,31 @@ def frontend_importers(repo: pathlib.Path) -> dict:
                     stack.append(importer)
         closed[start] = seen
     return closed
+
+
+CONST_REL = "custom_components/deepal_companion/const.py"
+
+
+def constants_id(text: str) -> str:
+    """Fingerprint of const.py without its FRONTEND_REVISION line."""
+    return hashlib.sha256("\n".join(l for l in text.splitlines() if not l.startswith("FRONTEND_REVISION = ")).encode("utf-8")).hexdigest()[:16]
+
+
+def current_constants(repo: pathlib.Path) -> str | None:
+    try:
+        return constants_id((repo / CONST_REL).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def constants_validated(repo: pathlib.Path, registry: dict, ledger: dict) -> bool:
+    """True when every check a constants change selects has already passed with these same constants (all but the revision)."""
+    now, passed = current_constants(repo), ledger.get("passed", {})
+    if not now:
+        return False
+    kinds, suite = {t["id"]: t["kind"] for t in registry["tests"]}, registry.get("affected_python_suite", "py_unittest")
+    same = lambda tid: (passed.get(tid) or {}).get("const") == now
+    return all(same(tid) or (tid == "py_unittest" and same(suite)) for tid in full_ids(registry) if kinds[tid] not in NEVER_REUSED)
 
 
 def revision_only_change(repo: pathlib.Path, rel: str) -> bool:
@@ -856,8 +969,18 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
     harness = set(registry.get("shared_harness", []))     # test helpers every browser mode loads: only a direct name counts
     high_backend = registry.get("high_risk_backend", [])
     # The whole-suite escalation of --affected: py_backend leaves out the local tooling tests (python_tooling_tests), which
-    # their own files select. --full, --release, --backend, "full" areas and fallbacks keep py_unittest.
+    # their own files select. --full, --release and --backend keep py_unittest; so does "every check" of an affected run
+    # when a development tool or a dependency changed (python_tooling_areas).
     suite = registry.get("affected_python_suite", "py_unittest")
+    tool_areas = set(registry.get("python_tooling_areas", []))
+    tools_changed = any(a["area"] in tool_areas for c in changes for a in [next((a for rx, a in areas if rx.search(c["path"])), {"area": ""})]
+                        if c.get("source") != "ignored")
+
+    def every_check() -> list[str]:
+        """Every mandatory check. The Python tests of the development tools are left out when no tool or dependency changed."""
+        keep = plan.mode != "affected" or tools_changed
+        return [suite if tid == "py_unittest" and not keep else tid for tid in full_ids(registry)]
+
     plan.changes = changes
     if plan.mode == "affected" and registry.get("components"):
         problems = component_problems(repo, registry)
@@ -946,7 +1069,7 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
             plan.escalations.append(f"{rel} is not mapped to any test area")
             plan.raise_risk("high")
             plan.areas.append({"path": rel, "area": "unknown", "risk": "high"})
-            for tid in full_ids(registry):
+            for tid in every_check():
                 plan.add(tid, f"fallback: {rel} is not mapped to any test area")
             continue
         risk = area["risk"]
@@ -966,7 +1089,8 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
             for tid in groups.get("frontend_all", []):
                 plan.add(tid, f"{rel} is shared frontend infrastructure")
         directives = area["select"]
-        if area["area"] == "version_and_constants" and revision_only_change(repo, rel):
+        if area["area"] == "version_and_constants" and (revision_only_change(repo, rel) or rel == CONST_REL and change.get("change") != "deleted" and (
+                change.get("classification") == "REVISION_ONLY" or plan.constants_validated)):
             # Only FRONTEND_REVISION moved (the cache-busting number): the build rewrites the served URLs and the
             # frontend checks run; the backend, tooling and release checks cannot be affected by it.
             area = dict(area, area="frontend_revision", risk="medium", requires_build=True)
@@ -985,7 +1109,7 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
         for directive in directives:
             if directive == "full":
                 plan.escalations.append(f"{rel} ({area['area']}) affects every check")
-                for tid in full_ids(registry):
+                for tid in every_check():
                     plan.add(tid, f"{rel} ({area['area']}) affects every check")
             elif directive == "ci_only":
                 for tid in ci_only_ids(registry):
@@ -1034,12 +1158,24 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
                                 seen.add(n)
                                 stack.append(n)
                     ids += ["py:" + n for n in sorted(seen)]
+                if not ids and (repo / rel).exists():
+                    ids = [i for i in naming_test_ids(rel, registry, routes, texts) if i in tests]  # a helper: the tests that load it
                 if not ids:
                     risk = "high"
                     record["escalated"] = "test file with no known route"
-                    ids = list(full_ids(registry))
+                    ids = every_check()
                 for tid in ids:
                     plan.add(tid, f"{rel} is part of this test")
+            elif directive == "naming_tests":
+                # A data file of the tests: the tests that name it. One that no test names keeps the broad fallback.
+                ids = [i for i in naming_test_ids(rel, registry, routes, texts) if i in tests]
+                if not ids:
+                    risk = "high"
+                    record["escalated"] = "no test names this file"
+                    plan.escalations.append(f"{rel}: no test names it")
+                    ids = every_check()
+                for tid in ids:
+                    plan.add(tid, f"{rel} is read by this test")
             elif directive == "referencing_tests":
                 names = {rel.split("/")[-1].removesuffix(".gz")}
                 if rel.startswith("source/"):
@@ -1059,7 +1195,8 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
                     # a helper every browser mode loads (the harness) counts only when it names the changed file itself
                     hits = sorted(n for n, rx in (own if plan.level == "focused" and test_rel in harness else patterns).items() if rx.search(text))
                     if hits:
-                        for tid in resolve_test_file(test_rel, registry, routes):
+                        # a helper has no command of its own: the tests that load it
+                        for tid in resolve_test_file(test_rel, registry, routes) or naming_test_ids(test_rel, registry, routes, texts):
                             if tid in parents:
                                 continue  # covered by this file's declared focus groups
                             plan.add(tid, f"{test_rel} names {hits[:4]}")
@@ -1444,13 +1581,15 @@ def _drop_guard(handle):
     handle.close()  # closing also releases the POSIX lock
 
 
-def reclaim_lock(path: pathlib.Path, raw: str, tag: str) -> str:
+def reclaim_lock(path: pathlib.Path, raw: str, tag: str, stopped: list | None = None) -> str:
     """Remove a lock judged stale from the text (and file identity) `raw` came from, race-safely. Only one reclaimer at a time
     (the guard); under it the lock is read again and deleted only if it is still the judged file, so a lock another run created
     after the judgement is never touched and the lock name is never free while a live lock exists (an earlier design moved the
     file aside and put it back, which let a third run take the name and two runs held the lock). A stale lock's creator is gone,
     so nothing else can change it meanwhile. Returns reclaimed | gone (already removed) | lost (a new holder took it, another
-    reclaimer is active, or it is in use). Touches nothing but the lock file (and the empty guard file)."""
+    reclaimer is active, or it is in use). The test process the dead run left behind is stopped (its pid is added to `stopped`)
+    before the lock name is free: afterwards the child record could already name the next run's live test process. Touches
+    nothing but the lock file, that child record and the empty guard file."""
     guard = _take_guard(path)
     if guard is None:
         return "lost"
@@ -1467,6 +1606,9 @@ def reclaim_lock(path: pathlib.Path, raw: str, tag: str) -> str:
         stamp = getattr(raw, "stamp", None)
         if text_now != raw or (stamp is not None and stamp_now != stamp):
             return "lost"
+        orphan = stop_orphan_child(path)
+        if orphan and stopped is not None:
+            stopped.append(orphan)
         try:
             path.unlink()
         except FileNotFoundError:
@@ -1497,14 +1639,14 @@ def acquire_lock(output: pathlib.Path, run_id: str, argv: list, alive=pid_alive,
             if state != "STALE" or raw is None:
                 raise UsageError(f"another validation run holds the lock ({state}: {reason}); run_id {holder.get('run_id', '?')}\n"
                                  + lock_report(path, state, holder, reason))
-            outcome = reclaim_lock(path, raw, run_id)
+            stopped = []
+            outcome = reclaim_lock(path, raw, run_id, stopped)
             if outcome == "lost":
                 raise UsageError(f"another validation run took the lock {path} at the same moment; read its result "
                                  "(python scripts/validate.py --lock-status)")
             if outcome == "reclaimed":
-                stopped = stop_orphan_child(path)
                 note = (f"reclaimed a stale validation lock from run_id {holder.get('run_id', 'unknown')} ({reason})"
-                        + (f" and stopped the test process that run left behind (pid {stopped})" if stopped else ""))
+                        + (f" and stopped the test process that run left behind (pid {stopped[0]})" if stopped else ""))
             continue
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump({"pid": os.getpid(), "pid_created": identity(os.getpid()), "run_id": run_id,
@@ -1520,11 +1662,11 @@ def release_lock(output: pathlib.Path, run_id: str, name: str = LOCK_NAME):
     except (OSError, ValueError):
         return False
     if isinstance(holder, dict) and holder.get("run_id") == run_id and holder.get("pid") == os.getpid():
-        path.unlink(missing_ok=True)
-        try:
+        try:  # before the lock: once the name is free this record may already belong to the next run
             path.with_name(path.name + CHILD_SUFFIX).unlink(missing_ok=True)
         except OSError:
             pass
+        path.unlink(missing_ok=True)
         return True
     return False
 
@@ -1564,9 +1706,16 @@ def _clear_child(env: dict):
 
 
 def stop_orphan_child(lock_path: pathlib.Path) -> int | None:
-    """Stop the test process an interrupted run left behind. Only a process whose recorded pid AND creation time still
-    match is stopped, so a recycled pid is never touched; nothing else is ever signalled."""
-    info_path = lock_path.with_name(lock_path.name + CHILD_SUFFIX)
+    """Stop the test processes an interrupted run left behind (one record for the checks in order, one for each check that
+    ran at the same time). Returns the first pid that was stopped."""
+    records = [lock_path.with_name(lock_path.name + CHILD_SUFFIX), *sorted(lock_path.parent.glob(lock_path.name + ".*" + CHILD_SUFFIX))]
+    stopped = [_stop_recorded(path) for path in records]
+    return next((pid for pid in stopped if pid), None)
+
+
+def _stop_recorded(info_path: pathlib.Path) -> int | None:
+    """Only a process whose recorded pid AND creation time still match is stopped, so a recycled pid is never touched;
+    nothing else is ever signalled."""
     try:
         info = json.loads(info_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1593,6 +1742,9 @@ def stop_orphan_child(lock_path: pathlib.Path) -> int | None:
             pass
 
 
+_RUNNING: set = set()  # the test processes of this run that are alive now
+
+
 def subprocess_runner(args: list, cwd: pathlib.Path, env: dict, timeout: int, log: pathlib.Path) -> dict:
     """Runs one command; never raises for test failures. Returns rc (None on timeout or launch failure) and output.
     On timeout the whole process tree is stopped, so child processes cannot keep the run waiting."""
@@ -1605,6 +1757,7 @@ def subprocess_runner(args: list, cwd: pathlib.Path, env: dict, timeout: int, lo
         log.write_text("", encoding="utf-8")
         return {"rc": None, "output": "", "error": f"could not start: {error}", "launch_failed": True,
                 "ms": round((time.perf_counter() - start) * 1000)}
+    _RUNNING.add(proc)
     _note_child(env, proc.pid)
     try:
         try:
@@ -1621,6 +1774,7 @@ def subprocess_runner(args: list, cwd: pathlib.Path, env: dict, timeout: int, lo
             kill_tree(proc)
             raise
     finally:
+        _RUNNING.discard(proc)
         _clear_child(env)
     result["output"] = (out or b"").decode("utf-8", "replace") + (err or b"").decode("utf-8", "replace")
     result["ms"] = round((time.perf_counter() - start) * 1000)
@@ -1779,6 +1933,8 @@ def reusable_results(repo: pathlib.Path, registry: dict, entries: list[dict], le
         affected, reason = set(), None
         if changes:
             plan = Plan("affected")
+            constants = current_constants(repo)
+            plan.constants_validated = constants is not None and all(rec.get("const") == constants for _, rec in members)
             try:
                 select(repo, registry, changes, plan)
             except Exception as error:  # an unclear selection is never evidence
@@ -1835,14 +1991,14 @@ def record_passes(repo: pathlib.Path, registry: dict, entries: list[dict], resul
         outputs_note = f"{len(ignored)} git-ignored output file(s) written by the tests are left out of the fingerprints"
     else:
         outputs_note = None
-    sid, env = files_id(start), environment_key(repo, registry)
+    sid, env, constants = files_id(start), environment_key(repo, registry), current_constants(repo)
     stored = 0
     for r in results:
         test = tests.get(r["id"])
         if not test or r["status"] != "PASSED" or r.get("reused") or test["kind"] in NEVER_REUSED or test["scope"] != "local":
             continue
         ledger["snapshots"][sid] = start
-        ledger["passed"][r["id"]] = {"snap": sid, "def": definition_hash(test), "env": env, "run_id": run_id,
+        ledger["passed"][r["id"]] = {"snap": sid, "def": definition_hash(test), "env": env, "run_id": run_id, "const": constants,
                                     "duration_ms": r.get("duration_ms") or 0, "count": r.get("count"),
                                     "at": _dt.datetime.now().isoformat(timespec="seconds")}
         stored += 1
@@ -1850,102 +2006,273 @@ def record_passes(repo: pathlib.Path, registry: dict, entries: list[dict], resul
 
 
 
+# ------------------------------------------------------------------------------------- checks at the same time
+# The few long checks in the registry's "parallel_checks" run beside the others, which keep running one by one. They
+# start after the build, because only the build writes files that other checks read. The safeguards: too little free
+# memory means one by one; a check gets twice its time limit while others run; and a check that fails while others run
+# is repeated alone at the end, and only that second result counts (the report names it). Full and release runs and
+# --one-at-a-time never do this.
+PARALLEL_MEMORY_GB = 1.5  # free memory wanted for each check that runs beside the others
+PARALLEL_SLACK = 2
+QUICK_KINDS = ("internal", "build")  # run first; a failure among them stops the run
+REPEATED = ("FAILED", "UNVERIFIED", "BLOCKED")  # BLOCKED: the program could not be started, for example for lack of memory
+
+
+def free_memory_gb() -> float | None:
+    """Free physical memory, or None when it cannot be told."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                    (name, ctypes.c_ulonglong) for name in ("total", "free", "page_total", "page_free", "virtual_total", "virtual_free", "extended")]
+
+            status = Status(length=ctypes.sizeof(Status))
+            return status.free / 2 ** 30 if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+        found = re.search(r"MemAvailable:\s+(\d+) kB", pathlib.Path("/proc/meminfo").read_text(encoding="ascii"))
+        return int(found[1]) / 2 ** 20 if found else None
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
+class SideChecks:
+    """The checks that run beside the others, each in its own thread. Only the main thread prints and writes reports."""
+
+    def __init__(self, run_one):
+        self.run_one, self.threads, self.found = run_one, {}, {}
+
+    def start(self, test: dict):
+        def work():
+            try:
+                self.found[test["id"]] = self.run_one(test, True)
+            except BaseException as error:  # a thread must always leave a result; the check is then repeated alone
+                self.found[test["id"]] = {"status": "FAILED", "detail": f"the check could not run: {type(error).__name__}: {error}"}
+        thread = threading.Thread(target=work, name="check-" + test["id"], daemon=True)
+        thread.start()
+        self.threads[test["id"]] = thread
+
+    def busy(self) -> bool:
+        return any(thread.is_alive() for thread in self.threads.values())
+
+    def finished(self) -> list:
+        """[(id, result)] of the checks that ended since the last call."""
+        ended = [tid for tid, thread in self.threads.items() if not thread.is_alive()]
+        for tid in ended:
+            del self.threads[tid]
+        return [(tid, self.found.pop(tid)) for tid in ended]
+
+    def stop(self):
+        """The run was interrupted: stop what still runs, and wait until nothing is left."""
+        until = time.monotonic() + 30
+        while self.busy() and time.monotonic() < until:
+            for proc in list(_RUNNING):
+                kill_tree(proc)
+            for thread in self.threads.values():
+                thread.join(0.5)
+
+
 def execute(repo: pathlib.Path, registry: dict, entries: list[dict], run_dir: pathlib.Path, runner=subprocess_runner,
-            progress=None, prior_build: dict | None = None, reuse: dict | None = None) -> list[dict]:
+            progress=None, prior_build: dict | None = None, reuse: dict | None = None, parallel: bool = False) -> list[dict]:
     """Runs the selected checks in order. Prints one line when a check starts and one with its result (with the elapsed
     time and the time the rest of the run needs), and calls progress(results) after every check so the caller can keep a
     partial report. A build whose inputs and outputs are unchanged since a successful prior build (--failed) is reused."""
     ctx = {"python": python_command(repo, registry), "node": shutil.which("node") or "node", "output": str(run_dir), "repo": str(repo)}
     results, build_failed, before_build, build_reused = [], False, None, False
     total, run_started = len(entries), time.perf_counter()
-    for index, test in enumerate(entries, 1):
-        tid, start = test["id"], time.perf_counter()
-        left = sum((e.get("measured_ms") or 15000) for e in entries[index - 1:] if e["scope"] == "local") / 1000
-        print(f"[{index}/{total}] {tid} ... (about {left:.0f} s left in this run)", flush=True)
-        log = run_dir / (re.sub(r"[^\w.-]", "_", tid) + ".log")
-        rec = {"id": tid, "name": test["name"], "kind": test["kind"], "command": None, "exit_code": None, "duration_ms": 0,
-               "status": None, "count": None, "detail": None, "log": None}
 
-        def done():
-            elapsed = time.perf_counter() - run_started
-            took = " (reused)" if rec.get("reused") else f" in {rec['duration_ms'] / 1000:.1f} s"
-            print(f"[{index}/{total}] {tid}: {rec['status']}{took} | elapsed {elapsed:.0f} s", flush=True)
-            results.append(rec)
-            if progress:
-                progress(results)
+    def log_of(tid):
+        return run_dir / (re.sub(r"[^\w.-]", "_", tid) + ".log")
 
-        if test["scope"] == "ci-only":
-            rec.update(status="PENDING_CI", detail="runs only in GitHub Actions; not executed locally")
-            done()
-            continue
-        if test["requires_build"] and build_failed:
-            rec.update(status="BLOCKED", detail="the frontend build failed, so this test did not run")
-            done()
-            continue
-        if reuse and tid in reuse:
-            old = reuse[tid]
-            rec.update(status="PASSED", reused=True, exit_code=0, count=old.get("count"), saved_ms=old.get("duration_ms") or 0,
-                       detail=f"reused: nothing it depends on changed since run {old.get('run_id')} ({old.get('at')})")
-            done()
-            continue
-        if test["kind"] == "build":
-            inputs, outputs = build_inputs_hash(repo), build_outputs_hash(repo)
-            rec.update(build_inputs=inputs, build_outputs=outputs)
-            if (prior_build and prior_build.get("status") == "PASSED" and prior_build.get("build_inputs") == inputs
-                    and prior_build.get("build_outputs") == outputs):
-                build_reused = True
-                rec.update(status="PASSED", reused=True, exit_code=0,
-                           detail=f"reused: the build inputs and outputs are unchanged since run {prior_build.get('run_id') or 'the previous run'}")
-                done()
-                continue
-            before_build = generated_hashes(repo)
-        if test["kind"] == "internal":
-            problems = []
-            if test["internal"] == "registry":
-                problems = check_registry(repo, registry)
-            elif test["internal"] == "gz_match":
-                problems = gz_mismatches(repo)
-            elif test["internal"] == "revision":
-                problems = revision_mismatches(repo)
-            elif test["internal"] == "generated_unchanged":
-                if before_build is None and build_reused:
-                    rec.update(status="PASSED", reused=True,
-                               detail="reused: the build did not run and its outputs are unchanged")
-                    done()
-                    continue
-                if before_build is None:
-                    rec.update(status="NOT_EXECUTED", detail="the build did not run in this batch")
-                    done()
-                    continue
-                after = generated_hashes(repo)
-                problems = [f"{p}: changed by the build (generated files were out of date)" for p in sorted(set(before_build) | set(after))
-                            if before_build.get(p) != after.get(p)]
-                config = [p for p in problems if p.split(":")[0] in registry.get("generated_config", [])]
-                if config:
-                    # The plan skipped backend tests because this config was unchanged; a rerun of the failures alone would too.
-                    problems.append("generated config changed: run --affected again, not --failed")
-            log.write_text("\n".join(problems) + ("\n" if problems else "OK\n"), encoding="utf-8")
-            rec.update(status="FAILED" if problems else "PASSED", detail=excerpt("\n".join(problems)) if problems else None,
-                       count=len(problems), log=str(log), duration_ms=round((time.perf_counter() - start) * 1000))
-            done()
-            continue
+    def blank(test):
+        return {"id": test["id"], "name": test["name"], "kind": test["kind"], "command": None, "exit_code": None, "duration_ms": 0,
+                "status": None, "count": None, "detail": None, "log": None}
+
+    def finish(index, rec):
+        elapsed = time.perf_counter() - run_started
+        took = " (reused)" if rec.get("reused") else f" in {rec['duration_ms'] / 1000:.1f} s"
+        print(f"[{index}/{total}] {rec['id']}: {rec['status']}{took} | elapsed {elapsed:.0f} s", flush=True)
+        results.append(rec)
+        if progress:
+            progress(results)
+
+    def run_one(test, beside=False):
+        """Run one command and judge it. `beside`: other checks run at the same time."""
         args = [expand(a, ctx) for a in test["cmd"]]
         env = dict(os.environ)
         env.update({k: expand(v, ctx) for k, v in test.get("env", {}).items()})
         if args[0] == "node" and not shutil.which("node"):
-            rec.update(command=args, status="BLOCKED", detail="node is not on PATH")
-            build_failed |= test["kind"] == "build"
-            done()
-            continue
-        run = runner(args, repo / test.get("cwd", "."), env, int(test["timeout_s"]), log)
+            return {"command": args, "status": "BLOCKED", "detail": "node is not on PATH"}
+        if test["id"] in side_ids and env.get(CHILD_ENV):  # its own record, next to the one of the checks in order
+            env[CHILD_ENV] = env[CHILD_ENV][:-len(CHILD_SUFFIX)] + "." + re.sub(r"\W", "_", test["id"]) + CHILD_SUFFIX
+        log = log_of(test["id"])
+        run = runner(args, repo / test.get("cwd", "."), env, int(test["timeout_s"]) * (PARALLEL_SLACK if beside else 1), log)
         status, detail, count = judge(test, run)
-        rec.update(command=args, exit_code=run["rc"], duration_ms=run["ms"], status=status, count=count, log=str(log),
-                   detail=(detail + ("\n" + excerpt(run["output"]) if status != "PASSED" and run["output"] else "")) if detail else None)
-        if test["kind"] == "build":
-            rec["build_outputs"] = build_outputs_hash(repo)
-        if test["kind"] == "build" and status != "PASSED":
-            build_failed = True
-        done()
+        return {"command": args, "exit_code": run["rc"], "duration_ms": run["ms"], "status": status, "count": count, "log": str(log),
+                "detail": (detail + ("\n" + excerpt(run["output"]) if status != "PASSED" and run["output"] else "")) if detail else None}
+
+    side_ids, prepared, again, stopped_by = set(), True, [], []
+    # The quick checks of the tree and the build come first: nothing else runs while files are written, and a mistake
+    # they find stops the run before the long checks start.
+    first = [e for e in entries if e["kind"] in QUICK_KINDS]
+    entries = first + [e for e in entries if e["kind"] not in QUICK_KINDS]
+    if parallel:
+        wanted = [e for e in entries if e["id"] in registry.get("parallel_checks", []) and e["scope"] == "local" and e["id"] not in (reuse or {})]
+        others = [e for e in entries if e not in first and e not in wanted and e["scope"] == "local" and e["id"] not in (reuse or {})]
+        if wanted and len(wanted) + len(others) > 1:
+            side_ids, prepared = {e["id"] for e in wanted}, False
+    places = {e["id"]: number for number, e in enumerate(entries, 1)}
+    sides = SideChecks(run_one)
+
+    def collect():
+        for tid, found in sides.finished():
+            rec = blank(by_id(registry)[tid])
+            rec.update(found)
+            if rec["status"] in REPEATED:
+                again.append((by_id(registry)[tid], rec))
+            finish(places[tid], rec)
+
+    def begin():
+        """Start the long checks beside the others, as many as the free memory allows; the rest run in order."""
+        free, started = free_memory_gb(), 0
+        for test in [e for e in entries if e["id"] in side_ids]:
+            if build_failed and test["requires_build"]:
+                side_ids.discard(test["id"])
+            elif free is None or free < PARALLEL_MEMORY_GB * (started + 1):
+                side_ids.discard(test["id"])
+                print(f"note: {test['id']} runs in order: not enough free memory to run it beside the others", flush=True)
+            else:
+                sides.start(test)
+                started += 1
+                print(f"[{places[test['id']]}/{total}] {test['id']} ... runs beside the others", flush=True)
+
+    def in_order():
+        nonlocal build_failed, before_build, build_reused, prepared
+        for index, test in enumerate(entries, 1):
+            tid, start = test["id"], time.perf_counter()
+            if test["kind"] not in QUICK_KINDS and not stopped_by:
+                stopped_by.extend(r["id"] for r in results if r["kind"] in QUICK_KINDS and r["status"] == "FAILED")
+                if stopped_by:
+                    prepared = True
+                    side_ids.clear()
+                    print(f"STOPPED: {', '.join(stopped_by)} failed, so the remaining checks do not start; fix it, then run --failed", flush=True)
+            if not prepared and test["kind"] not in QUICK_KINDS:
+                prepared = True
+                begin()
+            if prepared and tid in side_ids:
+                continue  # reported when it ends
+            left = sum((e.get("measured_ms") or 15000) for e in entries[index - 1:] if e["scope"] == "local" and e["id"] not in side_ids) / 1000
+            print(f"[{index}/{total}] {tid} ... (about {left:.0f} s left in this run)", flush=True)
+            log, rec = log_of(tid), blank(test)
+
+            def done():
+                finish(index, rec)
+                collect()
+
+            if test["scope"] == "ci-only":
+                rec.update(status="PENDING_CI", detail="runs only in GitHub Actions; not executed locally")
+                done()
+                continue
+            if test["requires_build"] and build_failed:
+                rec.update(status="BLOCKED", detail="the frontend build failed, so this test did not run")
+                done()
+                continue
+            if reuse and tid in reuse:
+                old = reuse[tid]
+                rec.update(status="PASSED", reused=True, exit_code=0, count=old.get("count"), saved_ms=old.get("duration_ms") or 0,
+                           detail=f"reused: nothing it depends on changed since run {old.get('run_id')} ({old.get('at')})")
+                done()
+                continue
+            if stopped_by:
+                rec.update(status="NOT_EXECUTED", detail=f"not started: {', '.join(stopped_by)} failed first")
+                done()
+                continue
+            if test["kind"] == "build":
+                inputs, outputs = build_inputs_hash(repo), build_outputs_hash(repo)
+                rec.update(build_inputs=inputs, build_outputs=outputs)
+                if (prior_build and prior_build.get("status") == "PASSED" and prior_build.get("build_inputs") == inputs
+                        and prior_build.get("build_outputs") == outputs):
+                    build_reused = True
+                    rec.update(status="PASSED", reused=True, exit_code=0,
+                               detail=f"reused: the build inputs and outputs are unchanged since run {prior_build.get('run_id') or 'the previous run'}")
+                    done()
+                    continue
+                before_build = generated_hashes(repo)
+            if test["kind"] == "internal":
+                problems = []
+                if test["internal"] == "registry":
+                    problems = check_registry(repo, registry)
+                elif test["internal"] == "gz_match":
+                    problems = gz_mismatches(repo)
+                elif test["internal"] == "revision":
+                    problems = revision_mismatches(repo)
+                elif test["internal"] == "generated_unchanged":
+                    if before_build is None and build_reused:
+                        rec.update(status="PASSED", reused=True,
+                                   detail="reused: the build did not run and its outputs are unchanged")
+                        done()
+                        continue
+                    if before_build is None:
+                        rec.update(status="NOT_EXECUTED", detail="the build did not run in this batch")
+                        done()
+                        continue
+                    after = generated_hashes(repo)
+                    problems = [f"{p}: changed by the build (generated files were out of date)" for p in sorted(set(before_build) | set(after))
+                                if before_build.get(p) != after.get(p)]
+                    config = [p for p in problems if p.split(":")[0] in registry.get("generated_config", [])]
+                    if config:
+                        # The plan skipped backend tests because this config was unchanged; a rerun of the failures alone would too.
+                        problems.append("generated config changed: run --affected again, not --failed")
+                log.write_text("\n".join(problems) + ("\n" if problems else "OK\n"), encoding="utf-8")
+                rec.update(status="FAILED" if problems else "PASSED", detail=excerpt("\n".join(problems)) if problems else None,
+                           count=len(problems), log=str(log), duration_ms=round((time.perf_counter() - start) * 1000))
+                done()
+                continue
+            beside = sides.busy()
+            rec.update(run_one(test, beside))
+            if test["kind"] == "build":
+                rec["build_outputs"] = build_outputs_hash(repo)
+                build_failed |= rec["status"] != "PASSED"
+            if beside and rec["status"] in REPEATED:
+                again.append((test, rec))
+            done()
+
+    def repeat_alone():
+        """A check that failed while others ran may only have been slowed down: its result alone is the one that counts.
+        The shortest goes first. Once a check has failed with nothing beside it, this run cannot pass any more, so the others keep
+        their failure and are not repeated now; --failed runs them again after the fix."""
+        waiting = {test["id"] for test, _ in again}
+        certain = next((r["id"] for r in results if r["status"] in REPEATED and r["id"] not in waiting), None)
+        for test, rec in sorted(again, key=lambda pair: pair[1]["duration_ms"]):
+            if certain:
+                rec["detail"] = f"failed while other checks ran; not repeated, because {certain} failed on its own\n{rec['detail'] or ''}"
+                print(f"[{places[test['id']]}/{total}] {test['id']} ... not repeated: {certain} failed on its own", flush=True)
+                if progress:
+                    progress(results)
+                continue
+            print(f"[{places[test['id']]}/{total}] {test['id']} ... again, alone (it failed while other checks ran)", flush=True)
+            log = log_of(test["id"])
+            if log.exists():
+                os.replace(log, log.with_suffix(".beside.log"))
+            rec.update({**blank(test), "repeated": True}, **run_one(test))
+            if rec["status"] == "PASSED":
+                rec["detail"] = "failed while other checks ran at the same time and passed alone; first output: " + log.with_suffix(".beside.log").name
+            if rec["status"] in REPEATED:
+                certain = test["id"]
+            print(f"[{places[test['id']]}/{total}] {test['id']}: {rec['status']} alone in {rec['duration_ms'] / 1000:.1f} s", flush=True)
+            if progress:
+                progress(results)
+
+    try:
+        in_order()
+        while sides.busy():
+            time.sleep(0.2)
+            collect()
+        collect()
+        repeat_alone()
+    except BaseException:
+        sides.stop()
+        raise
     return results
 
 
@@ -2064,6 +2391,7 @@ def build_parser() -> argparse.ArgumentParser:
     scope.add_argument("--base", metavar="REF", help="git commit to compare with (with --affected)")
     scope.add_argument("--since-snapshot", metavar="NAME", help="compare with a task snapshot (with --affected)")
     p.add_argument("--no-reuse", action="store_true", help="run every selected check even when an earlier pass is still valid")
+    p.add_argument("--one-at-a-time", action="store_true", help="run the long checks in order too, not beside the others (always so with --full and --release)")
     p.add_argument("--plan", action="store_true", help="show the plan only; runs no build and no test")
     p.add_argument("--report", metavar="PATH", help="report to rerun from (with --failed); default: latest")
     p.add_argument("--escalate", metavar="REASON", help="allow a focused run to grow into the broad selection it was stopped at, and record this justification in the report")
@@ -2163,7 +2491,13 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
                         if not (repo / c["path"]).exists():
                             c["change"] = "named by the task (missing on disk: treated as deleted)"
                     try:
-                        outstanding = {c["path"] for c in git_changes(repo, registry, None) if c["source"] != "ignored"}
+                        known = [c for c in git_changes(repo, registry, None) if c["source"] != "ignored"]
+                        outstanding, kinds = {c["path"] for c in known}, {}
+                        for c in known:
+                            kinds.setdefault(c["path"], set()).add(c["change"])
+                        for c in changes:  # an edit of a tracked file may use its component's own checks; anything else stays broad
+                            if c["change"] == "named by the task" and kinds.get(c["path"]) == {"modified"}:
+                                c["change"] = "modified"
                         other = sorted(outstanding - {c["path"] for c in changes})
                         if other:
                             plan.notes.append(f"{len(other)} other outstanding change(s) in the working tree are not part of this task "
@@ -2176,6 +2510,7 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
                     changes = git_changes(repo, registry, args.base)
                     if not args.base:
                         plan.notes.append("no task scope given: using every outstanding change in the working tree")
+                plan.constants_validated = constants_validated(repo, registry, load_ledger(output))
                 select(repo, registry, changes, plan)
                 if plan.registry_changed:
                     # per-entry invalidation: every check whose own registry entry differs from its last recorded pass runs again
@@ -2263,7 +2598,11 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
             elif plan.mode in NO_REUSE_MODES:
                 plan.notes.append("release and full runs never reuse an earlier result")
             print_preview(entries, reuse, plan)
-            results = execute(repo, registry, entries, run_dir, runner, progress=persist, prior_build=prior_build, reuse=reuse)
+            results = execute(repo, registry, entries, run_dir, runner, progress=persist, prior_build=prior_build, reuse=reuse,
+                              parallel=plan.mode not in NO_REUSE_MODES and not args.one_at_a_time)
+            for r in results:
+                if r.get("repeated"):
+                    plan.notes.append(f"{r['id']} failed while other checks ran at the same time; alone it {r['status']}")
             try:
                 kept_note = record_passes(repo, registry, entries, results, ledger, start_files,
                                           scanned_files(repo, registry, verify=True), run_id)
@@ -2338,14 +2677,13 @@ def lock_command(path: pathlib.Path, reclaim: bool) -> int:
     if state != "STALE" or raw is None:
         print(f"RECLAIM: NOT DONE (the lock is {state}; only a STALE lock is reclaimed)")
         return LOCK_EXIT[state]
-    outcome = reclaim_lock(path, raw, "manual")
+    stopped = []
+    outcome = reclaim_lock(path, raw, "manual", stopped)
     print(f"RECLAIM: {outcome.upper()}" + {"reclaimed": " (the stale lock was removed; nothing else was touched)",
                                            "gone": " (it was already removed)",
                                            "lost": " (a new run took the lock at the same moment: it is kept)"}[outcome])
-    if outcome == "reclaimed":
-        stopped = stop_orphan_child(path)
-        if stopped:
-            print(f"RECLAIM: stopped the test process the interrupted run left behind (pid {stopped})")
+    if stopped:
+        print(f"RECLAIM: stopped the test process the interrupted run left behind (pid {stopped[0]})")
     return 2 if outcome == "lost" else 0
 
 

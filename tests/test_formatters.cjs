@@ -183,5 +183,9 @@ const assert = require("assert"), fs = require("fs"), path = require("path");
   assert.strictEqual(f2.num(1234.5, 1, 1), "1,234.5", "fmt.num follows the HA number format, not the Greek language");
   assert(/\$1,234\.50/.test(f2.money(1234.5, undefined, 2)), "fmt.money follows the same preference and currency");
   assert.strictEqual(lib.haNumberLocale(nf("en", "language")), "en", "language fallback stays language-based");
+  // The first day of the week is the Home Assistant choice; without one, weeks start on Monday. Days since the week began, for Monday, Saturday and Sunday.
+  const week = (first_weekday, language = "en-US") => { const f = lib.haFmt({ locale: { language, first_weekday }, config: {} }); return [0, 5, 6].map((d) => f.weekOffset(d)).join(); };
+  assert.deepStrictEqual(["monday", "sunday", "saturday", undefined, "unknown"].map((d) => week(d)), ["0,5,6", "1,6,0", "2,0,1", "0,5,6", "0,5,6"], "a named first day");
+  assert.deepStrictEqual([week("language", "en-US"), week("language", "el"), week("language", "de")], ["1,6,0", "0,5,6", "0,5,6"], "the first day of the language");
   console.log("PASS: Home Assistant date, number and currency formatting (including HA number format and date/time compliance)");
 })().catch((error) => { console.error(error); process.exit(1); });

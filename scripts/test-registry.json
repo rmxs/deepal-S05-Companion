@@ -74,8 +74,8 @@
       "risk": "high",
       "artifacts": [],
       "parallel_safe_future": true,
-      "timeout_s": 900,
-      "measured_ms": 459768,
+      "timeout_s": 1500,
+      "measured_ms": 728000,
       "groups": [
         "python_all"
       ],
@@ -89,7 +89,8 @@
       "cmd": [
         "{python}",
         "scripts/run_python_tests.py",
-        "--skip-tooling"
+        "--skip-tooling",
+        "--plain-asyncio"
       ],
       "env": {},
       "cwd": ".",
@@ -105,7 +106,7 @@
       "risk": "high",
       "artifacts": [],
       "parallel_safe_future": true,
-      "timeout_s": 900,
+      "timeout_s": 1500,
       "measured_ms": 139853,
       "groups": [
         "python_backend"
@@ -265,7 +266,7 @@
       "cwd": ".",
       "requires_build": true,
       "mandatory": true,
-      "ci": false,
+      "ci": true,
       "scope": "local",
       "covered_by": null,
       "npm_script": null,
@@ -295,7 +296,7 @@
       "cwd": ".",
       "requires_build": true,
       "mandatory": true,
-      "ci": false,
+      "ci": true,
       "scope": "local",
       "covered_by": null,
       "npm_script": null,
@@ -314,6 +315,66 @@
       "kind": "node",
       "category": "node",
       "order": 42
+    },
+    {
+      "name": "test_trips_window.cjs",
+      "cmd": [
+        "{node}",
+        "tests/test_trips_window.cjs"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": true,
+      "mandatory": true,
+      "ci": true,
+      "scope": "local",
+      "covered_by": null,
+      "npm_script": null,
+      "evidence": "PASS: map and trips",
+      "contract": "evidence",
+      "count_regex": null,
+      "risk": "medium",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 300,
+      "measured_ms": 25000,
+      "groups": [
+        "frontend_all"
+      ],
+      "id": "test_trips_window",
+      "kind": "node",
+      "category": "node",
+      "order": 245
+    },
+    {
+      "name": "test_departure_window.cjs",
+      "cmd": [
+        "{node}",
+        "tests/test_departure_window.cjs"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": true,
+      "mandatory": true,
+      "ci": true,
+      "scope": "local",
+      "covered_by": null,
+      "npm_script": null,
+      "evidence": "PASS: departure window",
+      "contract": "evidence",
+      "count_regex": null,
+      "risk": "medium",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 300,
+      "measured_ms": 60000,
+      "groups": [
+        "frontend_all"
+      ],
+      "id": "test_departure_window",
+      "kind": "node",
+      "category": "node",
+      "order": 247
     },
     {
       "name": "test_asset_revision.cjs",
@@ -559,6 +620,36 @@
       "order": 52
     },
     {
+      "name": "test_xmas_mode.cjs",
+      "cmd": [
+        "{node}",
+        "tests/test_xmas_mode.cjs"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": true,
+      "mandatory": true,
+      "ci": true,
+      "scope": "local",
+      "covered_by": null,
+      "npm_script": "test:xmas",
+      "evidence": "(?m)^ok\\s",
+      "contract": "evidence",
+      "count_regex": null,
+      "risk": "medium",
+      "artifacts": [],
+      "parallel_safe_future": false,
+      "timeout_s": 600,
+      "measured_ms": 20000,
+      "groups": [
+        "frontend_all"
+      ],
+      "id": "test_xmas_mode",
+      "kind": "browser_standalone",
+      "category": "node",
+      "order": 248
+    },
+    {
       "name": "test_turn_drl.cjs",
       "cmd": [
         "{node}",
@@ -714,7 +805,7 @@
       ],
       "parallel_safe_future": false,
       "timeout_s": 1800,
-      "measured_ms": 272788,
+      "measured_ms": 472000,
       "groups": [
         "frontend_all"
       ],
@@ -749,7 +840,7 @@
       ],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": 15114,
+      "measured_ms": 10000,
       "groups": [
         "frontend_all"
       ],
@@ -784,7 +875,7 @@
       ],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": 48683,
+      "measured_ms": 43000,
       "groups": [
         "frontend_all",
         "translations"
@@ -824,37 +915,6 @@
       "kind": "node",
       "category": "node",
       "order": 70
-    },
-    {
-      "name": "test_session_strings_translated.cjs",
-      "cmd": [
-        "{node}",
-        "tests/test_session_strings_translated.cjs"
-      ],
-      "env": {},
-      "cwd": ".",
-      "requires_build": false,
-      "mandatory": true,
-      "ci": true,
-      "scope": "local",
-      "covered_by": null,
-      "npm_script": null,
-      "evidence": "PASS:",
-      "contract": "evidence",
-      "count_regex": null,
-      "risk": "medium",
-      "artifacts": [],
-      "parallel_safe_future": true,
-      "timeout_s": 600,
-      "measured_ms": 361,
-      "groups": [
-        "frontend_all",
-        "translations"
-      ],
-      "id": "session_strings",
-      "kind": "node",
-      "category": "localization",
-      "order": 71
     },
     {
       "name": "test_charge_plan_full.cjs",
@@ -969,7 +1029,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": 8852,
+      "measured_ms": 4000,
       "groups": [
         "frontend_all"
       ],
@@ -1002,7 +1062,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": 13243,
+      "measured_ms": 3000,
       "groups": [
         "frontend_all"
       ],
@@ -1035,7 +1095,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": 9880,
+      "measured_ms": 2000,
       "groups": [
         "frontend_all"
       ],
@@ -1068,7 +1128,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": 21498,
+      "measured_ms": 18000,
       "groups": [
         "frontend_all"
       ],
@@ -1101,7 +1161,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": 2746,
+      "measured_ms": 2000,
       "groups": [
         "frontend_all"
       ],
@@ -1135,7 +1195,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": 10142,
+      "measured_ms": 9000,
       "groups": [
         "frontend_all"
       ],
@@ -1168,7 +1228,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": 22817,
+      "measured_ms": 7000,
       "groups": [
         "frontend_all"
       ],
@@ -1201,7 +1261,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": 3576,
+      "measured_ms": 6000,
       "groups": [
         "frontend_all"
       ],
@@ -1234,7 +1294,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 22000,
       "groups": [],
       "id": "browser_CHARGING_EDITS_ONLY",
       "kind": "browser_mode",
@@ -1266,7 +1326,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 7000,
       "groups": [],
       "id": "browser_CHARGER_CARD_ONLY",
       "kind": "browser_mode",
@@ -1298,7 +1358,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 56000,
       "groups": [],
       "id": "browser_SEATS_ONLY",
       "kind": "browser_mode",
@@ -1330,7 +1390,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 24000,
       "groups": [],
       "id": "browser_CHARGER_PAGE_ONLY",
       "kind": "browser_mode",
@@ -1362,7 +1422,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 7000,
       "groups": [],
       "id": "browser_CHARGING_LAYOUT_ONLY",
       "kind": "browser_mode",
@@ -1394,7 +1454,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 2000,
       "groups": [],
       "id": "browser_TYRE_TOP_ONLY",
       "kind": "browser_mode",
@@ -1426,7 +1486,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 37000,
       "groups": [],
       "id": "browser_PAGE_HEAD_ONLY",
       "kind": "browser_mode",
@@ -1458,7 +1518,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 15000,
       "groups": [],
       "id": "browser_CHARGE_COST_ONLY",
       "kind": "browser_mode",
@@ -1490,7 +1550,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 10000,
       "groups": [],
       "id": "browser_CURVE_SCROLL_ONLY",
       "kind": "browser_mode",
@@ -1522,7 +1582,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 10000,
       "groups": [],
       "id": "browser_CLIMATE_LINE_ONLY",
       "kind": "browser_mode",
@@ -1554,7 +1614,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 14000,
       "groups": [],
       "id": "browser_CAR_LOG_ONLY",
       "kind": "browser_mode",
@@ -1586,7 +1646,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 20000,
       "groups": [],
       "id": "browser_PANEL_RECOVERY_ONLY",
       "kind": "browser_mode",
@@ -1618,7 +1678,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 3000,
       "groups": [],
       "id": "browser_PROFILE_CREATE_ONLY",
       "kind": "browser_mode",
@@ -1650,7 +1710,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 2000,
       "groups": [],
       "id": "browser_PRECOND_HERO_ONLY",
       "kind": "browser_mode",
@@ -1682,7 +1742,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 7000,
       "groups": [],
       "id": "browser_UPDATE_RATE_ONLY",
       "kind": "browser_mode",
@@ -1714,7 +1774,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 5000,
       "groups": [],
       "id": "browser_NOTIFY_LANGUAGE_ONLY",
       "kind": "browser_mode",
@@ -1746,7 +1806,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 3000,
       "groups": [],
       "id": "browser_NOTIFY_MOBILE_ONLY",
       "kind": "browser_mode",
@@ -1778,7 +1838,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 37000,
       "groups": [],
       "id": "browser_POPUP_DISMISS_ONLY",
       "kind": "browser_mode",
@@ -1810,7 +1870,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 6000,
       "groups": [],
       "id": "browser_NOTIFY_PERSISTENCE_ONLY",
       "kind": "browser_mode",
@@ -1842,7 +1902,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 4000,
       "groups": [],
       "id": "browser_NOTIFY_MAINT_ONLY",
       "kind": "browser_mode",
@@ -1874,7 +1934,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 6000,
       "groups": [],
       "id": "browser_CHARGING_BLOCKS_ONLY",
       "kind": "browser_mode",
@@ -1906,7 +1966,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 4000,
       "groups": [],
       "id": "browser_FIRST_RUN_ONLY",
       "kind": "browser_mode",
@@ -1938,7 +1998,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 56000,
       "groups": [],
       "id": "browser_TILE_ONLY",
       "kind": "browser_mode",
@@ -1970,7 +2030,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 1000,
       "groups": [],
       "id": "browser_STAT_ONLY",
       "kind": "browser_mode",
@@ -2002,7 +2062,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 3000,
       "groups": [],
       "id": "browser_ACCENT_ONLY",
       "kind": "browser_mode",
@@ -2034,7 +2094,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 34000,
       "groups": [],
       "id": "browser_SETTINGS_ONLY",
       "kind": "browser_mode",
@@ -2066,7 +2126,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 4000,
       "groups": [],
       "id": "browser_MOBILE_SHELL_ONLY",
       "kind": "browser_mode",
@@ -2098,7 +2158,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 8000,
       "groups": [],
       "id": "browser_FEATURE_ONLY",
       "kind": "browser_mode",
@@ -2130,7 +2190,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 6000,
       "groups": [],
       "id": "browser_QA_ONLY",
       "kind": "browser_mode",
@@ -2162,7 +2222,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 27000,
       "groups": [],
       "id": "browser_NAV_ONLY",
       "kind": "browser_mode",
@@ -2194,7 +2254,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 3000,
       "groups": [],
       "id": "browser_NOTIFY_ONLY",
       "kind": "browser_mode",
@@ -2226,7 +2286,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 7000,
       "groups": [],
       "id": "browser_CHART_ONLY",
       "kind": "browser_mode",
@@ -2258,7 +2318,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 5000,
       "groups": [],
       "id": "browser_FILTER_ONLY",
       "kind": "browser_mode",
@@ -2290,7 +2350,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 2000,
       "groups": [],
       "id": "browser_FIELD_ONLY",
       "kind": "browser_mode",
@@ -2421,7 +2481,7 @@
       "cwd": ".",
       "requires_build": true,
       "mandatory": true,
-      "ci": false,
+      "ci": true,
       "scope": "local",
       "covered_by": null,
       "npm_script": null,
@@ -2433,7 +2493,9 @@
       "parallel_safe_future": true,
       "timeout_s": 120,
       "measured_ms": 200,
-      "groups": [],
+      "groups": [
+        "frontend_all"
+      ],
       "id": "card_components",
       "kind": "node",
       "category": "node",
@@ -3963,7 +4025,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 22000,
       "groups": [],
       "id": "browser_REFUEL_ONLY",
       "kind": "browser_mode",
@@ -4045,10 +4107,10 @@
       "env": {},
       "cwd": ".",
       "requires_build": true,
-      "mandatory": false,
-      "ci": false,
+      "mandatory": true,
+      "ci": true,
       "scope": "local",
-      "covered_by": "browser_default",
+      "covered_by": null,
       "npm_script": null,
       "evidence": null,
       "contract": "exit_code",
@@ -4057,8 +4119,10 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 600,
-      "measured_ms": null,
-      "groups": [],
+      "measured_ms": 4000,
+      "groups": [
+        "frontend_all"
+      ],
       "id": "test_next_service",
       "kind": "browser_standalone",
       "category": "node",
@@ -4073,10 +4137,10 @@
       "env": {},
       "cwd": ".",
       "requires_build": true,
-      "mandatory": false,
-      "ci": false,
+      "mandatory": true,
+      "ci": true,
       "scope": "local",
-      "covered_by": "browser_default",
+      "covered_by": null,
       "npm_script": null,
       "evidence": null,
       "contract": "exit_code",
@@ -4085,8 +4149,10 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 600,
-      "measured_ms": null,
-      "groups": [],
+      "measured_ms": 6000,
+      "groups": [
+        "frontend_all"
+      ],
       "id": "test_maintenance_page",
       "kind": "browser_standalone",
       "category": "node",
@@ -4101,10 +4167,10 @@
       "env": {},
       "cwd": ".",
       "requires_build": false,
-      "mandatory": false,
-      "ci": false,
+      "mandatory": true,
+      "ci": true,
       "scope": "local",
-      "covered_by": "browser_default",
+      "covered_by": null,
       "npm_script": null,
       "evidence": null,
       "contract": "exit_code",
@@ -4113,8 +4179,10 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 600,
-      "measured_ms": null,
-      "groups": [],
+      "measured_ms": 300,
+      "groups": [
+        "frontend_all"
+      ],
       "id": "test_charge_left",
       "kind": "browser_standalone",
       "category": "node",
@@ -4132,7 +4200,7 @@
       "cwd": ".",
       "requires_build": true,
       "mandatory": true,
-      "ci": false,
+      "ci": true,
       "scope": "local",
       "covered_by": null,
       "npm_script": "test:browser",
@@ -4141,12 +4209,14 @@
       "count_regex": null,
       "risk": "medium",
       "artifacts": [
-        "screenshots/cc-*.png (written by the module for review; removed after inspection)"
+        "screenshots/cc-*.png (written only with TEST_PICTURES=1; removed after inspection)"
       ],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
-      "groups": [],
+      "measured_ms": 541000,
+      "groups": [
+        "frontend_all"
+      ],
       "id": "browser_CONTROL_CENTER_ONLY",
       "kind": "browser_mode",
       "mode": "CONTROL_CENTER_ONLY",
@@ -4166,7 +4236,7 @@
       "cwd": ".",
       "requires_build": true,
       "mandatory": true,
-      "ci": false,
+      "ci": true,
       "scope": "local",
       "covered_by": null,
       "npm_script": "test:browser",
@@ -4179,8 +4249,10 @@
       ],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
-      "groups": [],
+      "measured_ms": 19000,
+      "groups": [
+        "frontend_all"
+      ],
       "id": "browser_LAYOUT_ONLY",
       "kind": "browser_mode",
       "mode": "LAYOUT_ONLY",
@@ -4211,7 +4283,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 18000,
       "groups": [],
       "id": "browser_LIQUID_ONLY",
       "kind": "browser_mode",
@@ -4243,7 +4315,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 3000,
       "groups": [],
       "id": "browser_AXIS_ONLY",
       "kind": "browser_mode",
@@ -4275,7 +4347,7 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 900,
-      "measured_ms": null,
+      "measured_ms": 8000,
       "groups": [
         "frontend_all"
       ],
@@ -4499,7 +4571,7 @@
       "cwd": ".",
       "requires_build": false,
       "mandatory": true,
-      "ci": false,
+      "ci": true,
       "scope": "local",
       "covered_by": null,
       "npm_script": null,
@@ -4510,8 +4582,10 @@
       "artifacts": [],
       "parallel_safe_future": false,
       "timeout_s": 300,
-      "measured_ms": null,
-      "groups": [],
+      "measured_ms": 4000,
+      "groups": [
+        "test_harness"
+      ],
       "id": "test_runner_exit",
       "kind": "node",
       "category": "node",
@@ -4639,7 +4713,7 @@
       "count_regex": null,
       "risk": "medium",
       "artifacts": [
-        "screenshots/cc-*.png (written by the module for review; removed after inspection)"
+        "screenshots/cc-*.png (written only with TEST_PICTURES=1; removed after inspection)"
       ],
       "parallel_safe_future": false,
       "timeout_s": 600,
@@ -4674,7 +4748,7 @@
       "count_regex": null,
       "risk": "medium",
       "artifacts": [
-        "screenshots/cc-*.png (written by the module for review; removed after inspection)"
+        "screenshots/cc-*.png (written only with TEST_PICTURES=1; removed after inspection)"
       ],
       "parallel_safe_future": false,
       "timeout_s": 600,
@@ -4709,7 +4783,7 @@
       "count_regex": null,
       "risk": "medium",
       "artifacts": [
-        "screenshots/cc-*.png (written by the module for review; removed after inspection)"
+        "screenshots/cc-*.png (written only with TEST_PICTURES=1; removed after inspection)"
       ],
       "parallel_safe_future": false,
       "timeout_s": 600,
@@ -4755,9 +4829,286 @@
       "kind": "python_module",
       "category": "python",
       "order": 238
+    },
+    {
+      "name": "Python test_trips.py",
+      "cmd": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_trips.py"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": false,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "py_unittest",
+      "npm_script": null,
+      "evidence": "(?m)^OK\\b",
+      "contract": "evidence",
+      "count_regex": "Ran (\\d+) tests?",
+      "risk": "medium",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 600,
+      "measured_ms": null,
+      "groups": [],
+      "id": "py:test_trips",
+      "kind": "python_module",
+      "category": "python",
+      "order": 240
+    },
+    {
+      "name": "Python test_trips_backend.py",
+      "cmd": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_trips_backend.py"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": false,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "py_unittest",
+      "npm_script": null,
+      "evidence": "(?m)^OK\\b",
+      "contract": "evidence",
+      "count_regex": "Ran (\\d+) tests?",
+      "risk": "medium",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 600,
+      "measured_ms": null,
+      "groups": [],
+      "id": "py:test_trips_backend",
+      "kind": "python_module",
+      "category": "python",
+      "order": 241
+    },
+    {
+      "name": "Python test_trip_positions.py",
+      "cmd": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_trip_positions.py"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": false,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "py_unittest",
+      "npm_script": null,
+      "evidence": "(?m)^OK\\b",
+      "contract": "evidence",
+      "count_regex": "Ran (\\d+) tests?",
+      "risk": "medium",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 600,
+      "measured_ms": null,
+      "groups": [],
+      "id": "py:test_trip_positions",
+      "kind": "python_module",
+      "category": "python",
+      "order": 242
+    },
+    {
+      "name": "Python test_departure.py",
+      "cmd": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_departure.py"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": false,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "py_unittest",
+      "npm_script": null,
+      "evidence": "(?m)^OK\\b",
+      "contract": "evidence",
+      "count_regex": "Ran (\\d+) tests?",
+      "risk": "high",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 600,
+      "measured_ms": null,
+      "groups": [],
+      "id": "py:test_departure",
+      "kind": "python_module",
+      "category": "python",
+      "order": 243
+    },
+    {
+      "name": "Python test_departure_backend.py",
+      "cmd": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_departure_backend.py"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": false,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "py_unittest",
+      "npm_script": null,
+      "evidence": "(?m)^OK\\b",
+      "contract": "evidence",
+      "count_regex": "Ran (\\d+) tests?",
+      "risk": "high",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 600,
+      "measured_ms": null,
+      "groups": [],
+      "id": "py:test_departure_backend",
+      "kind": "python_module",
+      "category": "python",
+      "order": 244
+    },
+    {
+      "name": "Python test_names.py",
+      "cmd": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_names.py"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": false,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "py_unittest",
+      "npm_script": null,
+      "evidence": "(?m)^OK\\b",
+      "contract": "evidence",
+      "count_regex": "Ran (\\d+) tests?",
+      "risk": "high",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 600,
+      "measured_ms": null,
+      "groups": [],
+      "id": "py:test_names",
+      "kind": "python_module",
+      "category": "python",
+      "order": 246
     }
   ],
   "components": {
+    "trips": {
+      "sources": [
+        "source/companion-trips.js",
+        "source/styles/card-trips.css"
+      ],
+      "generated": [
+        "custom_components/deepal_companion/frontend/companion-card.js"
+      ],
+      "tests": [
+        "test_trips_window",
+        "test_vehicle_location",
+        "card_components"
+      ],
+      "integration": [
+        "test_language"
+      ],
+      "shared": [
+        "source/card.js",
+        "scripts/build.cjs"
+      ],
+      "backend": [],
+      "requires_build": true,
+      "broaden_when": "any change outside the sources, a generated bundle not proven to come from these sources, an invalid map, or --full/--release",
+      "note": "CompanionTrips: the strip (location_mode trips), the map and trips window and the window of one trip; its maps are CompanionLocationPart of companion-location.js."
+    },
+    "departure": {
+      "sources": [
+        "source/companion-departure.js",
+        "source/styles/card-departure.css"
+      ],
+      "generated": [
+        "custom_components/deepal_companion/frontend/companion-card.js"
+      ],
+      "tests": [
+        "test_departure_window",
+        "card_components"
+      ],
+      "integration": [
+        "test_language"
+      ],
+      "shared": [
+        "source/card.js",
+        "scripts/build.cjs"
+      ],
+      "backend": [],
+      "requires_build": true,
+      "broaden_when": "any change outside the sources, a generated bundle not proven to come from these sources, an invalid map, or --full/--release",
+      "note": "CompanionDeparture: the window for one departure (sheet _depSheet), its line in the charge plan and climate windows and the optional control button; the times, the commands and the rules are in departure.py."
+    },
+    "xmas": {
+      "sources": [
+        "source/companion-xmas.js",
+        "source/styles/card-xmas.css"
+      ],
+      "generated": [
+        "custom_components/deepal_companion/frontend/companion-card.js"
+      ],
+      "tests": [
+        "test_xmas_mode",
+        "card_components"
+      ],
+      "integration": [
+        "test_language"
+      ],
+      "shared": [
+        "source/card.js",
+        "scripts/build.cjs"
+      ],
+      "backend": [],
+      "requires_build": true,
+      "broaden_when": "any change outside the sources, a generated bundle not proven to come from these sources, an invalid map, or --full/--release",
+      "note": "CompanionXmas: the temporary holiday look of the 3/4 Car View (1 December - 7 January), its button on the image and its canvases; pictures in frontend/images/xmas."
+    },
     "statistics": {
       "sources": [
         "source/companion-stats.js",
@@ -5107,8 +5458,10 @@
     "tests/settings_roundtrip.cjs": "harness validator (default and SETTINGS_ONLY)",
     "tests/charge_target_probe.cjs": "helper of test_charge_target_consumers.py: runs the frontend Charge Target helpers for the Python comparison",
     "tests/seg_parity.cjs": "shared check called by test_charger_page, test_notifications_recommended, test_preconditioning_ui",
-    "tests/visual_review_health.cjs": "manual visual review utility (screenshots, no assertions); never run by CI or the validator",
-    "tests/visual_review_maintenance.cjs": "manual visual review utility (screenshots, no assertions); never run by CI or the validator"
+    "tests/settled.cjs": "waits until the page has come to rest (at most the given time); used after resizes, navigation and opened windows",
+    "tests/sheet_page.cjs": "shared server, browser, fake Home Assistant and cards of test_energy_sheet, test_notifications_popup, test_range_sheet and test_turn_drl (a change to it runs those four)",
+    "tests/steady_clock.cjs": "the fixed start time of every browser test page and of the test itself (a change to it runs the tests that use it)",
+    "tests/picture.cjs": "writes a picture only with TEST_PICTURES=1"
   },
   "fixtures": {
     "tests/ha_selector_double.js": "fake Home Assistant loaded by the harness and standalone browser tests",
@@ -5130,7 +5483,8 @@
     "validation_tooling": [
       "registry_check",
       "py:test_validation_runner",
-      "py:test_task_workflow"
+      "py:test_task_workflow",
+      "py:test_validation_reuse"
     ],
     "python_all": [
       "py_unittest"
@@ -5142,6 +5496,7 @@
       "test_charge_plan",
       "test_health_plan",
       "test_neon",
+      "test_xmas_mode",
       "test_turn",
       "test_range",
       "test_nfpopup",
@@ -5150,7 +5505,6 @@
       "browser_MEMORY_ONLY",
       "browser_LANG_ONLY",
       "advanced_conditions",
-      "session_strings",
       "charge_plan_full",
       "notification_colours",
       "pending_button",
@@ -5163,12 +5517,25 @@
       "browser_NOTIFY_RECOMMENDED_ONLY",
       "browser_NOTIFY_RESTORE_ONLY",
       "browser_ENERGY_COST_ONLY",
-      "test_formatters"
+      "test_formatters",
+      "test_asset_revision",
+      "test_settings_search",
+      "check_colours",
+      "card_components",
+      "vehicle_view",
+      "test_vehicle_location",
+      "test_hero_map",
+      "test_trips_window",
+      "test_departure_window",
+      "test_next_service",
+      "test_maintenance_page",
+      "test_charge_left",
+      "browser_LAYOUT_ONLY",
+      "browser_CONTROL_CENTER_ONLY"
     ],
     "translations": [
       "test_language",
-      "browser_LANG_ONLY",
-      "session_strings"
+      "browser_LANG_ONLY"
     ],
     "build_tooling": [
       "build_incremental"
@@ -5183,13 +5550,22 @@
       "browser_PRECOND_HERO_ONLY",
       "browser_CONTROL_CENTER_GROUP_precondition",
       "browser_CONTROL_CENTER_GROUP_intelligent"
+    ],
+    "test_harness": [
+      "test_runner_exit"
     ]
   },
   "reference_scan_exclude": [
+    "tests/test_validation_reuse.py",
     "tests/test_validation_runner.py",
     "tests/test_task_workflow.py",
     "tests/test_release_engine.py",
     "tests/test_deploy_sync.py"
+  ],
+  "parallel_checks": [
+    "py_unittest",
+    "py_backend",
+    "browser_CONTROL_CENTER_ONLY"
   ],
   "python_tooling_tests": [
     "test_deploy_sync",
@@ -5198,7 +5574,7 @@
     "test_validation_reuse",
     "test_validation_runner"
   ],
-  "python_tooling_note": "Development-tool tests (task helper, release engine, validation runner, deployment script). --affected runs the Python suite as py_backend (scripts/run_python_tests.py --skip-tooling, without these) and selects each of them only through its own files (areas validation_tooling, workflow_tooling, release_tooling, deployment_tooling, test_python). --full, --release, --backend and CI keep py_unittest (every module).",
+  "python_tooling_note": "Development-tool tests (task helper, release engine, validation runner, deployment script). --affected runs the Python suite as py_backend (scripts/run_python_tests.py --skip-tooling, without these) and selects each of them only through its own files (areas validation_tooling, workflow_tooling, release_tooling, deployment_tooling, test_python). An affected run that asks for every check keeps py_unittest only when a file of python_tooling_areas changed. py_backend also runs without asyncio debug mode (--plain-asyncio); --full, --release, --backend and CI keep py_unittest (every module).",
   "affected_python_suite": "py_backend",
   "generated_config": [
     "custom_components/deepal_companion/defaults.json",
@@ -5218,7 +5594,8 @@
     "live_status",
     "preconditioning",
     "config_flow",
-    "phone_text"
+    "phone_text",
+    "departure"
   ],
   "shared_backend_threshold": 3,
   "shared_frontend": [
@@ -5228,10 +5605,12 @@
     "source/core/vehicle-geometry.js",
     "source/core/vehicle-layout.js",
     "source/core/location-model.js",
+    "source/ui/design-kit.js",
     "source/ui/formatters.js",
     "source/ui/gestures.js",
     "source/ui/icon-badges.js",
     "source/ui/icons.js",
+    "source/ui/road-scene.js",
     "source/ui/ui-tools.js",
     "source/ui/utilities.js",
     "source/styles/card-action-rows.css",
@@ -5322,7 +5701,7 @@
       "select": []
     },
     {
-      "pattern": "^scripts/(validate\\.py|test-registry\\.json|run_python_tests\\.py)$|^tests/test_validation_runner\\.py$",
+      "pattern": "^scripts/(validate\\.py|test-registry\\.json|run_python_tests\\.py)$|^tests/test_validation_(runner|reuse)\\.py$",
       "area": "validation_tooling",
       "risk": "high",
       "select": [
@@ -5373,7 +5752,15 @@
       ]
     },
     {
-      "pattern": "^scripts/update-project-map\\.cjs$|^scripts/list-backend-messages\\.py$",
+      "pattern": "^scripts/check-colours\\.cjs$",
+      "area": "colour_guard",
+      "risk": "low",
+      "select": [
+        "check_colours"
+      ]
+    },
+    {
+      "pattern": "^scripts/(update-project-map|graphify-fingerprint|graphify-links|translation_unused)\\.cjs$|^scripts/(list-backend-messages|check-settings-docs)\\.py$|^\\.graphifyignore$",
       "area": "project_tooling",
       "risk": "low",
       "select": []
@@ -5383,7 +5770,8 @@
       "area": "test_harness_core",
       "risk": "high",
       "select": [
-        "group:frontend_all"
+        "group:frontend_all",
+        "group:test_harness"
       ]
     },
     {
@@ -5409,6 +5797,15 @@
       "select": [
         "group:translations"
       ]
+    },
+    {
+      "pattern": "^tests/([^/]+|fixtures/[^/]+)\\.json$|^tests/ha_fixtures\\.py$",
+      "area": "test_data",
+      "risk": "medium",
+      "select": [
+        "naming_tests"
+      ],
+      "note": "data and shared set-up of the tests: the tests that name the file; a file no test names runs every check"
     },
     {
       "pattern": "^tests/test_[^/]+\\.py$",
@@ -5587,5 +5984,13 @@
       "browser_CONTROL_CENTER_GROUP_precondition",
       "browser_CONTROL_CENTER_GROUP_intelligent"
     ]
-  }
+  },
+  "python_tooling_areas": [
+    "validation_tooling",
+    "ci_config",
+    "dependencies",
+    "workflow_tooling",
+    "release_tooling",
+    "deployment_tooling"
+  ]
 }

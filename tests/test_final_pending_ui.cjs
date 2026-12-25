@@ -2,6 +2,7 @@
    area reports, Upcoming tiles, compact desktop row, Liquid label. Mocked data only: no command, no write to a vehicle.
    Optional screenshots: FP_SHOTS=<dir>. Run inside CONTROL_CENTER_ONLY (FP_ONLY=1 runs only this module). */
 const assert = require('assert');
+const settled = require('./settled.cjs');
 const path = require('path');
 
 module.exports = async page => {
@@ -31,7 +32,7 @@ module.exports = async page => {
   };
   if (shots) {
     for (const [vw, vh, tag] of [[1440, 1000, 'desktop'], [390, 844, 'mobile']]) {
-      await page.setViewportSize({ width: vw, height: vh }); await page.waitForTimeout(300);
+      await page.setViewportSize({ width: vw, height: vh }); await settled(page, 300);
       for (const theme of tag === 'desktop' ? ['dark', 'light'] : ['dark', 'light']) {
         await setTheme(theme);
         const tg = `${tag}-${theme}`;
@@ -62,7 +63,7 @@ module.exports = async page => {
   await page.setViewportSize({ width: 1440, height: 1000 }); await setTheme('dark');
 
   /* ---- STEP 01 Card & Appearance Studio ---- */
-  await nav.studio(page, { collapsed: true }); await page.waitForTimeout(400);
+  await nav.studio(page, { collapsed: true }); await settled(page, 400);
   assert.equal(await ev(`${cq('details.studio-profile')}.open`), false, 'the profile section starts collapsed');
   const profileName = await ev(`${cq('[data-studio=view] option:checked')}.textContent`);
   assert.ok((await ev(`${cq('.studio-profile > summary')}.textContent`)).includes(profileName), 'the collapsed header shows the active profile name: ' + profileName);
@@ -73,7 +74,7 @@ module.exports = async page => {
   await ev(`${cq('.studio-profile > summary')}.click()`);
   assert.equal(await ev(`${cq('details.studio-profile')}.open`), false, 'and collapses again');
   /* scrolled on a phone: the switch stays flush under the sheet header on a solid band, with every row passing beneath it */
-  await page.setViewportSize({ width: 390, height: 700 }); await page.waitForTimeout(300);
+  await page.setViewportSize({ width: 390, height: 700 }); await settled(page, 300);
   await ev(`${q('.cc-sheet .sh-body')}.scrollTop = 160`); await page.waitForTimeout(200);
   const bar = await ev(`(()=>{const body=${q('.cc-sheet .sh-body')},head=${q('.cc-sheet .sh')},root=(${C}).canonRoot,b=root.querySelector('.studio-bar'),r=b.getBoundingClientRect();return {scrolled:body.scrollTop,gap:Math.round(r.top-head.getBoundingClientRect().bottom),solid:!/^(transparent|rgba\\(.*, 0\\))$/.test(getComputedStyle(b).backgroundColor),onTop:[4,r.height/2,r.height-3].every(y=>b.contains(root.elementFromPoint(r.left+r.width/2,r.top+y)))};})()`);
   assert.ok(bar.scrolled > 0, 'the studio scrolls on a phone');
@@ -82,7 +83,7 @@ module.exports = async page => {
   const menu = await ev(`(async()=>{const body=${q('.cc-sheet .sh-body')},root=(${C}).canonRoot,b=root.querySelector('.studio-bar'),tb=(${P}).settings.shadowRoot.querySelector('.tabbar'),covered=[];for(let top=0;top<=body.scrollHeight-body.clientHeight;top+=24){body.scrollTop=top;await new Promise(requestAnimationFrame);const r=b.getBoundingClientRect();if(![4,r.height/2,r.height-3].every(y=>[.1,.5,.9].every(x=>b.contains(root.elementFromPoint(r.left+r.width*x,r.top+y)))))covered.push(top);}return {position:getComputedStyle(tb).position,covered};})()`);
   assert.deepEqual(menu, { position: 'static', covered: [] }, 'the settings menu scrolls under the switch');
   await ev(`${q('.cc-sheet .sh-body')}.scrollTop = 0`);
-  await page.setViewportSize({ width: 1440, height: 1000 }); await page.waitForTimeout(300);
+  await page.setViewportSize({ width: 1440, height: 1000 }); await settled(page, 300);
   /* Allow taps: the premium switch, off by default, keyboard operable, with the vehicle-command warning when on */
   await ev(`${cq('[data-studio-view=preview]')}?.click()`); await page.waitForTimeout(200);
   const tap = await ev(`(()=>{const i=${cq('input[data-studio=clicks]')};const tr=i.parentElement.querySelector('i');return {role:i.getAttribute('role'),checked:i.checked,inSwitch:i.parentElement.classList.contains('pcsw'),w:Math.round(tr.getBoundingClientRect().width),h:Math.round(tr.getBoundingClientRect().height)};})()`);
@@ -101,29 +102,30 @@ module.exports = async page => {
 
   /* ---- STEP 02 Quiet hours ---- */
   const setTime = (key, value) => ev(`(()=>{const n=${q(`[data-ac-field=${key}]`)};n.value=${JSON.stringify(value)};n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));})()`);
-  const range = () => ev(`${q('[data-qh-range]')}.textContent.replace(/\\u00a0/g,' ')`);
+  const range = () => ev(`${q('.qh .dk-ring')}.getAttribute('aria-label').replace(/\\u00a0/g,' ')`);
   const quietRange = async (from, to, duration) => {
     const shown = await page.evaluate(([a, b]) => { const f = window.__DEEPAL_COMPANION_UI.format(window.testHass); return f.clock(a) + ' – ' + f.clock(b); }, [from, to]);
     return duration ? shown + ' (' + duration + ')' : shown;
   };
-  const bars = () => ev(`(${R}).querySelectorAll('.qh .qbar i').length`);
-  await nav.open(page, 'quiet'); await page.waitForTimeout(250);
+  const bars = () => ev(`(${R}).querySelectorAll('.qh .dk-s.on').length`); /* lit half hours of the day dial */
+  await nav.open(page, 'quiet'); await settled(page, 250);
   const geo = await ev(`(()=>{const R=${R},t=[...R.querySelectorAll('.qh-t')].map(n=>n.getBoundingClientRect()),seg=[...R.querySelectorAll('.qh-seg button')].map(n=>n.getBoundingClientRect()),inp=[...R.querySelectorAll('.qh-t input')].map(n=>[n.scrollWidth,n.clientWidth]);return {t:t.map(b=>[b.left,b.right,b.width,b.height]),seg:seg.map(b=>b.width),inp,icons:[...R.querySelectorAll('.qh-t ha-icon')].map(n=>n.getAttribute('icon'))};})()`);
   assert.equal(geo.t.length, 2, 'two time cards'); assert.ok(Math.abs(geo.t[0][2] - geo.t[1][2]) <= 1 && Math.abs(geo.t[0][3] - geo.t[1][3]) <= 1, 'From and To cards have equal size ' + JSON.stringify(geo.t));
   assert.ok(geo.t[0][1] <= geo.t[1][0], 'the time cards do not overlap'); assert.ok(geo.inp.every(([sw, cw]) => sw <= cw + 1), 'a time value does not overflow its card ' + JSON.stringify(geo.inp));
   assert.equal(geo.seg.length, 2); assert.ok(Math.abs(geo.seg[0] - geo.seg[1]) <= 1, 'Silent and No notification are equal width ' + JSON.stringify(geo.seg));
   assert.deepEqual(geo.icons, ['mdi:weather-night', 'mdi:weather-sunny'], 'moon for From, sun for To');
   await setTime('from', '22:00'); await setTime('to', '07:00');
-  assert.equal(await range(), await quietRange('22:00', '07:00', '9 hours'), 'overnight 22:00-07:00 is 9 hours in the Home Assistant time format'); assert.equal(await bars(), 2, 'the timeline shows the overnight interval as two bars');
-  await setTime('from', '09:00'); await setTime('to', '17:30'); assert.equal(await range(), await quietRange('09:00', '17:30', '8 h 30 min'), 'same-day span'); assert.equal(await bars(), 1);
+  assert.equal(await range(), await quietRange('22:00', '07:00', '9 hours'), 'overnight 22:00-07:00 is 9 hours in the Home Assistant time format'); assert.equal(await bars(), 18, 'the dial lights nine hours over midnight');
+  assert.deepEqual(await ev(`[0, 13, 14, 43, 44, 47].map(i => (${R}).querySelectorAll('.qh .dk-s')[i].classList.contains('on'))`), [true, true, false, false, true, true], 'from 22:00 over the top to 07:00');
+  await setTime('from', '09:00'); await setTime('to', '17:30'); assert.equal(await range(), await quietRange('09:00', '17:30', '8 h 30 min'), 'same-day span'); assert.equal(await bars(), 17, 'the dial lights eight and a half hours');
   await setTime('from', '06:00'); await setTime('to', '07:00'); assert.equal(await range(), await quietRange('06:00', '07:00', '1 hour'), 'singular hour');
   await setTime('from', '10:00'); await setTime('to', '10:00'); assert.equal(await range(), await quietRange('10:00', '10:00'), 'equal times: no duration'); assert.equal(await bars(), 0, 'equal times: no interval (the backend never treats equal times as quiet)');
-  assert.match(await ev(`${q('.qh-text')}.textContent`), /never apply/, 'the equal-times case is explained');
+  assert.match(await ev(`${q('.qh [data-qh-note]')}.textContent`), /never apply/, 'the equal-times case is explained');
   await setTime('from', ''); assert.equal(await range(), '—', 'an invalid time shows a dash');
   const before = (await writes()).length; await ev(`${q('[data-ac="draft-save"]')}.click()`); await page.waitForTimeout(250);
   assert.match(await ev(`${q('.qh .ed-err')}?.textContent || ''`), /Enter a time/, 'an invalid time is refused with a message'); assert.equal((await writes()).length, before, 'and nothing is saved');
   await ev(`${q('[data-ac-toggle="draft:on"]')}.click()`); await page.waitForTimeout(150);
-  assert.ok(await ev(`${qa('.qh-t input').replace(/^\[\.\.\./, '[...')}.every(n => n.disabled)`), 'switched off: the times are disabled'); assert.ok(await ev(`!!${q('.qh-sum[data-off]')}`), 'switched off: the summary is dimmed');
+  assert.ok(await ev(`${qa('.qh-t input').replace(/^\[\.\.\./, '[...')}.every(n => n.disabled)`), 'switched off: the times are disabled'); assert.ok(await ev(`!!${q('.qh .dk-ring[data-dim]')}`), 'switched off: the dial is dimmed');
   await ev(`${q('[data-ac-toggle="draft:on"]')}.click()`); await page.waitForTimeout(100);
   await setTime('from', '23:15'); await setTime('to', '06:45'); await ev(`${q('[data-ac-set=mode][data-v=skip]')}.click()`); await page.waitForTimeout(100);
   assert.equal(await range(), await quietRange('23:15', '06:45', '7 h 30 min'));
@@ -142,7 +144,7 @@ module.exports = async page => {
   /* 320 px, Greek and German: no overflow in the time row */
   report.quiet320 = {};
   await page.setViewportSize({ width: 320, height: 640 });
-  await nav.open(page, 'quiet'); await page.waitForTimeout(250);
+  await nav.open(page, 'quiet'); await settled(page, 250);
   report.quiet320.en = await ev(`(()=>{const R=${R},h=R.querySelector('.qh-times');return [h.scrollWidth-h.clientWidth,R.querySelector('.cc-sheet').scrollWidth-R.querySelector('.cc-sheet').clientWidth];})()`);
   assert.ok(report.quiet320.en.every(v => v <= 0), 'Quiet hours fit at 320 px: ' + report.quiet320.en);
   await nav.close(page);
@@ -150,7 +152,7 @@ module.exports = async page => {
   /* ---- STEP 03 Alert Center: Live notifications are a Rules category ---- */
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.evaluate(() => { window.localNotifications.live_charging.enabled = true; window.calls.length = 0; });
-  await nav.open(page, 'alerts'); await page.waitForTimeout(200);
+  await nav.open(page, 'alerts'); await settled(page, 200);
   await ev(`${q('[data-ac-tab=delivery]')}.click()`); await page.waitForFunction(`!!${q('[data-ac-phone]')}`);
   assert.equal(await ev(`!!${q('[data-ac-live]')} || !!${q('[data-ac-toggle="draft:charging"]')}`), false, 'Delivery no longer repeats the live notification options');
   assert.ok(await ev(`!!${q('[data-ac-phone]')} && !!${q('[data-ac-field=url]')}`), 'Delivery keeps the phones and the tap target');
@@ -158,17 +160,17 @@ module.exports = async page => {
   assert.equal(await ev('window.localNotifications.live_charging.enabled'), true, 'saving Delivery leaves the live notification choice untouched');
   await ev(`${q('[data-ac-tab=overview]')}.click()`); await page.waitForTimeout(100);
   await ev(`${q('[data-ac-anchor=live]')}.click()`); await page.waitForFunction(`!!${q('[data-ac-cat=live]')}`);
-  assert.equal(await ev(`${qa('[data-ac-cat-list=live] [data-ac-live]')}.length`), 3, 'Live notifications: charging, climate and doors and windows');
+  assert.equal(await ev(`${qa('[data-ac-cat=live] [data-ac-live]')}.length`), 3, 'Live notifications: charging, climate and doors and windows');
   assert.ok(await ev(`(()=>{const h=${q('[data-ac-cat=live]')},b=${q('.sh-body')}.getBoundingClientRect(),r=h.getBoundingClientRect();return r.top>=b.top-2&&r.bottom<=b.bottom+2;})()`), 'the Overview shortcut brings the category into view');
   await nav.close(page);
   await ev(`${C}.openSheet('alerts', { focus: 'live' })`); await page.waitForFunction(`!!${q('[data-ac-cat=live]')}`);
   assert.ok(await ev(`!!${q('[data-ac-view=rules]')}`), 'a deep link to Live notifications opens the Rules tab'); await nav.close(page);
 
   /* ---- STEP 04 Health area reports ---- */
-  await nav.open(page, 'diagnostics'); await page.waitForTimeout(300);
-  assert.deepEqual(await ev(`${qa('.hz-acts .hz-btn')}.map(b => b.dataset.act)`), ['health:run', 'health:reports', 'health:copy'], 'Run checks, View reports and Copy diagnostics');
+  await nav.open(page, 'diagnostics'); await settled(page, 300);
+  assert.deepEqual(await ev(`${qa('.hz [data-act^="health:"]')}.map(b => b.dataset.act)`), ['health:run', 'health:reports', 'health:copy'], 'Check everything, Reports and Copy diagnostics');
   assert.match(await ev(`${q('.hz-when')}.textContent`), /Last checked/, 'the last-checked time is shown');
-  assert.ok(await ev(`${q('.hz-ring')}.getBoundingClientRect().height <= 190`), 'the overall summary is compact');
+  assert.ok(await ev(`${q('.hz-ring')}.getBoundingClientRect().height <= 214`), 'the overall result is one ring');
   await ev(`(${R}).querySelectorAll('details.hz-area').forEach(d => { d.open = true; })`);
   await page.waitForFunction(`!!${q('[data-hz-area=notify] .hz-embed')}?.shadowRoot?.querySelector('.activity-list') && !!${q('[data-hz-area=charger] .hz-kv')} && !!${q('[data-hz-area=climate] .hz-embed')}?.shadowRoot?.querySelector('.fl-tech')`, null, { timeout: 15000 });
   assert.equal(await ev(`${qa('.hz-area > summary .hz-sb')}.length`), 3, 'each category shows its status indicator');
@@ -201,7 +203,7 @@ module.exports = async page => {
 
   /* ---- STEP 05 Upcoming premium tiles ---- */
   await nav.go(page, 'overview');
-  const tiles = async width => { await page.setViewportSize({ width, height: width < 700 ? 844 : 1000 }); await page.waitForTimeout(350); return ev(`(()=>{const R=${R};return [...R.querySelectorAll('.ag-qa .qa')].map(n=>{const b=n.getBoundingClientRect();return {tone:n.dataset.tone,act:n.dataset.act,w:Math.round(b.width*10)/10,h:Math.round(b.height*10)/10,x:Math.round(b.left),y:Math.round(b.top),label:n.textContent.trim(),icon:n.querySelector('ha-icon')?.getAttribute('icon')};});})()`); };
+  const tiles = async width => { await page.setViewportSize({ width, height: width < 700 ? 844 : 1000 }); await settled(page, 350); return ev(`(()=>{const R=${R};return [...R.querySelectorAll('.ag-qa .qa')].map(n=>{const b=n.getBoundingClientRect();return {tone:n.dataset.tone,act:n.dataset.act,w:Math.round(b.width*10)/10,h:Math.round(b.height*10)/10,x:Math.round(b.left),y:Math.round(b.top),label:n.textContent.trim(),icon:n.querySelector('ha-icon')?.getAttribute('icon')};});})()`); };
   for (const width of [1440, 768, 390, 320]) {
     const t = await tiles(width);
     assert.deepEqual(t.map(x => x.act), ['open:schedule-new', 'open:charge', 'open:plan', 'open:record'], width + ' px: the four tiles open editors only');
@@ -219,7 +221,7 @@ module.exports = async page => {
   assert.equal(await ev('(window.serviceCalls||[]).length'), commands0, 'no vehicle command from the tiles');
 
   /* ---- STEP 06 compact desktop row ---- */
-  const rowAt = async width => { await page.setViewportSize({ width, height: 1000 }); await page.waitForTimeout(450); return ev(`(()=>{const R=${R};const o={};for(const c of ['.w-energy','.w-pre','.w-charge']){const b=R.querySelector(c).getBoundingClientRect();o[c]={y:Math.round(b.top),h:Math.round(b.height)};}
+  const rowAt = async width => { await page.setViewportSize({ width, height: 1000 }); await settled(page, 450); return ev(`(()=>{const R=${R};const o={};for(const c of ['.w-energy','.w-pre','.w-charge']){const b=R.querySelector(c).getBoundingClientRect();o[c]={y:Math.round(b.top),h:Math.round(b.height)};}
     const esc=[];for(const w of R.querySelectorAll('.w-energy,.w-pre,.w-charge')){const b=w.getBoundingClientRect();for(const n of w.querySelectorAll('*')){const r=n.getBoundingClientRect();if(r.width&&r.height&&(r.right>b.right+1||r.bottom>b.bottom+1))esc.push((n.className||n.tagName).toString().slice(0,24));}}o.esc=esc.slice(0,5);o.warn=(R.querySelector('.w-pre .banner')||R.querySelector('.w-charge .banner,.w-charge [data-tone=warn]')||{textContent:''}).textContent.slice(0,80)||false;return o;})()`); };
   const remount = async () => { await page.evaluate(async () => { const panel = document.querySelector('deepal-companion-panel'); panel.render(); await panel.mount(); }); await page.waitForFunction(`!!(${R}).querySelector('.w-energy .chart svg') && !!(${R}).querySelector('.w-pre') && !!(${R}).querySelector('.w-charge')`); await page.waitForTimeout(500); };
   const variants = {
@@ -239,9 +241,10 @@ module.exports = async page => {
     }
   }
   /* the gauge text stays inside its face at every desktop width (no overlap with the ring) */
+  const ringFit = `(()=>{const g=(${R}).querySelector('.w-charge .gauge');if(!g)return null;const face=g.querySelector('.g-face').getBoundingClientRect(),cx=face.left+face.width/2,cy=face.top+face.height/2,r=face.width/2;const bad=[];for(const n of g.querySelectorAll('.gauge-centre > *')){const rg=document.createRange();rg.selectNodeContents(n);for(const b of rg.getClientRects()){for(const [x,y] of [[b.left,b.top],[b.right,b.top],[b.left,b.bottom],[b.right,b.bottom]])if(Math.hypot(x-cx,y-cy)>r+1)bad.push(n.textContent.trim().slice(0,16));}}return {r:Math.round(r),bad:[...new Set(bad)]};})()`;
   for (const width of [1280, 1440, 1920]) {
-    await page.setViewportSize({ width, height: 1000 }); await page.waitForTimeout(350);
-    const fit = await ev(`(()=>{const g=(${R}).querySelector('.w-charge .gauge');if(!g)return null;const face=g.querySelector('.g-face').getBoundingClientRect(),cx=face.left+face.width/2,cy=face.top+face.height/2,r=face.width/2;const bad=[];for(const n of g.querySelectorAll('.gauge-centre > *')){const rg=document.createRange();rg.selectNodeContents(n);for(const b of rg.getClientRects()){for(const [x,y] of [[b.left,b.top],[b.right,b.top],[b.left,b.bottom],[b.right,b.bottom]])if(Math.hypot(x-cx,y-cy)>r+1)bad.push(n.textContent.trim().slice(0,16));}}return {r:Math.round(r),bad:[...new Set(bad)]};})()`);
+    await page.setViewportSize({ width, height: 1000 }); await settled(page, 350);
+    const fit = await ev(ringFit);
     assert.ok(fit && fit.bad.length === 0, width + ' px: the gauge text stays inside the face ' + JSON.stringify(fit));
   }
   await page.evaluate(() => { window.ccState.precondition.schedules[0].enabled = true; if (window.__origPre) window.pageMocks.precondition_get = window.__origPre; });
@@ -253,21 +256,68 @@ module.exports = async page => {
     await page.addScriptTag({ url: '/deepal_companion/frontend/lang/' + lang + '.js' });
     await page.evaluate(language => { window.testHass.locale.language = language; window.testHass.language = language; document.querySelector('deepal-companion-panel')?.remove(); const panel = document.createElement('deepal-companion-panel'); document.querySelector('#panel').append(panel); panel.hass = window.testHass; }, lang);
     await page.waitForFunction(`!!${P}?.shadowRoot?.querySelector('deepal-companion-control-center')`); await page.waitForFunction(`!!(${R}).querySelector('.w-energy')`);
-    await page.setViewportSize({ width: 320, height: 700 }); await page.waitForTimeout(500);
+    await page.setViewportSize({ width: 320, height: 700 }); await settled(page, 500);
     for (const kind of ['overview', 'quiet', 'diagnostics']) {
-      if (kind !== 'overview') { await nav.open(page, kind); await page.waitForTimeout(400); }
+      if (kind !== 'overview') { await nav.open(page, kind); await settled(page, 400); }
       if (shots) await shot(`${kind}-320-${lang}`);
-      const m = await ev(`(()=>{const R=${R},d=document.documentElement,sheet=R.querySelector('.cc-sheet');return {doc:d.scrollWidth-d.clientWidth,host:${C}.scrollWidth-${C}.clientWidth,sheet:sheet?sheet.scrollWidth-sheet.clientWidth:0,clipped:[...R.querySelectorAll('.qh *, .hz-b, .ag-qa .qa, .hz-acts .hz-btn')].filter(n=>{const s=getComputedStyle(n);return n.children.length===0&&n.scrollWidth>n.clientWidth+1&&s.overflow!=='visible'&&s.textOverflow!=='ellipsis';}).map(n=>n.className||n.tagName).slice(0,5)};})()`);
+      const m = await ev(`(()=>{const R=${R},d=document.documentElement,sheet=R.querySelector('.cc-sheet');return {doc:d.scrollWidth-d.clientWidth,host:${C}.scrollWidth-${C}.clientWidth,sheet:sheet?sheet.scrollWidth-sheet.clientWidth:0,clipped:[...R.querySelectorAll('.qh *, .hz *, .ag-qa .qa')].filter(n=>{const s=getComputedStyle(n);return n.children.length===0&&!n.classList.contains('dk-sr')&&n.textContent.trim()&&n.scrollWidth>n.clientWidth+1&&s.overflow!=='visible'&&s.textOverflow!=='ellipsis';}).map(n=>n.className||n.tagName).slice(0,5)};})()`);
       assert.ok(m.doc <= 0 && m.host <= 0 && m.sheet <= 0, lang + ' 320 px ' + kind + ': no horizontal scroll ' + JSON.stringify(m)); assert.deepEqual(m.clipped, [], lang + ' 320 px ' + kind + ': no clipped label');
       if (kind !== 'overview') await nav.close(page);
     }
     if (shots) { await nav.open(page, 'quiet'); await page.waitForTimeout(300); await shot('quiet-320-' + lang); await nav.close(page); }
   }
+  /* ---- STEP 11 what is one line in one language is one line in every language (owner rule, 2026-12-22) ----
+     States, links under a card, buttons and field captions neither break onto a second line nor end in an ellipsis, in all five
+     languages on every phone width (the overview also on tablet and desktop); no word is broken in the middle. Lists of any length (.dk-wrap) and sentences inside a list row may continue below. */
+  const oneLine = `(()=>{const R=${R},sheet=R.querySelector('.cc-veil:not([hidden]) .cc-sheet'),root=sheet&&sheet.getClientRects().length?sheet:R.querySelector('.cc'),all=[];
+    const walk=n=>{for(const c of n.children||[]){all.push(c);if(c.shadowRoot)walk(c.shadowRoot);walk(c);}};walk(root);
+    const seen=n=>{const r=n.getBoundingClientRect(),s=getComputedStyle(n);return r.width>1&&r.height>1&&s.visibility!=='hidden'&&s.position!=='absolute'&&!n.classList.contains('dk-sr');};
+    const lines=list=>{let n=0,end=-1e9;for(const r of list.filter(r=>r.width>1&&r.height>1).sort((a,b)=>a.top-b.top)){if(r.top>=end-Math.min(4,r.height/3)){n++;end=r.bottom;}else end=Math.max(end,r.bottom);}return n;};
+    /* the text itself (measured, so an ellipsis, clipping or spilling over an edge all count) stays inside its own box */
+    const out=(n,rects)=>{const b=n.getBoundingClientRect();return (getComputedStyle(n).overflowX!=='visible'&&n.scrollWidth>n.clientWidth+1)||rects.some(r=>r.width>1&&(r.left<b.left-1||r.right>b.right+1));};
+    const bad=[];let rows=0,labels=0;
+    for(const box of all)if(box.matches('.dk-seg,.seg')&&seen(box)){const b=box.getBoundingClientRect();if([...box.children].some(k=>seen(k)&&k.getBoundingClientRect().right>b.right+1))bad.push('row too wide: '+box.textContent.trim().slice(0,60));}
+    for(const h of all)if(h.matches('.w-title h3')&&seen(h)){const g=document.createRange();g.selectNodeContents(h);if(out(h,[...g.getClientRects()]))bad.push('title over its neighbour: '+h.textContent.trim());}
+    for(const n of all){if(!seen(n))continue;
+      if(n.matches('.dk-chips:not(.dk-wrap),.foot,.sh-foot,.ed-foot .acts')){const kids=[...n.children].filter(seen);if(kids.length>1){rows++;if(lines(kids.map(k=>k.getBoundingClientRect()))>1)bad.push('row: '+n.textContent.trim().replace(/\\s+/g,' ').slice(0,60));}}
+      if(n.matches('.dk-chips:not(.dk-wrap)>.dk-chip:not(:only-child)>span,.foot .lnk>span,.foot>.note,.dk-go>span,.dk-two>.dk-tile>small,.dk-lk,.dk-seg>button,.seg button,.dk-lab>span+span,.sh-foot button,.btn1.sm,.kpi-per,.pp-lab,.w-charge .line-btn>span,.nr-k')){labels++;
+        const g=document.createRange(),rects=[];const it=document.createTreeWalker(n,NodeFilter.SHOW_TEXT);let x;while(x=it.nextNode()){if(!x.data.trim()||x.parentElement.closest('.dk-sr')||!seen(x.parentElement))continue;g.selectNodeContents(x);rects.push(...g.getClientRects());}
+        if(lines(rects)>1)bad.push('two lines: '+n.textContent.trim().slice(0,60));else if(out(n,rects))bad.push('cut: '+n.textContent.trim().slice(0,60));}}
+    /* no text is turned into capitals (Greek capitals would keep their accents) */
+    for(const n of all)if(n.childNodes.length&&seen(n)&&/uppercase|capitalize/.test(getComputedStyle(n).textTransform)&&n.textContent.trim())bad.push('capitals: '+n.textContent.trim().slice(0,40));
+    /* no single word is broken in the middle, anywhere in the window */
+    for(const n of all){if(!n.childNodes.length||n.closest('.dk-sr,svg')||!seen(n))continue;for(const x of n.childNodes){if(x.nodeType!==3||!x.data.trim())continue;const g=document.createRange();for(const m of x.data.matchAll(/[^\\s\\u00ad\\-\\u2013\\/·]{4,}/g)){g.setStart(x,m.index+(x.data[m.index-1]==='\\u00ad'?1:0));g.setEnd(x,m.index+m[0].length);if(lines([...g.getClientRects()])>1)bad.push('broken word: '+m[0]+' in '+(n.className||n.tagName)+' of '+(n.parentElement?.className||''));}}}
+    return {bad,rows,labels};})()`;
+  const broken = [], counted = { rows: 0, labels: 0 };
+  for (const lang of ['en', 'el', 'de', 'es', 'it']) {
+    if (lang !== 'en') await page.addScriptTag({ url: '/deepal_companion/frontend/lang/' + lang + '.js' });
+    await page.evaluate(language => { window.testHass.locale.language = language; window.testHass.language = language; document.querySelector('deepal-companion-panel')?.remove(); const panel = document.createElement('deepal-companion-panel'); document.querySelector('#panel').append(panel); panel.hass = window.testHass; }, lang);
+    await page.waitForFunction(`!!${P}?.shadowRoot?.querySelector('deepal-companion-control-center')`); await page.waitForFunction(`!!(${R}).querySelector('.w-energy')`);
+    for (const kind of ['overview', 'charge', 'plan', 'schedules', 'schedules-low', 'schedule-new', 'comfort', 'protection', 'quiet', 'alerts', 'energy', 'fuel', 'record', 'maintenance', 'diagnostics', 'charger-setup']) {
+      /* some kinds open under another name (a new schedule is a schedule-edit), so only an open, resting sheet is waited for */
+      /* the longest state row: a low battery next to the climate state and the time of the reading */
+      if (kind === 'schedules-low') await ev(`(() => { const base = window.__lowBase = window.pageMocks.precondition_get; window.pageMocks.precondition_get = (...a) => { const r = base(...a); r.battery = { ...r.battery, soc: 20, report: Date.now() / 1000 - 5000, fresh: false, blocked: 'battery_low' }; return r; }; ${C}.data.precondition = window.pageMocks.precondition_get(); })()`);
+      if (kind !== 'overview') { await ev(`${C}.open('${kind.replace('-low', '')}')`); await page.waitForFunction(`${C}.sheetOpen && !(${R}).querySelector('.cc-veil').hidden && !(${R}).querySelector('.cc-veil').hasAttribute('data-moving') && !!(${R}).querySelector('.cc-sheet .sh-body')`); await settled(page, 350); }
+      if (kind === 'schedules-low' && lang === 'en') assert.match(await page.locator('.cc-sheet .q-bpill').first().textContent(), /20%.*Low/, 'the low battery state is on screen');
+      for (const width of kind === 'overview' ? [320, 360, 390, 430, 768, 1100, 1280, 1440] : [320, 360, 390, 430]) {
+        await page.setViewportSize({ width, height: 844 }); await page.waitForTimeout(120);
+        if (width >= 768) { await ev(`${C}.paint(true)`); await settled(page, 250); } /* the tile widths a desktop user gets on opening the page */
+        const got = await ev(oneLine); counted.rows += got.rows; counted.labels += got.labels;
+        if (kind === 'overview') { const fit = await ev(ringFit); if (!fit || fit.bad.length) broken.push([lang, kind, width, 'charge ring: ' + JSON.stringify(fit)].join(' | ')); }
+        broken.push(...got.bad.map(text => [lang, kind, width, text].join(' | ')));
+      }
+      if (kind !== 'overview') await nav.close(page);
+      if (kind === 'schedules-low') await ev(`(() => { window.pageMocks.precondition_get = window.__lowBase; delete window.__lowBase; ${C}.data.precondition = window.pageMocks.precondition_get(); })()`);
+    }
+  }
+  assert.ok(counted.rows > 200 && counted.labels > 800, 'the rows and labels were really found ' + JSON.stringify(counted));
+  assert.deepEqual(broken, [], 'every row and label keeps one line in every language');
+
   /* leave the page as found: original language, viewport and a fresh panel */
   await page.evaluate(language => { window.testHass.locale.language = language; window.testHass.language = language; document.querySelector('deepal-companion-panel')?.remove(); const panel = document.createElement('deepal-companion-panel'); document.querySelector('#panel').append(panel); panel.hass = window.testHass; }, lang0);
   await page.waitForFunction(`!!${P}?.shadowRoot?.querySelector('deepal-companion-control-center')`);
   await page.setViewportSize({ width: 1440, height: 1000 });
   assert.equal(await ev('(window.serviceCalls||[]).length'), commands0, 'the whole batch sent no vehicle command');
   if (process.env.FP_REPORT) console.log(JSON.stringify(report));
-  console.log('PASS: final pending UI (Studio profile section and switches, Quiet hours, Live notifications category, Health area reports, Upcoming tiles, compact row, 320 px el/de).');
+  console.log('PASS: final pending UI (Studio profile section and switches, Quiet hours, Live notifications category, Health area reports, Upcoming tiles, compact row, 320 px el/de, one line per row and button in five languages).');
 };

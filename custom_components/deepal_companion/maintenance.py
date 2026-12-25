@@ -108,6 +108,16 @@ def baseline_of(item, conf, config, records):
     return {"date": best[0], "km": best[1], "origin": best[2]}
 
 
+def _share(value):
+    """How much of an interval is used, 0 to 1."""
+    return round(min(1.0, max(0.0, value)), 3)
+
+
+def _part_status(left, soon):
+    """The status of one deadline from the days or kilometres that are left."""
+    return "overdue" if left < 0 else "due" if left == 0 else "due_soon" if left <= soon else "ok"
+
+
 def evaluate_item(item, conf, config, records, today, mileage, severe):
     """One item's deadlines and status. `mileage` is the total odometer in km, or None. A deadline that cannot be worked
     out is None, never 0, and a known overdue deadline stays overdue even when the other one is unknown."""
@@ -120,6 +130,7 @@ def evaluate_item(item, conf, config, records, today, mileage, severe):
            "factory_months": interval["factory"]["months"], "factory_km": None if item["time_only"] else interval["factory"]["km"],
            "custom": interval["custom"], "base": base,
            "due_date": None, "due_km": None, "remaining_days": None, "remaining_km": None, "progress": None,
+           "days_used": None, "km_used": None, "days_status": None, "km_status": None,
            "mileage_unavailable": False, "status": "disabled"}
     if not row["enabled"]:
         return row
@@ -127,13 +138,13 @@ def evaluate_item(item, conf, config, records, today, mileage, severe):
     if base is None or not (months or km):
         row["status"] = "setup_required"
         return row
-    fractions, days, left = [], None, None
+    days, left = None, None
     if months and base["date"]:
         due = add_months(parse_date(base["date"]), months)
         row["due_date"], days = due.isoformat(), (due - today).days
         row["remaining_days"] = days
         span = (due - parse_date(base["date"])).days
-        fractions.append(1 - days / span if span else 1)
+        row["days_used"], row["days_status"] = _share(1 - days / span if span else 1), _part_status(days, soon_days)
     if km:
         if base["km"] is not None:
             row["due_km"] = base["km"] + km
@@ -143,22 +154,15 @@ def evaluate_item(item, conf, config, records, today, mileage, severe):
             else:
                 left = int(row["due_km"] - int(current))
                 row["remaining_km"] = left
-                fractions.append(1 - left / km)
+                row["km_used"], row["km_status"] = _share(1 - left / km), _part_status(left, soon_km)
         else:
             row["mileage_unavailable"] = True
     if days is None and left is None:
         row["status"] = "setup_required" if row["due_km"] is None else "unavailable"
         return row
-    if fractions:
-        row["progress"] = round(min(1.0, max(0.0, max(fractions))), 3)
-    if (days is not None and days < 0) or (left is not None and left < 0):
-        row["status"] = "overdue"
-    elif (days is not None and days == 0) or (left is not None and left == 0):
-        row["status"] = "due"
-    elif (days is not None and days <= soon_days) or (left is not None and left <= soon_km):
-        row["status"] = "due_soon"
-    else:
-        row["status"] = "ok"
+    # Whichever comes first: the item is as far, and as urgent, as the worse of its two deadlines.
+    row["progress"] = max(part for part in (row["days_used"], row["km_used"]) if part is not None)
+    row["status"] = max((part for part in (row["days_status"], row["km_status"]) if part), key=STATUS_RANK.get)
     return row
 
 
@@ -183,6 +187,7 @@ def summarize(rows, master):
     others = [r for r in active if r is not lead and STATUS_RANK[r["status"]] >= 2 and STATUS_RANK[r["status"]] > STATUS_RANK[lead["status"]]]
     return {"status": lead["status"], "item": lead["id"], "name": lead["name"], "due_date": lead["due_date"], "due_km": lead["due_km"],
             "remaining_days": lead["remaining_days"], "remaining_km": lead["remaining_km"], "progress": lead["progress"],
+            **{key: lead[key] for key in ("days_used", "km_used", "days_status", "km_status")},
             "mileage_unavailable": lead["mileage_unavailable"], "time_only": lead["interval_km"] is None,
             "attention": len(others), "attention_item": max(others, key=urgency)["name"] if others else None, "counts": counts}
 
@@ -616,6 +621,8 @@ class Maintenance:
             if base in (None, {}):
                 conf.pop("base", None)
             else:
+                if not isinstance(base, dict):
+                    raise ValueError("Enter the date")
                 day = parse_date(base.get("date"))
                 if day is None:
                     raise ValueError("Enter the date")

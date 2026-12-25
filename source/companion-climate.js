@@ -48,6 +48,8 @@ function climateAirSvgBuild() {
   return `<svg class="air" viewBox="0 0 510 285" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>${defs}</defs>${body}</svg>`;
 }
 function climateAirSvg() { return CLIMATE_AIR_SVG || (CLIMATE_AIR_SVG = climateAirSvgBuild()); }
+/* the colour limits are degrees C; a Fahrenheit home shows and sends degrees F */
+function climateCelsius(v, unit) { return /F/i.test(unit || "") ? (v - 32) / 1.8 : v; }
 // air colour by target temperature: < air_t1 blue, up to air_t2 yellow, above orange
 function climateAirTone(svg, cfg, v) {
   if (!svg || !Number.isFinite(v)) return;
@@ -61,9 +63,10 @@ function climateSheetMarkup(c) {
   return `<div class="dash" id="dash"><img class="b" alt="">${climateAirSvg()}<div class="dov" id="dov"></div></div>
     <div id="vtctl"></div>
     <div class="pk ${c.target_style === "bar" ? "bar" : ""}" id="pk"><div class="pt">Target</div>
-      <div class="pbar"><div class="pbv"><span id="pkv">--</span><small>°C</small></div><div class="ptr"><input type="range" id="pkr" min="0" max="0" step="1" aria-label="Target"></div><div class="ptk" id="pktk"></div></div>
+      <div class="pbar"><div class="pbv"><span id="pkv">--</span><small id="pku">°C</small></div><div class="ptr"><input type="range" id="pkr" min="0" max="0" step="1" aria-label="Target"></div><div class="ptk" id="pktk"></div></div>
       <div class="pw"><div class="pp" id="pkp"></div><div class="pf l"></div><div class="pf r"></div><div class="pc"></div></div></div>
-    <div class="pqx" id="pqx" hidden><span class="pqi" aria-hidden="true">${ico("precond")}</span><div class="pqs" data-pq-body></div></div>`;
+    <div class="pqx" id="pqx" hidden><span class="pqi" aria-hidden="true">${ico("precond")}</span><div class="pqs" data-pq-body></div></div>
+    <div data-dep-entry></div>`;
 }
 function climateSeatsMarkup(layerBase) {
   const B = `${layerBase}interior/`;
@@ -121,7 +124,12 @@ class CompanionClimate {
     if (!a || a.temperature == null) return null;
     return { state: String(a.temperature), attributes: { min: a.min_temp, max: a.max_temp, step: a.target_temp_step } };
   }
-  setTarget(v) { return this.d.hass().callService("climate", "set_temperature", { entity_id: this.d.entityId("climate.cabin_climate"), temperature: v }); }
+  /* While the climate is off, a new target also turns it on (the confirm sheet says so). The mode asks for that: since Deepal
+     Alternative 1.10.0 a temperature alone is only stored. */
+  setTarget(v) {
+    const on = !this.d.isOn() && (this.d.obj("climate.cabin_climate")?.attributes?.hvac_modes || []).includes("heat_cool");
+    return this.d.hass().callService("climate", "set_temperature", { entity_id: this.d.entityId("climate.cabin_climate"), temperature: v, ...(on ? { hvac_mode: "heat_cool" } : {}) });
+  }
   async applyTemp(v) {
     this.tpend = v; clearTimeout(this.tTimer2);
     this.tTimer2 = setTimeout(() => { this.tpend = undefined; this.d.force(); }, 6000);
@@ -186,12 +194,13 @@ class CompanionClimate {
     });
   }
   wheelSetup(o) {
-    const el = this.d.el(), a = o.attributes || {}, min = Number(a.min ?? 16), max = Number(a.max ?? 32), step = Number(a.step || 0.5), key = `${min}|${max}|${step}`;
+    const el = this.d.el(), a = o.attributes || {}, min = Number(a.min ?? 16), max = Number(a.max ?? 32), step = Number(a.step || 0.5), key = `${min}|${max}|${step}|${haNumberLocale(this.d.hass())}`; /* a changed number format writes the wheel again */
     if (this.pkKey === key) return;
+    el.pk.querySelector("#pku").textContent = this.d.hass()?.config?.unit_system?.temperature || "°C";
     const dec = (String(step).split(".")[1] || "").length, vals = [];
     for (let x = min; x <= max + step / 100; x += step) vals.push(Number(x.toFixed(dec)));
     this.pk = { vals, dec }; this.pkKey = key; this.pkIdx = -1;
-    el.pkp.innerHTML = vals.map((x, i) => `<div class="pn" data-i="${i}"><span>${x.toFixed(dec)}</span></div>`).join("");
+    el.pkp.innerHTML = vals.map((x, i) => `<div class="pn" data-i="${i}"><span>${esc(haNumber(this.d.hass(), x, dec, dec))}</span></div>`).join("");
     this.pkItems = [...el.pkp.children]; this.wheelFrame();
     el.pkr.max = String(vals.length - 1);
     const ticks = [0, 0.25, 0.5, 0.75, 1].map((q) => vals[Math.round(q * (vals.length - 1))]);
@@ -201,9 +210,10 @@ class CompanionClimate {
     const el = this.d.el(), { vals, dec } = this.pk;
     this.pkItems.forEach((n, k) => { n.classList.toggle("act2", k === i); n.classList.toggle("near", Math.abs(k - i) === 1); });
     this.d.airTone(vals[i]);
-    el.pkv.textContent = vals[i].toFixed(dec); el.pkr.value = String(i);
+    el.pkv.textContent = haNumber(this.d.hass(), vals[i], dec, dec); el.pkr.value = String(i);
     el.pkr.style.setProperty("--pf", `${(i / Math.max(1, vals.length - 1)) * 100}%`);
-    el.pk.classList.toggle("cold", vals[i] <= 20); el.pk.classList.toggle("hot", vals[i] >= 26);
+    const at = climateCelsius(vals[i], this.d.hass()?.config?.unit_system?.temperature);
+    el.pk.classList.toggle("cold", at <= 20); el.pk.classList.toggle("hot", at >= 26);
   }
   wheelScroll(i, smooth) {
     this.pkProg = true; this.d.el().pkp.scrollTo({ left: i * 92, behavior: smooth ? "smooth" : "auto" });
@@ -253,14 +263,14 @@ class CompanionClimate {
     else return this.quickGo();
     this.quickSync(this.d.el().vclim);
   }
-  /* One-line quick preconditioning: temperature (Cool / Comfort / Hot), duration, Start (Stop while a Companion session runs) */
+  /* One-line quick preconditioning: temperature (Cool / Comfort / Warm), duration, Start (Stop while a Companion session runs) */
   quickSync(root) {
     const q = root.querySelector("#pqx"); if (!q) return;
     const h = this.d.hass(), ok = !!(h && h.companionRequest); q.hidden = !ok; if (!ok) return;
     const t = this.pqT, d = this.pqD, info = this.pcInfo || {}, busy = !!this.pqBusy || !!info.starting, run = !!info.running && !busy;
     const left = run && info.hasEnd && this.pcRem && this.pcRem.rem != null ? Math.max(0, this.pcRem.rem - (Date.now() - this.pcRem.at) / 1000) : null;
     const mmss = left == null ? "" : String(Math.floor(left / 60)).padStart(2, "0") + ":" + String(Math.floor(left % 60)).padStart(2, "0");
-    const nm = { 18: "Cool", 21: "Comfort", 24: "Hot" }, name = t ? T(nm[t] || "") + " " + t + "°" : "";
+    const nm = { 18: "Cool", 21: "Comfort", 24: "Warm" }, name = t ? T(nm[t] || "") + " " + t + "°" : "";
     let html;
     if (busy) html = `<span class="pqm"><span class="sp"></span>${esc(T("Starting"))}…</span>`;
     else if (info.stopping) html = `<span class="pqm"><span class="sp"></span>${esc(T("Stopping"))}…</span>`;

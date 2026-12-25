@@ -5,13 +5,13 @@
 const fs = require("fs");
 const front = "custom_components/deepal_companion/frontend/";
 const tokens = JSON.parse(fs.readFileSync("source/colour-tokens.json", "utf8"));
-const names = ["ok", "warn", "bad", "info"];
+const names = ["ok", "warn", "warnlock", "bad", "info"];
 const comma = (n) => tokens[n].join(",");
 const space = (n) => tokens[n].join(" ");
 // The default accent (the first entry, green) is the card's default theme colour.
 const A0 = tokens.accents[0];
 const accentDefaults = () => [`--ds-ac: ${A0.dark.join(",")};`, `--ds-ac-sp: ${A0.dark.join(" ")};`, `--ds-ac-ink: ${A0.ink.join(",")};`, "--ds-ac-rot: 0deg;", "--ds-ac-sat: 1;"];
-const accentsJs = () => "const ACCENTS = [\n" + tokens.accents.map((a) => "  " + JSON.stringify([a.id, a.label, a.dark.join(","), a.light.join(","), a.ink.join(","), a.inkLight.join(","), a.hue].concat(a.sat === undefined ? [] : [a.sat])).replaceAll('","', '", "').replace('["', '["') + ",").join("\n") + "\n];";
+const accentsJs = () => "const ACCENTS = [\n" + tokens.accents.map((a) => "  " + JSON.stringify([a.id, a.label, a.dark.join(","), a.light.join(","), a.ink.join(","), a.inkLight.join(","), a.hue].concat(a.sat === undefined ? [] : [a.sat])).replaceAll('","', '", "').replace('["', '["') + ",").join("\n") + "\n];\n/* An accent that keeps its bright shade on a light theme (green) is too light under the white switch knob: this one is used there. */\nconst SWITCH_LIGHT = " + JSON.stringify(tokens.onLight.ok.join(",")) + ";";
 // Accent table for the Control Center, keyed by id: [dark, light] RGB triplets (its own code reads ACCENTS.green[0]).
 const accentCopy = () => "const ACCENTS = {\n" + Object.keys(tokens.accents).map((i) => {
   const a = tokens.accents[i];
@@ -26,6 +26,17 @@ const cpTokens = () => {
   const product = Object.entries(tokens.product).map(([k, p]) => `--pc-${k}:${p[0].join(",")};`).join("");
   return `--cp-accent:rgb(${ac});--cp-on-bg:rgba(${ac},.12);--cp-on-line:rgba(${ac},.45);--cp-off-bg:rgba(var(--rgb-primary-text-color,255,255,255),.04);--cp-off-line:var(--divider-color,rgba(127,127,127,.25));--cp-on-edge:color-mix(in srgb,rgb(${ac}) var(--cp-edge-keep,100%),var(--primary-text-color,currentColor));--cp-accent-text:color-mix(in srgb,rgb(${ac}) var(--cp-accent-keep,100%),var(--primary-text-color,currentColor));--cp-muted-text:color-mix(in srgb,var(--secondary-text-color,currentColor) var(--cp-muted-keep,100%),var(--primary-text-color,currentColor));--cp-track:color-mix(in srgb,var(--primary-text-color,#fff) var(--cp-track-mix,49%),transparent);--cp-figure:var(--primary-text-color);--cp-ink:rgb(var(--ds-ac-ink,16,21,18));--cp-sw-knob:var(--primary-text-color,#fff);--cp-sw-knob-on:var(--cp-ink);${product}${seriesVars()}--cp-scrim:${tokens.scrim};--cp-shadow:${tokens.shadow};--cp-press:.965;--cp-spring:cubic-bezier(.2,.9,.3,1.25);--cp-sw-w:44px;--cp-sw-h:24px;--cp-sw-k:20px;--cp-block-r:20px;--cp-block-p:16px;--cp-block-bg:var(--ha-card-background,var(--card-background-color,#1c1c1e));--cp-item-r:14px;--cp-item-p:12px;--cp-ctl-h:44px;--cp-ctl-r:12px;--cp-x:32px;--cp-sheet-r:26px;--cp-sheet-p:16px;`;
 };
+// The card's windows on a light theme: status colours and the default green are written in the darker onLight shades, so text in
+// them is readable on white. The card's own face keeps its colours. Tokens built from --ds-ac are declared again, because a
+// custom property is resolved where it is declared.
+const lightWindow = () => {
+  const box = "ha-card[data-scheme=light] .box", ac = tokens.onLight.ok;
+  const again = cpTokens().split(/;(?=--)/).filter((d) => /^--cp-(accent|on-|ink|sw-knob-on)/.test(d)).join(";");
+  const status = names.map((n) => `--ds-${n}:${tokens.onLight[n].join(",")};--ds-${n}-sp:${tokens.onLight[n].join(" ")};`).join("");
+  const product = Object.entries(tokens.product).map(([k, p]) => `--pc-${k}:${p[1].join(",")};`).join("");
+  return `${box}{${status}${product}}ha-card[data-scheme=light][data-ac=${A0.id}] .box{--ds-ac:${ac.join(",")};--ds-ac-sp:${ac.join(" ")};--cost-ac:${ac.join(" ")};--ds-ac-ink:255,255,255;${again};}`;
+};
+const LIGHT_BLOCK = /\/\*lightwindow:begin\*\/[\s\S]*?\/\*lightwindow:end\*\//g;
 const SITES = [
   // Card: comma form for rgba(var(--ds-x), a) and space form for rgb(var(--design-x) / a).
   { file: "source/card.js", render: () => names.map((n) => `--ds-${n}: ${comma(n)};`).concat(names.map((n) => `--ds-${n}-sp: ${space(n)};`)).concat(accentDefaults()).join(" ") },
@@ -65,6 +76,8 @@ for (const site of SITES) {
   }
   if (site.file === "source/card.js") {
     if ((text.match(ACC_BLOCK) || []).length !== 1) throw new Error("source/card.js: expected exactly one accents block");
+    if ((text.match(LIGHT_BLOCK) || []).length !== 1) throw new Error("source/card.js: expected exactly one light window block");
+    next = next.replace(LIGHT_BLOCK, () => `/*lightwindow:begin*/${lightWindow()}/*lightwindow:end*/`);
     next = next.replace(ACC_BLOCK, () => `/*accents:begin*/${accentsJs()}/*accents:end*/`);
   }
   write(site.file, text, next);
