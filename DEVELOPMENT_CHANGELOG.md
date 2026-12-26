@@ -4,6 +4,9 @@ Technical history for maintainers: internal modules, validation tooling, regress
 
 ## 2.1.4 — Development (unreleased candidate, 2026-12-19)
 
+- **Corrections after the first GitHub run of 2.1.4 (build `20261226-03`, 2026-12-26):** checkpoint `.claude/backups/pre_cifix_20261226_015838`; failed run 51864652210 on commit `2d74360`.
+  - Nine labels had almost no room to spare in German, Greek, Spanish or Italian (phones of 320 px, computers of about 1280 px) and could break or be cut where letters are drawn a little wider, as on Linux. They have a slightly smaller size or margin at those widths only (`source/ui/design-kit.js`, `companion-control-center.js`).
+  - `test_energy_cost_regressions.cjs`: the finger test waits until the list has stopped scrolling before the next finger lands; the old test touched the space below the chart when a scroll was still running. The chart code is unchanged.
 - **Validation stops early (2026-12-25, validation tooling and agent rules only, asked for by the owner):** checkpoint `.claude/backups/pre_testrules_20261225_232252`.
   - `scripts/validate.py`: the internal checks and the build always run first; when one fails, the others are NOT_EXECUTED (before, a run went on for 16 minutes after a registry error found in 0.4 s). A check that failed beside others is not repeated alone once another check has failed on its own.
   - `AGENTS.md`, `docs/ai/VALIDATION.md`: the owner sees a visible change before a broad run; one broad run per batch, before a copy or a release; a run may be stopped only by the session that started it, when its result is useless.

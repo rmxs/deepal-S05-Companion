@@ -125,6 +125,7 @@ Deepal Companion 2.1.4 brings **Departure** (say once when you leave), **Map and
 - The fuel average is now right when the odometer counts in miles.
 - Removing readings from a charging curve now also works for charges recorded under an older sensor name.
 - Control Center, Recent activity: on narrow phones a long time no longer breaks a word of the text next to it.
+- Control Center: a few long labels in German, Greek, Spanish and Italian have a little more room on very narrow phones and on small computer screens, so they are not cut on devices that draw letters slightly wider.
 - Car View: all turn signal lamps now blink together, also when the hazard lights start with one side or a front door opens, and the last blink is no longer cut short.
 - Car View: a turn signal no longer keeps blinking for hours because the last report is old. It stops when the car has not reported for 10 minutes or the connection is lost.
 - Car View: open windows no longer close by themselves in the picture when the connection drops.

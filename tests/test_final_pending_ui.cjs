@@ -311,7 +311,7 @@ module.exports = async page => {
     }
   }
   assert.ok(counted.rows > 200 && counted.labels > 800, 'the rows and labels were really found ' + JSON.stringify(counted));
-  assert.deepEqual(broken, [], 'every row and label keeps one line in every language');
+  assert.deepEqual(broken, [], 'every row and label keeps one line in every language:\n' + broken.join('\n'));
 
   /* leave the page as found: original language, viewport and a fresh panel */
   await page.evaluate(language => { window.testHass.locale.language = language; window.testHass.language = language; document.querySelector('deepal-companion-panel')?.remove(); const panel = document.createElement('deepal-companion-panel'); document.querySelector('#panel').append(panel); panel.hass = window.testHass; }, lang0);

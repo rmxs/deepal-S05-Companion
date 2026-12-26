@@ -135,6 +135,7 @@ label.dk-clock{cursor:pointer}.dk-clock>input{position:absolute;left:50%;bottom:
 .dk-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media (max-width:340px){.dk .dk-chips:not(.dk-wrap){gap:5px}.dk .dk-chips:not(.dk-wrap)>.dk-chip:not(:only-child){gap:4px;padding-inline:8px;font-size:11.5px}}
 @media (max-width:360px){.dk-chips:not(.dk-wrap){gap:6px}.dk-chips:not(.dk-wrap)>.dk-chip:not(:only-child){padding-inline:10px;font-size:12px}.dk-step{gap:8px}.dk-step .dk-ring{width:min(var(--dk-size,220px),calc(100% - 112px))}.dk-pm{width:46px;height:46px}.dk-seg>button{font-size:12.5px;padding:4px}.dk-tile{padding:10px 11px}.dk-tile>b{font-size:18px}.dk-row{gap:10px;padding:9px 11px}.dk-clock>b{font-size:46px}}
+@media (max-width:340px){.dk-seg>button{font-size:12px;padding:4px 3px}}
 `;
 /* Pictures behind a window's header: name -> [file in images/control-center/, position, size]. A name without a picture keeps the
    soft glow in the window's own tone, so nothing is requested that is not there. */
