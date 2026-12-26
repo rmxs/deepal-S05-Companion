@@ -14,6 +14,7 @@ import uuid
 
 from .const import expected_entity, normalise_charge_target, vehicle_entity
 from .phone_text import tr
+from .trips import number, odometer_unit, to_unit
 
 SERVICE = re.compile(r"^mobile_app_[a-z0-9_]+$")
 ENTITY = re.compile(r"^notify\.[a-z0-9_]+$")
@@ -413,6 +414,17 @@ LIMIT_GUARDED = ("charge_done", "plugged_idle", "charge_interrupted")  # the cha
 _OWN_NUMBER = re.compile(r"(\| float\(0\) >= )(\d+)(?![\d.])\)")  # the battery level compared with the alert's own number (not the 0.5 A current check)
 
 
+_FUEL_LIMIT = re.compile(r"(\| float\(100000\) < )(\d+)(?![\d.])")  # the limit of "Low fuel", saved in km
+
+
+def fuel_condition(rule, text, unit):
+    """The "Low fuel" condition compares the sensor itself with a limit saved in km. A sensor that reports miles gets the limit in
+    miles, rounded as the settings show it. Nothing saved is changed."""
+    if rule.get("preset") != "fuel_low" or odometer_unit(unit) != "mi":
+        return text
+    return _FUEL_LIMIT.sub(lambda m: m[1] + str(math.floor(to_unit(int(m[2]), "km", "mi") + .5)), text)
+
+
 def limit_condition(rule, goal):
     """The saved "Charge limit reached" condition with the alert's own number replaced by the charging target (1-99 %).
     Rules saved before the alert followed the target carry the number as text, so it is swapped when the rule is evaluated:
@@ -661,7 +673,27 @@ class NotificationEngine:
         context = {"repeat": {"index": index}, **self.limit_vars()}
         for key, template in rule["variables"].items():
             context[key] = await self.render(template, context)
+            if key in ("range", "fuel_range"):
+                context[key] = self.shown_range(rule, key, context[key])
         return context
+
+    def unit_of(self, entity):
+        state = self.hass.states.get(entity) if entity else None
+        return odometer_unit((getattr(state, "attributes", None) or {}).get("unit_of_measurement"))
+
+    def car_unit(self):
+        """The unit the car counts in, that of its odometer; None when it does not say."""
+        return self.unit_of((getattr(self.runtime, "entities", None) or {}).get("odo"))
+
+    def range_unit(self, rule, key):
+        """The unit the sensor behind {range} or {fuel_range} reports."""
+        entity = READ_ENTITY.search(str((rule.get("variables") or {}).get(key, "")))
+        return self.unit_of(entity[1]) if entity else None
+
+    def shown_range(self, rule, key, value):
+        """A range in the unit the car counts in, whatever unit its own sensor uses."""
+        own, car, amount = self.range_unit(rule, key), self.car_unit(), number(value)
+        return value if amount is None or not own or not car or own == car else math.floor(to_unit(amount, own, car) + .5)
 
     def arm_baseline(self):
         """After a start (and a Home Assistant restart, which resets every sensor's last_changed) a condition that is already true
@@ -719,6 +751,14 @@ class NotificationEngine:
                 return False
         return True
 
+    def sensor_units(self, rule, text):
+        """The texts are written and saved with "km" ("{range} km"). What stands right after the placeholder follows the number put there
+        (shown_range): the unit the car counts in, else that of the range's own sensor. Nothing saved is changed."""
+        def unit(match):
+            own = self.range_unit(rule, match[2])
+            return match[1] + ((own and self.car_unit()) or own or match[3])
+        return re.sub(r"(\{(range|fuel_range)\}\s*)(km|mi)\b", unit, text)
+
     async def preview(self, rule, index=1, samples=None):
         context = await self.context(rule, index)
         # Tests and previews: a value that is empty only because nothing is wrong right now gets an example so the message reads naturally.
@@ -726,7 +766,7 @@ class NotificationEngine:
             if key in context and not str(context[key]).strip():
                 context[key] = example
         try:
-            active = str(await self.render(limit_condition(rule, context["charge_target_pct"]), context)).strip().lower() == "true"
+            active = str(await self.render(fuel_condition(rule, limit_condition(rule, context["charge_target_pct"]), self.range_unit(rule, "fuel_range")), context)).strip().lower() == "true"
         except ValueError as error:
             # A sensor that is not loaded (None, for example just after a Home Assistant restart) is not an error: the condition is not met.
             if "'None'" not in str(error):
@@ -740,6 +780,7 @@ class NotificationEngine:
             active = False
         # Simple {name} placeholders coexist with advanced HA {{ templates }}.
         def simple(text):
+            text = self.sensor_units(rule, text)
             return re.sub(r"(?<!\{)\{([a-zA-Z_]\w*)\}(?!\})", lambda m: str(context.get(m[1], m[0])), text)
         return {"active": active, "title": str(await self.render(simple(tr(self.hass, rule["title"])), context)),
                 "message": str(await self.render(simple(tr(self.hass, rule["message"])), context))}
@@ -940,7 +981,7 @@ class NotificationEngine:
         context = await self.context(rule, index)
         for number, check in enumerate(checks):
             try:
-                ok = str(await self.render(check["test"], context)).strip().lower() == "true"
+                ok = str(await self.render(fuel_condition(rule, check["test"], self.range_unit(rule, "fuel_range")), context)).strip().lower() == "true"
                 shown = str(await self.render(check["show"], context)).strip()[:200] if check.get("show") else ""
             except Exception:
                 step("check" + str(number), "wait", check["label"], "Could not be checked.", check.get("help", ""))

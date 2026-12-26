@@ -26,11 +26,6 @@ function tripsPlace(order) {
  * Every text here is translated once, by T. data-ha-name keeps the card's text watcher out, which would translate the name of a
  * zone ("Home") or a word of a translation again. */
 const tripKnown = (v) => typeof v === "number" && Number.isFinite(v);
-/* The card counts in the unit of the car's own odometer; without one, in the unit of Home Assistant. */
-function tripUnits(hass, unit) {
-  const miles = unit ? /^mi/i.test(unit) : hass?.config?.unit_system?.length === "mi";
-  return miles ? { d: "mi", v: "mph", per: "100 mi", k: 0.621371192 } : { d: "km", v: "km/h", per: "100 km", k: 1 };
-}
 /* whole calendar days between two days, and the day n days after one */
 const tripDays = (from, to) => Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 864e5);
 const tripShift = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
@@ -38,13 +33,13 @@ const tripShift = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e
 const tripMonth = (iso, n = 0) => new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1 + n, 1)).toISOString().slice(0, 10);
 const tripLower = (text) => (text ? text.charAt(0).toLowerCase() + text.slice(1) : "");
 function tripText(hass, unit) {
-  const F = haFmt(hass), U = tripUnits(hass, unit), dash = "—";
+  const F = haFmt(hass), U = haUnits(hass, unit), dash = "—";
   /* a calendar day has no time zone: its weekday is read at noon UTC, through the same shared formatter */
   const Fday = haFmt({ ...hass, locale: { ...(hass?.locale || {}), time_zone: "UTC" } }), noon = (iso) => Date.parse(iso + "T12:00:00Z");
   const x = {
     F, U,
     dist(km) { if (!tripKnown(km)) return dash; const v = km * U.k; return F.num(v, v < 100 ? 1 : 0, 0) + "\u00a0" + U.d; },
-    speed: (kmh) => (tripKnown(kmh) ? F.num(kmh * U.k, 0) + " " + T(U.v) : dash),
+    speed: (kmh) => (tripKnown(kmh) ? F.num(kmh * U.k, 0) + " " + U.t("km/h") : dash),
     use: (per100, name) => (tripKnown(per100) ? "≈ " + F.num(per100 / U.k, 1) + " " + name + "/" + U.per : dash),
     span(seconds) {
       if (!tripKnown(seconds) || seconds < 0) return dash;
@@ -364,7 +359,7 @@ class CompanionTrips {
     }
     if (this.d.canSettings?.()) rows.push(KIT.row({ icon: ico("sliders"), title: T("Map and trips settings"), tag: "button", end: KIT.chev(), attrs: { "data-tr": "settings" } }));
     const fix = m.mapped ? locFix(m) : T(m.home ? "Map shows your home zone" : m.status === "none" ? "Choose a location entity" : "Location not available"), note = fix ? this.middle(fix) : "";
-    return { map: m.mapped || m.home ? {} : null, rows: note + KIT.list(rows) + (this.error ? this.fault(this.error) : t && !t.available ? this.middle(T("The car does not report its kilometres, so there are no trips.")) : "") };
+    return { map: m.mapped || m.home ? {} : null, rows: note + KIT.list(rows) + (this.error ? this.fault(this.error) : t && !t.available ? this.middle(x.U.t("The car does not report its kilometres, so there are no trips.")) : "") };
   }
 
   dayParts(m, x, week) {
@@ -376,7 +371,7 @@ class CompanionTrips {
     const settings = this.settings(week);
     if (w.error) return { top, map: null, rows: this.fault(w.error) + settings };
     if (!list) return { top, map: null, rows: this.wait() };
-    if (!list.available) return { map: null, rows: this.middle(T("The car does not report its kilometres, so there are no trips.")) };
+    if (!list.available) return { map: null, rows: this.middle(x.U.t("The car does not report its kilometres, so there are no trips.")) };
     if (pick) return { top, map: null, rows: this.days(x, list) + settings };
     if (week) return { top, map: null, rows: this.week(x, list, first, today) + settings };
     const tone = (i) => TRIP_TONES[i % TRIP_TONES.length], waiting = list.rows.some((r) => r.has_line && !w.lines.has(r.id));
@@ -410,7 +405,7 @@ class CompanionTrips {
     const rows = list.rows.filter((trip) => x.dayOf(trip) === sel);
     return `<div class="dk-card"><div class="tr-bars" role="group" aria-label="${esc(T("Distance per day"))}">${bars}</div></div>` + KIT.label(x.weekday(sel, true), rows.length ? KIT.value(x.dist(of(sel).km)) : "")
       + (rows.length ? KIT.list(rows.map((trip) => this.openRow(trip, x, "--cp-accent"))) : this.middle(T("No trips on this day")))
-      + this.middle(T("Without a position only time, distance and use are kept. A line on the map needs a position."));
+      + this.middle(x.U.t("Without a position only time, distance and use are kept. A line on the map needs a position."));
   }
 
   /* The one switch. Only an administrator sees it, and only for a car whose own integration can report a place. */

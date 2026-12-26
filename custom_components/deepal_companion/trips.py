@@ -96,6 +96,14 @@ def odometer_unit(unit):
     return "km" if text in ("km", "kilometer", "kilometers", "kilometre", "kilometres") else "mi" if text in ("mi", "mile", "miles") else None
 
 
+def to_unit(value, unit, wanted):
+    """A distance of one sensor in the unit the car counts in. Unchanged when it already is, or when one of the two is not known."""
+    unit, wanted = odometer_unit(unit), odometer_unit(wanted)
+    if value is None or not unit or not wanted or unit == wanted:
+        return value
+    return value / KM_PER_MILE if wanted == "mi" else value * KM_PER_MILE
+
+
 def switched(state):
     """True or False for the power status, None when the car does not say."""
     text = str(state).strip().lower()

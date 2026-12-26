@@ -54,7 +54,23 @@ function companionMergeHistory(nativeRows, archiveRows, stamp, tolerance = COMPA
   }
   return [...recorder, ...kept].sort((a, b) => stamp(a) - stamp(b));
 }
-window.__DEEPAL_COMPANION_HISTORY = Object.freeze({ merge: companionMergeHistory, MATCH_S: COMPANION_HISTORY_MATCH_S });
+/* The recorder keeps a state without its unit. The archive knows when a distance was saved in another unit than the one it has now
+   (database.py "_unit_spans": [before, first, last, after, factor]), so those recorder rows are converted like the archive's own.
+   Between the last reading in one unit and the first in the other nobody can tell which it was: such a row is left out. */
+function companionConvertUnits(rows, spans, stamp, tolerance = COMPANION_HISTORY_MATCH_S) {
+  if (!Array.isArray(rows) || !Array.isArray(spans) || !spans.length) return rows;
+  const out = [];
+  for (const row of rows) {
+    const t = stamp(row), span = spans.find(([before, , , after]) => (before === null || t > before + tolerance) && (after === null || t < after - tolerance));
+    if (!span) { out.push(row); continue; }
+    const [before, first, last, , factor] = span, raw = row.s !== undefined ? row.s : row.state, value = String(raw).trim() === "" ? NaN : Number(raw);
+    if (!Number.isFinite(value)) { out.push(row); continue; } /* "unavailable" has no unit */
+    if ((before !== null && t < first - tolerance) || t > last + tolerance) continue;
+    out.push({ ...row, [row.s !== undefined ? "s" : "state"]: String(Math.round(value * factor * 1000) / 1000) });
+  }
+  return out;
+}
+window.__DEEPAL_COMPANION_HISTORY = Object.freeze({ merge: companionMergeHistory, convert: companionConvertUnits, MATCH_S: COMPANION_HISTORY_MATCH_S });
 function companionFacade(hass, card) {
   return new Proxy(hass, {
     get(target, key) {
@@ -92,7 +108,8 @@ function companionFacade(hass, card) {
           const combined = {};
           const stamp = r => typeof (r.lu ?? r.lc) === "number" ? (r.lu ?? r.lc) : Date.parse(r.last_updated || r.last_changed) / 1000;
           for (const id of message.entity_ids || []) {
-            combined[id] = companionMergeHistory(native.status === "fulfilled" ? native.value?.[id] : [],
+            const spans = archive.status === "fulfilled" ? archive.value?._unit_spans?.[id] : undefined, own = native.status === "fulfilled" ? native.value?.[id] : [];
+            combined[id] = companionMergeHistory(companionConvertUnits(own, spans, stamp),
               archive.status === "fulfilled" ? archive.value?.[id] : [], stamp);
           }
           if (archive.status === "fulfilled" && archive.value?._damaged) combined._companion_damaged = true; /* saved hours that could not be read */
@@ -149,6 +166,12 @@ Object.defineProperty(DeepalS05Card.prototype, "hass", {
     if (this._companion && !this._compConfigSignature) this._loadRemote();
   }
 });
+/* What makes the card build itself again. Of the capability answer only the two values the card uses count: a fuel sensor that drops
+   out or returns changes the rest of it, and rebuilding the card then closed the open window and the editor in it. */
+const companionConfigSignature = (response) => {
+  const cap = response.config?.capability;
+  return JSON.stringify({...response, config:{...response.config, capability:cap && [cap.has_fuel, cap.auto_capacity_kwh]}, charge_prompt:undefined, refuel_prompt:undefined, maintenance:undefined});
+};
 DeepalS05Card.prototype._loadRemote = async function() {
   if (!this._rawHass || this._compFetching) { this._compAgain = true; return; }
   this._compFetching = true;
@@ -168,7 +191,7 @@ DeepalS05Card.prototype._loadRemote = async function() {
     this._compRefuelPrompt=response.refuel_prompt||null;this._renderRefuelPrompt?.();
     const maintenance=response.maintenance||null,maintenanceChanged=JSON.stringify(maintenance)!==JSON.stringify(this._compMaintenance||null);
     this._compMaintenance=maintenance;if(maintenanceChanged&&this._c)this._force();
-    const signature = JSON.stringify({...response,charge_prompt:undefined,refuel_prompt:undefined,maintenance:undefined});
+    const signature = companionConfigSignature(response);
     // Local unsaved edits are never replaced by a subscription response.
     if (!this._compSaving && !this._compDirty && signature !== this._compConfigSignature) {
       this._compConfigSignature = signature;
@@ -227,7 +250,7 @@ DeepalS05Card.prototype._doSaveYaml = async function() {
     this._compDirty = Object.keys(this._local).length > 0;
     this._yaml = {...response.config,type:"custom:deepal-companion-card",...this._companion};
     this._c = mergeConfig(this._yaml, this._local);
-    this._compConfigSignature = JSON.stringify({...response,charge_prompt:undefined,refuel_prompt:undefined,maintenance:undefined});
+    this._compConfigSignature = companionConfigSignature(response);
     this._remoteErr = false;
   } catch (error) {
     if(generation!==this._compGeneration)return;

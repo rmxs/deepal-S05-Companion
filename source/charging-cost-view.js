@@ -48,21 +48,22 @@ function costTimelineData(charges,tl,ctx){
   return r;
 }
 /* What the backend says about the window, ready to word: an unknown or mixed-currency total is null, never 0. */
-function costTotals(tl,waiting){
-  const x=tl.expenses,total=x?.total,el=x?.electricity,failed=!!tl.fuel?.error,ok=!!total&&!failed;
+/* On a car that counts miles the cost per mile is the backend's own figure (cost_per_mi); its distance, kept in km, is only written in miles. */
+function costTotals(tl,waiting,U=KM_UNITS){
+  const x=tl.expenses,total=x?.total,el=x?.electricity,failed=!!tl.fuel?.error,per=U.miles?total?.cost_per_mi:total?.cost_per_km,ok=!!total&&!failed;
   return {failed,
     total:ok&&Number.isFinite(total.amount)&&!["none","unknown"].includes(total.state)?total.amount:null,
     el:el&&el.paid_sessions+el.free_sessions>0?el.cost:null,
     fuel:ok&&!total.mixed&&Number.isFinite(x.fuel?.cost)?x.fuel.cost:null,
     missing:(total?.unknown||0)+waiting,estimated:!!el?.cost_estimated,
-    perKm:ok&&!waiting&&Number.isFinite(total.cost_per_km)?total.cost_per_km:null,km:total?.distance_km,
+    perKm:ok&&!waiting&&Number.isFinite(per)?per:null,km:Number.isFinite(total?.distance_km)?total.distance_km*U.k:total?.distance_km,
     /* every session is confirmed free and there is no other money: no chart to draw, one compact summary instead */
     free:ok&&total.state==="free"&&!waiting,sessions:el?.sessions||0,kwh:el?.energy||0};
 }
 /* the part that depends on the charging prices: repainted alone after a profile save (the refuelling list keeps its editors) */
 function costTimelineTop(charges,tl,ctx){
-  const s=costTimelineData(charges,tl,ctx),x=costTotals(tl,s.waiting),fuelFailed=x.failed,fuelOn=!!tl.fuel&&!fuelFailed,fm=tl.fm,money=tl.money,near=x.estimated?"≈ ":"";
-  const perKm=x.perKm===null?"":'<small class="cct-km">'+esc(near+money(x.perKm)+" / km · "+new Intl.NumberFormat(ctx.fmt?.numberLocale||ctx.lang||"en",{maximumFractionDigits:0}).format(x.km)+" km")+'</small>';
+  const s=costTimelineData(charges,tl,ctx),U=ctx.U||KM_UNITS,x=costTotals(tl,s.waiting,U),fuelFailed=x.failed,fuelOn=!!tl.fuel&&!fuelFailed,fm=tl.fm,money=tl.money,near=x.estimated?"≈ ":"";
+  const perKm=x.perKm===null?"":'<small class="cct-km">'+esc(near+money(x.perKm)+" / "+U.d+" · "+new Intl.NumberFormat(ctx.fmt?.numberLocale||ctx.lang||"en",{maximumFractionDigits:0}).format(x.km)+" "+U.d)+'</small>';
   let html='<div class="cct-side"><div class="cct-sum"><div><small>'+esc(T("Total cost"))+'</small><b>'+(x.total!==null?near+esc(money(x.total)):"—")+'</b>'+perKm+'</div>'+(fuelFailed?'<span class="cct-pend">'+esc(T("Fuel costs could not be loaded."))+'</span>':x.missing?'<span class="cct-pend">'+esc(T("{0} unpriced",x.missing))+'</span>':"")+'</div>';
   if(fuelOn&&x.total>0){const e=Math.round((x.el||0)/x.total*1000)/10;html+='<div class="cct-split" aria-hidden="true"><i class="e" style="width:'+e+'%"></i><i class="f" style="width:'+(100-e)+'%"></i></div>';}
   html+='<div class="cct-lg"><span class="e">'+esc(T("Electricity"))+'<em>'+(x.el!==null?near+esc(money(x.el)):"—")+'</em></span>'+(fuelOn?'<span class="f">'+esc(T("Fuel"))+'<em>'+(x.fuel!==null?esc(fm.money(x.fuel)):"—")+'</em></span>':"")+'</div>';

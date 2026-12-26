@@ -11,7 +11,7 @@ class CompanionStats {
     if (!this.el || !box.contains(this.el) || this.el.dataset.id !== id) {
       const o = this.deps.entity(id), info = Object.values(INFO_ITEMS).find((x) => this.deps.entityId(x[0]) === id), rg = id === "__range";
       box.className = "box wide nfp stp-sheet";
-      box.innerHTML = sheetHd(rg ? "gauge" : info ? info[2] : "info", rg ? T("Range") : info ? T(info[1]) : (o?.attributes?.friendly_name || id));
+      box.innerHTML = sheetHd(rg ? "gauge" : info ? info[2] : "info", rg ? T("Range") : info ? haUnits(this.deps.hass(), o?.attributes?.unit_of_measurement).t(info[1]) : (o?.attributes?.friendly_name || id));
       if (!rg) box.querySelector(".hd [data-close]")?.insertAdjacentHTML("beforebegin", `<button class="x" data-stmore aria-label="${esc(T("More details"))}" title="${esc(T("More details"))}">${ico("info")}</button>`);
       else { this.rgInfo = false; this.rgTemp = false; box.querySelector(".hd [data-close]")?.insertAdjacentHTML("beforebegin", `<button class="x" data-rginfo aria-pressed="false" aria-label="${esc(T("How it is calculated"))}" title="${esc(T("How it is calculated"))}">${ico("info")}</button>`); }
       const d = document.createElement("div"); d.className = "stpanel"; d.dataset.id = id; d.innerHTML = loaderHtml(info ? info[2] : "gauge");
@@ -50,7 +50,7 @@ class CompanionStats {
   /* The sheet closed: answers still in flight are ignored, because they check the panel they were started for. */
   close() { this.el = null; }
   async fetch(id, period, start) {
-    const key = id + "|" + period + "|" + Math.floor(start / 3600000), now = Date.now();
+    const key = id + "|" + (this.deps.entity(id)?.attributes?.unit_of_measurement || "") + "|" + period + "|" + Math.floor(start / 3600000), now = Date.now();
     this.cache ||= new Map();
     const hit = this.cache.get(key); if (hit && now - hit.t < 300000) return hit.v;
     const h = this.deps.rawHass() || this.deps.hass();
@@ -151,6 +151,8 @@ class CompanionStats {
     const day = 86400000, H = 3600000, now = Date.now(), f = haFmt(this.deps.rawHass() || this.deps.hass()), nf = (n, x = 0) => n == null || !Number.isFinite(n) ? "—" : this.deps.fmtNum(n, x);
     const range = ["30","365"].includes(this.range) ? this.range : "7", span = range === "365" ? 365 : 30, fuel = hasFuel(this.deps.hass(), this.deps.config());
     this.seen = this.deps.entity("__range")?.state; /* the range window has no sensor of its own: keep the render check from reloading it again */
+    /* every distance in the unit of the odometer, the car's own range too; the limits below are written in km */
+    const unit = (key) => this.deps.entity(this.deps.entityId(key))?.attributes?.unit_of_measurement, U = haUnits(this.deps.hass(), unit("sensor.total_odometer")), k = U.k, own = U.from(unit("sensor.remaining_range"));
     const ids = ["sensor.remaining_range", "sensor.battery_level", "sensor.fuel_level", "sensor.outside_temperature", "sensor.total_odometer"].map((k) => this.deps.entityId(k));
     try {
       const bad = []; /* what could not be loaded: never shown as "no readings" */
@@ -158,8 +160,9 @@ class CompanionStats {
       if (this.el !== d) return;
       if (ids.every((_, i) => bad[i] || (i === 2 && !fuel))) throw bad[0];
       const val = (r) => r.mean ?? r.state ?? null, M = rows.slice(0, 4).map((l) => new Map(l.map((r) => [r.start, val(r)]).filter((x) => x[1] != null)));
+      if (own !== 1) M[0].forEach((v, t) => M[0].set(t, v * own));
       const [ev, soc, fv, tp] = M, odo = rows[4], socR = new Map(rows[1].map((r) => [r.start, r]));
-      const chg = new Map(); odo.forEach((r, i) => { const c = r.change != null ? r.change : (i && r.state != null && odo[i - 1].state != null ? r.state - odo[i - 1].state : null); if (c != null && c >= 0 && c < 400) chg.set(r.start, c); });
+      const chg = new Map(); odo.forEach((r, i) => { const c = r.change != null ? r.change : (i && r.state != null && odo[i - 1].state != null ? r.state - odo[i - 1].state : null); if (c != null && c >= 0 && c < 400 * k) chg.set(r.start, c); });
       const mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
       /* electric range over time (the petrol range is not mixed in) */
       const tot = [...ev.keys()].sort((a, b) => a - b).filter((h) => ev.get(h) > 0).map((h) => [h, ev.get(h)]);
@@ -172,42 +175,42 @@ class CompanionStats {
         if (fuel && fv.get(hs[i]) > 0 && fv.get(hs[i - 1]) > 0) { const dv = fv.get(hs[i]) - fv.get(hs[i - 1]); if (dv < -0.5 && dv > -30) e.fuel -= dv; } /* fuel level drops in %; a refuel is a rise and a 0 reading is a glitch */
         e.km += chg.get(hs[i]) || 0; if (tp.has(hs[i])) e.t.push(tp.get(hs[i])); days.set(dd, e);
       }
-      const drv = [...days.entries()].filter(([, e]) => e.km >= 5).map(([t, e]) => ({ t, km: e.km, fuel: e.fuel, used: e.used })).filter((x) => x.t >= now - Number(range) * day - day), kmF = drv.reduce((x, y) => x + y.km, 0), fSum = drv.reduce((x, y) => x + y.fuel, 0), tankL = (() => { const v = Number(this.deps.entity(this.deps.entityId("sensor.fuel_volume"))?.state), l = Number(this.deps.entity(ids[2])?.state); return v > 0 && l >= 10 ? v / l * 100 : null; })(), lPer100 = fuel && tankL && kmF >= 20 ? fSum / 100 * tankL / kmF * 100 : null;
+      const drv = [...days.entries()].filter(([, e]) => e.km >= 5 * k).map(([t, e]) => ({ t, km: e.km, fuel: e.fuel, used: e.used })).filter((x) => x.t >= now - Number(range) * day - day), kmF = drv.reduce((x, y) => x + y.km, 0), fSum = drv.reduce((x, y) => x + y.fuel, 0), tankL = (() => { const v = Number(this.deps.entity(this.deps.entityId("sensor.fuel_volume"))?.state), l = Number(this.deps.entity(ids[2])?.state); return v > 0 && l >= 10 ? v / l * 100 : null; })(), lPer100 = fuel && tankL && kmF >= 20 * k ? fSum / 100 * tankL / kmF * 100 : null;
       /* hybrids: a day with petrol used is left out, the engine drove part of those km and the battery did not */ /* trips = runs of consecutive hours with distance. Battery used = highest level in the first hour minus lowest level in the last hour (exact, unlike the difference of hourly means); charging inside a run, or a run that used petrol, is flagged */
-      const petrolAt = (h) => fuel && fv.get(h) > 0 && fv.get(h - H) > 0 && fv.get(h) - fv.get(h - H) < -0.5 && fv.get(h) - fv.get(h - H) > -30, hrs = [...chg.keys()].filter((h) => chg.get(h) >= 0.2).sort((a, b) => a - b), trips = [];
+      const petrolAt = (h) => fuel && fv.get(h) > 0 && fv.get(h - H) > 0 && fv.get(h) - fv.get(h - H) < -0.5 && fv.get(h) - fv.get(h - H) > -30, hrs = [...chg.keys()].filter((h) => chg.get(h) >= 0.2 * k).sort((a, b) => a - b), trips = [];
       for (let i = 0; i < hrs.length;) {
         let j = i; while (j + 1 < hrs.length && hrs[j + 1] - hrs[j] === H) j++;
         const a = hrs[i], z = hrs[j]; let km = 0, rise = false, pet = petrolAt(z + H); const tt = [];
         for (let h = a; h <= z; h += H) { km += chg.get(h) || 0; if (tp.has(h)) tt.push(tp.get(h)); if (petrolAt(h)) pet = true; if (h > a && soc.has(h) && soc.has(h - H) && soc.get(h) - soc.get(h - H) > 1) rise = true; }
         /* known limit: a rise is only looked for after the first hour of a run, so a car that drove and then charged inside its first hour counts the charge as battery used (rare; checking the first hour would also drop every morning trip that follows an overnight charge) */ /* the highest / lowest level of an hour; the odd 0 reading the car sends (a glitch) is replaced by the hourly mean */
         const hiL = (r) => !r ? null : (r.max != null && (r.mean == null || r.max <= r.mean + 40) ? r.max : r.mean), loL = (r) => !r ? 1e9 : (r.min != null && r.min > 0 && (r.mean == null || r.min >= r.mean - 40) ? r.min : (r.mean ?? 1e9));
-        const s0 = hiL(socR.get(a)), s1 = Math.min(loL(socR.get(z)), chg.get(z + H) >= 0.2 ? 1e9 : loL(socR.get(z + H))); /* the battery level often arrives later than the odometer: the quiet hour after the trip is included */
-        /* a trip starting at 99 % or more is left out: after a charge the car shows 100 % and falls to about 95 % within the hour, which is not driving */ if (!rise && s0 != null && s0 < 99 && s1 < 1e9 && s0 >= s1 && km >= 1) trips.push({ t: new Date(a).setHours(0, 0, 0, 0), km, used: s0 - s1, end: s1, pet, temp: mean(tt) });
+        const s0 = hiL(socR.get(a)), s1 = Math.min(loL(socR.get(z)), chg.get(z + H) >= 0.2 * k ? 1e9 : loL(socR.get(z + H))); /* the battery level often arrives later than the odometer: the quiet hour after the trip is included */
+        /* a trip starting at 99 % or more is left out: after a charge the car shows 100 % and falls to about 95 % within the hour, which is not driving */ if (!rise && s0 != null && s0 < 99 && s1 < 1e9 && s0 >= s1 && km >= k) trips.push({ t: new Date(a).setHours(0, 0, 0, 0), km, used: s0 - s1, end: s1, pet, temp: mean(tt) });
         i = j + 1;
       }
       /* real range: battery-only trips (short ones too, they add up), not at a low level (the engine helps there); the totals must be large enough that the 1 % steps of the battery level do not matter */
       const ok = trips.filter((x) => x.end >= 15 && !x.pet).map((x) => ({ t: x.t, per: x.km / x.used, temp: x.temp, km: x.km, used: x.used }));
-      const allT = trips.filter((x) => x.t >= now - Number(range) * day - day), kmA = allT.reduce((x, y) => x + y.km, 0), bPer100 = kmA >= 20 ? allT.reduce((x, y) => x + y.used, 0) / kmA * 100 : null;
+      const allT = trips.filter((x) => x.t >= now - Number(range) * day - day), kmA = allT.reduce((x, y) => x + y.km, 0), bPer100 = kmA >= 20 * k ? allT.reduce((x, y) => x + y.used, 0) / kmA * 100 : null;
       const from = now - Number(range) * day, sel = ok.filter((x) => x.t >= from - day);
-      const sum = (a, k) => a.reduce((x, y) => x + y[k], 0), per = sum(sel, "used") >= 5 && sum(sel, "km") >= 8 ? sum(sel, "km") / sum(sel, "used") : null;
+      const sum = (a, k) => a.reduce((x, y) => x + y[k], 0), per = sum(sel, "used") >= 5 && sum(sel, "km") >= 8 * k ? sum(sel, "km") / sum(sel, "used") : null;
       const lastEv = ev.get(hs[hs.length - 1]), lastSoc = soc.get(hs[hs.length - 1]), carPer = lastEv > 0 && lastSoc >= 20 ? lastEv / lastSoc : null;
       const kvb = (l, v, sub = "") => `<div class="stk" title="${esc(T(l))}"><div class="sv"><b>${v}</b>${sub ? `<i>${esc(sub)}</i>` : ""}</div><small>${esc(T(l))}</small></div>`;
-      const tips = [], kvr = (l, v, tip, sub = "") => (tips.push([l, tip]), `<div class="stk" title="${esc(T(tip))}"><b>${v}</b>${sub ? `<i>${esc(sub)}</i>` : ""}<small>${esc(T(l))}</small></div>`), share = per != null && carPer ? per / carPer * 100 : null;
-      const kv = [kvr("Efficiency", share == null ? "—" : nf(share, 0) + "%", "Your real range compared with what the car shows: 100% means you get exactly what the dashboard promises"), kvr("Per 1% battery", per == null ? "—" : nf(per, 2) + " km", "Kilometres you really drive per 1% of battery")];
+      const tips = [], kvr = (l, v, tip, sub = "") => (tips.push([l, tip]), `<div class="stk" title="${esc(U.t(tip))}"><b>${v}</b>${sub ? `<i>${esc(sub)}</i>` : ""}<small>${esc(U.t(l))}</small></div>`), share = per != null && carPer ? per / carPer * 100 : null;
+      const kv = [kvr("Efficiency", share == null ? "—" : nf(share, 0) + "%", "Your real range compared with what the car shows: 100% means you get exactly what the dashboard promises"), kvr("Per 1% battery", per == null ? "—" : nf(per, 2) + " " + U.d, "Kilometres you really drive per 1% of battery")];
       if (bPer100 != null) { const kw = this.deps.batteryKwh(); kv.push(kvr("Per 100 km", kw > 0 ? nf(bPer100 / 100 * kw, 1) + " kWh" : nf(bPer100, 0) + "%", fuel ? "Battery and petrol used per 100 km of all your driving" : "Battery used per 100 km of all your driving", fuel && lPer100 != null ? "+ " + nf(lPer100, 1) + " L" : "")); }
       let pts = tot.filter((p) => p[0] >= from).map((p) => [p[0], p[1]]), fpts = fuel ? [...fv.keys()].sort((a, b) => a - b).filter((h) => h >= from && fv.get(h) > 0).map((h) => [h, fv.get(h)]) : [];
       if (range === "365") { const dn = (a) => { const g = new Map(); a.forEach(([t, v]) => { const k = new Date(t).setHours(0, 0, 0, 0), e = g.get(k) || [0, 0]; e[0] += v; e[1]++; g.set(k, e); }); return [...g.entries()].sort((a, b) => a[0] - b[0]).map(([t, e]) => [t, e[0] / e[1]]); }; pts = dn(pts); fpts = dn(fpts); } /* a year: one point per day */
       const bands = [["< 5°", -99, 5], ["5–12°", 5, 12], ["12–20°", 12, 20], ["20–28°", 20, 28], ["> 28°", 28, 99]], curT = Number(this.deps.entity(ids[3])?.state);
-      const bv = bands.map(([l, a, b]) => { const g = sel.filter((x) => x.temp != null && x.temp >= a && x.temp < b); return { l, v: g.length && sum(g, "used") >= 5 && sum(g, "km") >= 8 ? sum(g, "km") / sum(g, "used") * 100 : null, now: Number.isFinite(curT) && curT >= a && curT < b }; });
+      const bv = bands.map(([l, a, b]) => { const g = sel.filter((x) => x.temp != null && x.temp >= a && x.temp < b); return { l, v: g.length && sum(g, "used") >= 5 && sum(g, "km") >= 8 * k ? sum(g, "km") / sum(g, "used") * 100 : null, now: Number.isFinite(curT) && curT >= a && curT < b }; });
       const mx = Math.max(1, ...bv.map((b) => b.v || 0));
       const bars = bv.filter((b) => b.v != null).length > 1 ? `<button class="rgtog" data-rgtemp aria-expanded="${!!this.rgTemp}"><span>${esc(T("Real range by outside temperature"))}</span>${ico(this.rgTemp ? "chevu" : "chevd")}</button><div class="rgtemp"${this.rgTemp ? "" : " hidden"}><div class="rgt">${bv.map((b) => `<div class="r${b.now ? " now" : ""}"><span>${esc(b.l)}</span><div class="b"><i style="width:${b.v == null ? 0 : Math.round(b.v / mx * 100)}%"></i></div><b>${b.v == null ? "—" : nf(b.v, 0)}</b></div>`).join("")}</div></div>` : "";
-      const note = per == null && (bad[1] || bad[4]) ? T("Could not load the statistics.") : per == null ? T("Not enough driving yet. The real range appears after a few trips that use at least 5% of the battery.") : T("Based on {0} battery-only trips ({1} km). Trips with the engine running and trips at a low battery level are left out. The car's own figure is simply the battery level times a fixed factor.", String(sel.length), nf(sel.reduce((x, y) => x + y.km, 0), 0));
-      this.show(d, `<div class="sth"><div${per == null ? " data-none" : ""}><b>${esc(nf(per == null ? null : per * 100, 0))}</b><span>km</span></div><small>${esc(T("Real range on a full battery (est.)"))}</small></div>
+      const note = per == null && (bad[1] || bad[4]) ? T("Could not load the statistics.") : per == null ? T("Not enough driving yet. The real range appears after a few trips that use at least 5% of the battery.") : U.t("Based on {0} battery-only trips ({1} km). Trips with the engine running and trips at a low battery level are left out. The car's own figure is simply the battery level times a fixed factor.", String(sel.length), nf(sel.reduce((x, y) => x + y.km, 0), 0));
+      this.show(d, `<div class="sth"><div${per == null ? " data-none" : ""}><b>${esc(nf(per == null ? null : per * 100, 0))}</b><span>${U.d}</span></div><small>${esc(T("Real range on a full battery (est.)"))}</small></div>
         ${this.tabs(range)}
-        ${!pts.length ? (bad[0] ? this.blank(T("Could not load the statistics."), T("Choose a period to try again.")) : this.noData()) : `<div class="stc">${(fpts.length > 1 ? `<div class="rgl"><span><i></i>${esc(T("Electric range"))}</span><span><i class="p"></i>${esc(T("Petrol tank"))} %</span></div>` : "") + this.chart("gen", [], pts, range, "km", f, fpts)}</div>
+        ${!pts.length ? (bad[0] ? this.blank(T("Could not load the statistics."), T("Choose a period to try again.")) : this.noData()) : `<div class="stc">${(fpts.length > 1 ? `<div class="rgl"><span><i></i>${esc(T("Electric range"))}</span><span><i class="p"></i>${esc(T("Petrol tank"))} %</span></div>` : "") + this.chart("gen", [], pts, range, U.d, f, fpts)}</div>
         <p class="stread" aria-live="polite">${chartTapHint()}</p>`}
         <div class="stg rg${kv.length}">${kv.join("")}</div>${bars}
-        <div class="rginfo"${per == null ? ' data-keep="1"' : this.rgInfo ? "" : " hidden"}><span>${esc(note)}</span>${tips.map(([l, tp]) => `<span><b>${esc(T(l))}</b> · ${esc(T(tp))}</span>`).join("")}</div>`);
+        <div class="rginfo"${per == null ? ' data-keep="1"' : this.rgInfo ? "" : " hidden"}><span>${esc(note)}</span>${tips.map(([l, tp]) => `<span><b>${esc(U.t(l))}</b> · ${esc(U.t(tp))}</span>`).join("")}</div>`);
       d.closest?.(".box")?.querySelector("[data-rginfo]")?.setAttribute("aria-pressed", String(!!this.rgInfo));
     } catch (e) { this.fail(d, e, ""); }
   }

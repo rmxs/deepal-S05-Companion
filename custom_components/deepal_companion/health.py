@@ -354,7 +354,7 @@ def maintenance_checks(mt, today=None, mileage=None):
         return [row("warning", "setup_required", Msg("{0} of {1} items have no last service yet, so no deadline can be worked out.", len(missing), len(active)), fix)]
     blind = [r for r in active if r.get("mileage_unavailable")]
     if blind:
-        return [row("warning", "unavailable_data", Msg("The odometer is not available, so kilometre deadlines cannot be checked ({0} items).", len(blind)), "Check the odometer sensor of the vehicle.")]
+        return [row("warning", "unavailable_data", Msg("The odometer is not available, so distance deadlines cannot be checked ({0} items).", len(blind)), "Check the odometer sensor of the vehicle.")]
     return [row("ok", "valid", Msg("{0} items are tracked with a last service and a deadline.", len(active)))]
 
 

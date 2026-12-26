@@ -26,6 +26,21 @@ const assert = require("assert"), path = require("path"), {pathToFileURL} = requ
   assert(all.condition.includes(">= 120"), "a still odometer counts at least 2 minutes");
   assert(all.condition.includes(") and ("), "all = and");
 
+  /* A range in a text is written in the unit of the odometer, whatever unit its own sensor uses; what is saved keeps "km". */
+  const units = (h, unit) => ({ miles: unit === "mi", d: unit === "mi" ? "mi" : "km", k: unit === "mi" ? 0.621371192 : 1, t: K.T }), M = createNotificationRules({ ...K, units });
+  const car = { states: { "sensor.s05_total_odometer": { attributes: { unit_of_measurement: "mi" } }, "sensor.s05_remaining_range": { attributes: { unit_of_measurement: "mi" } }, "sensor.s05_fuel_range": { attributes: { unit_of_measurement: "km" } } } }, cfg = { prefix: "s05" };
+  const saved = "Battery {battery}%, {range} km, {fuel_range} km, 5 km", seen = M.shownText(car, cfg, saved);
+  assert.equal(seen, "Battery {battery}%, {range} mi, {fuel_range} mi, 5 km");
+  assert.equal(M.keptText(car, cfg, seen), saved, "typing in the shown text saves the same text");
+  assert.equal(M.keptText({ states: {} }, cfg, "{range} mi"), "{range} mi", "a km car's own text is never touched");
+  /* The limit of "Low fuel" is saved in km and shown and typed in the unit of the odometer. */
+  const thr = M.EV.fuel_low.thr, mi = M.limit(car, cfg, thr), km = M.limit({ states: {} }, cfg, thr);
+  assert.deepEqual([mi.show(50), mi.min, mi.max, mi.step], [31, 6, 249, 1]);
+  for (let v = mi.min; v <= mi.max; v++) { const kept = mi.keep(v); assert(Number.isInteger(kept) && kept >= thr.min && kept <= thr.max, "saved in whole km within the limits"); assert.equal(mi.show(kept), v, "the number typed in miles comes back"); }
+  assert(Number.isNaN(mi.keep(NaN)), "an empty field stays invalid");
+  assert.deepEqual([km.show(50), km.keep(55), km.min, km.max, km.step], [50, 55, thr.min, thr.max, thr.step], "a km car is untouched");
+  assert.equal(M.limit(car, cfg, M.EV.battery_low.thr).show(20), 20, "a percentage is not a distance");
+
   const off = rule({unlocked: {adv: {on: false, mode: "any", rows: [{s: "power", v: "on", t: 5}]}}});
   assert(off.condition.includes("total_odometer"), "advanced off: the default gate stays");
   const junk = rule({unlocked: {adv: {on: true, mode: "x", rows: [{s: "nope", v: "on", t: 1}, {s: "power", v: "bad", t: 1}, null]}}});

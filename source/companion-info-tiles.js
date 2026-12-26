@@ -1,7 +1,7 @@
 /* Information Tiles component: the tile markup of the Info section (built-in items from INFO_ITEMS in the configured order and
    visibility, then the custom items) and its write into the section. Stateless: the card passes the configuration and these
    lookups (deps): hasFuel(), chargerLimitTile(), plan() -> {on, text} | null, numeric(id) -> {v, stale}, str(id), fmtNum(n, d),
-   unit(id), entityId(id), entity(id). Taps and keys on the tiles (data-ent, data-plan, data-tap, data-hold) stay with the card's
+   unit(id), entityId(id), entity(id), U: the car's units (haUnits). Taps and keys on the tiles (data-ent, data-plan, data-tap, data-hold) stay with the card's
    shared handlers; INFO_ITEMS stays in card.js because Statistics and the settings use it too. */
 /* The strip is one surface with a persistent scrolling track (#itrack). Each tile is a framed icon, then the value (the unit smaller)
    over its label. Values are worded exactly as before; only their markup is split into number and unit. */
@@ -13,7 +13,7 @@ function infoValue(text, unit, extra = "") {
 /* a value that already carries its unit in a translated template ("16,605 km"): split it only when it is a number and a short unit */
 function infoSplit(v) { const m = /^(-?\d[\d.,'\u00a0\u202f]*)\s+(\S{1,5})$/.exec(String(v)); return m ? [m[1], m[2]] : [String(v), ""]; }
 function infoTilesMarkup(c, deps) {
-  const tiles = [];
+  const tiles = [], U = deps.U || haUnits(null);
   for (const id of c.info_order.filter(id=>(c.info||[]).includes(id))) {
     const it = INFO_ITEMS[id]; if (!it) continue;
     if (id === "charger_limit") { const ct = deps.chargerLimitTile(); if (ct) tiles.push(ct); continue; }
@@ -28,7 +28,7 @@ function infoTilesMarkup(c, deps) {
     const s = deps.str(it[0]);
     if (s === null && n === null) continue;
     const value = it[3] === null ? infoValue(s === null ? "--" : stateText(s)) : n === null ? infoValue("--") : infoValue(deps.fmtNum(n, it[3]), String(deps.unit(it[0]) || "").trim());
-    tiles.push(`<div class="tile" data-ent="${esc(deps.entityId(it[0]))}" role="button" tabindex="0">${ico(it[2])}<div>${value}<div class="l" title="${esc(T(it[1]))}"><span>${esc(T(it[1]))}</span></div></div></div>`);
+    tiles.push(`<div class="tile" data-ent="${esc(deps.entityId(it[0]))}" role="button" tabindex="0">${ico(it[2])}<div>${value}<div class="l" title="${esc(U.t(it[1]))}"><span>${esc(U.t(it[1]))}</span></div></div></div>`);
   }
   for (const x of c.info_custom || []) {
     const o = deps.entity(x.entity), n = o ? parseFloat(o.state) : NaN;
@@ -171,23 +171,26 @@ function infoTilesDestroy(host) {
 const MS_TONE = { due_soon: "warn", due: "warn", overdue: "bad" };
 const MS_STATUS = { ok: "OK", due_soon: "Due soon", due: "Due", overdue: "Overdue", setup_required: "Setup required", unavailable: "Unavailable", disabled: "Disabled" };
 const msHas = (n) => n !== null && n !== undefined;
+/* the backend counts in km; a car whose odometer shows miles reads whole miles */
+const msFar = (n, U) => (U && U.miles ? Math.round(n * U.k) : n);
 function msDays(n) { return T(n === 1 ? "{0} day" : "{0} days", n); }
 function msLeft(ms, deps) {
-  const km = ms.remaining_km, d = ms.remaining_days;
-  if (ms.status === "overdue") return msHas(km) && km < 0 ? T("{0} km overdue", deps.fmtNum(-km, 0)) : T(d === -1 ? "{0} day overdue" : "{0} days overdue", deps.fmtNum(-d, 0));
+  const U = deps.U || haUnits(null), km = ms.remaining_km, d = ms.remaining_days;
+  if (ms.status === "overdue") return msHas(km) && km < 0 ? U.t("{0} km overdue", deps.fmtNum(msFar(-km, U), 0)) : T(d === -1 ? "{0} day overdue" : "{0} days overdue", deps.fmtNum(-d, 0));
   if (ms.status === "due") return T("Service due");
   const parts = [];
-  if (msHas(km)) parts.push(T("{0} km", deps.fmtNum(km, 0)));
+  if (msHas(km)) parts.push(U.t("{0} km", deps.fmtNum(msFar(km, U), 0)));
   if (msHas(d)) parts.push(msDays(d));
   return parts.join(" · ");
 }
 function maintenanceTile(ms, deps) {
   if (!ms || ms.status === "disabled") return null;
+  const U = deps.U || haUnits(null);
   let value, sub = "", spoken = ""; /* sub is short so the tile stays as narrow as its neighbours; the aria-label says it in full */
   if (ms.status === "setup_required" || !ms.item) value = T("Setup required");
   else if (ms.status === "unavailable") value = T("Unavailable");
   else if (ms.status === "due" || ms.status === "overdue") value = msLeft(ms, deps);
-  else if (msHas(ms.remaining_km)) { value = T("{0} km", deps.fmtNum(ms.remaining_km, 0)); if (msHas(ms.remaining_days)) { sub = "· " + T("{0} d", ms.remaining_days); spoken = msDays(ms.remaining_days) + " " + T("remaining"); } }
+  else if (msHas(ms.remaining_km)) { value = U.t("{0} km", deps.fmtNum(msFar(ms.remaining_km, U), 0)); if (msHas(ms.remaining_days)) { sub = "· " + T("{0} d", ms.remaining_days); spoken = msDays(ms.remaining_days) + " " + T("remaining"); } }
   else { value = msDays(ms.remaining_days); if (ms.time_only && ms.due_date) sub = deps.fmtDate(ms.due_date); }
   const tone = MS_TONE[ms.status] || "", att = ms.attention > 0;
   const label = T("Next service") + (att ? " · " + T("{0} more need attention", ms.attention) : "");
@@ -197,22 +200,23 @@ function maintenanceTile(ms, deps) {
 /* ── The Service Timeline: one compact summary and the service groups, the same markup and styles in the card's sheet and in
    the Control Center's Maintenance workspace (through __DEEPAL_COMPANION_UI.maintenance). The backend decides which items
    share a deadline (service_groups in maintenance.py), their order and every figure; this only words and places them.
-   d: { t, num(n), date(iso), icon(name, class), itemIcon(id), chip(status) optional, pick: true when an item opens its editor }. */
+   d: { t, num(n), date(iso), icon(name, class), itemIcon(id), chip(status) optional, pick: true when an item opens its editor,
+   U: the car's units (haUnits; km when absent) and then t is U.t }. */
 const MV_STATUS = { ...MS_STATUS, ok: "On track" };
 const mvPill = (status, d) => KIT.pill(d.t(MV_STATUS[status] || status), { tone: MS_TONE[status] || (status === "ok" ? "ok" : ""), tag: "span" });
 const mvChip = (status, d) => `<span class="mv-chip" data-tone="${MS_TONE[status] || (status === "ok" ? "ok" : "off")}">${esc(d.t(MV_STATUS[status] || status))}</span>`;
 function mvDays(n, d) { return n < 0 ? d.t(n === -1 ? "{0} day overdue" : "{0} days overdue", d.num(-n)) : d.t(n === 1 ? "{0} day remaining" : "{0} days remaining", d.num(n)); }
-function mvKm(n, d) { return n < 0 ? d.t("{0} km overdue", d.num(-n)) : d.t("{0} km remaining", d.num(n)); }
+function mvKm(n, d) { return n < 0 ? d.t("{0} km overdue", d.num(msFar(-n, d.U))) : d.t("{0} km remaining", d.num(msFar(n, d.U))); }
 /* One deadline as a ring: what is left of its interval. The share, the status and the figure all come from the backend; a
    figure that is not known leaves the ring empty and is never shown as 0. */
 function mvRing(ms, d, days) {
   const left = days ? ms.remaining_days : ms.remaining_km, used = days ? ms.days_used : ms.km_used, known = msHas(left), late = known && left < 0;
   const tone = MS_TONE[(days ? ms.days_status : ms.km_status) || (late ? "overdue" : left === 0 ? "due" : "ok")] || (days ? "service" : "ok");
-  const at = days ? d.date(ms.due_date) : msHas(ms.due_km) ? d.t("at {0} km", d.num(ms.due_km)) : "";
+  const at = days ? d.date(ms.due_date) : msHas(ms.due_km) ? d.t("at {0} km", d.num(msFar(ms.due_km, d.U))) : "";
   const say = !known ? d.t("Mileage unavailable") : days ? mvDays(left, d) : mvKm(left, d);
   const word = days && left === 0, unit = days ? (Math.abs(left) === 1 ? (late ? "day overdue" : "day left") : late ? "days overdue" : "days left") : late ? "km overdue" : "km left";
   const ring = KIT.ring({ n: 44, size: 150, tone, off: !known, to: late ? 1 : known && msHas(used) ? Math.max(left > 0 ? 1 / 44 : 0, 1 - used) : 0, word,
-    value: !known ? "\u2014" : word ? d.t("Today") : d.num(Math.abs(left)), sub: !known ? d.t("no reading") : word ? "" : d.t(unit), label: [say, at].filter(Boolean).join(", ") });
+    value: !known ? "\u2014" : word ? d.t("Today") : d.num(days ? Math.abs(left) : msFar(Math.abs(left), d.U)), sub: !known ? d.t("no reading") : word ? "" : d.t(unit), label: [say, at].filter(Boolean).join(", ") });
   return `<div data-meter="${days ? "time" : "distance"}"${late ? ' data-tone="bad"' : ""}>${ring}${at ? `<p class="dk-note" data-center aria-hidden="true">${esc(at)}</p>` : ""}</div>`;
 }
 function maintenanceSummary(ms, d) {
@@ -232,7 +236,7 @@ function maintenanceGroups(groups, items, d, open = new Map()) {
   const byId = new Map((items || []).map((x) => [x.id, x])), name = (id) => d.t(byId.get(id)?.name || id);
   return `<div class="mv-groups dk-list">${groups.map((g) => {
     const n = g.items.length, setup = g.key === "setup", tone = MS_TONE[g.status] || (g.status === "ok" ? "" : "off"), count = d.t(n === 1 ? "{0} item" : "{0} items", d.num(n));
-    const title = setup ? d.t("Setup required") : g.time_only ? (n === 1 ? name(g.items[0]) : d.t("Time-based service")) : msHas(g.due_km) ? d.t("{0} km service", d.num(g.due_km)) : d.t("Scheduled service");
+    const title = setup ? d.t("Setup required") : g.time_only ? (n === 1 ? name(g.items[0]) : d.t("Time-based service")) : msHas(g.due_km) ? d.t("{0} km service", d.num(msFar(g.due_km, d.U))) : d.t("Scheduled service");
     const sub = [g.due_date ? d.date(g.due_date) : "", count].filter(Boolean).join(" · ");
     const row = (id) => { const inner = `${d.itemIcon(id)}<span>${esc(name(id))}</span>`; return d.pick ? `<button type="button" class="mv-item" data-item="${esc(id)}">${inner}${d.icon("chevron", "mv-go")}</button>` : `<div class="mv-item">${inner}</div>`; };
     return `<details class="mv-g" data-mg="${esc(g.key)}" data-tone="${tone}"${open.get(g.key) ? " open" : ""}><summary><i class="mv-dot" aria-hidden="true"></i><span class="mv-gt"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${tone && !setup ? mvChip(g.status, d) : ""}${KIT.chev(true)}</summary><div class="mv-items">${g.items.map(row).join("")}</div></details>`;
@@ -263,7 +267,7 @@ const MV_ITEM_ICONS = [[/oil/, "drop"], [/filter/, "fan"], [/spark|hv_|battery|e
 function maintenanceSheetPaint(box, ms, deps, write) {
   const live = box._html && box._first && box.firstElementChild === box._first && box.querySelector(".mv-groups");
   const seen = live ? maintenanceOpen(box, new Map()) : new Map();
-  const d = { t: T, num: (n) => deps.fmtNum(n, 0), date: deps.fmtLong, icon: (n, c) => ico(MV_ICONS[n], c), itemIcon: (id) => ico((MV_ITEM_ICONS.find(([re]) => re.test(id)) || [0, "wrench"])[1]) };
+  const U = deps.U || haUnits(null), d = { t: U.t, U, num: (n) => deps.fmtNum(n, 0), date: deps.fmtLong, icon: (n, c) => ico(MV_ICONS[n], c), itemIcon: (id) => ico((MV_ITEM_ICONS.find(([re]) => re.test(id)) || [0, "wrench"])[1]) };
   /* the card only reads: every button is a link to the place in the Control Center that does it */
   const go = (kind, text, quiet) => `<a class="dk-go"${quiet ? " data-quiet" : ""} href="/deepal-companion#${kind}"><span>${esc(T(text))}</span></a>`;
   const off = !ms || ms.status === "disabled", ready = !off && ms.item && ms.status !== "setup_required", open = go("maintenance", "Open Maintenance page", true);

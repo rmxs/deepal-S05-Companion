@@ -22,6 +22,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.storage import Store
 
 from .const import CAR_LOG_SIGNAL
+from .trips import odometer_unit, to_unit
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -836,14 +837,18 @@ def status_of(log, runtime):
         return state if valid(state) else None
     doors = [reading(r) for r in DOORS if log.entities.get(r)]
     windows = [reading(r) for r in WINDOWS if log.entities.get(r)]
-    lock, trunk, hood, range_state = reading("lock"), reading("trunk"), reading("hood"), reading("range")
+    lock, trunk, hood, range_state, odo = reading("lock"), reading("trunk"), reading("hood"), reading("range"), reading("odo")
+    # the range is told in the unit the car counts in, whatever unit its own sensor uses
+    own = getattr(range_state, "attributes", {}).get("unit_of_measurement", "km") if range_state else "km"
+    wanted = getattr(odo, "attributes", {}).get("unit_of_measurement") if odo else None
     return {"locked": (lock.state == "off") if lock else None,
             "doors_total": len(doors), "doors_open": sum(1 for d in doors if d and d.state == "on"),
             "windows_total": len(windows), "windows_open": sum(1 for w in windows if w and w.state == "on"),
             "trunk_open": (trunk.state == "on") if trunk else None, "hood_open": (hood.state == "on") if hood else None,
             "battery": number(log.level()) if log.level() is not None else None,
-            "range": number(range_state) if range_state else None,
-            "range_unit": getattr(range_state, "attributes", {}).get("unit_of_measurement", "km") if range_state else "km",
+            "range": to_unit(number(range_state), own, wanted) if range_state else None,
+            "range_unit": wanted if odometer_unit(own) and odometer_unit(wanted) else own,
+            "odometer_unit": wanted,
             "charging": (reading("charging").state == "on") if reading("charging") else False}
 
 

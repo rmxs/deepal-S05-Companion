@@ -161,8 +161,8 @@ export async function mountHealth(panel,stage,options={}){
     if(row.role){const used=document.createElement('span');used.className='health-used';used.textContent=t('used');used.title=t('Used by Companion');name.append(used);}
     const value=document.createElement('span');value.className='health-sval'+(row.status==='ok'?'':' bad');
     const word={missing:t('Missing'),disabled:t('Disabled'),not_used:t('Not used on this car')}[row.status];
-    /* Words such as on, off, locked or unavailable go through t() (it returns the word itself when no translation exists); numbers stay as they are. */
-    const raw=row.state==null?'unavailable':String(row.state),shown=/^[-+]?[\d.,\s]+$/.test(raw)?raw:t(raw);
+    /* Words such as on, off, locked or unavailable go through t() (it returns the word itself when no translation exists); numbers stay as they are, except the long tail Home Assistant's own unit conversion leaves (73.9431718762427 mi). */
+    const raw=row.state==null?'unavailable':String(row.state),shown=/^[-+]?\d+\.\d{4,}$/.test(raw)?String(Math.round(Number(raw)*100)/100):/^[-+]?[\d.,\s]+$/.test(raw)?raw:t(raw);
     value.textContent=word||shown+(row.unit&&row.state!=null&&!['unavailable','unknown'].includes(raw)?' '+row.unit:'');value.title=value.textContent;
     const code=document.createElement('code');softNames(code,row.entity);
     const when=document.createElement('time');when.textContent=row.last_updated?ago(row.last_updated):row.status==='missing'?t('Not found'):'—';

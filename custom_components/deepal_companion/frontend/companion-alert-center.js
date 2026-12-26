@@ -15,9 +15,9 @@
      preset button (Basic, Recommended, All) changes only which rules are on; the message editors insert the placeholders the
      engine supports at the cursor; the icon picker offers searchable Material Design icons (mdi:) from the one icon list.
    - options.only='quiet' is the Quiet hours sheet: the same model, draft, validation and save as the Quiet hours tab. */
-import {createNotificationRules} from './notification-rules.js?v=2.1.4&rev=20261226-06';
-import {readNotifications,compileNotifications} from './notification-model.js?v=2.1.4&rev=20261226-06';
-import {LIVE_KINDS,LIVE_ICONS,LIVE_GROUPS,LIVE_OPEN_ITEMS} from './companion-live.js?v=2.1.4&rev=20261226-06';
+import {createNotificationRules} from './notification-rules.js?v=2.1.5&rev=20261226-15';
+import {readNotifications,compileNotifications} from './notification-model.js?v=2.1.5&rev=20261226-15';
+import {LIVE_KINDS,LIVE_ICONS,LIVE_GROUPS,LIVE_OPEN_ITEMS} from './companion-live.js?v=2.1.5&rev=20261226-15';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 /* name, icon, tone of the design kit */
@@ -132,6 +132,9 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
   const advDefs=()=>{try{return NF.advSensors(panel._hass,panel.config);}catch(_){return [];}};
   const available=()=>presetRules(state).map(rule=>rule.preset);
   const spec=id=>NF.EV[id];
+  /* a range and a distance limit are written in the unit the car counts in; what is saved keeps km */
+  const shown=text=>NF.shownText(panel._hass,panel.config,text),kept=text=>NF.keptText(panel._hass,panel.config,text);
+  const thrText=(s,text)=>s.thr.unit==='km'?NF.units(panel._hass,panel.config).t(text):t(text),limitOf=s=>NF.limit(panel._hass,panel.config,s.thr);
   /* First run: the single phone, or the signed-in user's phone (a person entity with the same user id and tracker), is chosen by
      itself. Nothing is saved until the user presses Use recommended or turns the master switch on. */
   const RECOMMENDED=['charge_done','unlocked','warn_crit'];
@@ -212,7 +215,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     const inner=document.createElement('div');shadow.append(inner);
     const record=pc={host,handle:null};slot.replaceWith(host);
     try{
-      const module=await import('./companion-precondition.js?v=2.1.4&rev=20261226-06');
+      const module=await import('./companion-precondition.js?v=2.1.5&rev=20261226-15');
       if(dead||pc!==record)return;
       record.handle=module.mountPrecondition(inner,{request:(op,data)=>cc.req(op,data),t:UI.t,loaderHtml:UI.loaderHtml,loaderCss:UI.loaderCss,mode:'notifications',admin:cc.admin(),notify:(message,error)=>panel.status?.(message,error?'error':'success'),getHass:()=>panel._hass,onMore:null});
     }catch(_){inner.textContent=t('Could not load preconditioning.');}
@@ -286,7 +289,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
       const s=spec(editing);
       if(!Number.isInteger(v.delay)||v.delay<0||v.delay>720)e.delay=t('Use 0–720 minutes.');
       if(s.ctl.includes('repeat')){if(!Number.isInteger(v.repeat)||v.repeat<0||v.repeat>1440)e.repeat=t('Use 0–1440 minutes.');if(v.repeat&&(!Number.isInteger(v.max)||v.max<1||v.max>20))e.max=t('Use 1–20.');}
-      if(s.thr&&(!Number.isFinite(v.thr)||v.thr<s.thr.min||v.thr>s.thr.max))e.thr=t('Use {0}–{1}.',s.thr.min,s.thr.max);
+      if(s.thr&&(!Number.isFinite(v.thr)||v.thr<s.thr.min||v.thr>s.thr.max))e.thr=t('Use {0}–{1}.',limitOf(s).min,limitOf(s).max);
       if(String(v.title||'').length>80)e.title=t('Use at most {0} characters.',80);
       if(String(v.text||'').length>300)e.text=t('Use at most {0} characters.',300);
       if(s.ctl.includes('parked')&&v.parked&&!v.adv?.on&&(!Number.isInteger(v.wait)||v.wait<1||v.wait>720))e.wait=t('Use 1–720 minutes.');
@@ -446,7 +449,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     const field=lastField==='title'?'title':'text',node=root.querySelector('[data-ac-field="'+field+'"]');
     let cur=String(draft.value[field]||'');
     if(!cur&&draft.kind==='rule')cur=spec(editing)[field]||'';
-    const same=node&&cur===String(node.value),a=same?(node.selectionStart??cur.length):cur.length,b=same?(node.selectionEnd??a):a;
+    const same=node&&shown(cur)===String(node.value),a=same?(node.selectionStart??cur.length):cur.length,b=same?(node.selectionEnd??a):a;
     const token='{'+key+'}';
     draft.value[field]=cur.slice(0,a)+token+cur.slice(b);validate();paint();
     const again=root.querySelector('[data-ac-field="'+field+'"]');try{again?.focus({preventScroll:true});again?.setSelectionRange(a+token.length,a+token.length);}catch(_){}
@@ -478,7 +481,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
 
   /* ---------- painting ---------- */
   const sw=(key,label,checked,disabled)=>'<label class="ccsw"><input type="checkbox" role="switch" data-ac-toggle="'+esc(key)+'" data-focus-key="ac-'+esc(key)+'"'+(checked?' checked':'')+(disabled?' disabled':'')+' aria-label="'+esc(label)+'"><span class="sw" aria-hidden="true"></span></label>';
-  const ruleSummary=(id,ev)=>{const s=spec(id),parts=ev.sev==='critical'?[t('Critical')]:[]; /* the list names what decides the moment; importance and repeats are in the alert itself */if(s.thr){const goal=followGoal(s);parts.push(goal?t('Follows Charge target ({0} %)',goal):t(s.thr.short||s.thr.label)+' '+ev.thr+(s.thr.unit==='%'?'%':' '+t(s.thr.unit)));}if(ev.delay)parts.push(t('after {0} min',ev.delay));if(ev.away)parts.push(t('only when away'));if(!parts.length)parts.push(t('at once'));const text=parts.join(' · ');return text.charAt(0).toLocaleUpperCase()+text.slice(1);};
+  const ruleSummary=(id,ev)=>{const s=spec(id),parts=ev.sev==='critical'?[t('Critical')]:[]; /* the list names what decides the moment; importance and repeats are in the alert itself */if(s.thr){const goal=followGoal(s);parts.push(goal?t('Follows Charge target ({0} %)',goal):t(s.thr.short||s.thr.label)+' '+limitOf(s).show(ev.thr)+(s.thr.unit==='%'?'%':' '+thrText(s,s.thr.unit)));}if(ev.delay)parts.push(t('after {0} min',ev.delay));if(ev.away)parts.push(t('only when away'));if(!parts.length)parts.push(t('at once'));const text=parts.join(' · ');return text.charAt(0).toLocaleUpperCase()+text.slice(1);};
   function counts(){const ids=available();return {on:ids.filter(id=>state.n.events[id]?.on).length+state.extras.filter(rule=>rule.enabled).length,total:ids.length+state.extras.length};}
   function overviewMarkup(){
     const n=state.n,c=counts(),phones=n.devices.length,q=n.quiet,liveOn=[state.live.enabled,state.liveMore.live_climate?.enabled,state.liveMore.live_open?.enabled].filter(Boolean).length;
@@ -585,8 +588,8 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
       +(v.built?advRowsMarkup(v.mode,v.rows,e.adv,'cu-'):'<p class="note">'+esc(t('This alert’s condition was written by hand. It is kept unchanged.'))+'</p><button type="button" class="btn2" data-ac="custom-replace"><ha-icon icon="mdi:swap-horizontal" aria-hidden="true"></ha-icon>'+esc(t('Replace with conditions'))+'</button>')
       +'</div>'
       +'<div class="ed-card"><h4>'+esc(t('Timing'))+'</h4><div class="ac-two">'+num('delay',t('Wait before sending (min)'),t('The conditions must hold this long.'),0,720)+num('repeat',t('Repeat every (min)'),t('0 = send once'),0,1440)+(v.repeat?num('max',t('At most'),t('Notifications per event'),1,20):'')+'</div></div>'
-      +'<div class="ed-card"><h4>'+esc(t('Message'))+'</h4><label class="fld"><span>'+esc(t('Title'))+'</span><input data-ac-field="title" maxlength="80" value="'+esc(v.title)+'"'+(e.title?' aria-invalid="true"':'')+'>'+err('title')+'</label>'
-      +'<label class="fld"><span>'+esc(t('Text'))+'</span><textarea data-ac-field="text" maxlength="300"'+(e.text?' aria-invalid="true"':'')+'>'+esc(v.text)+'</textarea>'+err('text')+'</label>'
+      +'<div class="ed-card"><h4>'+esc(t('Message'))+'</h4><label class="fld"><span>'+esc(t('Title'))+'</span><input data-ac-field="title" maxlength="80" value="'+esc(shown(v.title))+'"'+(e.title?' aria-invalid="true"':'')+'>'+err('title')+'</label>'
+      +'<label class="fld"><span>'+esc(t('Text'))+'</span><textarea data-ac-field="text" maxlength="300"'+(e.text?' aria-invalid="true"':'')+'>'+esc(shown(v.text))+'</textarea>'+err('text')+'</label>'
       +varsMarkup()+iconRow()
       +'<div class="fld"><span>'+esc(t('Buttons on the notification'))+'</span><div class="ac-chips">'+['dismiss','open','lock'].map(a=>'<button type="button" data-ac-action="'+a+'" aria-pressed="'+v.actions.includes(a)+'">'+esc(t(ACTIONS[a]))+'</button>').join('')+'</div></div></div>'
       +'<div class="ed-card"><h4>'+esc(t('Phones'))+'</h4>'+phonesMarkup(v.devices)+(e.devices?'<p class="ed-err" role="alert">'+esc(e.devices)+'</p>':'')+'</div>'
@@ -601,7 +604,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
       +'<div class="ed-card"><div class="ed-row"><span><strong>'+esc(t('Send this alert'))+'</strong><small>'+esc(state.n.on?(state.n.devices.length?t('To {0}',state.n.devices.map(phoneName).join(', ')):t('Choose a phone to receive alerts')):t('Notifications are off. Your rule choices are kept.'))+'</small></span>'+sw('draft:on',t('Send this alert'),v.on,false)+'</div>'
       +'<div class="fld"><span>'+esc(t('Importance'))+'</span><div class="seg" role="group" aria-label="'+esc(t('Importance'))+'">'+SEVERITY.map(([k,l])=>'<button type="button" data-ac-set="sev" data-v="'+k+'" aria-pressed="'+(v.sev===k)+'">'+esc(t(l))+'</button>').join('')+'</div></div>'
       +(s.thr&&followGoal(s)?'<div class="fld"><span>'+esc(t(s.thr.label))+'</span><p class="ac-foot-note" data-ac-follow>'+esc(t('Follows Charge target ({0} %)',followGoal(s)))+'</p><small>'+esc(t('The charging target of the Charger limit decides. Without a limit, this alert’s own number is used.'))+'</small></div>':'')
-      +(s.thr&&!followGoal(s)?'<label class="fld"><span>'+esc(t(s.thr.label))+'</span><div class="ac-range"><input class="rng" type="range" data-ac-field="thr" min="'+s.thr.min+'" max="'+s.thr.max+'" step="'+(s.thr.step||1)+'" value="'+esc(v.thr)+'" style="--p:'+rangePct(v.thr,s.thr)+'" aria-label="'+esc(t(s.thr.label))+'"><output>'+esc(v.thr+' '+t(s.thr.unit))+'</output></div><small>'+esc(t(s.thr.sub||''))+(s.thr.follows?' '+esc(t('It follows the Charger limit when one is set.')):'')+'</small>'+err('thr')+'</label>':'')
+      +(s.thr&&!followGoal(s)?'<label class="fld"><span>'+esc(t(s.thr.label))+'</span><div class="ac-range"><input class="rng" type="range" data-ac-field="thr" min="'+limitOf(s).min+'" max="'+limitOf(s).max+'" step="'+limitOf(s).step+'" value="'+esc(limitOf(s).show(v.thr))+'" style="--p:'+rangePct(limitOf(s).show(v.thr),limitOf(s))+'" aria-label="'+esc(t(s.thr.label))+'"><output>'+esc(limitOf(s).show(v.thr)+' '+thrText(s,s.thr.unit))+'</output></div><small>'+esc(thrText(s,s.thr.sub||''))+(s.thr.follows?' '+esc(t('It follows the Charger limit when one is set.')):'')+'</small>'+err('thr')+'</label>':'')
       +'</div>'
       +'<div class="ed-card"><h4>'+esc(t('Timing'))+'</h4><div class="ac-two">'+num('delay',t('Wait before sending (min)'),s.delayHelp?t(s.delayHelp):'',0,720)
       +(s.ctl.includes('repeat')?num('repeat',t('Repeat every (min)'),t('0 = send once'),0,1440)+(v.repeat?num('max',t('At most'),t('Notifications per event'),1,20):''):'')+'</div>'
@@ -613,8 +616,8 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
         +(advOpen||v.adv?.on?'<div class="ed-row"><span><strong>'+esc(t('Use my own conditions'))+'</strong><small>'+esc(t('They replace “Only while parked”. The wait before the first alert is added on top.'))+'</small></span>'+sw('draft:adv',t('Use my own conditions'),!!v.adv?.on,false)+'</div>'+(v.adv?.on?advRowsMarkup(v.adv.mode,v.adv.rows,e.adv,'pr-'):''):'')+'</div>':'')
       +(s.diag?(()=>{let list=[];try{list=NF.diagnosticChoices(panel._hass,panel.config,id);}catch(_){}return list.length?'<div class="ed-card"><h4>'+esc(t('Warnings that send this alert'))+'</h4><div class="ac-chips">'+list.map(([key,label])=>'<button type="button" data-ac-item="'+esc(key)+'" aria-pressed="'+(!v.items||v.items.includes(key))+'">'+esc(t(label))+'</button>').join('')+'</div><p class="ac-foot-note">'+esc(t('All are on by default. Turn off the warnings you do not want to be told about.'))+'</p></div>':'';})():'')
       +(s.ctl.includes('actions')&&s.acts.length?'<div class="ed-card"><h4>'+esc(t('Buttons on the notification'))+'</h4><div class="ac-chips">'+s.acts.map(a=>'<button type="button" data-ac-action="'+a+'" aria-pressed="'+v.actions.includes(a)+'">'+esc(t(ACTIONS[a]||a))+'</button>').join('')+'</div></div>':'')
-      +'<div class="ed-card"><h4>'+esc(t('Message'))+'</h4><label class="fld"><span>'+esc(t('Title'))+'</span><input data-ac-field="title" maxlength="80" value="'+esc(v.title)+'" placeholder="'+esc(t(s.title))+'"'+(e.title?' aria-invalid="true"':'')+'>'+err('title')+'</label>'
-      +'<label class="fld"><span>'+esc(t('Text'))+'</span><textarea data-ac-field="text" maxlength="300" placeholder="'+esc(t(s.text))+'"'+(e.text?' aria-invalid="true"':'')+'>'+esc(v.text)+'</textarea>'+err('text')+'</label>'
+      +'<div class="ed-card"><h4>'+esc(t('Message'))+'</h4><label class="fld"><span>'+esc(t('Title'))+'</span><input data-ac-field="title" maxlength="80" value="'+esc(shown(v.title))+'" placeholder="'+esc(shown(t(s.title)))+'"'+(e.title?' aria-invalid="true"':'')+'>'+err('title')+'</label>'
+      +'<label class="fld"><span>'+esc(t('Text'))+'</span><textarea data-ac-field="text" maxlength="300" placeholder="'+esc(shown(t(s.text)))+'"'+(e.text?' aria-invalid="true"':'')+'>'+esc(shown(v.text))+'</textarea>'+err('text')+'</label>'
       +varsMarkup()+iconRow()+'</div>'
       +checkMarkup(true);
   }
@@ -809,9 +812,9 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     if(target.dataset.acSearch!==undefined&&picker){picker.q=target.value;const grid=root.querySelector('[data-ac-icongrid]'),m=iconMatches(picker.q);if(grid){const cur=iconOf();grid.innerHTML=(m.typed?[m.typed]:[]).concat(m.list).map(name=>'<button type="button" data-ac-icon="'+esc(name)+'" aria-pressed="'+(name===cur)+'" aria-label="'+esc(name.slice(4))+'"><ha-icon icon="'+esc(name)+'" aria-hidden="true"></ha-icon><span>'+esc(name.slice(4))+'</span></button>').join('')||'<p class="note">'+esc(t('No icon found. Type a Material Design icon name to use it.'))+'</p>';}return;}
     const key=target.dataset.acField;if(!key||!draft)return;
     const numeric=['delay','repeat','max','thr','wait'].includes(key)||(draft.kind==='live'&&liveNums(liveKind).some(row=>row.key===key));
-    draft.value[key]=numeric?(target.value===''?NaN:Number(target.value)):target.value;
+    draft.value[key]=key==='thr'?limitOf(spec(editing)).keep(target.value===''?NaN:Number(target.value)):numeric?(target.value===''?NaN:Number(target.value)):key==='title'||key==='text'?kept(target.value):target.value;
     validate();
-    if(key==='thr'){const out=target.parentElement?.querySelector('output');if(out)out.textContent=target.value+' '+t(spec(editing).thr.unit);target.style.setProperty('--p',rangePct(target.value,spec(editing).thr));}
+    if(key==='thr'){const out=target.parentElement?.querySelector('output');if(out)out.textContent=target.value+' '+thrText(spec(editing),spec(editing).thr.unit);target.style.setProperty('--p',rangePct(target.value,limitOf(spec(editing))));}
     /* BF-012: a repaint would replace the time field while its picker is open, so only what depends on it changes */
     if(draft.kind==='quiet'&&(key==='from'||key==='to')){syncQuiet();syncFooter();return;}
     if(final||key==='repeat'||draft.kind==='quiet')paint();else syncFooter();

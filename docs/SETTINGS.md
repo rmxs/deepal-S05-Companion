@@ -238,7 +238,7 @@ Advanced holds the settings most people set once. It has four categories: **App*
 | Price | Price per kWh in your Home Assistant currency |
 | Energy source | Battery estimate, Total energy meter, Session energy meter or Charger power |
 | Charger entity | Matching energy or power sensor for that location |
-| Charging efficiency | Percentage used for battery estimates; default 90% |
+| Charging efficiency | Percentage used for battery estimates; default 90%. With three or more receipts the profile offers the efficiency they show |
 | Add location | Add another named charging location |
 | Save profiles / Cancel changes | Keep or discard location edits |
 

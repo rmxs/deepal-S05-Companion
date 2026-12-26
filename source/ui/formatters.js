@@ -232,3 +232,37 @@ function haFmt(hass) {
   const wd = (t) => { const d = valid(t); if (!d) return ""; const w = regional.weekdayShort(t), time = hm(t); return w && time ? `${w}, ${time}` : (w || time); };
   return { hm, dm, wdm, wdh: dt, date, dt, wd, timeZone: tz, displayTimeZone: displayTz, ...regional, dayStart:(t,offset=0)=>haCalendarDay(t,tz,offset), hour:t=>Number(new Intl.DateTimeFormat("en",{hour:"numeric",hourCycle:"h23",...(tz?{timeZone:tz}:{})}).format(new Date(t))) };
 }
+/* ── Kilometres or miles ──
+   A car counts in the unit of its own odometer; without one, in the unit of Home Assistant. A sensor's own number is never converted
+   (100 on a mile car is 100 mi). `k` turns a figure the backend keeps in kilometres into this unit, and a limit written in kilometres too.
+   `t` is the translation for this car. In every language "km" is the same sign, so a mile car reads the translated sentence with "mi" in
+   its place; a sentence with the word itself ("kilometres") has its own wording under the same key: MILE_WORDS here for English, `miles`
+   in the language files. A km car always gets exactly the plain translation. */
+const MILES_PER_KM = 0.621371192;
+const MILE_WORDS = {
+  "Km": "Miles",
+  "Every how many kilometres": "Every how many miles",
+  "Kilometres before": "Miles before",
+  "Kilometres before the service": "Miles before the service",
+  "Remind me when this many kilometres are left": "Remind me when this many miles are left",
+  "Enter the mileage as a whole number of kilometres": "Enter the mileage as a whole number of miles",
+  "Kilometres you really drive per 1% of battery": "Miles you really drive per 1% of battery",
+  "Petrol used in this period divided by all its kilometres, including the electric ones.": "Petrol used in this period divided by all its miles, including the electric ones.",
+  "When the fuel range falls below this many kilometers.": "When the fuel range falls below this many miles.",
+  "0 = automatic (940 km for the hybrid). Enter a positive value to override.": "0 = automatic (584 mi for the hybrid). Enter a positive value to override.",
+  "The car does not report its kilometres, so there are no trips.": "The car does not report its miles, so there are no trips.",
+};
+const isMiles = (unit) => /^mi(les?)?$/i.test(String(unit || "").trim());
+function inMiles(text) {
+  return String(text).replace(/(?<![\p{L}\p{N}_])km\/(?:h(?![\p{L}\p{N}_])|\u03ce\.)/gu, "mph").replace(/(?<![\p{L}\p{N}_])km(?![\p{L}\p{N}_])/gu, "mi");
+}
+/* `from(unit)`: what a number of another distance sensor is multiplied by to be in the car's own unit. 1 when it already is, or does not say. */
+const isKm = (unit) => /^(km|kilomet(er|re)s?)$/i.test(String(unit || "").trim());
+function haUnits(hass, unit) {
+  if (!(unit ? isMiles(unit) : hass?.config?.unit_system?.length === "mi")) return { miles: false, d: "km", v: "km/h", per: "100 km", k: 1, from: (other) => (isMiles(other) ? 1 / MILES_PER_KM : 1), t: (text, ...a) => T(text, ...a) };
+  const t = (text, ...a) => {
+    const own = I18N.miles ? I18N.miles[text] : MILE_WORDS[text], shown = own ?? inMiles(T(text));
+    return a.length ? shown.replace(/\{(\d+)\}/g, (m, i) => (a[i] ?? "")) : shown;
+  };
+  return { miles: true, d: "mi", v: "mph", per: "100 mi", k: MILES_PER_KM, from: (other) => (isKm(other) ? MILES_PER_KM : 1), t };
+}

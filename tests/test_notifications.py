@@ -106,6 +106,51 @@ class Notifications(NotificationCase):
         self.assertFalse(self.calls)
         self.assertFalse(self.engine.history)
 
+    async def test_a_range_follows_the_unit_of_the_odometer(self):
+        """The car counts miles: a range whose own sensor says km is converted, one that says miles is not. Without an odometer each keeps its own."""
+        ranges = {"range": "{{ states('sensor.s05_remaining_range') | float(none) }}", "fuel_range": "{{ states('sensor.s05_fuel_range') | float(none) }}"}
+        units = {"sensor.s05_total_odometer": "mi", "sensor.s05_remaining_range": "km", "sensor.s05_fuel_range": "mi"}
+        self.runtime.hass.states = types.SimpleNamespace(get=lambda entity: types.SimpleNamespace(state="100", attributes={"unit_of_measurement": units[entity]}) if entity in units else None)
+        self.runtime.entities = {"odo": "sensor.s05_total_odometer"}
+        saved = rule(preset="fuel_low", message="{range} km, {fuel_range} km", variables=ranges,
+                     condition="{{ states('sensor.s05_fuel_range') | float(100000) > 0 and states('sensor.s05_fuel_range') | float(100000) < 50 }}")
+        asked = []
+        async def render(text, _context=None):
+            asked.append(text)
+            return "100.0" if text in ranges.values() else "false" if "float(100000)" in text else text
+        self.engine.render = render
+        async def message():
+            asked.clear()
+            return (await self.engine.preview(saved))["message"], next(t for t in asked if "float(100000)" in t)
+        text, condition = await message()
+        self.assertEqual(text, "62 mi, 100.0 mi")
+        self.assertIn("< 31 }}", condition, "50 km is 31 mi for a sensor that reports miles")
+        self.assertIn("> 0 and", condition)
+        units["sensor.s05_total_odometer"] = "km"
+        self.assertEqual((await message())[0], "100.0 km, 161 km")
+        units["sensor.s05_fuel_range"] = "km"
+        text, condition = await message()
+        self.assertEqual((text, condition), ("100.0 km, 100.0 km", saved["condition"]), "a km car is untouched")
+        del units["sensor.s05_total_odometer"]
+        self.assertEqual((await message())[0], "100.0 km, 100.0 km")
+
+    async def test_a_range_is_named_in_the_unit_its_sensor_reports(self):
+        units = {"sensor.s05_remaining_range": "mi", "sensor.s05_fuel_range": "km"}
+        self.runtime.hass.states = types.SimpleNamespace(get=lambda entity: types.SimpleNamespace(state="100", attributes={"unit_of_measurement": units[entity]}) if entity in units else None)
+        names = {"range": "{{ states('sensor.s05_remaining_range') | float(none) }}", "fuel_range": "{{ states('sensor.s05_fuel_range') | float(none) }}"}
+        saved = rule(title="{range} km", message="Range {range} km, petrol {fuel_range} km, 5 km away, {range} kmh", variables=names)
+        async def shown():
+            result = await self.engine.preview(saved)
+            for name, template in names.items():
+                result = {k: v.replace(template, name) if isinstance(v, str) else v for k, v in result.items()}
+            return result["title"], result["message"]
+        self.assertEqual(await shown(), ("range mi", "Range range mi, petrol fuel_range km, 5 km away, range kmh"))
+        units.update({"sensor.s05_remaining_range": "km"})
+        self.assertEqual((await shown())[0], "range km")
+        units.clear()  # the sensor is gone: the text stays as written
+        self.assertEqual((await shown())[0], "range km")
+        self.assertIn("{range} km", saved["message"], "the saved text is not changed")
+
     async def test_delay_repeat_limit_and_dismiss(self):
         await self.enable()
         await self.engine.tick()

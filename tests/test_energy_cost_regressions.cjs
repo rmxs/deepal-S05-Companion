@@ -381,8 +381,10 @@ module.exports=async page=>{
     /* bottom tier from real series: battery start -> end, trips with driving minutes, charge duration; the cost text is added by decorate */
     out.d2=fuelLine(day(2));const d2=day(2),m2={...m,batt:[[d2,64],[d2+864e5-1,73]],drv:[{s:d2+1e6,e:d2+1e6+30*6e4,km:5},{s:d2+1e7,e:d2+1e7+12*6e4,km:3}],chg:[{s:d2+2e6,e:d2+2e6+72*6e4}]};
     host.innerHTML='<style>'+EN.styles+'</style><div class="en-body">'+EN.perDayTable(m2,{lang:'en',fmt,now,hasFuel:false},f,lbl)+'</div>';document.body.append(host);
-    const badgeOf=(chg)=>{host.innerHTML='<style>'+EN.styles+'</style><div class="en-body">'+EN.perDayTable({...m2,chg},{lang:'en',fmt,now,hasFuel:false},f,lbl)+'</div>';return host.querySelector('.en-dx[data-dx="'+d2+'"] .en-dx-cost .bd')?.textContent??null;};
+    const badgeOf=(chg)=>{host.innerHTML='<style>'+EN.styles+'</style><div class="en-body">'+EN.perDayTable({...m2,chg},{lang:'en',fmt,now,hasFuel:false},f,lbl)+'</div>';return host.querySelector('.en-dx[data-dx="'+d2+'"] .en-dxc')?.textContent.replace(/\s+/g,' ').trim()??null;};
     out.badge={ac:badgeOf([{s:d2+2e6,e:d2+2e6+72*6e4}]),dc:badgeOf([{s:d2+2e6,e:d2+2e6+72*6e4,dc:true}]),mixed:badgeOf([{s:d2+2e6,e:d2+2e6+72*6e4},{s:d2+3e6,e:d2+3e6+6e4,dc:true}]),noCharge:badgeOf([])};
+    host.innerHTML='<style>'+EN.styles+'</style><div class="en-body">'+EN.perDayTable(m2,{lang:'en',fmt,now,hasFuel:false},f,lbl)+'</div>';
+    out.chargeLine=badgeOf([{s:d2+2e6,e:d2+2e6+72*6e4,dc:true,from:33,to:100}]);
     host.innerHTML='<style>'+EN.styles+'</style><div class="en-body">'+EN.perDayTable(m2,{lang:'en',fmt,now,hasFuel:false},f,lbl)+'</div>';
     const tier=host.querySelector('.en-dx[data-dx="'+d2+'"]');out.tier={soc:tier.querySelector('.soc')?.textContent,txt:tier.querySelector('.en-dxm').textContent,pill:tier.querySelector('.en-dx-cost b').textContent,pillShown:!tier.querySelector('.en-dx-cost').hidden,total:host.querySelector('.en-tb[data-day="'+d2+'"] .en-cn > small')?.textContent};
     /* free, paid and unpriced charging: ChargingCosts.decorate fills the day's cost line from backend results */
@@ -390,6 +392,9 @@ module.exports=async page=>{
     const decorate=(list,totals)=>{costs.dayTotals=totals===undefined?{}:totals;render({hasFuel:true,refuels});costs.decorate({...m,chg:list},{});const b=host.querySelector('.en-dx[data-dx="'+day(2)+'"] .en-dx-cost');return b.hidden?null:b.querySelector('b').textContent;};
     const at=day(2)+3600e3;
     const D='2026-01-08';out.paid=decorate([{s:at,e:at+1,res:{cost:1.72,costEstimated:true}}],{[D]:{cost:1.72,sessions:1,priced:1,free:false,estimated:true}});out.free=decorate([{s:at,e:at+1,res:{cost:0}}],{[D]:{cost:0,sessions:1,priced:1,free:true,estimated:false}});out.unpriced=decorate([{s:at,e:at+1,res:{cost:null}}],{[D]:{cost:null,sessions:1,priced:0,free:false,estimated:false}});out.mixed=decorate([{s:at,e:at+1,res:{cost:0}},{s:at+9,e:at+10,res:{cost:null}}],{[D]:{cost:0,sessions:2,priced:1,free:true,estimated:false}});
+    /* the charger side is the backend's day total: "≈" only when it is worked out, hidden when a charge of the day has none */
+    const sideOf=(energy,estimated,sessions=1)=>{decorate([{s:at,e:at+1,res:{cost:7.35}}],{[D]:{cost:7.35,sessions,priced:1,free:false,estimated,energy,energy_estimated:estimated}});const n=host.querySelector('.en-dx[data-dx="'+day(2)+'"] .en-dx-side');return n.hidden?null:n.textContent;};
+    out.side={receipt:sideOf(14.691,false),estimate:sideOf(14.676,true),unknown:sideOf(null,false),older:sideOf(undefined,false),fewer:sideOf(14.691,false,0)};
     out.notArchived=decorate([{s:at,e:at+1,res:{cost:null}}]);out.oldBackend=decorate([{s:at,e:at+1,res:{cost:2.5}}],null);out.browserSum=decorate([{s:at,e:at+1,res:{cost:1}},{s:at+9,e:at+10,res:{cost:2}}],{[D]:{cost:3.5,sessions:2,priced:2,free:false,estimated:false}});
     out.stale=decorate([{s:at,e:at+1,pricing:{cost:1},res:{cost:null,source:'pending'}}],{[D]:{cost:1,sessions:1,priced:1,free:false,estimated:false}});
     costs.historyError=true;decorate([{s:at,e:at+1,res:{cost:null}}],null);out.errorNote=host.querySelector('.en-load-error')?.textContent;costs.historyError=false;
@@ -401,10 +406,12 @@ module.exports=async page=>{
     render({hasFuel:false});out.ev={heads:host.querySelectorAll('.en-tb.h [data-ensort]').length,dots:host.querySelectorAll('.en-fdot').length,fuel:/Fuel|Petrol|L\/100/.test(host.textContent)};
     host.style.width='320px';out.narrow=host.querySelector('.en-pd').scrollWidth-host.querySelector('.en-pd').clientWidth;host.remove();return out;
   });
-  assert.equal(perDay.badge.ac,'AC','AC charge shows the AC badge on the day pill');
-  assert.equal(perDay.badge.dc,'DC','DC charge shows the DC badge on the day pill');
-  assert.equal(perDay.badge.mixed,'AC + DC','a day with AC and DC charges shows AC + DC');
-  assert.equal(perDay.badge.noCharge,null,'no charge on the day, no badge');
+  assert.equal(perDay.badge.ac,'AC1h 12′Added to battery3.9 kWhFrom charger','an AC charge has its own line; without levels those are left out');
+  assert.equal(perDay.badge.dc,'DC1h 12′Added to battery3.9 kWhFrom charger');
+  assert.equal(perDay.chargeLine,'DC33% → 100%1h 12′Added to battery3.9 kWhFrom charger','the charge shows its own levels, not those of the day');
+  assert.deepEqual(perDay.side,{receipt:'From charger14.7 kWh',estimate:'From charger≈ 14.7 kWh',unknown:null,older:null,fewer:null},'the charger side is shown only when it is known for the whole day');
+  assert.equal(perDay.badge.mixed,'ACDC2 charges1h 13′Added to battery3.9 kWhFrom charger','several charges: a line each, then the totals of the day');
+  assert.equal(perDay.badge.noCharge,'ChargingAdded to battery3.9 kWhFrom charger','without its charges the box names no kind and no levels');
   assert.equal(perDay.today,true,'today first and marked');assert.ok(perDay.order[0]>perDay.order[1],'newest first');
   assert.deepEqual(perDay.heads,['day','km','bat','chg'],'four sortable columns, no petrol column');assert.ok(perDay.labels.every(l=>/^Sort by /.test(l)),'translated sort labels');
   assert.ok(perDay.unitHead.includes('Consumption')&&perDay.unitHead.includes('Charged'),'compact text headings: '+perDay.unitHead);
@@ -416,7 +423,7 @@ assert.deepEqual(perDay.rates,{short:['Fuel consumed 2.5 L','1.5 kWh',null],five
   assert.equal(perDay.weekday,new Intl.DateTimeFormat('en',{weekday:'short',timeZone:'UTC'}).format(new Date(Date.UTC(2026,0,8))));
   assert.ok(perDay.overflow<=0&&perDay.narrow<=0,'no horizontal overflow at 390 and 320 px: '+perDay.overflow+'/'+perDay.narrow);
   assert.equal(perDay.d2,'Fuel consumed 2.1 L | Fuel added 32.0 L · Refuelling cost €58.40','consumed and added are two lines');
-  assert.deepEqual(perDay.tier,{soc:'64% → 73%',txt:'64% → 73%2 trips · 42 min driving',pill:'1h 12′',pillShown:true,total:'5.5 kWh total'},'bottom tier: '+JSON.stringify(perDay.tier));
+  assert.deepEqual(perDay.tier,{soc:'Battery of the day 64% → 73%',txt:'Battery of the day 64% → 73%2 trips · 42 min driving',pill:'1h 12′',pillShown:true,total:'5.5 kWh total'},'bottom tier: '+JSON.stringify(perDay.tier));
   assert.equal(perDay.paid,'≈ €1.72','paid, estimated');assert.equal(perDay.free,'Free charging','free is not missing price');assert.equal(perDay.unpriced,'Price not set');assert.equal(perDay.mixed,'Free charging *','some sessions unpriced');assert.ok(perDay.noCharge,'no cost line on days without charging');
   assert.equal(perDay.notArchived,'Price not set','a day the backend has no total for is not priced');assert.equal(perDay.oldBackend,null,'an older backend without day totals: no day cost, never added up in the browser');
   assert.equal(perDay.browserSum,'€3.50','the day cost is the backend total, not a browser sum of the sessions');assert.equal(perDay.stale,null,'a charge edited but not read back hides its day cost');
@@ -522,6 +529,10 @@ assert.deepEqual(perDay.rates,{short:['Fuel consumed 2.5 L','1.5 kWh',null],five
     {const x=make(),costs=await open(x);type(costs,'-5');costs.editorNode.querySelector('[data-cc=close]').click();for(let i=0;i<20;i++)await tick();
       out.invalidOpen=costs.editor==='profiles';out.invalidSent=x.sets.length;out.invalidMsg=costs.editorNode.querySelector('[role=status]').textContent;
       costs.editorNode.querySelector('[data-cc=close]').click();for(let i=0;i<20&&costs.editor!==null;i++)await tick();out.invalidDiscard=costs.editor===null;costs.dispose();}
+    /* the efficiency the receipts show (worked out by the backend) is offered, and saved only after a tap */
+    {const x=make();x.setMode('ok');const asked=[];x.card._hass.companionRequest=async(op,data)=>{asked.push([op,data]);return {efficiency:{home:{percent:84,receipts:4,own:false}}};};
+      const costs=await open(x);await tick();const box=costs.editorNode.querySelector('.cc-eff');out.eff={asked,shown:!box.hidden,text:box.textContent,before:x.sets.length};
+      box.querySelector('[data-cc=use-efficiency]').click();out.eff.hiddenAfter=box.hidden;await costs.autoSaveProfiles();out.eff.saved=x.sets.map(v=>v.profiles[0].efficiency);costs.renderEditor();out.eff.stays=costs.editorNode.querySelector('.cc-eff').hidden;out.eff.reads=asked.length;costs.dispose();}
     /* a conflict says so, never "saved on this device only" */
     {const x=make();x.setMode('conflict');const costs=await open(x);type(costs,'0.5');await costs.autoSaveProfiles();out.conflict=costs.message;out.conflictLocal=JSON.parse(localStorage.getItem(costs.cacheKey)||'null')?.profiles?.[0]?.price??null;costs.dispose();}
     /* repeated cleanup is safe, and a save that ends after cleanup writes nothing into the closed sheet */
@@ -533,6 +544,7 @@ assert.deepEqual(perDay.rates,{short:['Fuel consumed 2.5 L','1.5 kWh',null],five
       out.disposeSets=x.sets.map(v=>v.profiles[0].price);}
     return out;
   });
+  assert.deepEqual(autosave.eff,{asked:[['costs_get',{efficiency:true}]],shown:true,text:'Your receipts show 84%4 charges from all paid profiles with receipt energyUse 84%',before:0,hiddenAfter:true,saved:[84],stays:true,reads:1},'efficiency suggestion: '+JSON.stringify(autosave.eff));
   assert.deepEqual(autosave.sets,[0.31,0.42],'newer edits made during a save are sent after it');assert.equal(autosave.closedEarly,false,'the editor stays until the saves are done');
   assert.equal(autosave.closed,true);assert.equal(autosave.saving,false);
   assert.equal(autosave.invalidOpen,true);assert.equal(autosave.invalidSent,0);assert(autosave.invalidMsg.includes('Not saved'),'invalid entry on close: '+autosave.invalidMsg);assert.equal(autosave.invalidDiscard,true,'a second close discards');
@@ -651,6 +663,10 @@ assert.deepEqual(perDay.rates,{short:['Fuel consumed 2.5 L','1.5 kWh',null],five
     check('3 auto defaults',s0.tank===51&&s0.fullRange===940&&near(s0.k0,51/940)&&s0b.tank===51&&s0b.fullRange===940);
     const inv=[5,19,121,'x',null,Infinity,NaN];
     check('4 invalid config',inv.every(v=>{const s=E.fuelSettings({fuel_tank_l:v,fuel_max:-3});return s.tank===51&&s.fullRange===940&&near(s.k0,51/940);})&&E.fuelSettings({fuel_tank_l:20}).tank===20&&E.fuelSettings({fuel_tank_l:120}).tank===120);
+    /* 4b the same car with its odometer and petrol range in miles: the same litres, the distance in miles */
+    const mk=0.621371192,rm=r2.map(([t,v])=>[t,v*mk]),inMi=rig([d2],[],[[T0-2*H,25]],rm,{k:{odo:mk,range:mk}});inMi.odo=inMi.odo.map(([t,v])=>[t,v*mk]);
+    const mm=run(inMi,c2,T0+12*H,T0,1);
+    check('4b miles',near(mm.days[0].fuel,m.days[0].fuel,1e-6)&&near(mm.days[0].km,m.days[0].km*mk,1e-6)&&near(E.fuelSettings({},mk).fullRange,940*mk)&&near(E.fuelSettings({},mk).k0,51/(940*mk)),mm.days[0].fuel+' '+mm.days[0].km+' '+m.days[0].km);
     /* 5 small 1 km decrease before any quantity step */
     const d5=drv(T0+8*H,20),r5=rr([[d5.s+1000,1]]);
     m=run(rig([d5],[],[[T0-2*H,25]],r5),C,T0+12*H,T0,1);

@@ -2,6 +2,18 @@
 
 Technical history for maintainers: internal modules, validation tooling, regression tests, backend and frontend implementation notes and development measurements. The user-facing history is in `CHANGELOG.md`.
 
+## 2.1.5 — Development (2026-12-26)
+
+- **Charging loss (build `20261226-15`):** checkpoint `.claude/backups/pre_charge_loss_20261226`. Database schema stays 4.
+  - `charge_day_totals()` (`pricing.py`) also returns `energy` and `energy_estimated`, the charger side of the day; None as soon as one charge has none. The Per day box (`perDayTable()`, `ChargingCosts.decorate()`) shows it.
+  - `efficiency_suggestions()` (`pricing.py`) is read with `costs_get` and `{efficiency: true}`, only while the profile editor is open; the plain `costs_get` answer is unchanged. Nothing is stored.
+  - `manualTotal()` (`source/energy.js`) keeps the selected profile; the manual one is chosen only when there is none.
+- **Release candidate (build `20261226-13`):** `VERSION` 2.1.5; checkpoint `.claude/backups/pre_release_2.1.5_20261226`. Database schema stays 4.
+- **Corrections after the trial with real sensors in miles and kilometres (build `20261226-12`):** checkpoint `.claude/backups/pre_miles_audit_20261226`.
+  - The recorder's history has no unit. `names.unit_spans()` finds in the archive the times at which a distance had another unit, `Database.history()` returns them as `_unit_spans`, and `companionConvertUnits()` (`companion-bridge.js`) converts the recorder's rows of those times. Rows between the last reading in one unit and the first in the other are left out. Before, every recorder row earlier than the last change was dropped, which changed the petrol estimate.
+  - Live preview: `preview()` (`companion-ui.js`) replaces `_reading`, not `_n`, so the unit is still converted. `_runStart` (`card.js`) compares with a tolerance of 0.05, so a change of unit is not a drive. `sensorRow` (`companion-health.js`) shortens values with four or more decimals to two.
+- **Miles everywhere (builds up to `20261226-11`):** the unit of the odometer is the unit of the car. `haUnits(hass, unit)` in `source/ui/formatters.js` converts and labels; stored values stay in kilometres. United Kingdom schedule and round reminder distances in `maintenance_presets.py` and `maintenance.py`. New `tests/test_miles_car.cjs` (`MILES_ONLY=1`).
+
 ## 2.1.4 — Development (unreleased candidate, 2026-12-19)
 
 - **Corrections after the first GitHub run of 2.1.4 (build `20261226-03`, 2026-12-26):** checkpoint `.claude/backups/pre_cifix_20261226_015838`; failed run 51864652210 on commit `2d74360`.

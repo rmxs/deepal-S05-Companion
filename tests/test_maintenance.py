@@ -49,7 +49,7 @@ class Runtime:
         self.entities = {"odo": "sensor.odo"}
         self.config = {"drive": drive}
         self.unsubs, self.changed = [], 0
-        self.states = {"sensor.odo": odo}
+        self.states, self.odo_unit = {"sensor.odo": odo}, "km"
         self.notifications = FakeEngine()
         runtime = self
 
@@ -59,7 +59,7 @@ class Runtime:
             runtime.store[(vehicle, key)] = deepcopy(value)
         self.hub = SimpleNamespace(db=db, changed=lambda vehicle: setattr(runtime, "changed", runtime.changed + 1))
         self.hass = SimpleNamespace(states=SimpleNamespace(get=lambda entity: None if entity not in runtime.states else SimpleNamespace(
-            state=str(runtime.states[entity]), attributes={"unit_of_measurement": "km"})), config=SimpleNamespace(language="en", currency="EUR"))
+            state=str(runtime.states[entity]), attributes={"unit_of_measurement": runtime.odo_unit})), config=SimpleNamespace(language="en", currency="EUR"))
 
     def has_fuel(self):
         return self.fuel
@@ -995,6 +995,101 @@ class HealthCheckTests(unittest.TestCase):
         mgr, _ = manager()
         mgr.config["initial"] = {"mode": "new", "date": "2024-01-01", "km": 0, "completed": []}
         self.assertEqual(self.check(mgr)["outcome"], "valid")
+
+
+class MilesTests(unittest.IsolatedAsyncioTestCase):
+    """A car whose odometer counts miles: the UK schedule, whole miles everywhere and no reminder twice."""
+
+    def car(self, odo, fuel=False, store=None, today=TODAY, km=0, since="2026-12-01", mode="new", **kw):
+        mgr, runtime = manager(store, fuel, odo, today=today, **kw)
+        runtime.odo_unit = "mi"
+        mgr.config["initial"] = {"mode": mode, "date": since, "km": km, "completed": ["general_service"]}
+        return mgr, runtime
+
+    def miles(self, km):
+        return None if km is None else round(km / m.MILES)
+
+    def test_uk_schedule(self):
+        expect = {"general_service": (12000, 12), "engine_oil": (12000, 12), "engine_oil_filter": (12000, 12), "spark_plugs": (24000, 24),
+                  "engine_air_filter": (24000, 24), "brake_fluid": (24000, 24), "coolant": (36000, 36), "cabin_filter": (None, 24),
+                  "front_em_transmission_oil": (None, 36), "key_battery": (None, 36), "brake_pads_discs": (12000, 12)}
+        rows = {r["id"]: r for r in self.car(100, fuel=True)[0].rows()}
+        for ident, (miles, months) in expect.items():
+            self.assertEqual((self.miles(rows[ident]["interval_km"]), rows[ident]["interval_months"]), (miles, months), ident)
+        self.assertNotIn("rear_reducer_filter", rows)
+        rows = {r["id"]: r for r in self.car(100, drive="awd")[0].rows()}
+        for ident, months in {"rear_reducer_oil": 60, "rear_reducer_filter": 60, "front_reducer_oil_awd": 36, "key_battery": 36}.items():
+            self.assertEqual((rows[ident]["interval_km"], rows[ident]["interval_months"]), (None, months), ident)
+        for row in rows.values():
+            self.assertNotRegex(row["note"], r"\bkm\b", row["id"])
+        self.assertFalse({"key_battery", "rear_reducer_filter"} & {r["id"] for r in manager(odo=100)[0].rows()}, "a car in kilometres keeps its own list")
+
+    def test_only_a_new_bev_waits_two_years_for_its_first_service(self):
+        def interval(mgr, ident="general_service"):
+            row = item_row(mgr, ident)
+            return self.miles(row["interval_km"]), row["interval_months"]
+        mgr, _ = self.car(100)
+        self.assertEqual([interval(mgr), interval(mgr, "tyres"), interval(mgr, "ac_condenser"), interval(mgr, "coolant")],
+                         [(24000, 24), (24000, 24), (None, 24), (36000, 36)])
+        self.assertEqual(interval(self.car(100, mode="serviced")[0]), (12000, 12))
+        self.assertEqual(interval(self.car(100, fuel=True)[0]), (12000, 12))
+        mgr.records = [{"id": "r", "date": "2027-01-02", "km": 160, "items": [{"id": "general_service", "action": "serviced"}]}]
+        self.assertEqual(interval(mgr), (12000, 12))
+        mgr.config["items"]["general_service"] = {"km": 16093, "months": 6}
+        self.assertEqual(interval(mgr), (10000, 6), "the owner's own interval always wins")
+
+    def test_what_is_left_adds_up_in_whole_miles(self):
+        for odo in (0, 1, 7, 5999, 6001, 11999, 12000, 12001, 15555):
+            for base in (0, 3, 5001):
+                row = item_row(self.car(odo, fuel=True, km=round(base * m.MILES))[0], "general_service")
+                self.assertEqual(self.miles(row["remaining_km"]), base + 12000 - odo, (odo, base))
+        states = [item_row(self.car(odo, fuel=True)[0], "general_service")["km_status"] for odo in (11399, 11400, 12000, 12001)]
+        self.assertEqual(states, ["ok", "due_soon", "due", "overdue"], "the default lead is 600 miles")
+
+    async def test_the_unit_is_remembered_while_the_car_does_not_report(self):
+        store = {}
+        mgr, runtime = self.car(100, store=store)
+        await mgr.tick()
+        again, runtime = manager(store, odo="unavailable")
+        runtime.odo_unit = None
+        await again.load()
+        self.assertEqual((again.unit, again.view()["unit"], again.card()["unit"]), ("mi", "mi", "mi"))
+        self.assertIn("key_battery", {r["id"] for r in again.rows()})
+        plain, _ = manager(kept := {})
+        await plain.tick()
+        self.assertNotIn(("car1", m.UNIT_KEY), kept, "nothing new is stored for a car in kilometres")
+
+    async def test_reminder_texts_are_in_miles(self):
+        mgr, runtime = self.car(11500, fuel=True)
+        await mgr.notify_pass()
+        payload = runtime.notifications.sent[0][1]
+        self.assertEqual(payload["title"], "Service in 600 mi")
+        self.assertIn("500 mi", payload["message"])
+        self.assertNotRegex(payload["title"] + payload["message"], r"\bkm\b")
+        self.assertEqual(mgr.describe({"remaining_km": -161, "remaining_days": None}), [("{0} mi overdue", 100)])
+
+    async def test_a_change_to_the_uk_schedule_sends_nothing_twice(self):
+        store = {}
+        mgr, runtime = self.car(19500, fuel=True, store=store)
+        runtime.odo_unit = "km"  # the car as it was before: 500 km before the European service
+        await mgr.notify_pass()
+        self.assertEqual(len(runtime.notifications.sent), 1)
+        runtime.odo_unit, runtime.states["sensor.odo"] = "mi", 11700
+        await mgr.notify_pass()
+        await mgr.notify_pass()
+        self.assertEqual(len(runtime.notifications.sent), 1, "the reminder that was already sent stays sent")
+        runtime.states["sensor.odo"] = 12000
+        await mgr.notify_pass()
+        self.assertEqual(runtime.notifications.sent[-1][1]["title"], "Service due", "the next step is still news")
+
+    async def test_a_deadline_the_uk_schedule_moves_ahead_is_announced_again(self):
+        mgr, runtime = self.car(100, since="2026-02-01")
+        runtime.odo_unit = "km"
+        await mgr.notify_pass()
+        self.assertTrue(mgr.notified["general_service"]["fired"])
+        runtime.odo_unit = "mi"
+        await mgr.notify_pass()
+        self.assertEqual(mgr.notified["general_service"]["fired"], [])
 
 
 if __name__ == "__main__":

@@ -124,15 +124,23 @@ def local_day(ms, zone):
 def charge_day_totals(rows, zone):
     """Charging cost per Home Assistant calendar day, from the backend pricing of each session (by its start).
     cost sums only the priced sessions; sessions/priced let the card mark a day with unpriced charges. Nothing is
-    guessed: a day without any priced session has cost None."""
+    guessed: a day without any priced session has cost None. energy is the charger side of the whole day, None as soon as
+    one of its charges has none; energy_estimated marks a day where any of it is worked out rather than measured."""
     days = {}
     for row in rows or []:
         key = local_day(row.get("s"), zone)
         if key is None:
             continue
-        day = days.setdefault(key, {"cost": None, "sessions": 0, "priced": 0, "free": True, "estimated": False})
+        day = days.setdefault(key, {"cost": None, "sessions": 0, "priced": 0, "free": True, "estimated": False,
+                                    "energy": 0, "energy_estimated": False})
         day["sessions"] += 1
         pricing = row.get("pricing") if isinstance(row.get("pricing"), dict) else {}
+        energy = pricing.get("energy")
+        if type(energy) not in (int, float) or not math.isfinite(energy):
+            day["energy"] = None
+        elif day["energy"] is not None:
+            day["energy"] += energy
+            day["energy_estimated"] = day["energy_estimated"] or bool(pricing.get("estimated"))
         cost = pricing.get("cost")
         if type(cost) not in (int, float) or not math.isfinite(cost):
             continue
@@ -141,11 +149,54 @@ def charge_day_totals(rows, zone):
         day["free"] = day["free"] and pricing.get("free") is True
         day["estimated"] = day["estimated"] or bool(pricing.get("cost_estimated"))
     for day in days.values():
+        if day["energy"] is None:
+            day["energy_estimated"] = False
+        else:
+            day["energy"] = round(day["energy"], 4)
         if day["cost"] is None:
             day["free"] = False
         else:
             day["cost"] = round(day["cost"], 4)
     return days
+
+
+EFFICIENCY_MIN_KWH = 5  # one percent of battery level is a large share of a smaller charge
+EFFICIENCY_MIN_RECEIPTS = 3
+
+
+def efficiency_suggestions(settings, sessions):
+    """The charging efficiency the owner's own receipts show: battery kWh divided by the receipt's charger kWh.
+
+    Returns {profile id: {"percent", "receipts", "own"}}. A profile with EFFICIENCY_MIN_RECEIPTS receipts uses only those
+    (own); a paid profile with fewer uses all paid charges together, when those are enough. A free profile never takes over
+    the losses of paid chargers. Small charges, charges with a data gap and impossible ratios are left out. This is only
+    a suggestion: nothing is stored or priced with it."""
+    settings = settings if isinstance(settings, dict) else {}
+    profiles, records = settings.get("profiles") or [], settings.get("sessions") or {}
+    known = {str(int(row["s"] / 1000 + .5)): row for row in sessions or [] if _finite(row.get("s"))}
+    own, paid = {}, []
+    for key, record in records.items():
+        row, energy = known.get(key), nonnegative(record.get("energy"))
+        if row is None or not energy or row.get("live") or row.get("gap"):
+            continue
+        battery = row.get("kwh")
+        if record.get("capacity") and _finite(row.get("from")) and _finite(row.get("to")):
+            battery = (row["to"] - row["from"]) * record["capacity"] / 100  # the same battery side calculate() prices
+        if not _finite(battery) or battery < EFFICIENCY_MIN_KWH or not .5 <= battery / energy <= 1:
+            continue
+        profile = record.get("profile") or {}
+        own.setdefault(profile.get("id"), []).append((battery, energy))
+        if not profile.get("free"):
+            paid.append((battery, energy))
+    out = {}
+    for profile in profiles:
+        mine = own.get(profile.get("id"), [])
+        is_own = len(mine) >= EFFICIENCY_MIN_RECEIPTS
+        used = mine if is_own else [] if profile.get("free") else paid
+        if len(used) >= EFFICIENCY_MIN_RECEIPTS:
+            percent = int(sum(b for b, _ in used) / sum(e for _, e in used) * 100 + .5)
+            out[profile["id"]] = {"percent": percent, "receipts": len(used), "own": is_own}
+    return out
 
 
 def refuel_day_totals(rows, zone, currency=""):
@@ -203,6 +254,7 @@ def odometer_distance(readings, start, end):
 
 
 MIN_COST_KM = 1  # a cost per km needs at least one driven kilometre
+KM_PER_MILE = 1.609344
 
 
 def expense_summary(period, chart_rows, fuel_rows, start_ms, end_ms, zone, currency, has_fuel, distance_km=None):
@@ -215,6 +267,7 @@ def expense_summary(period, chart_rows, fuel_rows, start_ms, end_ms, zone, curre
     fuel_rows are the refuelling rows (time in ms). Returns electricity, fuel (None without fuel), total and the daily list.
     distance_km is the odometer distance of the period, when it was asked for: total.cost_per_km is the total divided by it,
     and stays None while the total is unknown, incomplete or in two currencies, or the car drove less than MIN_COST_KM.
+    total.cost_per_mi is the same for a car that counts miles.
     """
     from .refuel import summarise
     period = period if isinstance(period, dict) else {}
@@ -277,11 +330,12 @@ def expense_summary(period, chart_rows, fuel_rows, start_ms, end_ms, zone, curre
             entry["fuel"] += row["total"]
         else:
             entry["unknown_fuel"] += 1
+    per_km = amount / distance_km if state in ("priced", "free") and _finite(distance_km) and distance_km >= MIN_COST_KM else None
     ordered = sorted(days.values(), key=lambda item: item["day"])
     for item in ordered:
         item["elec"], item["fuel"] = round(item["elec"], 4), round(item["fuel"], 4)
     return {"currency": currency, "electricity": electricity, "fuel": fuel,
             "total": {"amount": amount, "unknown": unknown, "complete": not unknown and not mixed, "state": state, "mixed": mixed,
                       "currency": None if mixed else currency, "distance_km": distance_km,
-                      "cost_per_km": amount / distance_km if state in ("priced", "free") and _finite(distance_km) and distance_km >= MIN_COST_KM else None},
+                      "cost_per_km": per_km, "cost_per_mi": None if per_km is None else per_km * KM_PER_MILE},
             "days": ordered}

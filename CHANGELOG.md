@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.1.5 — Stable
+
+Deepal Companion 2.1.5 shows **miles everywhere** when the odometer of your car counts miles, and corrects small faults in the Costs tab and the charging profiles. After updating, restart Home Assistant and refresh the page (see **Update Companion** in the [installation guide](docs/INSTALLATION.md)).
+
+### Bug Fixes
+- **Energy, Costs tab: the window keeps its place.** While the car charged, each refresh sent the window back to the top, and a refresh that was already running could remove a refuelling you were typing. A refresh now keeps the place, and it waits while a refuelling, a charge or the charging profiles are open.
+- **A total paid no longer loses the station.** Typing **Total paid** turned a charge into a manual one. It now keeps its charging profile, and the total still decides the cost. To give an older charge its station back, open it and choose the profile; the total stays.
+- **What you open comes into view.** **Charging profiles & tariffs**, **Add refuelling**, a refuelling and a charge now scroll into view when you open them. **Add location** opens the new location with its name ready to type.
+- **Charging profiles on the card.** The second frame around the list is gone, and the field you type in stays active when the change is saved by itself.
+- **The card no longer builds itself again when a fuel sensor drops out or returns.** That also closed an open window.
+
+### Improvements
+- **Energy, per day: what the battery got and what the charger gave.** A charge has its own box with its battery levels, its cost and duration, **Added to battery** and **From charger**. The charger always gives more than the battery keeps, and now you see both. "≈" is shown only for an estimate, not for the kWh of a receipt. The levels of the whole day are marked **Battery today**, because they are not those of the charge.
+- **Charging profiles: the efficiency your own receipts show.** With three or more charges whose receipt kWh you entered, a profile offers, for example, **Use 84%**. It uses the receipts of that profile, or those of all paid profiles together while it has fewer than three, and it says which. Nothing changes until you tap it, and charges that are already done keep their cost. Charges under 5 kWh or with missing readings are left out.
+- **Miles everywhere, by itself.** When the odometer of the car counts miles in Home Assistant, every distance is in miles: the card, its windows, the Control Center, trips and speeds (mph), charts, Costs (cost per mile), petrol and energy use (per 100 mi), service, settings and the texts of the notifications, in all five languages. There is nothing to switch on.
+  - A sensor that already reports miles is shown as it is, never converted again. The odometer decides for everything: a range that its own sensor still reports in kilometres is converted by itself, and the limit of **Low fuel** and the full-tank range are shown and typed in miles too. What Companion stores stays in kilometres and is converted only to show it, so nothing you saved changes.
+  - A car that counts miles follows the official service schedule of the United Kingdom.
+  - Changing the unit of a sensor no longer changes the history: readings that only Home Assistant's own recorder kept are converted instead of left out, so the petrol estimate in **Energy → History** stays the same, also after changing back. The line under the lock no longer takes the change for a drive ("Locked after ..."), the live preview of **Card & appearance** converts the ranges like the card, and the sensor list in **Health** shows converted readings with two decimals.
+  - A car that counts kilometres stays exactly as it was. To change the unit, open the odometer in Home Assistant and choose the unit there.
+  - After a change of unit the charts read the older days from Companion's own archive, so kilometres and miles are never drawn together.
+- **Charging curve.** The dots are gone, because a charge with many changes hid its own line. Tap or drag on the curve and the reading you point at is still marked.
+
 ## 2.1.4 — Stable
 
 Deepal Companion 2.1.4 brings **Departure** (say once when you leave), **Map and trips**, a new look for every window, new Car View scenes with a lock light under the car, a new top view, charts you can move with one finger, and better daily petrol estimates for plug-in hybrids. After updating, restart Home Assistant and refresh the page (see **Upgrade** in the [installation guide](docs/INSTALLATION.md)).

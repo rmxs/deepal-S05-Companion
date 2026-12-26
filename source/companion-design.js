@@ -171,11 +171,11 @@ ha-card[data-companion-design=tablet]>.diag,ha-card[data-companion-design=tablet
 /* Minimal and Ultra: a small value layer painted from the card's own values (this._dv), so numbers, colours and states are the same as in every other layout. */
 const dzRing=(pct,rgb,icon,label,kind)=>{const p=pct===null||pct===undefined?null:Math.max(0,Math.min(100,pct)),C=163.36;
   return '<div class="dz-ring '+kind+'" role="img" style="--rg:'+rgb+'" aria-label="'+esc(label+": "+(p===null?T("unavailable"):Math.round(p)+"%"))+'"><span class="rw"><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="rt" cx="32" cy="32" r="26"/><circle class="rv" cx="32" cy="32" r="26" stroke-dasharray="'+((p||0)*C/100).toFixed(1)+' '+C+'" transform="rotate(-90 32 32)"/></svg><b>'+(p===null?"--":Math.round(p)+"<small>%</small>")+'</b></span><span class="rl">'+ico(icon)+esc(label)+'</span></div>';};
-const dzInfo=card=>{const c=card._c,out=[];if(c.hidden.includes("info"))return out;
+const dzInfo=card=>{const c=card._c,out=[],U=card._units();if(c.hidden.includes("info"))return out;
   for(const id of (c.info_order||[]).filter(id=>(c.info||[]).includes(id))){const it=INFO_ITEMS[id];if(!it)continue;if((id==="fuel_level"||id==="fuel_volume")&&!hasFuel(card._hass,c))continue;
     if(id==="charge_plan"){if(!card._planHas())continue;const on=card._planOn(),t0=card._planTime("charge_schedule_start"),t1=card._planTime("charge_schedule_end");out.push({plan:true,on,icon:"plan",label:T("Charge plan"),val:card._planVal(on,t0,t1,card._planFull())});continue;}
     const n=it[3]===null?null:card._nl(it[0]).v,raw=card._s(it[0]);if(raw===null&&n===null)continue;
-    out.push({ent:card._id(it[0]),icon:it[2],label:T(it[1]),val:it[3]===null?(raw===null?"--":stateText(raw)):n===null?"--":(card._fmtNum(n,it[3])+" "+card._unit(it[0])).trim()});}
+    out.push({ent:card._id(it[0]),icon:it[2],label:U.t(it[1]),val:it[3]===null?(raw===null?"--":stateText(raw)):n===null?"--":(card._fmtNum(n,it[3])+" "+card._unit(it[0])).trim()});}
   for(const x of c.info_custom||[]){const o=card._eobj(x.entity),n=o?parseFloat(o.state):NaN;
     out.push({ent:x.entity,icon:x.icon||"info",label:x.label||o?.attributes?.friendly_name||x.entity,tap:x.tap_action,hold:x.hold_action,val:!o||BAD.includes(o.state)?"--":Number.isFinite(n)?(card._fmtNum(n,1)+" "+(o.attributes?.unit_of_measurement||x.unit||"")).trim():stateText(o.state)});}
   return out;};

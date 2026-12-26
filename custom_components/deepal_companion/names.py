@@ -58,6 +58,29 @@ def in_unit(state, unit, wanted):
     return None
 
 
+def unit_spans(rows, wanted):
+    """The runs of readings saved in another distance unit than `wanted`, as [before, first, last, after, factor]: the times of
+    the run's own first and last reading, of the readings around it in the wanted unit (None: there is none) and what turns
+    its numbers into the wanted unit. The recorder keeps no unit with a state, so this is how its rows are told apart."""
+    new, spans, before = odometer_unit(wanted), [], None
+    if not new:
+        return spans
+    for row in rows:
+        unit = odometer_unit(row["unit"])
+        if not unit:
+            continue
+        running = spans and spans[-1][3] is None
+        if unit == new:
+            if running:
+                spans[-1][3] = row["t"]
+            before = row["t"]
+        elif running:
+            spans[-1][2] = row["t"]
+        else:
+            spans.append([before, row["t"], row["t"], None, kilometres(1, unit) / kilometres(1, new)])
+    return spans
+
+
 class NameStorage:
     """The archive's side of the lookup (Database mixin). Every method runs in the executor."""
 

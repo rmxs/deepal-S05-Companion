@@ -2,8 +2,8 @@
         const F=K.haFmt(hass),lang=hass.locale?.language||hass.language||"en",fuelOn=card._hasFuel?card._hasFuel():cfg.powertrain!=="ev",hasFuel=fuelOn&&!!st[id.fuel];
         const old=costs.today,goal=window.__DEEPAL_COMPANION_UI?.chargeTarget?.(st[id.batt]?.state,true,st[id.left]?.state,cfg.charge_target);
         /* the values of the last reading stay while the next one loads; the first time each block waits on its own */
-        const x=costs.today={...(old||{}),fmt:F,lang,now:real,hasFuel,admin:hass.user?.is_admin!==false,symbol:costs.unit(),money:v=>costs.money(v),rate:v=>costs.rate(v),profiles:costs.data.profiles,
-          st:Object.fromEntries(Object.keys(ENT).map(k=>[k,st[id[k]]])),left:window.__DEEPAL_COMPANION_UI?.leftHm?.(st[id.left]?.state)??st[id.left]?.state,target:goal&&goal.goal<100?{pct:goal.goal,text:goal.reached?T("Target {0}% reached",goal.goal):T("Target {0}%",goal.goal)+(goal.eta?" ≈ "+F.hm(goal.eta.getTime()):"")}:null};
+        const x=costs.today={...(old||{}),fmt:F,U:unitsOf(hass,st[id.odo]),lang,now:real,hasFuel,admin:hass.user?.is_admin!==false,symbol:costs.unit(),money:v=>costs.money(v),rate:v=>costs.rate(v),profiles:costs.data.profiles,
+          st:shownStates(hass,st,id),left:window.__DEEPAL_COMPANION_UI?.leftHm?.(st[id.left]?.state)??st[id.left]?.state,target:goal&&goal.goal<100?{pct:goal.goal,text:goal.reached?T("Target {0}% reached",goal.goal):T("Target {0}%",goal.goal)+(goal.eta?" ≈ "+F.hm(goal.eta.getTime()):"")}:null};
         const mine=()=>my===reqId&&!stop&&d.isConnected&&todayView,paint=()=>{if(mine()){costs.today=x;paintToday(body(),x);}};
         paint();
         const iso=t=>new Date(t).toISOString(),month=monthOf(real),since=energyDayStart(1-TODAY_PRICE_DAYS,zone(),real),t28=energyDayStart(-TODAY_USUAL_DAYS,zone(),real);
@@ -20,17 +20,17 @@
         const week=(async()=>{
           const keys=["batt","odo","pow","fuel","volume"].filter(k=>st[id[k]]&&(hasFuel||(k!=="fuel"&&k!=="volume")));
           /* four weeks of history are read again only after the car moved or its fuel changed, on a new day, or after ten minutes */
-          const seen=JSON.stringify([vehKey,zone(),t28,cap,hasFuel,cfg.fuel_tank_l,cfg.fuel_max,cfg.refuel_source,...["odo","fuel","volume","fuelRange"].map(k=>[id[k],st[id[k]]?.state])]);
+          const seen=JSON.stringify([vehKey,zone(),t28,cap,hasFuel,cfg.fuel_tank_l,cfg.fuel_max,cfg.refuel_source,...["odo","fuel","volume","fuelRange"].map(k=>[id[k],st[id[k]]?.state,st[id[k]]?.attributes?.unit_of_measurement])]);
           if(x.days&&x.weekSeen===seen&&real-x.weekAt<TODAY_WEEK_TTL_MS)return;
           try{
             const [res,fctx]=await Promise.all([hass.callWS({type:"history/history_during_period",start_time:iso(t28),end_time:iso(real),entity_ids:keys.map(k=>id[k]),include_start_time_state:true,significant_changes_only:false,minimal_response:true,no_attributes:true}),
               hasFuel&&st[id.fuelRange]?loadFuelCtx(hass,st,id,cfg,t28,real,my).catch(()=>null):null]);
             const raw={ac:[],dc:[]};for(const k of ["batt","odo","pow","fuel","volume"])raw[k]=rowsOf(res&&res[id[k]]);
             if(!litreUnit(st[id.volume]?.attributes?.unit_of_measurement))raw.volume=[];
-            raw.cfg=cfg;if(fctx)raw.fuelCtx=fctx;fuelLitres(raw,cfg);
+            raw.cfg=cfg;raw.k=rawUnits(hass,st,id);if(fctx)raw.fuelCtx=fctx;fuelLitres(raw,cfg);
             const m=model(raw,real,cap,t28,TODAY_USUAL_DAYS+1,true,zone()),first=raw.odo.find(p=>Number.isFinite(num(p[1])));
             m.firstReading=first?Math.max(first[0],t28):NaN;
-            x.usual=todayUsualKm(m);x.days=m.days.slice(-7);
+            x.usual=todayUsualKm(m,raw.k.odo);x.days=m.days.slice(-7);
             const whole=my===reqId&&(fctx!==null||!hasFuel||!st[id.fuelRange]); /* an interrupted or incomplete read is never kept */
             x.weekSeen=whole?seen:null;x.weekAt=real;
           }catch(_){if(!x.days)x.days=null;}
@@ -50,7 +50,7 @@
         if(my!==reqId||stop||!d.isConnected)return; /* a detached sheet sends no odometer request */
         const charges=available.rows;
         const m={chg:charges,days:[],t0:charges.length?charges[0].s:real,now:real};
-        const ctx={cap,lang,fmt:F,now:real,currency:hass.config?.currency};
+        const ctx={cap,lang,fmt:F,U:unitsOf(hass,st[id.odo]),now:real,currency:hass.config?.currency};
         const tl={start,end:Math.min(next,real),month:start,next,now:real,mode:custom?"custom":period,fuel,expenses,fm:fuel&&!fuel.error?FU.fmt(hass,fuel.currency):null,money:v=>costs.money(v),canEdit:hass.user?.is_admin!==false,css:FU?.css||"",
           name:g=>{const r=costs.record(g)||g.assignment;return r?.profile?profileName(r.profile):"";}};
         costs.tl=tl;costs.ctx=ctx;
@@ -63,7 +63,8 @@
             const totals=await readExpenses();if(costs.tl!==tl)return;tl.expenses=totals; /* a failed read: the old total no longer matches the prices, so it is unknown */
           }
           current=false;const top=body()?.querySelector('.cct-top');if(top)top.innerHTML=costTimelineTop(m.chg,tl,ctx);}};
-        costs.archiveOnly=true;
+        if(blocked())return; /* an editor opened while this was read is never replaced */
+        costs.archiveOnly=true;const back=first?null:keepPlace();
         body().innerHTML=renderCostTimeline(charges,tl,ctx);paintNav(lang);
         if(available.warning){const note=document.createElement("p");note.className="cc-info";note.textContent=available.warning;body().prepend(note);}
         if(fuel&&!fuel.error){ /* plug-in hybrid: one list, the charges mixed with the refuellings (their editors stay the fuel module's) */
@@ -73,7 +74,7 @@
         /* what Today asked for: one price editor or the Add refuelling form, opened in place */
         const want=costs.pending;costs.pending=null;
         if(want?.kind==="charge"&&tl.canEdit&&charges.some(g=>String(g.s)===want.id))costs.editor=want.id;
-        costs.decorate(m,ctx);
+        costs.decorate(m,ctx);back?.();
         if(want?.kind==="refuel")[...body().querySelectorAll("[data-fh-edit]")].find(n=>n.dataset.fhEdit===want.id)?.click();
         if(want?.kind==="add")body().querySelector('[data-fh="add"]')?.click();
         if(want&&want.kind!=="list")body().querySelector(".fh-edit,.cc-editor form")?.scrollIntoView?.({block:"center"});

@@ -16,19 +16,22 @@ import uuid
 from copy import deepcopy
 from datetime import date, datetime
 
-from .maintenance_presets import (ACTIONS, CATEGORIES, CATEGORY_NAMES, KIND_ACTION, PRESETS, BY_ID, applicable, schedule,
-                                  severe_supported)
+from .maintenance_presets import (ACTIONS, CATEGORIES, CATEGORY_NAMES, KIND_ACTION, KM_PER_MILE as MILES, PRESETS, BY_ID, applicable,
+                                  schedule, severe_supported)
+from .trips import odometer_unit
 
 _LOGGER = logging.getLogger(__name__)
 
-CONFIG_KEY, HISTORY_KEY, NOTIFY_KEY = "maintenance", "maintenance_history", "maintenance_notify"
+CONFIG_KEY, HISTORY_KEY, NOTIFY_KEY, UNIT_KEY = "maintenance", "maintenance_history", "maintenance_notify", "maintenance_unit"
 MAX_RECORDS = 500
 PAGE = 20
-MILES = 1.609344
 STATUS_RANK = {"disabled": 0, "setup_required": 0, "unavailable": 0, "ok": 1, "due_soon": 2, "due": 3, "overdue": 4}
 # The maintenance reminders (one set for the vehicle): lead days and kilometres, "when due", "when overdue", "service recorded", phones.
 DEFAULT_NOTIFY = {"enabled": True, "days": [30, 10], "km": [1000, 500], "due": True, "overdue": True, "complete": False}
 LIMITS = {"days": 365, "km": 50000}
+# On a car that counts miles the two default leads are round figures too: 600 and 300 miles. No whole number of miles is
+# 1000 or 500 km, so these two can only be the defaults, never a lead somebody typed in miles.
+MILE_LEADS = {1000: 966, 500: 483}
 MAX_THRESHOLDS = 6
 RETRY_MAX = 6 * 3600  # a reminder whose delivery failed is tried again, at most this far apart
 ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
@@ -78,9 +81,9 @@ def soon_limits(config):
     return max(notify["days"] or DEFAULT_NOTIFY["days"]), max(notify["km"] or DEFAULT_NOTIFY["km"])
 
 
-def interval_of(item, conf, severe):
+def interval_of(item, conf, severe, uk=None, first=False):
     """The interval in force: the owner's custom value when there is one, else the factory schedule of the driving conditions."""
-    factory = schedule(item, severe) or {"km": None, "months": None}
+    factory = schedule(item, severe, uk, first) or {"km": None, "months": None}
     months = conf.get("months") if conf.get("months") is not None else factory["months"]
     km = None if item["time_only"] else (conf.get("km") if conf.get("km") is not None else factory["km"])
     return {"months": months, "km": km, "factory": factory,
@@ -118,13 +121,25 @@ def _part_status(left, soon):
     return "overdue" if left < 0 else "due" if left == 0 else "due_soon" if left <= soon else "ok"
 
 
-def evaluate_item(item, conf, config, records, today, mileage, severe):
+def whole_miles(km):
+    return round(km / MILES)
+
+
+def km_left(due, mileage, uk):
+    """Whole kilometres to a deadline. A car that counts miles is counted in its own whole miles, so that the deadline, the
+    odometer and what is left always add up on the screen."""
+    return round((whole_miles(due) - int(mileage / MILES + 1e-6)) * MILES) if uk else int(due - int(mileage))
+
+
+def evaluate_item(item, conf, config, records, today, mileage, severe, uk=None):
     """One item's deadlines and status. `mileage` is the total odometer in km, or None. A deadline that cannot be worked
-    out is None, never 0, and a known overdue deadline stays overdue even when the other one is unknown."""
+    out is None, never 0, and a known overdue deadline stays overdue even when the other one is unknown. `uk` is the
+    drivetrain of a car that counts miles (the UK schedule), else None."""
     soon_days, soon_km = soon_limits(config)
-    interval = interval_of(item, conf, severe)
     base = baseline_of(item, conf, config, records)
-    row = {"id": item["id"], "name": item["name"], "category": item["category"], "kinds": item["kinds"], "note": item["note"],
+    first = bool(base) and base["origin"] == "initial" and config["initial"]["mode"] == "new"
+    interval = interval_of(item, conf, severe, uk, first)
+    row = {"id": item["id"], "name": item["name"], "category": item["category"], "kinds": item["kinds"], "note": item["note_uk" if uk else "note"],
            "time_only": item["time_only"], "enabled": conf.get("enabled", True) is not False,
            "interval_months": interval["months"], "interval_km": interval["km"],
            "factory_months": interval["factory"]["months"], "factory_km": None if item["time_only"] else interval["factory"]["km"],
@@ -152,7 +167,7 @@ def evaluate_item(item, conf, config, records, today, mileage, severe):
             if current is None:
                 row["mileage_unavailable"] = True
             else:
-                left = int(row["due_km"] - int(current))
+                left = km_left(row["due_km"], current, uk)
                 row["remaining_km"] = left
                 row["km_used"], row["km_status"] = _share(1 - left / km), _part_status(left, soon_km)
         else:
@@ -413,6 +428,7 @@ class Maintenance:
     def __init__(self, runtime):
         self.runtime, self.hass = runtime, runtime.hass
         self.config, self.records, self.notified = deepcopy(DEFAULT), [], {}
+        self._unit = None  # the last unit the odometer was seen counting in
         self.lock = asyncio.Lock()
         self.signature = None
         self._tick_lock = asyncio.Lock()
@@ -434,6 +450,8 @@ class Maintenance:
         self.notified = await self.db("get", vehicle, NOTIFY_KEY, {})
         if not isinstance(self.notified, dict):
             self.notified = {}
+        self._unit = odometer_unit(await self.db("get", vehicle, UNIT_KEY, None))
+        await self.follow_unit()
         self.signature = self.summary_signature()
 
     async def start(self):
@@ -454,6 +472,13 @@ class Maintenance:
         if records is not None:
             self.records = records
             await self.db("put", vehicle, HISTORY_KEY, self.records)
+
+    async def follow_unit(self):
+        """Remember what the odometer counts in, so the schedule stays the same while the car does not report."""
+        unit = self.unit
+        if unit and unit != (self._unit or "km"):
+            await self.db("put", self.runtime.vehicle, UNIT_KEY, unit)
+            self._unit = unit
 
     async def save_notified(self):
         await self.db("put", self.runtime.vehicle, NOTIFY_KEY, self.notified)
@@ -484,6 +509,24 @@ class Maintenance:
         """Four-wheel drive, chosen in the vehicle settings (setup and Card Settings); never detected."""
         return (getattr(self.runtime, "config", None) or {}).get("drive") == "awd"
 
+    @property
+    def unit(self):
+        """"km" or "mi": what the odometer counts in, or did when it was last seen; None when it was never seen."""
+        entity = getattr(self.runtime, "entities", {}).get("odo")
+        state = self.hass.states.get(entity) if entity else None
+        return odometer_unit((getattr(state, "attributes", None) or {}).get("unit_of_measurement")) or self._unit
+
+    @property
+    def uk(self):
+        """The drivetrain whose UK schedule applies, or None for a car that counts kilometres."""
+        return self.powertrain if self.unit == "mi" else None
+
+    @property
+    def notify(self):
+        """The reminder settings as they apply to this car: the default distance leads are round in its own unit."""
+        notify = self.config["notify"]
+        return {**notify, "km": [MILE_LEADS.get(n, n) for n in notify["km"]]} if self.uk else notify
+
     def mileage(self):
         """The total odometer the vehicle already reports (km), or None; service is never based on fuel kilometres."""
         return self.reading(getattr(self.runtime, "entities", {}).get("odo"))
@@ -502,11 +545,11 @@ class Maintenance:
         severe = self.config["driving"] == "severe" and severe_supported(self.powertrain)
         # A record dated after today cannot postpone a deadline (only older data can hold one: a new record is refused).
         records = sorted((r for r in self.records if str(r["date"])[:10] <= today.isoformat()), key=lambda r: (r["date"], r.get("km") or 0))
-        rows = []
+        rows, uk, config = [], self.uk, {**self.config, "notify": self.notify}
         for item in PRESETS:
-            if not applicable(item, self.powertrain, self.awd) or schedule(item, severe) is None:
+            if not applicable(item, self.powertrain, self.awd) or schedule(item, severe, uk) is None:
                 continue
-            rows.append(evaluate_item(item, self.config["items"].get(item["id"], {}), self.config, records, today, mileage, severe))
+            rows.append(evaluate_item(item, config["items"].get(item["id"], {}), config, records, today, mileage, severe, uk))
         return rows
 
     def summary(self, rows=None):
@@ -515,7 +558,7 @@ class Maintenance:
     def summary_signature(self):
         """What the cards show of the result. The counts are part of it: another item that becomes due soon changes the list
         even while the leading service stays the same."""
-        return repr(sorted((k, sorted(v.items()) if isinstance(v, dict) else v) for k, v in self.summary().items()))
+        return repr((self.unit, sorted((k, sorted(v.items()) if isinstance(v, dict) else v) for k, v in self.summary().items())))
 
     # the pages -----------------------------------------------------------
     def view(self, data=None):
@@ -527,8 +570,8 @@ class Maintenance:
         history = sorted(self.records, key=lambda r: (r["date"], r.get("created", 0)), reverse=True)
         summary = self.summary(rows)
         return {"enabled": self.config["enabled"], "vehicle": {"name": self.vehicle_name(), "powertrain": self.powertrain},
-                "today": today.isoformat(), "mileage": mileage, "awd": self.awd,
-                "config": {k: self.config[k] for k in ("driving", "initial", "notify")}, "summary": summary, "counts": summary["counts"], "next_items": next_service_items(rows) if self.config["enabled"] else [],
+                "today": today.isoformat(), "mileage": mileage, "unit": self.unit, "awd": self.awd,
+                "config": {"driving": self.config["driving"], "initial": self.config["initial"], "notify": self.notify}, "summary": summary, "counts": summary["counts"], "next_items": next_service_items(rows) if self.config["enabled"] else [],
                 "groups": service_groups(rows) if self.config["enabled"] else [],
                 "categories": [{"id": c, "name": CATEGORY_NAMES[c]} for c in CATEGORIES], "items": rows,
                 "item_names": {item["id"]: item["name"] for item in PRESETS},
@@ -548,6 +591,7 @@ class Maintenance:
                              "mileage_unavailable": r["mileage_unavailable"]} for r in rows if r["enabled"]]
         summary["groups"] = service_groups(rows)
         summary["today"] = self.today().isoformat()
+        summary["unit"] = self.unit
         return summary
 
     # changes -------------------------------------------------------------
@@ -681,6 +725,7 @@ class Maintenance:
             return
         async with self._tick_lock:
             try:
+                await self.follow_unit()
                 await self.notify_pass()
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Maintenance notifications for %s failed", self.runtime.vehicle)
@@ -703,7 +748,7 @@ class Maintenance:
 
     def crossed(self, row):
         """Which reminders this item has reached: "d<N>" / "k<N>" for each configured lead, "due" and "over"."""
-        notify, days, left = self.config["notify"], row["remaining_days"], row["remaining_km"]
+        notify, days, left = self.notify, row["remaining_days"], row["remaining_km"]
         keys = {f"d{n}" for n in notify["days"] if days is not None and days <= n}
         keys |= {f"k{n}" for n in notify["km"] if left is not None and left <= n}
         if (days is not None and days <= 0) or (left is not None and left <= 0):
@@ -715,7 +760,7 @@ class Maintenance:
     def announcement(self, fresh):
         """The one reminder to announce for an item out of the newly reached ones: the tightest that the owner switched on.
         Returns (rank, kind, lead) with rank 3 overdue, 2 due, 1 a lead (kind "d" or "k"), or None."""
-        notify = self.config["notify"]
+        notify = self.notify
         if "over" in fresh and notify["overdue"]:
             return 3, None, None
         if "due" in fresh and notify["due"]:
@@ -735,7 +780,7 @@ class Maintenance:
         """One reminder pass. A reminder counts as delivered only once the notification service has accepted it for every
         phone, so a complete failure is retried later (with growing pauses) instead of being suppressed for good."""
         engine = getattr(self.runtime, "notifications", None)
-        notify = self.config["notify"]
+        notify, unit = self.notify, "mi" if self.uk else "km"
         if engine is None or not self.config["enabled"] or not notify["enabled"] or not engine.config.get("enabled", True):
             return
         configured = {f"d{n}" for n in notify["days"]} | {f"k{n}" for n in notify["km"]} | {"due", "over"}
@@ -748,6 +793,8 @@ class Maintenance:
             base = row["base"] or {}
             fingerprint = "|".join(str(x) for x in (base.get("date"), base.get("km"), row["interval_months"], row["interval_km"]))
             state = self.notified.get(row["id"])
+            if state is not None and state.get("unit", "km") != unit:
+                state = self.in_unit(state, unit, row, fingerprint)
             first = state is None or state.get("fp") != fingerprint
             if first:
                 # A new baseline (service recorded or corrected) starts a new lifecycle. What is already reached when it is first
@@ -765,7 +812,7 @@ class Maintenance:
                     events.append((row, event, fresh))  # marked as fired only after the phones accepted it
                 else:
                     fired |= fresh  # nothing to announce for what was reached: not news later
-            current = {"fp": fingerprint, "fired": sorted(fired), "known": sorted(configured)}
+            current = {"fp": fingerprint, "fired": sorted(fired), "known": sorted(configured), **({"unit": unit} if unit == "mi" else {})}
             if current != state or self.notified.get(row["id"]) is None:
                 self.notified[row["id"]] = current
                 changed = True
@@ -790,11 +837,27 @@ class Maintenance:
             attempt["n"] += 1
             attempt["at"] = now + min(RETRY_MAX, 60 * 4 ** (attempt["n"] - 1))
 
+    def in_unit(self, state, unit, row, fingerprint):
+        """What was already sent for an item, after the odometer changed between kilometres and miles and with it the schedule.
+        On the same last service nothing that is still true is announced again; what the new schedule moved ahead is news later."""
+        if str(state.get("fp")).split("|")[:2] != fingerprint.split("|")[:2]:
+            return state
+        names = MILE_LEADS if unit == "mi" else {mi: km for km, mi in MILE_LEADS.items()}
+        keys = {f"k{old}": f"k{new}" for old, new in names.items()}
+        fired, known = ({keys.get(key, key) for key in state.get(part, [])} for part in ("fired", "known"))
+        return {"fp": fingerprint, "fired": sorted(fired & self.crossed(row)), "known": sorted(known)}
+
+    def distance(self, km):
+        """A distance in whole units of this car."""
+        return whole_miles(km) if self.uk else km
+
     def describe(self, row):
         """The short "how far away" of a reminder: singular and plural wording, so a phone never reads "1 days"."""
         parts = []
         if row["remaining_km"] is not None:
-            parts.append(("{0} km overdue", -row["remaining_km"]) if row["remaining_km"] < 0 else ("{0} km", row["remaining_km"]))
+            left = self.distance(row["remaining_km"])
+            late, ahead = ("{0} mi overdue", "{0} mi") if self.uk else ("{0} km overdue", "{0} km")
+            parts.append((late, -left) if left < 0 else (ahead, left))
         if row["remaining_days"] is not None:
             days = row["remaining_days"]
             if days < 0:
@@ -817,7 +880,8 @@ class Maintenance:
             if len(kinds) > 1:
                 title = tr(self.hass, "Service due soon")
             elif "k" in kinds:
-                title = tr(self.hass, "Service in {0} km").format(min(event[2] for _, event, _keys in events))
+                lead = self.distance(min(event[2] for _, event, _keys in events))
+                title = (tr(self.hass, "Service in {0} mi") if self.uk else tr(self.hass, "Service in {0} km")).format(lead)
             else:
                 lead = min(event[2] for _, event, _keys in events)
                 title = tr(self.hass, "Service in 1 day") if lead == 1 else tr(self.hass, "Service in {0} days").format(lead)

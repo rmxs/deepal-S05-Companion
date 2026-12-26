@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/header.webp" alt="Deepal Companion 2.1.4: unified vehicle control for Deepal S05, a Home Assistant integration" width="100%"></p>
+<p align="center"><img src="docs/images/header.webp" alt="Deepal Companion 2.1.5: unified vehicle control for Deepal S05, a Home Assistant integration" width="100%"></p>
 
 
 
@@ -17,10 +17,18 @@ Deepal Companion works with [**Deepal Alternative**](https://github.com/Sunek0/h
 
 [Installation](docs/INSTALLATION.md) · [User guide](docs/USAGE.md) · [All settings](docs/SETTINGS.md) · [Preconditioning](docs/PRECONDITIONING.md) · [Notifications and Live notifications](docs/NOTIFICATIONS.md) · [Changelog](CHANGELOG.md)
 
-## What’s new in 2.1.4
+## What’s new in 2.1.5
 
 > [!IMPORTANT]
-> **Coming from 2.0.0 or a 2.0.1 beta?** Make a backup first. Since 2.1.0 your saved data uses a database format that 2.0.0 cannot open, so going back needs a backup made before the update. Use [Deepal Alternative v1.9.0](https://github.com/Sunek0/ha-deepal-alternative/releases/tag/v1.9.0) or newer. Updating from 2.1.x needs no special steps, but 2.1.4 upgrades the Companion database too: make a backup first if you may want to go back.
+> **Coming from 2.0.0 or a 2.0.1 beta?** Make a backup first. Since 2.1.0 your saved data uses a database format that 2.0.0 cannot open, so going back needs a backup made before the update. Use [Deepal Alternative v1.9.0](https://github.com/Sunek0/ha-deepal-alternative/releases/tag/v1.9.0) or newer. Updating from 2.1.4 needs no special steps. Coming from 2.1.3 or earlier, the Companion database is upgraded too (since 2.1.4): make a backup first if you may want to go back.
+
+- **Miles everywhere, by itself:** when the odometer of your car counts miles in Home Assistant, every distance, speed, consumption and cost follows, in every window and in the notifications. Service then follows the official schedule of the United Kingdom. A car that counts kilometres stays exactly as it was.
+- **Costs tab:** it keeps its place while the car charges, and what you open comes into view.
+- **What the charger gave, and what the battery kept:** each day shows both for its charges, and a charging profile can suggest the efficiency your own receipts show.
+- **Total paid** no longer takes a charge away from its station.
+- **Charging curve:** a clean line without dots; tap or drag to read a moment.
+
+### New since 2.1.4
 
 - **Departure:** say once when you leave, and the car is charged and the cabin ready at that time. Your normal charge plan returns afterwards.
 - **Map and trips:** where the car is, and the trips of each day with distance, time, battery and petrol. Optional, and it also works for cars without a position.
@@ -183,7 +191,7 @@ A change in either place is saved once and seen in the other, per Home Assistant
 - History by week, month or your own dates, with fuel history on plug-in hybrids.
 - Refuelling detection on plug-in hybrids: detected from the fuel-volume sensor and confirmed on the card with litres and the amount paid, plus a fuel history and average price per litre. Estimates only; no car requests are sent.
 - Daily distance, charged energy, estimated battery use and petrol use in litres from recorded fuel-volume decreases. Before the fuel volume sensor had readings, litres are worked out from the fuel level (%) times the tank size (the Fuel tank capacity setting, 51 L when not set).
-- Smooth charging-current curves with changed-reading dots, touch/keyboard inspection, Low/High current and battery percentages when recorded.
+- Smooth charging-current curves, touch/keyboard inspection, Low/High current and battery percentages when recorded.
 - Optional on-card charging curve while charging.
 - Charging scene in Car View: the car plugged into a wall charger, with a glowing cable and travelling light, a pulsing charger light and a light sweep, all in the theme colour. Charging details sit at the charger.
 - Charging locations with individual tariffs, free charging and optional charger entities.

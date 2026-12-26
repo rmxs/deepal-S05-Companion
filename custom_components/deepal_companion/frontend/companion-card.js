@@ -9,7 +9,7 @@
  * (MIT) — see THIRD_PARTY_NOTICES.md in the card folder.
  */
 (() => {
-const CARD_VERSION = "2.1.4"; // the build overwrites this with the package version
+const CARD_VERSION = "2.1.5"; // the build overwrites this with the package version
 const CARD_CREDIT = "Made with ♥ in Greece · L.K.";
 const TAG = "deepal-companion-card";
 const SETTINGS_TAG = "deepal-companion-settings";
@@ -26,7 +26,7 @@ const CLIMATE_TURN_ON = 256; // ClimateEntityFeature.TURN_ON
 const SCRIPT_BASE = "/deepal_companion/frontend/";
 /* Bundled artwork takes the same version and revision query as the scripts: the frontend path is cached for 31 days,
    so a replaced photo must get a new URL. A user's image_path is used exactly as configured and never gets this query. */
-const assetUrl = (url) => `${url.replace(/\?.*$/, "")}?v=${CARD_VERSION}&rev=20261226-06`;
+const assetUrl = (url) => `${url.replace(/\?.*$/, "")}?v=${CARD_VERSION}&rev=20261226-15`;
 /* Car layers, neon scene, turn masks and seat layers are built from a folder base (see _layerBase), so the query cannot
    go into the base. Every finished bundled URL goes through this helper instead: same version and revision as the
    scripts. A user photo (a folder or file you set) never starts with SCRIPT_BASE, so it is used as it is. */
@@ -692,6 +692,41 @@ function haFmt(hass) {
   const wd = (t) => { const d = valid(t); if (!d) return ""; const w = regional.weekdayShort(t), time = hm(t); return w && time ? `${w}, ${time}` : (w || time); };
   return { hm, dm, wdm, wdh: dt, date, dt, wd, timeZone: tz, displayTimeZone: displayTz, ...regional, dayStart:(t,offset=0)=>haCalendarDay(t,tz,offset), hour:t=>Number(new Intl.DateTimeFormat("en",{hour:"numeric",hourCycle:"h23",...(tz?{timeZone:tz}:{})}).format(new Date(t))) };
 }
+/* ── Kilometres or miles ──
+   A car counts in the unit of its own odometer; without one, in the unit of Home Assistant. A sensor's own number is never converted
+   (100 on a mile car is 100 mi). `k` turns a figure the backend keeps in kilometres into this unit, and a limit written in kilometres too.
+   `t` is the translation for this car. In every language "km" is the same sign, so a mile car reads the translated sentence with "mi" in
+   its place; a sentence with the word itself ("kilometres") has its own wording under the same key: MILE_WORDS here for English, `miles`
+   in the language files. A km car always gets exactly the plain translation. */
+const MILES_PER_KM = 0.621371192;
+const MILE_WORDS = {
+  "Km": "Miles",
+  "Every how many kilometres": "Every how many miles",
+  "Kilometres before": "Miles before",
+  "Kilometres before the service": "Miles before the service",
+  "Remind me when this many kilometres are left": "Remind me when this many miles are left",
+  "Enter the mileage as a whole number of kilometres": "Enter the mileage as a whole number of miles",
+  "Kilometres you really drive per 1% of battery": "Miles you really drive per 1% of battery",
+  "Petrol used in this period divided by all its kilometres, including the electric ones.": "Petrol used in this period divided by all its miles, including the electric ones.",
+  "When the fuel range falls below this many kilometers.": "When the fuel range falls below this many miles.",
+  "0 = automatic (940 km for the hybrid). Enter a positive value to override.": "0 = automatic (584 mi for the hybrid). Enter a positive value to override.",
+  "The car does not report its kilometres, so there are no trips.": "The car does not report its miles, so there are no trips.",
+};
+const isMiles = (unit) => /^mi(les?)?$/i.test(String(unit || "").trim());
+function inMiles(text) {
+  return String(text).replace(/(?<![\p{L}\p{N}_])km\/(?:h(?![\p{L}\p{N}_])|\u03ce\.)/gu, "mph").replace(/(?<![\p{L}\p{N}_])km(?![\p{L}\p{N}_])/gu, "mi");
+}
+/* `from(unit)`: what a number of another distance sensor is multiplied by to be in the car's own unit. 1 when it already is, or does not say. */
+const isKm = (unit) => /^(km|kilomet(er|re)s?)$/i.test(String(unit || "").trim());
+function haUnits(hass, unit) {
+  if (!(unit ? isMiles(unit) : hass?.config?.unit_system?.length === "mi")) return { miles: false, d: "km", v: "km/h", per: "100 km", k: 1, from: (other) => (isMiles(other) ? 1 / MILES_PER_KM : 1), t: (text, ...a) => T(text, ...a) };
+  const t = (text, ...a) => {
+    const own = I18N.miles ? I18N.miles[text] : MILE_WORDS[text], shown = own ?? inMiles(T(text));
+    return a.length ? shown.replace(/\{(\d+)\}/g, (m, i) => (a[i] ?? "")) : shown;
+  };
+  return { miles: true, d: "mi", v: "mph", per: "100 mi", k: MILES_PER_KM, from: (other) => (isKm(other) ? MILES_PER_KM : 1), t };
+}
+const RANGE_KEYS = ["sensor.remaining_range", "sensor.fuel_range"]; /* shown in the unit of the odometer, whatever unit their own sensor uses */
 const LEVEL_KEYS = ["sensor.battery_level", "sensor.fuel_level", "sensor.remaining_range", "sensor.fuel_range"]; /* levels protected from 0/unavailable values from the API */
 const BATT_KWH = { phev: 18.4, ev: 68.8 };
 const autoKwh = (hass, c) => {
@@ -1182,6 +1217,17 @@ const UI = {
     layer.addEventListener("click", (e) => { if (dragged) { dragged = false; e.stopPropagation(); e.preventDefault(); } }, true); /* a drag that began on × does not also press it */
     layer.addEventListener("dragstart", (e) => { if (e.target.closest?.(o.grip)) e.preventDefault(); }); /* a native text drag would cancel the gesture */
     return api;
+  },
+  /* what a button just opened comes into view: only as far as needed, from its top when it is taller than the window */
+  reveal(node) {
+    const calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    node?.scrollIntoView?.({ block: "nearest", behavior: calm ? "auto" : "smooth" });
+  },
+  /* a redraw keeps the place: remembers every scrolled box around the node, and the returned function puts them back */
+  holdScroll(node) {
+    const boxes = [];
+    for (let n = node; n; n = n.parentElement || n.getRootNode?.().host) if (n.scrollTop) boxes.push([n, n.scrollTop]);
+    return () => { for (const [n, top] of boxes) if (n.scrollTop !== top) n.scrollTop = top; };
   },
   /* while a window is open, dragging does not "pass through" to the HA page behind it: only what scrolls inside the window scrolls, and at its ends it does not pass further */
   noChain(sheet) {
@@ -1713,13 +1759,14 @@ const I18N = {
     return new Promise((res) => {
       if (LANGS[code]) return res(true);
       const s = document.createElement("script");
-      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261226-06`; s.async = true;
+      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261226-15`; s.async = true;
       s.onload = () => res(!!LANGS[code]); s.onerror = () => res(false);
       document.head.appendChild(s);
     });
   },
   _set(code, table) {
     this.lang = code; this.memo.clear();
+    this.miles = table ? table.miles || {} : null; /* the wording of a car that counts in miles (ui/formatters.js, haUnits) */
     if (!table) { this.dict = null; this.tdict = null; this.re = null; return; }
     const d = {}, cp = (s, f) => (s ? f(s[0]) + s.slice(1) : s);
     const full = { ...(table.dict || {}), ...(this.extras[code] || {}) }; /* extras: translations from lazy modules (e.g. notifications) */
@@ -3768,6 +3815,10 @@ class DeepalS05Card extends HTMLElement {
   /* Levels/ranges: the vehicle API sometimes sends 0 or unavailable for a moment. We do not show it; we keep the last good value until the next good sync
      (0 accepted only if the previous value was already very low) */
   _n(key) {
+    const v = this._reading(key);
+    return v !== null && RANGE_KEYS.includes(key) ? v * this._units().from(this._obj(key)?.attributes?.unit_of_measurement) : v;
+  }
+  _reading(key) {
     const s = this._s(key), raw = s === null ? null : parseFloat(s), v = Number.isFinite(raw) ? raw : null;
     if (!LEVEL_KEYS.includes(key)) return v;
     const good = this._last[key], bad = v === null || (v === 0 && good !== undefined && good > 5);
@@ -3775,7 +3826,9 @@ class DeepalS05Card extends HTMLElement {
     if (v !== null && good !== v) { this._last[key] = v; lsWrite(`deepal-s05-last:${this._c.prefix}`, this._last); }
     return v;
   }
-  _unit(key) { return this._obj(key)?.attributes?.unit_of_measurement || ""; }
+  _unit(key) { return RANGE_KEYS.includes(key) ? this._units().d : this._obj(key)?.attributes?.unit_of_measurement || ""; }
+  /* the car counts in the unit of its odometer (formatters.js haUnits) */
+  _units() { return haUnits(this._hass, this._unit("sensor.total_odometer")); }
   _eobj(id) { return this._hass?.states?.[id]; }
   /* last known value (when the sensor becomes unavailable) */
   _nl(key) {
@@ -3904,8 +3957,10 @@ class DeepalS05Card extends HTMLElement {
   /* Home Assistant resets "last changed" whenever the integration reloads, so the real lock and engine times come from the recorded history: the start of the current run of the same state, ignoring unavailable/unknown gaps. Loaded only when one of them changes. */
   _runStart(rows) {
     const t = (r) => (typeof (r.lu ?? r.lc) === "number" ? (r.lu ?? r.lc) * 1000 : Date.parse(r.last_updated || r.last_changed));
+    /* a distance that only changed its unit is the same reading, give or take the rounding: the car was not driven */
+    const same = (a, b) => a === b || (a !== null && Math.abs(Number(a) - Number(b)) < 0.05);
     let cur = null, since = NaN;
-    for (const r of rows || []) { const st = r.s ?? r.state; if (st === undefined || st === "unavailable" || st === "unknown") continue; if (st !== cur) { cur = st; since = t(r); } }
+    for (const r of rows || []) { const st = r.s ?? r.state; if (st === undefined || st === "unavailable" || st === "unknown") continue; if (!same(cur, st)) { cur = st; since = t(r); } }
     return { state: cur, since };
   }
   _lockKick() {
@@ -4328,7 +4383,7 @@ class DeepalS05Card extends HTMLElement {
     const card = this, UI = window.__DEEPAL_COMPANION_UI;
     this._ctWin = { loading: true }; this._ctGone = false;
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-control-center.js?v=${CARD_VERSION}&rev=20261226-06`);
+      const mod = await import(`${SCRIPT_BASE}companion-control-center.js?v=${CARD_VERSION}&rev=20261226-15`);
       const host = {
         get _hass() { return card._hass; }, get config() { return card._c || {}; }, get selected() { return card._companion || {}; }, vehicles: [], queue: Promise.resolve(),
         t: (en, ...a) => UI.t(en, ...a), request: (op, data) => card._hass.companionRequest(op, data || {}),
@@ -4349,7 +4404,7 @@ class DeepalS05Card extends HTMLElement {
     if (h && h.user && h.user.is_admin === false) return fail("Notifications are only available to administrators.");
     try {
       const request = (op, data) => h.companionRequest(op, data);
-      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261226-06`), request("notifications_history", { limit: 10 })]);
+      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261226-15`), request("notifications_history", { limit: 10 })]);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._nfAct = mod.mountActivity(host, request, { loaderHtml, loaderCss:LOADER_CSS, format:haFmt, t: T, kit: KIT, compact: true, unread: this._nfOpenUnread || 0, vehicle: String(this._c?.name || "Deepal S05"),
@@ -4366,12 +4421,12 @@ class DeepalS05Card extends HTMLElement {
     this._ask({ id: "charger_limit", key: "limit_resume", limit: true });
   }
   /* The shared cabin steps and press-and-hold (precondition-controls.js), for windows of the card that need them. */
-  _climateControls() { return import(`${SCRIPT_BASE}precondition-controls.js?v=${CARD_VERSION}&rev=20261226-06`); }
+  _climateControls() { return import(`${SCRIPT_BASE}precondition-controls.js?v=${CARD_VERSION}&rev=20261226-15`); }
   async _loadPrecondition(d) {
     const gone = () => this._pcEl !== d, h = this._hass;
     if (!h || !h.companionRequest) { d.innerHTML = `<p class="hint">${esc(T("Preconditioning needs the Deepal Companion integration."))}</p>`; return; }
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261226-06`);
+      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261226-15`);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._pcAct = mod.mountPrecondition(host, { request: (op, data) => h.companionRequest(op, data), t: T, loaderHtml, loaderCss: LOADER_CSS, mode: "quick", onMore: (section) => this._openPreconditionSettings(section),
@@ -5217,7 +5272,7 @@ class DeepalS05Card extends HTMLElement {
     /* range / temperature */
     const bat = v.battery, range = this._n("sensor.remaining_range"), fuel = this._n("sensor.fuel_range"), temp = this._n("sensor.inside_temperature");
     const fl = this._n("sensor.fuel_level");
-    const fuelPct = fl !== null && this._unit("sensor.fuel_level") === "%" ? fl : fuel !== null ? (fuel / (Number(c.fuel_max)>0?Number(c.fuel_max):AUTO_FUEL_RANGE)) * 100 : null;
+    const fuelPct = fl !== null && this._unit("sensor.fuel_level") === "%" ? fl : fuel !== null ? (fuel / ((Number(c.fuel_max)>0?Number(c.fuel_max):AUTO_FUEL_RANGE) * this._units().k)) * 100 : null;
     const hex2rgb = UI.hex2rgb;
     const LC = { r: hex2rgb(c.lvl_red, "248,113,113"), o: hex2rgb(c.lvl_orange, "251,146,60"), y: hex2rgb(c.lvl_yellow, "250,204,21"), g: hex2rgb(c.lvl_green, "52,211,153") };
     const lvl = (p, t1, t2, t3, top = LC.g) => (p === null ? "148,163,184" : p < t1 ? LC.r : p < t2 ? LC.o : p < t3 ? LC.y : top);
@@ -5227,7 +5282,7 @@ class DeepalS05Card extends HTMLElement {
     el.card.style.setProperty("--ds-ev", evRgb); el.card.style.setProperty("--ds-fu", fuRgb);
     const num = (n) => (n === null ? "--" : Math.round(n));
     const fu = hasFuel(this._hass, c);
-    const parts = [range, fu ? fuel : null].filter((x) => x !== null), total = parts.length ? parts.reduce((s, x) => s + x, 0) : null;
+    const parts = [range, fu && fuel !== null ? fuel : null].filter((x) => x !== null), total = parts.length ? parts.reduce((s, x) => s + x, 0) : null;
     el.total.dataset.ent = this._id("sensor.remaining_range");
     el.total.innerHTML = `<div class="w"><div class="big">${num(total)}<small>${esc(this._unit("sensor.remaining_range") || "km")}</small></div><div class="cap">${fu ? "total range" : "range"}</div></div>`;
     const cl = (x) => (x === null ? 0 : Math.min(100, Math.max(0, x)));
@@ -5276,7 +5331,7 @@ class DeepalS05Card extends HTMLElement {
       hasFuel: () => hasFuel(this._hass, c), chargerLimitTile: () => this._clTile(v),
       plan: () => { if (!this._planHas()) return null; const on = this._planOn(); return { on, text: this._planVal(on, this._planTime("charge_schedule_start"), this._planTime("charge_schedule_end"), this._planFull()) }; },
       numeric: (id) => this._nl(id), str: (id) => this._s(id), fmtNum: (n, d) => this._fmtNum(n, d), unit: (id) => this._unit(id), entityId: (id) => this._id(id), entity: (id) => this._eobj(id),
-      maintenance: () => this._maintenance(), fmtDate: (iso) => this._fmtDate(iso) });
+      maintenance: () => this._maintenance(), fmtDate: (iso) => this._fmtDate(iso), U: this._units() });
     /* diagnostics: indicator icons over the image, only when there is something to see */
     const hidSec = new Set(c.hidden), items = this._diagItems(), all = false; /* only warnings are drawn; the full list is in the Diagnostics sheet (top button) */
     const rank = { bad: 0, warn: 1, na: 2, ok: 3 }, dvis = items.filter((x) => all || x.on), grp = new Map();
@@ -5385,7 +5440,7 @@ class DeepalS05Card extends HTMLElement {
       this._numRender(el.box);
       el.sheet.classList.add("show");
     } else if (this._stSheet) {
-      if (this._stSheet === "__maintenance") { el.box.className = "box wide ms-sheet"; maintenanceSheetPaint(el.box, this._maintenance(), { fmtNum: (n, d) => this._fmtNum(n, d), fmtLong: (iso) => haDateOnly(iso, this._hass, true), admin: !!(this._rawHass || this._hass)?.user?.is_admin }, (html) => this._boxHtml(html)); }
+      if (this._stSheet === "__maintenance") { el.box.className = "box wide ms-sheet"; maintenanceSheetPaint(el.box, this._maintenance(), { fmtNum: (n, d) => this._fmtNum(n, d), fmtLong: (iso) => haDateOnly(iso, this._hass, true), U: this._units(), admin: !!(this._rawHass || this._hass)?.user?.is_admin }, (html) => this._boxHtml(html)); }
       else this._stats().render(el.box, this._stSheet); /* sensor statistics: same popup style as the other sheets */
       el.sheet.classList.add("show");
     } else {
@@ -5633,11 +5688,11 @@ function loadEnergy() {
   if (_enP) return _enP;
   const Eg = () => window.__DEEPAL_COMPANION_ENERGY;
   return (_enP = new Promise((res) => {
-    const ok = () => { const E = Eg(); if (E && E.init) { E.init({ T, tError, ico, esc, haFmt, loaderHtml, resolveId, I18N }); I18N.addExtra(E.lang); res(true); } else bad(); };
+    const ok = () => { const E = Eg(); if (E && E.init) { E.init({ T, tError, ico, esc, haFmt, haUnits, loaderHtml, resolveId, I18N }); I18N.addExtra(E.lang); res(true); } else bad(); };
     const bad = () => { _enP = null; res(false); };
     if (Eg() && Eg().init) return ok();
     const sc = document.createElement("script");
-    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261226-06`; sc.async = true; sc.onload = ok; sc.onerror = bad;
+    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261226-15`; sc.async = true; sc.onload = ok; sc.onerror = bad;
     document.head.appendChild(sc);
   }));
 }
@@ -5719,7 +5774,9 @@ class DeepalS05Settings extends HTMLElement {
     }).join("")}${sec && !items.includes("hero") ? statusTile() : ""}</div>`;
   }
   _sel(name, val, opts) { return `<select data-set="${name}">${opts.map(([v, l]) => `<option value="${v}" ${String(v) === String(val) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`; }
-  _num(name, val, step = "0.1") { const fallback=DEFAULTS[name],hint=name==='fuel_max'?940:fallback??0;return `<input type="number" step="${step}" data-set="${name}" data-num data-default="${esc(fallback??0)}" placeholder="${esc(hint)}" value="${val===fallback?"":esc(val)}">`; }
+  _num(name, val, step = "0.1") { const fallback=DEFAULTS[name],fuel=name==='fuel_max',k=fuel?this._carUnits().k:1,hint=fuel?Math.round(940*k):fallback??0;if(k!==1&&Number(val)>0)val=Math.round(Number(val)*k);return `<input type="number" step="${step}" data-set="${name}" data-num data-default="${esc(fallback??0)}" placeholder="${esc(hint)}" value="${val===fallback?"":esc(val)}">`; }
+  /* the full-tank range is kept in km and typed in the unit of the petrol-range sensor */
+  _carUnits() { return haUnits(this._hass, this._hass?.states?.[resolveId(this._hass, this._cfg || {}, "sensor.total_odometer")]?.attributes?.unit_of_measurement); }
   _iconPick() {
     return `<div class="icons">${PICKABLE_ICONS.map((n) => `<button data-icon="${n}" class="${this._form.icon === n ? "on" : ""}" aria-label="${n}">${ico(n)}</button>`).join("")}</div>`;
   }
@@ -5764,9 +5821,10 @@ class DeepalS05Settings extends HTMLElement {
     const has = (k) => this._hass?.states?.[resolveId(this._hass, c, k)];
     const nod = (k) => { const st = has(k)?.state; return st === "unknown" || st === "unavailable" ? ` <small class="nod">No data</small>` : ""; };
     const order=c.info_order.filter(i=>(i==="charger_limit"||i==="next_service"||has(INFO_ITEMS[i][0]))&&((i!=="fuel_level"&&i!=="fuel_volume")||hasFuel(this._hass,c)));
-    const iRows=order.map((id,i)=>`<div class="row" data-dk="info"><i class="grip" aria-hidden="true" title="${T('Drag to reorder')}"></i><b class="pos" aria-hidden="true">${i+1}</b>${ico(INFO_ITEMS[id][2])}<span>${esc(T(INFO_ITEMS[id][1]))}${nod(INFO_ITEMS[id][0])}</span>
+    const U=this._carUnits(); /* "Odometer" reads miles on a car that counts miles */
+    const iRows=order.map((id,i)=>`<div class="row" data-dk="info"><i class="grip" aria-hidden="true" title="${T('Drag to reorder')}"></i><b class="pos" aria-hidden="true">${i+1}</b>${ico(INFO_ITEMS[id][2])}<span>${esc(U.t(INFO_ITEMS[id][1]))}${nod(INFO_ITEMS[id][0])}</span>
       <button class="mv" data-mv="info|${id}|-1" ${i===0?'disabled':''} aria-label="Up">${ico('up')}</button><button class="mv" data-mv="info|${id}|1" ${i===order.length-1?'disabled':''} aria-label="Down">${ico('down')}</button>
-      <button class="swb" data-info="${id}" aria-label="${esc(T(c.info.includes(id) ? 'Hide {0}' : 'Show {0}', T(INFO_ITEMS[id][1])))}" aria-pressed="${c.info.includes(id)}"><i class="sw ${c.info.includes(id)?'on':''}"></i></button></div>`).join('');
+      <button class="swb" data-info="${id}" aria-label="${esc(T(c.info.includes(id) ? 'Hide {0}' : 'Show {0}', U.t(INFO_ITEMS[id][1])))}" aria-pressed="${c.info.includes(id)}"><i class="sw ${c.info.includes(id)?'on':''}"></i></button></div>`).join('');
     return `<h4>Info</h4>
       <div class="list cols">${iRows}</div>
       ${this._customRows(c.info_custom, "info_custom")}${this._addForm("info_custom")}`;
@@ -5828,14 +5886,15 @@ class DeepalS05Settings extends HTMLElement {
     ];
   }
   _tilePreviews() { /* mini copies of the real Energy tile (title, range lines, ring or half gauge), so the choice looks like the result */
-    const lines = (cls) => `<span class="el"><span class="ei">${ico("bolt")}<b>101</b><small>km</small></span><span class="ei">${ico("fuel")}<b>495</b><small>km</small></span></span>`;
+    const R = this._carUnits(), far = (km) => `<b>${Math.round(km * R.k)}</b><small>${R.d}</small>`;
+    const lines = (cls) => `<span class="el"><span class="ei">${ico("bolt")}${far(101)}</span><span class="ei">${ico("fuel")}${far(495)}</span></span>`;
     const hg = (r, p) => { const d = `M${100 - r} 100A${r} ${r} 0 0 1 ${100 + r} 100`; return `<path d="${d}" pathLength="100"/><path class="v" d="${d}" pathLength="100" stroke-dasharray="${p} 100"/>`; };
     const ring = (r, p, cls) => { const k = (r * Math.SQRT1_2).toFixed(1), d = `M${(50 - k).toFixed(1)} ${(50 + +k).toFixed(1)}A${r} ${r} 0 1 1 ${(50 + +k).toFixed(1)} ${(50 + +k).toFixed(1)}`; return `<path d="${d}" pathLength="100"/><path class="v ${cls}" d="${d}" pathLength="100" stroke-dasharray="${(p * 1).toFixed(1)} 100"/>`; };
     return [
       ["ring", "Ring", `<span class="pt en"><em class="et">Energy</em>${lines()}<span class="pr"><svg viewBox="0 0 100 100" aria-hidden="true">${ring(44, 84, "")}${ring(31, 53, "f")}</svg><span class="pc"><b>84<small>%</small></b><span class="pf">${ico("fuel")}53<small>%</small></span></span></span></span>`],
-      ["gauge", "Half gauge", `<span class="pt en g"><em class="et">Energy</em><svg class="phg" viewBox="0 0 200 106" aria-hidden="true">${hg(88, 84)}<g class="in">${hg(66, 53)}</g></svg><span class="pc"><b>84<small>%</small></b><span class="pf">${ico("fuel")}53<small>%</small></span></span><span class="pbo"><span class="ei">${ico("bolt")}<b>101</b><small>km</small></span><span class="ei">${ico("fuel")}<b>495</b><small>km</small></span></span></span>`],
+      ["gauge", "Half gauge", `<span class="pt en g"><em class="et">Energy</em><svg class="phg" viewBox="0 0 200 106" aria-hidden="true">${hg(88, 84)}<g class="in">${hg(66, 53)}</g></svg><span class="pc"><b>84<small>%</small></b><span class="pf">${ico("fuel")}53<small>%</small></span></span><span class="pbo"><span class="ei">${ico("bolt")}${far(101)}</span><span class="ei">${ico("fuel")}${far(495)}</span></span></span>`],
       ["liquid", "Liquid", `<span class="pt en l"><em class="et">Energy</em>${lines()}<span class="pr"><svg viewBox="0 0 100 100" aria-hidden="true"><clipPath id="pvlq"><path clip-rule="evenodd" d="${energyLiquidRing()}"/></clipPath><path class="lm-t" fill-rule="evenodd" d="${energyLiquidRing()}"/><g clip-path="url(#pvlq)"><path class="lm-w" transform="translate(0 ${energyLiquidY(68).toFixed(1)})" d="M0 0q6 -3 12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0V100H0Z"/></g><circle class="lm-f lm-ft" cx="50" cy="50" r="33.4"/><circle class="lm-f" cx="50" cy="50" r="33.4" pathLength="100" stroke-dasharray="53 100" transform="rotate(-90 50 50)"/></svg><span class="pc"><b>68<small>%</small></b></span></span></span>`],
-      ["rings", "Two rings", `<span class="pt en r2"><em class="et">Energy</em>${[["bolt", 84, 101, `<svg viewBox="0 0 240 240" aria-hidden="true">${KIT.segments({ n: 24, bar: [19.2, 26.4], to: 0.84 })}</svg>`], ["fuel", 53, 495, `<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle class="v" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="51 100" transform="rotate(-86 50 50)"/></svg>`]].map(([icon, pct, km, art]) => `<span class="rc"><span class="rg">${art}<b>${pct}<small>%</small></b></span><span class="ei">${ico(icon)}<b>${km}</b><small>km</small></span></span>`).join("")}</span>`]
+      ["rings", "Two rings", `<span class="pt en r2"><em class="et">Energy</em>${[["bolt", 84, 101, `<svg viewBox="0 0 240 240" aria-hidden="true">${KIT.segments({ n: 24, bar: [19.2, 26.4], to: 0.84 })}</svg>`], ["fuel", 53, 495, `<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle class="v" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="51 100" transform="rotate(-86 50 50)"/></svg>`]].map(([icon, pct, km, art]) => `<span class="rc"><span class="rg">${art}<b>${pct}<small>%</small></b></span><span class="ei">${ico(icon)}${far(km)}</span></span>`).join("")}</span>`]
     ];
   }
   _climatePreviews() { /* mini copies of the real Climate tile */
@@ -6008,7 +6067,7 @@ class DeepalS05Settings extends HTMLElement {
   }
   _tabTank(c) {
     return hasFuel(this._hass, c) ? `<h4>Tank</h4>
-      ${this._orow("Full-tank fuel range (km)", this._num("fuel_max", c.fuel_max, "1"), "0 = automatic (940 km for the hybrid). Enter a positive value to override.")}
+      ${this._orow(this._carUnits().t("Full-tank fuel range (km)"), this._num("fuel_max", c.fuel_max, "1"), this._carUnits().t("0 = automatic (940 km for the hybrid). Enter a positive value to override."))}
 ` : "";
   }
   _accentBlocks(c) {
@@ -6391,7 +6450,7 @@ class DeepalS05Settings extends HTMLElement {
       if (d.set === "_mkey") return;
       if (d.set) {
         let v = t.value;
-        if (d.num !== undefined) { v = parseFloat(v); if (!Number.isFinite(v)) { v = Number(t.dataset.default??DEFAULTS[d.set]??0); } } if (d.set === "battery_kwh" && !(v >= 0 && v <= 500)) return; if (NUM_RANGE[d.set]) v = Math.min(NUM_RANGE[d.set][1], Math.max(NUM_RANGE[d.set][0], v));
+        if (d.num !== undefined) { v = parseFloat(v); if (!Number.isFinite(v)) { v = Number(t.dataset.default??DEFAULTS[d.set]??0); } } if (d.set === "battery_kwh" && !(v >= 0 && v <= 500)) return; if (d.set === "fuel_max" && v > 0) v = Math.round(v / this._carUnits().k); if (NUM_RANGE[d.set]) v = Math.min(NUM_RANGE[d.set][1], Math.max(NUM_RANGE[d.set][0], v));
         if (d.conv !== undefined) { const u = c.tire_unit; v = Number((u === "kPa" ? v / 100 : u === "psi" ? v / 14.5038 : v).toFixed(3)); }
         if (d.text !== undefined) { v = v.trim(); if (["image_path", "climate_on_mode", "image_aspect"].includes(d.set) && !v) v = null; if (d.set === "prefix" && !v) return; }
         return this._emit({ [d.set]: v });
@@ -6494,7 +6553,23 @@ function companionMergeHistory(nativeRows, archiveRows, stamp, tolerance = COMPA
   }
   return [...recorder, ...kept].sort((a, b) => stamp(a) - stamp(b));
 }
-window.__DEEPAL_COMPANION_HISTORY = Object.freeze({ merge: companionMergeHistory, MATCH_S: COMPANION_HISTORY_MATCH_S });
+/* The recorder keeps a state without its unit. The archive knows when a distance was saved in another unit than the one it has now
+   (database.py "_unit_spans": [before, first, last, after, factor]), so those recorder rows are converted like the archive's own.
+   Between the last reading in one unit and the first in the other nobody can tell which it was: such a row is left out. */
+function companionConvertUnits(rows, spans, stamp, tolerance = COMPANION_HISTORY_MATCH_S) {
+  if (!Array.isArray(rows) || !Array.isArray(spans) || !spans.length) return rows;
+  const out = [];
+  for (const row of rows) {
+    const t = stamp(row), span = spans.find(([before, , , after]) => (before === null || t > before + tolerance) && (after === null || t < after - tolerance));
+    if (!span) { out.push(row); continue; }
+    const [before, first, last, , factor] = span, raw = row.s !== undefined ? row.s : row.state, value = String(raw).trim() === "" ? NaN : Number(raw);
+    if (!Number.isFinite(value)) { out.push(row); continue; } /* "unavailable" has no unit */
+    if ((before !== null && t < first - tolerance) || t > last + tolerance) continue;
+    out.push({ ...row, [row.s !== undefined ? "s" : "state"]: String(Math.round(value * factor * 1000) / 1000) });
+  }
+  return out;
+}
+window.__DEEPAL_COMPANION_HISTORY = Object.freeze({ merge: companionMergeHistory, convert: companionConvertUnits, MATCH_S: COMPANION_HISTORY_MATCH_S });
 function companionFacade(hass, card) {
   return new Proxy(hass, {
     get(target, key) {
@@ -6532,7 +6607,8 @@ function companionFacade(hass, card) {
           const combined = {};
           const stamp = r => typeof (r.lu ?? r.lc) === "number" ? (r.lu ?? r.lc) : Date.parse(r.last_updated || r.last_changed) / 1000;
           for (const id of message.entity_ids || []) {
-            combined[id] = companionMergeHistory(native.status === "fulfilled" ? native.value?.[id] : [],
+            const spans = archive.status === "fulfilled" ? archive.value?._unit_spans?.[id] : undefined, own = native.status === "fulfilled" ? native.value?.[id] : [];
+            combined[id] = companionMergeHistory(companionConvertUnits(own, spans, stamp),
               archive.status === "fulfilled" ? archive.value?.[id] : [], stamp);
           }
           if (archive.status === "fulfilled" && archive.value?._damaged) combined._companion_damaged = true; /* saved hours that could not be read */
@@ -6589,6 +6665,12 @@ Object.defineProperty(DeepalS05Card.prototype, "hass", {
     if (this._companion && !this._compConfigSignature) this._loadRemote();
   }
 });
+/* What makes the card build itself again. Of the capability answer only the two values the card uses count: a fuel sensor that drops
+   out or returns changes the rest of it, and rebuilding the card then closed the open window and the editor in it. */
+const companionConfigSignature = (response) => {
+  const cap = response.config?.capability;
+  return JSON.stringify({...response, config:{...response.config, capability:cap && [cap.has_fuel, cap.auto_capacity_kwh]}, charge_prompt:undefined, refuel_prompt:undefined, maintenance:undefined});
+};
 DeepalS05Card.prototype._loadRemote = async function() {
   if (!this._rawHass || this._compFetching) { this._compAgain = true; return; }
   this._compFetching = true;
@@ -6608,7 +6690,7 @@ DeepalS05Card.prototype._loadRemote = async function() {
     this._compRefuelPrompt=response.refuel_prompt||null;this._renderRefuelPrompt?.();
     const maintenance=response.maintenance||null,maintenanceChanged=JSON.stringify(maintenance)!==JSON.stringify(this._compMaintenance||null);
     this._compMaintenance=maintenance;if(maintenanceChanged&&this._c)this._force();
-    const signature = JSON.stringify({...response,charge_prompt:undefined,refuel_prompt:undefined,maintenance:undefined});
+    const signature = companionConfigSignature(response);
     // Local unsaved edits are never replaced by a subscription response.
     if (!this._compSaving && !this._compDirty && signature !== this._compConfigSignature) {
       this._compConfigSignature = signature;
@@ -6667,7 +6749,7 @@ DeepalS05Card.prototype._doSaveYaml = async function() {
     this._compDirty = Object.keys(this._local).length > 0;
     this._yaml = {...response.config,type:"custom:deepal-companion-card",...this._companion};
     this._c = mergeConfig(this._yaml, this._local);
-    this._compConfigSignature = JSON.stringify({...response,charge_prompt:undefined,refuel_prompt:undefined,maintenance:undefined});
+    this._compConfigSignature = companionConfigSignature(response);
     this._remoteErr = false;
   } catch (error) {
     if(generation!==this._compGeneration)return;
@@ -7012,6 +7094,8 @@ window.__DEEPAL_COMPANION_UI = {
   kit: KIT, /* rings, day dial, rows, choice bar, tiles and the picture slot (ui/design-kit.js); its stylesheet is kit.css */
   drawer: (layer, options) => UI.drawer(layer, options),
   noChain: (layer) => UI.noChain(layer),
+  reveal: (node) => UI.reveal(node),
+  holdScroll: (node) => UI.holdScroll(node),
   outsideClose: (dialog, close) => UI.outsideClose(dialog, close),
   modal: (dialog, close) => UI.modal(dialog, close),
   confirmDialog: (host, title, text, label, config) => UI.confirmDialog(host, title, text, label, config),
@@ -7070,8 +7154,11 @@ window.__DEEPAL_COMPANION_UI = {
   money: (hass, value, currency, digits) => haMoney(hass, value, currency, digits),
   currencySymbol,
   numberLocale: hass => haNumberLocale(hass),
+  /* kilometres or miles: the unit, the factor and the wording of the car (ui/formatters.js). `config` is the card's configuration of that car */
+  units: (hass, unit) => haUnits(hass, unit),
+  carUnits: (hass, config) => haUnits(hass, hass?.states?.[resolveId(hass, config || {}, "sensor.total_odometer")]?.attributes?.unit_of_measurement),
   loadEnergy,
-  notificationContext: {T, resolveId, TIRES, DIAG, OPEN_ITEMS},
+  notificationContext: {T, resolveId, TIRES, DIAG, OPEN_ITEMS, units: haUnits},
   settingsCss: SETTINGS_CSS,
   settingsAppCss: companionSettingsAppCss,
   loaderCss: LOADER_CSS,
@@ -7220,7 +7307,7 @@ window.__DEEPAL_COMPANION_UI = {
     card._saveYaml=card._doSaveYaml=card._saveRemote=()=>{};
     card._watchChanges=()=>{};
     card._previewInitialLast={...card._last};
-    card._n=function(key){const raw=this._s(key),value=raw===null?null:parseFloat(raw);return Number.isFinite(value)?value:null;};
+    card._reading=function(key){const raw=this._s(key),value=raw===null?null:parseFloat(raw);return Number.isFinite(value)?value:null;};
     card._nl=function(key){return {v:this._n(key),stale:false};};
     card._compConfigSignature="read-only-preview";card._remoteLoaded=true;
     card._compViewName=config.companion_design||"mobile";
@@ -7429,11 +7516,11 @@ ha-card[data-companion-design=tablet]>.diag,ha-card[data-companion-design=tablet
 /* Minimal and Ultra: a small value layer painted from the card's own values (this._dv), so numbers, colours and states are the same as in every other layout. */
 const dzRing=(pct,rgb,icon,label,kind)=>{const p=pct===null||pct===undefined?null:Math.max(0,Math.min(100,pct)),C=163.36;
   return '<div class="dz-ring '+kind+'" role="img" style="--rg:'+rgb+'" aria-label="'+esc(label+": "+(p===null?T("unavailable"):Math.round(p)+"%"))+'"><span class="rw"><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="rt" cx="32" cy="32" r="26"/><circle class="rv" cx="32" cy="32" r="26" stroke-dasharray="'+((p||0)*C/100).toFixed(1)+' '+C+'" transform="rotate(-90 32 32)"/></svg><b>'+(p===null?"--":Math.round(p)+"<small>%</small>")+'</b></span><span class="rl">'+ico(icon)+esc(label)+'</span></div>';};
-const dzInfo=card=>{const c=card._c,out=[];if(c.hidden.includes("info"))return out;
+const dzInfo=card=>{const c=card._c,out=[],U=card._units();if(c.hidden.includes("info"))return out;
   for(const id of (c.info_order||[]).filter(id=>(c.info||[]).includes(id))){const it=INFO_ITEMS[id];if(!it)continue;if((id==="fuel_level"||id==="fuel_volume")&&!hasFuel(card._hass,c))continue;
     if(id==="charge_plan"){if(!card._planHas())continue;const on=card._planOn(),t0=card._planTime("charge_schedule_start"),t1=card._planTime("charge_schedule_end");out.push({plan:true,on,icon:"plan",label:T("Charge plan"),val:card._planVal(on,t0,t1,card._planFull())});continue;}
     const n=it[3]===null?null:card._nl(it[0]).v,raw=card._s(it[0]);if(raw===null&&n===null)continue;
-    out.push({ent:card._id(it[0]),icon:it[2],label:T(it[1]),val:it[3]===null?(raw===null?"--":stateText(raw)):n===null?"--":(card._fmtNum(n,it[3])+" "+card._unit(it[0])).trim()});}
+    out.push({ent:card._id(it[0]),icon:it[2],label:U.t(it[1]),val:it[3]===null?(raw===null?"--":stateText(raw)):n===null?"--":(card._fmtNum(n,it[3])+" "+card._unit(it[0])).trim()});}
   for(const x of c.info_custom||[]){const o=card._eobj(x.entity),n=o?parseFloat(o.state):NaN;
     out.push({ent:x.entity,icon:x.icon||"info",label:x.label||o?.attributes?.friendly_name||x.entity,tap:x.tap_action,hold:x.hold_action,val:!o||BAD.includes(o.state)?"--":Number.isFinite(n)?(card._fmtNum(n,1)+" "+(o.attributes?.unit_of_measurement||x.unit||"")).trim():stateText(o.state)});}
   return out;};
@@ -7547,7 +7634,7 @@ class CompanionStats {
     if (!this.el || !box.contains(this.el) || this.el.dataset.id !== id) {
       const o = this.deps.entity(id), info = Object.values(INFO_ITEMS).find((x) => this.deps.entityId(x[0]) === id), rg = id === "__range";
       box.className = "box wide nfp stp-sheet";
-      box.innerHTML = sheetHd(rg ? "gauge" : info ? info[2] : "info", rg ? T("Range") : info ? T(info[1]) : (o?.attributes?.friendly_name || id));
+      box.innerHTML = sheetHd(rg ? "gauge" : info ? info[2] : "info", rg ? T("Range") : info ? haUnits(this.deps.hass(), o?.attributes?.unit_of_measurement).t(info[1]) : (o?.attributes?.friendly_name || id));
       if (!rg) box.querySelector(".hd [data-close]")?.insertAdjacentHTML("beforebegin", `<button class="x" data-stmore aria-label="${esc(T("More details"))}" title="${esc(T("More details"))}">${ico("info")}</button>`);
       else { this.rgInfo = false; this.rgTemp = false; box.querySelector(".hd [data-close]")?.insertAdjacentHTML("beforebegin", `<button class="x" data-rginfo aria-pressed="false" aria-label="${esc(T("How it is calculated"))}" title="${esc(T("How it is calculated"))}">${ico("info")}</button>`); }
       const d = document.createElement("div"); d.className = "stpanel"; d.dataset.id = id; d.innerHTML = loaderHtml(info ? info[2] : "gauge");
@@ -7586,7 +7673,7 @@ class CompanionStats {
   /* The sheet closed: answers still in flight are ignored, because they check the panel they were started for. */
   close() { this.el = null; }
   async fetch(id, period, start) {
-    const key = id + "|" + period + "|" + Math.floor(start / 3600000), now = Date.now();
+    const key = id + "|" + (this.deps.entity(id)?.attributes?.unit_of_measurement || "") + "|" + period + "|" + Math.floor(start / 3600000), now = Date.now();
     this.cache ||= new Map();
     const hit = this.cache.get(key); if (hit && now - hit.t < 300000) return hit.v;
     const h = this.deps.rawHass() || this.deps.hass();
@@ -7687,6 +7774,8 @@ class CompanionStats {
     const day = 86400000, H = 3600000, now = Date.now(), f = haFmt(this.deps.rawHass() || this.deps.hass()), nf = (n, x = 0) => n == null || !Number.isFinite(n) ? "—" : this.deps.fmtNum(n, x);
     const range = ["30","365"].includes(this.range) ? this.range : "7", span = range === "365" ? 365 : 30, fuel = hasFuel(this.deps.hass(), this.deps.config());
     this.seen = this.deps.entity("__range")?.state; /* the range window has no sensor of its own: keep the render check from reloading it again */
+    /* every distance in the unit of the odometer, the car's own range too; the limits below are written in km */
+    const unit = (key) => this.deps.entity(this.deps.entityId(key))?.attributes?.unit_of_measurement, U = haUnits(this.deps.hass(), unit("sensor.total_odometer")), k = U.k, own = U.from(unit("sensor.remaining_range"));
     const ids = ["sensor.remaining_range", "sensor.battery_level", "sensor.fuel_level", "sensor.outside_temperature", "sensor.total_odometer"].map((k) => this.deps.entityId(k));
     try {
       const bad = []; /* what could not be loaded: never shown as "no readings" */
@@ -7694,8 +7783,9 @@ class CompanionStats {
       if (this.el !== d) return;
       if (ids.every((_, i) => bad[i] || (i === 2 && !fuel))) throw bad[0];
       const val = (r) => r.mean ?? r.state ?? null, M = rows.slice(0, 4).map((l) => new Map(l.map((r) => [r.start, val(r)]).filter((x) => x[1] != null)));
+      if (own !== 1) M[0].forEach((v, t) => M[0].set(t, v * own));
       const [ev, soc, fv, tp] = M, odo = rows[4], socR = new Map(rows[1].map((r) => [r.start, r]));
-      const chg = new Map(); odo.forEach((r, i) => { const c = r.change != null ? r.change : (i && r.state != null && odo[i - 1].state != null ? r.state - odo[i - 1].state : null); if (c != null && c >= 0 && c < 400) chg.set(r.start, c); });
+      const chg = new Map(); odo.forEach((r, i) => { const c = r.change != null ? r.change : (i && r.state != null && odo[i - 1].state != null ? r.state - odo[i - 1].state : null); if (c != null && c >= 0 && c < 400 * k) chg.set(r.start, c); });
       const mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
       /* electric range over time (the petrol range is not mixed in) */
       const tot = [...ev.keys()].sort((a, b) => a - b).filter((h) => ev.get(h) > 0).map((h) => [h, ev.get(h)]);
@@ -7708,42 +7798,42 @@ class CompanionStats {
         if (fuel && fv.get(hs[i]) > 0 && fv.get(hs[i - 1]) > 0) { const dv = fv.get(hs[i]) - fv.get(hs[i - 1]); if (dv < -0.5 && dv > -30) e.fuel -= dv; } /* fuel level drops in %; a refuel is a rise and a 0 reading is a glitch */
         e.km += chg.get(hs[i]) || 0; if (tp.has(hs[i])) e.t.push(tp.get(hs[i])); days.set(dd, e);
       }
-      const drv = [...days.entries()].filter(([, e]) => e.km >= 5).map(([t, e]) => ({ t, km: e.km, fuel: e.fuel, used: e.used })).filter((x) => x.t >= now - Number(range) * day - day), kmF = drv.reduce((x, y) => x + y.km, 0), fSum = drv.reduce((x, y) => x + y.fuel, 0), tankL = (() => { const v = Number(this.deps.entity(this.deps.entityId("sensor.fuel_volume"))?.state), l = Number(this.deps.entity(ids[2])?.state); return v > 0 && l >= 10 ? v / l * 100 : null; })(), lPer100 = fuel && tankL && kmF >= 20 ? fSum / 100 * tankL / kmF * 100 : null;
+      const drv = [...days.entries()].filter(([, e]) => e.km >= 5 * k).map(([t, e]) => ({ t, km: e.km, fuel: e.fuel, used: e.used })).filter((x) => x.t >= now - Number(range) * day - day), kmF = drv.reduce((x, y) => x + y.km, 0), fSum = drv.reduce((x, y) => x + y.fuel, 0), tankL = (() => { const v = Number(this.deps.entity(this.deps.entityId("sensor.fuel_volume"))?.state), l = Number(this.deps.entity(ids[2])?.state); return v > 0 && l >= 10 ? v / l * 100 : null; })(), lPer100 = fuel && tankL && kmF >= 20 * k ? fSum / 100 * tankL / kmF * 100 : null;
       /* hybrids: a day with petrol used is left out, the engine drove part of those km and the battery did not */ /* trips = runs of consecutive hours with distance. Battery used = highest level in the first hour minus lowest level in the last hour (exact, unlike the difference of hourly means); charging inside a run, or a run that used petrol, is flagged */
-      const petrolAt = (h) => fuel && fv.get(h) > 0 && fv.get(h - H) > 0 && fv.get(h) - fv.get(h - H) < -0.5 && fv.get(h) - fv.get(h - H) > -30, hrs = [...chg.keys()].filter((h) => chg.get(h) >= 0.2).sort((a, b) => a - b), trips = [];
+      const petrolAt = (h) => fuel && fv.get(h) > 0 && fv.get(h - H) > 0 && fv.get(h) - fv.get(h - H) < -0.5 && fv.get(h) - fv.get(h - H) > -30, hrs = [...chg.keys()].filter((h) => chg.get(h) >= 0.2 * k).sort((a, b) => a - b), trips = [];
       for (let i = 0; i < hrs.length;) {
         let j = i; while (j + 1 < hrs.length && hrs[j + 1] - hrs[j] === H) j++;
         const a = hrs[i], z = hrs[j]; let km = 0, rise = false, pet = petrolAt(z + H); const tt = [];
         for (let h = a; h <= z; h += H) { km += chg.get(h) || 0; if (tp.has(h)) tt.push(tp.get(h)); if (petrolAt(h)) pet = true; if (h > a && soc.has(h) && soc.has(h - H) && soc.get(h) - soc.get(h - H) > 1) rise = true; }
         /* known limit: a rise is only looked for after the first hour of a run, so a car that drove and then charged inside its first hour counts the charge as battery used (rare; checking the first hour would also drop every morning trip that follows an overnight charge) */ /* the highest / lowest level of an hour; the odd 0 reading the car sends (a glitch) is replaced by the hourly mean */
         const hiL = (r) => !r ? null : (r.max != null && (r.mean == null || r.max <= r.mean + 40) ? r.max : r.mean), loL = (r) => !r ? 1e9 : (r.min != null && r.min > 0 && (r.mean == null || r.min >= r.mean - 40) ? r.min : (r.mean ?? 1e9));
-        const s0 = hiL(socR.get(a)), s1 = Math.min(loL(socR.get(z)), chg.get(z + H) >= 0.2 ? 1e9 : loL(socR.get(z + H))); /* the battery level often arrives later than the odometer: the quiet hour after the trip is included */
-        /* a trip starting at 99 % or more is left out: after a charge the car shows 100 % and falls to about 95 % within the hour, which is not driving */ if (!rise && s0 != null && s0 < 99 && s1 < 1e9 && s0 >= s1 && km >= 1) trips.push({ t: new Date(a).setHours(0, 0, 0, 0), km, used: s0 - s1, end: s1, pet, temp: mean(tt) });
+        const s0 = hiL(socR.get(a)), s1 = Math.min(loL(socR.get(z)), chg.get(z + H) >= 0.2 * k ? 1e9 : loL(socR.get(z + H))); /* the battery level often arrives later than the odometer: the quiet hour after the trip is included */
+        /* a trip starting at 99 % or more is left out: after a charge the car shows 100 % and falls to about 95 % within the hour, which is not driving */ if (!rise && s0 != null && s0 < 99 && s1 < 1e9 && s0 >= s1 && km >= k) trips.push({ t: new Date(a).setHours(0, 0, 0, 0), km, used: s0 - s1, end: s1, pet, temp: mean(tt) });
         i = j + 1;
       }
       /* real range: battery-only trips (short ones too, they add up), not at a low level (the engine helps there); the totals must be large enough that the 1 % steps of the battery level do not matter */
       const ok = trips.filter((x) => x.end >= 15 && !x.pet).map((x) => ({ t: x.t, per: x.km / x.used, temp: x.temp, km: x.km, used: x.used }));
-      const allT = trips.filter((x) => x.t >= now - Number(range) * day - day), kmA = allT.reduce((x, y) => x + y.km, 0), bPer100 = kmA >= 20 ? allT.reduce((x, y) => x + y.used, 0) / kmA * 100 : null;
+      const allT = trips.filter((x) => x.t >= now - Number(range) * day - day), kmA = allT.reduce((x, y) => x + y.km, 0), bPer100 = kmA >= 20 * k ? allT.reduce((x, y) => x + y.used, 0) / kmA * 100 : null;
       const from = now - Number(range) * day, sel = ok.filter((x) => x.t >= from - day);
-      const sum = (a, k) => a.reduce((x, y) => x + y[k], 0), per = sum(sel, "used") >= 5 && sum(sel, "km") >= 8 ? sum(sel, "km") / sum(sel, "used") : null;
+      const sum = (a, k) => a.reduce((x, y) => x + y[k], 0), per = sum(sel, "used") >= 5 && sum(sel, "km") >= 8 * k ? sum(sel, "km") / sum(sel, "used") : null;
       const lastEv = ev.get(hs[hs.length - 1]), lastSoc = soc.get(hs[hs.length - 1]), carPer = lastEv > 0 && lastSoc >= 20 ? lastEv / lastSoc : null;
       const kvb = (l, v, sub = "") => `<div class="stk" title="${esc(T(l))}"><div class="sv"><b>${v}</b>${sub ? `<i>${esc(sub)}</i>` : ""}</div><small>${esc(T(l))}</small></div>`;
-      const tips = [], kvr = (l, v, tip, sub = "") => (tips.push([l, tip]), `<div class="stk" title="${esc(T(tip))}"><b>${v}</b>${sub ? `<i>${esc(sub)}</i>` : ""}<small>${esc(T(l))}</small></div>`), share = per != null && carPer ? per / carPer * 100 : null;
-      const kv = [kvr("Efficiency", share == null ? "—" : nf(share, 0) + "%", "Your real range compared with what the car shows: 100% means you get exactly what the dashboard promises"), kvr("Per 1% battery", per == null ? "—" : nf(per, 2) + " km", "Kilometres you really drive per 1% of battery")];
+      const tips = [], kvr = (l, v, tip, sub = "") => (tips.push([l, tip]), `<div class="stk" title="${esc(U.t(tip))}"><b>${v}</b>${sub ? `<i>${esc(sub)}</i>` : ""}<small>${esc(U.t(l))}</small></div>`), share = per != null && carPer ? per / carPer * 100 : null;
+      const kv = [kvr("Efficiency", share == null ? "—" : nf(share, 0) + "%", "Your real range compared with what the car shows: 100% means you get exactly what the dashboard promises"), kvr("Per 1% battery", per == null ? "—" : nf(per, 2) + " " + U.d, "Kilometres you really drive per 1% of battery")];
       if (bPer100 != null) { const kw = this.deps.batteryKwh(); kv.push(kvr("Per 100 km", kw > 0 ? nf(bPer100 / 100 * kw, 1) + " kWh" : nf(bPer100, 0) + "%", fuel ? "Battery and petrol used per 100 km of all your driving" : "Battery used per 100 km of all your driving", fuel && lPer100 != null ? "+ " + nf(lPer100, 1) + " L" : "")); }
       let pts = tot.filter((p) => p[0] >= from).map((p) => [p[0], p[1]]), fpts = fuel ? [...fv.keys()].sort((a, b) => a - b).filter((h) => h >= from && fv.get(h) > 0).map((h) => [h, fv.get(h)]) : [];
       if (range === "365") { const dn = (a) => { const g = new Map(); a.forEach(([t, v]) => { const k = new Date(t).setHours(0, 0, 0, 0), e = g.get(k) || [0, 0]; e[0] += v; e[1]++; g.set(k, e); }); return [...g.entries()].sort((a, b) => a[0] - b[0]).map(([t, e]) => [t, e[0] / e[1]]); }; pts = dn(pts); fpts = dn(fpts); } /* a year: one point per day */
       const bands = [["< 5°", -99, 5], ["5–12°", 5, 12], ["12–20°", 12, 20], ["20–28°", 20, 28], ["> 28°", 28, 99]], curT = Number(this.deps.entity(ids[3])?.state);
-      const bv = bands.map(([l, a, b]) => { const g = sel.filter((x) => x.temp != null && x.temp >= a && x.temp < b); return { l, v: g.length && sum(g, "used") >= 5 && sum(g, "km") >= 8 ? sum(g, "km") / sum(g, "used") * 100 : null, now: Number.isFinite(curT) && curT >= a && curT < b }; });
+      const bv = bands.map(([l, a, b]) => { const g = sel.filter((x) => x.temp != null && x.temp >= a && x.temp < b); return { l, v: g.length && sum(g, "used") >= 5 && sum(g, "km") >= 8 * k ? sum(g, "km") / sum(g, "used") * 100 : null, now: Number.isFinite(curT) && curT >= a && curT < b }; });
       const mx = Math.max(1, ...bv.map((b) => b.v || 0));
       const bars = bv.filter((b) => b.v != null).length > 1 ? `<button class="rgtog" data-rgtemp aria-expanded="${!!this.rgTemp}"><span>${esc(T("Real range by outside temperature"))}</span>${ico(this.rgTemp ? "chevu" : "chevd")}</button><div class="rgtemp"${this.rgTemp ? "" : " hidden"}><div class="rgt">${bv.map((b) => `<div class="r${b.now ? " now" : ""}"><span>${esc(b.l)}</span><div class="b"><i style="width:${b.v == null ? 0 : Math.round(b.v / mx * 100)}%"></i></div><b>${b.v == null ? "—" : nf(b.v, 0)}</b></div>`).join("")}</div></div>` : "";
-      const note = per == null && (bad[1] || bad[4]) ? T("Could not load the statistics.") : per == null ? T("Not enough driving yet. The real range appears after a few trips that use at least 5% of the battery.") : T("Based on {0} battery-only trips ({1} km). Trips with the engine running and trips at a low battery level are left out. The car's own figure is simply the battery level times a fixed factor.", String(sel.length), nf(sel.reduce((x, y) => x + y.km, 0), 0));
-      this.show(d, `<div class="sth"><div${per == null ? " data-none" : ""}><b>${esc(nf(per == null ? null : per * 100, 0))}</b><span>km</span></div><small>${esc(T("Real range on a full battery (est.)"))}</small></div>
+      const note = per == null && (bad[1] || bad[4]) ? T("Could not load the statistics.") : per == null ? T("Not enough driving yet. The real range appears after a few trips that use at least 5% of the battery.") : U.t("Based on {0} battery-only trips ({1} km). Trips with the engine running and trips at a low battery level are left out. The car's own figure is simply the battery level times a fixed factor.", String(sel.length), nf(sel.reduce((x, y) => x + y.km, 0), 0));
+      this.show(d, `<div class="sth"><div${per == null ? " data-none" : ""}><b>${esc(nf(per == null ? null : per * 100, 0))}</b><span>${U.d}</span></div><small>${esc(T("Real range on a full battery (est.)"))}</small></div>
         ${this.tabs(range)}
-        ${!pts.length ? (bad[0] ? this.blank(T("Could not load the statistics."), T("Choose a period to try again.")) : this.noData()) : `<div class="stc">${(fpts.length > 1 ? `<div class="rgl"><span><i></i>${esc(T("Electric range"))}</span><span><i class="p"></i>${esc(T("Petrol tank"))} %</span></div>` : "") + this.chart("gen", [], pts, range, "km", f, fpts)}</div>
+        ${!pts.length ? (bad[0] ? this.blank(T("Could not load the statistics."), T("Choose a period to try again.")) : this.noData()) : `<div class="stc">${(fpts.length > 1 ? `<div class="rgl"><span><i></i>${esc(T("Electric range"))}</span><span><i class="p"></i>${esc(T("Petrol tank"))} %</span></div>` : "") + this.chart("gen", [], pts, range, U.d, f, fpts)}</div>
         <p class="stread" aria-live="polite">${chartTapHint()}</p>`}
         <div class="stg rg${kv.length}">${kv.join("")}</div>${bars}
-        <div class="rginfo"${per == null ? ' data-keep="1"' : this.rgInfo ? "" : " hidden"}><span>${esc(note)}</span>${tips.map(([l, tp]) => `<span><b>${esc(T(l))}</b> · ${esc(T(tp))}</span>`).join("")}</div>`);
+        <div class="rginfo"${per == null ? ' data-keep="1"' : this.rgInfo ? "" : " hidden"}><span>${esc(note)}</span>${tips.map(([l, tp]) => `<span><b>${esc(U.t(l))}</b> · ${esc(U.t(tp))}</span>`).join("")}</div>`);
       d.closest?.(".box")?.querySelector("[data-rginfo]")?.setAttribute("aria-pressed", String(!!this.rgInfo));
     } catch (e) { this.fail(d, e, ""); }
   }
@@ -8470,13 +8560,13 @@ FUEL.mountHistory=async function(body,card,ctx={}){
   box.addEventListener('click',async e=>{
     const b=e.target.closest('button')||(admin?e.target.closest('[data-refuel]')?.querySelector('[data-fh-edit]'):null);if(!b||b.disabled)return; /* anywhere on a refuelling opens what its pencil opens */
     if(b.dataset.fhUndo){try{await FUEL.request(card,'refuel_remove',{id:b.dataset.fhUndo,action:'restore',revision:Number(b.dataset.revision)});reload();}catch(error){say(tError(error.message||String(error)),true);}return;}
-    if(b.dataset.fh==='add'){const host=box.querySelector('.fh-new');b.setAttribute('aria-expanded',String(!host.firstChild));if(host.firstChild){host.replaceChildren();return;}host.innerHTML='<div class="fh-edit" data-new="1">'+FUEL.editorHtml(null,fm,{when:FUEL.localInput(Date.now(),fm.f.timeZone)})+'</div>';FUEL.read(host.firstChild,fm);host.querySelector('[data-fp=litres]').focus();return;}
+    if(b.dataset.fh==='add'){const host=box.querySelector('.fh-new');b.setAttribute('aria-expanded',String(!host.firstChild));if(host.firstChild){host.replaceChildren();return;}host.innerHTML='<div class="fh-edit" data-new="1">'+FUEL.editorHtml(null,fm,{when:FUEL.localInput(Date.now(),fm.f.timeZone)})+'</div>';FUEL.read(host.firstChild,fm);host.querySelector('[data-fp=litres]').focus({preventScroll:true});window.__DEEPAL_COMPANION_UI?.reveal(host.firstChild);return;}
     const edit=b.closest('.fh-edit'),line=b.closest('[data-refuel]');
     if(b.dataset.fhEdit){const id=b.dataset.fhEdit,open=[...box.querySelectorAll('.fh-edit[data-id]')].find(n=>n.dataset.id===id);
       /* a typed value is never dropped by a tap on a row: only the editor's own pencil closes it unsaved */
       const typed=[...box.querySelectorAll('.fh-edit[data-id]')].find(n=>[...n.querySelectorAll('input')].some(i=>i.value!==i.defaultValue));
       if(typed&&!(typed===open&&e.target.closest('[data-fh-edit]'))){FUEL.error(typed,T('Save or close the open editor first.'));typed.scrollIntoView?.({block:'nearest'});return;}
-      box.querySelectorAll('.fh-edit[data-id]').forEach(n=>n.remove());box.querySelectorAll('[data-fh-edit]').forEach(n=>n.setAttribute('aria-expanded','false'));if(open)return;const row=rows.get(id),node=document.createElement('div');node.className='fh-edit';node.dataset.id=id;node.innerHTML=FUEL.editorHtml(row,fm,{when:FUEL.localInput(row.t,fm.f.timeZone)})+'<div class="fp-links">'+(row.litres_corrected!=null?'<button type="button" data-fh-act="estimate">'+esc(T('Restore estimate'))+' ('+esc(fm.litres(row.litres_estimated))+')</button>':'')+(row.source!=='manual'?'<button type="button" data-fh-act="dismiss">'+esc(T('Not a refuelling'))+'</button>':'')+'<button type="button" data-fh-act="delete">'+esc(T('Delete'))+'</button></div>';node._fpRow=row;line.after(node);b.setAttribute('aria-expanded','true');FUEL.read(node,fm);node.querySelector('[data-fp=total]').focus({preventScroll:true});return;}
+      box.querySelectorAll('.fh-edit[data-id]').forEach(n=>n.remove());box.querySelectorAll('[data-fh-edit]').forEach(n=>n.setAttribute('aria-expanded','false'));if(open)return;const row=rows.get(id),node=document.createElement('div');node.className='fh-edit';node.dataset.id=id;node.innerHTML=FUEL.editorHtml(row,fm,{when:FUEL.localInput(row.t,fm.f.timeZone)})+'<div class="fp-links">'+(row.litres_corrected!=null?'<button type="button" data-fh-act="estimate">'+esc(T('Restore estimate'))+' ('+esc(fm.litres(row.litres_estimated))+')</button>':'')+(row.source!=='manual'?'<button type="button" data-fh-act="dismiss">'+esc(T('Not a refuelling'))+'</button>':'')+'<button type="button" data-fh-act="delete">'+esc(T('Delete'))+'</button></div>';node._fpRow=row;line.after(node);b.setAttribute('aria-expanded','true');FUEL.read(node,fm);node.querySelector('[data-fp=total]').focus({preventScroll:true});window.__DEEPAL_COMPANION_UI?.reveal(node);return;}
     if(!edit||edit._fpBusy)return;
     const row=rows.get(edit.dataset.id);
     if(b.dataset.fhAct){
@@ -8531,7 +8621,7 @@ function companionCurveUpdate(){
   if(this._chargingCurve){this._chargingCurve.update();return;}
   if(!this._curveLoad){
     const token={};this._curveLoad=token;
-    import('/deepal_companion/frontend/charging-curve.js?v=2.1.4&rev=20261226-06').then(module=>{
+    import('/deepal_companion/frontend/charging-curve.js?v=2.1.5&rev=20261226-15').then(module=>{
       if(this._curveLoad!==token||!this.isConnected)return;
       this._curveLoad=null;this._chargingCurve=module.mountCurve(this);this._chargingCurve.update();
     }).catch(()=>{if(this._curveLoad===token){this._curveLoad=null;this._toast('Charging curve could not be loaded.','error');}});
@@ -8774,7 +8864,7 @@ CompanionNotificationCard.prototype.destroy=function(){clearInterval(this.timer)
 /* Information Tiles component: the tile markup of the Info section (built-in items from INFO_ITEMS in the configured order and
    visibility, then the custom items) and its write into the section. Stateless: the card passes the configuration and these
    lookups (deps): hasFuel(), chargerLimitTile(), plan() -> {on, text} | null, numeric(id) -> {v, stale}, str(id), fmtNum(n, d),
-   unit(id), entityId(id), entity(id). Taps and keys on the tiles (data-ent, data-plan, data-tap, data-hold) stay with the card's
+   unit(id), entityId(id), entity(id), U: the car's units (haUnits). Taps and keys on the tiles (data-ent, data-plan, data-tap, data-hold) stay with the card's
    shared handlers; INFO_ITEMS stays in card.js because Statistics and the settings use it too. */
 /* The strip is one surface with a persistent scrolling track (#itrack). Each tile is a framed icon, then the value (the unit smaller)
    over its label. Values are worded exactly as before; only their markup is split into number and unit. */
@@ -8786,7 +8876,7 @@ function infoValue(text, unit, extra = "") {
 /* a value that already carries its unit in a translated template ("16,605 km"): split it only when it is a number and a short unit */
 function infoSplit(v) { const m = /^(-?\d[\d.,'\u00a0\u202f]*)\s+(\S{1,5})$/.exec(String(v)); return m ? [m[1], m[2]] : [String(v), ""]; }
 function infoTilesMarkup(c, deps) {
-  const tiles = [];
+  const tiles = [], U = deps.U || haUnits(null);
   for (const id of c.info_order.filter(id=>(c.info||[]).includes(id))) {
     const it = INFO_ITEMS[id]; if (!it) continue;
     if (id === "charger_limit") { const ct = deps.chargerLimitTile(); if (ct) tiles.push(ct); continue; }
@@ -8801,7 +8891,7 @@ function infoTilesMarkup(c, deps) {
     const s = deps.str(it[0]);
     if (s === null && n === null) continue;
     const value = it[3] === null ? infoValue(s === null ? "--" : stateText(s)) : n === null ? infoValue("--") : infoValue(deps.fmtNum(n, it[3]), String(deps.unit(it[0]) || "").trim());
-    tiles.push(`<div class="tile" data-ent="${esc(deps.entityId(it[0]))}" role="button" tabindex="0">${ico(it[2])}<div>${value}<div class="l" title="${esc(T(it[1]))}"><span>${esc(T(it[1]))}</span></div></div></div>`);
+    tiles.push(`<div class="tile" data-ent="${esc(deps.entityId(it[0]))}" role="button" tabindex="0">${ico(it[2])}<div>${value}<div class="l" title="${esc(U.t(it[1]))}"><span>${esc(U.t(it[1]))}</span></div></div></div>`);
   }
   for (const x of c.info_custom || []) {
     const o = deps.entity(x.entity), n = o ? parseFloat(o.state) : NaN;
@@ -8944,23 +9034,26 @@ function infoTilesDestroy(host) {
 const MS_TONE = { due_soon: "warn", due: "warn", overdue: "bad" };
 const MS_STATUS = { ok: "OK", due_soon: "Due soon", due: "Due", overdue: "Overdue", setup_required: "Setup required", unavailable: "Unavailable", disabled: "Disabled" };
 const msHas = (n) => n !== null && n !== undefined;
+/* the backend counts in km; a car whose odometer shows miles reads whole miles */
+const msFar = (n, U) => (U && U.miles ? Math.round(n * U.k) : n);
 function msDays(n) { return T(n === 1 ? "{0} day" : "{0} days", n); }
 function msLeft(ms, deps) {
-  const km = ms.remaining_km, d = ms.remaining_days;
-  if (ms.status === "overdue") return msHas(km) && km < 0 ? T("{0} km overdue", deps.fmtNum(-km, 0)) : T(d === -1 ? "{0} day overdue" : "{0} days overdue", deps.fmtNum(-d, 0));
+  const U = deps.U || haUnits(null), km = ms.remaining_km, d = ms.remaining_days;
+  if (ms.status === "overdue") return msHas(km) && km < 0 ? U.t("{0} km overdue", deps.fmtNum(msFar(-km, U), 0)) : T(d === -1 ? "{0} day overdue" : "{0} days overdue", deps.fmtNum(-d, 0));
   if (ms.status === "due") return T("Service due");
   const parts = [];
-  if (msHas(km)) parts.push(T("{0} km", deps.fmtNum(km, 0)));
+  if (msHas(km)) parts.push(U.t("{0} km", deps.fmtNum(msFar(km, U), 0)));
   if (msHas(d)) parts.push(msDays(d));
   return parts.join(" · ");
 }
 function maintenanceTile(ms, deps) {
   if (!ms || ms.status === "disabled") return null;
+  const U = deps.U || haUnits(null);
   let value, sub = "", spoken = ""; /* sub is short so the tile stays as narrow as its neighbours; the aria-label says it in full */
   if (ms.status === "setup_required" || !ms.item) value = T("Setup required");
   else if (ms.status === "unavailable") value = T("Unavailable");
   else if (ms.status === "due" || ms.status === "overdue") value = msLeft(ms, deps);
-  else if (msHas(ms.remaining_km)) { value = T("{0} km", deps.fmtNum(ms.remaining_km, 0)); if (msHas(ms.remaining_days)) { sub = "· " + T("{0} d", ms.remaining_days); spoken = msDays(ms.remaining_days) + " " + T("remaining"); } }
+  else if (msHas(ms.remaining_km)) { value = U.t("{0} km", deps.fmtNum(msFar(ms.remaining_km, U), 0)); if (msHas(ms.remaining_days)) { sub = "· " + T("{0} d", ms.remaining_days); spoken = msDays(ms.remaining_days) + " " + T("remaining"); } }
   else { value = msDays(ms.remaining_days); if (ms.time_only && ms.due_date) sub = deps.fmtDate(ms.due_date); }
   const tone = MS_TONE[ms.status] || "", att = ms.attention > 0;
   const label = T("Next service") + (att ? " · " + T("{0} more need attention", ms.attention) : "");
@@ -8970,22 +9063,23 @@ function maintenanceTile(ms, deps) {
 /* ── The Service Timeline: one compact summary and the service groups, the same markup and styles in the card's sheet and in
    the Control Center's Maintenance workspace (through __DEEPAL_COMPANION_UI.maintenance). The backend decides which items
    share a deadline (service_groups in maintenance.py), their order and every figure; this only words and places them.
-   d: { t, num(n), date(iso), icon(name, class), itemIcon(id), chip(status) optional, pick: true when an item opens its editor }. */
+   d: { t, num(n), date(iso), icon(name, class), itemIcon(id), chip(status) optional, pick: true when an item opens its editor,
+   U: the car's units (haUnits; km when absent) and then t is U.t }. */
 const MV_STATUS = { ...MS_STATUS, ok: "On track" };
 const mvPill = (status, d) => KIT.pill(d.t(MV_STATUS[status] || status), { tone: MS_TONE[status] || (status === "ok" ? "ok" : ""), tag: "span" });
 const mvChip = (status, d) => `<span class="mv-chip" data-tone="${MS_TONE[status] || (status === "ok" ? "ok" : "off")}">${esc(d.t(MV_STATUS[status] || status))}</span>`;
 function mvDays(n, d) { return n < 0 ? d.t(n === -1 ? "{0} day overdue" : "{0} days overdue", d.num(-n)) : d.t(n === 1 ? "{0} day remaining" : "{0} days remaining", d.num(n)); }
-function mvKm(n, d) { return n < 0 ? d.t("{0} km overdue", d.num(-n)) : d.t("{0} km remaining", d.num(n)); }
+function mvKm(n, d) { return n < 0 ? d.t("{0} km overdue", d.num(msFar(-n, d.U))) : d.t("{0} km remaining", d.num(msFar(n, d.U))); }
 /* One deadline as a ring: what is left of its interval. The share, the status and the figure all come from the backend; a
    figure that is not known leaves the ring empty and is never shown as 0. */
 function mvRing(ms, d, days) {
   const left = days ? ms.remaining_days : ms.remaining_km, used = days ? ms.days_used : ms.km_used, known = msHas(left), late = known && left < 0;
   const tone = MS_TONE[(days ? ms.days_status : ms.km_status) || (late ? "overdue" : left === 0 ? "due" : "ok")] || (days ? "service" : "ok");
-  const at = days ? d.date(ms.due_date) : msHas(ms.due_km) ? d.t("at {0} km", d.num(ms.due_km)) : "";
+  const at = days ? d.date(ms.due_date) : msHas(ms.due_km) ? d.t("at {0} km", d.num(msFar(ms.due_km, d.U))) : "";
   const say = !known ? d.t("Mileage unavailable") : days ? mvDays(left, d) : mvKm(left, d);
   const word = days && left === 0, unit = days ? (Math.abs(left) === 1 ? (late ? "day overdue" : "day left") : late ? "days overdue" : "days left") : late ? "km overdue" : "km left";
   const ring = KIT.ring({ n: 44, size: 150, tone, off: !known, to: late ? 1 : known && msHas(used) ? Math.max(left > 0 ? 1 / 44 : 0, 1 - used) : 0, word,
-    value: !known ? "\u2014" : word ? d.t("Today") : d.num(Math.abs(left)), sub: !known ? d.t("no reading") : word ? "" : d.t(unit), label: [say, at].filter(Boolean).join(", ") });
+    value: !known ? "\u2014" : word ? d.t("Today") : d.num(days ? Math.abs(left) : msFar(Math.abs(left), d.U)), sub: !known ? d.t("no reading") : word ? "" : d.t(unit), label: [say, at].filter(Boolean).join(", ") });
   return `<div data-meter="${days ? "time" : "distance"}"${late ? ' data-tone="bad"' : ""}>${ring}${at ? `<p class="dk-note" data-center aria-hidden="true">${esc(at)}</p>` : ""}</div>`;
 }
 function maintenanceSummary(ms, d) {
@@ -9005,7 +9099,7 @@ function maintenanceGroups(groups, items, d, open = new Map()) {
   const byId = new Map((items || []).map((x) => [x.id, x])), name = (id) => d.t(byId.get(id)?.name || id);
   return `<div class="mv-groups dk-list">${groups.map((g) => {
     const n = g.items.length, setup = g.key === "setup", tone = MS_TONE[g.status] || (g.status === "ok" ? "" : "off"), count = d.t(n === 1 ? "{0} item" : "{0} items", d.num(n));
-    const title = setup ? d.t("Setup required") : g.time_only ? (n === 1 ? name(g.items[0]) : d.t("Time-based service")) : msHas(g.due_km) ? d.t("{0} km service", d.num(g.due_km)) : d.t("Scheduled service");
+    const title = setup ? d.t("Setup required") : g.time_only ? (n === 1 ? name(g.items[0]) : d.t("Time-based service")) : msHas(g.due_km) ? d.t("{0} km service", d.num(msFar(g.due_km, d.U))) : d.t("Scheduled service");
     const sub = [g.due_date ? d.date(g.due_date) : "", count].filter(Boolean).join(" · ");
     const row = (id) => { const inner = `${d.itemIcon(id)}<span>${esc(name(id))}</span>`; return d.pick ? `<button type="button" class="mv-item" data-item="${esc(id)}">${inner}${d.icon("chevron", "mv-go")}</button>` : `<div class="mv-item">${inner}</div>`; };
     return `<details class="mv-g" data-mg="${esc(g.key)}" data-tone="${tone}"${open.get(g.key) ? " open" : ""}><summary><i class="mv-dot" aria-hidden="true"></i><span class="mv-gt"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${tone && !setup ? mvChip(g.status, d) : ""}${KIT.chev(true)}</summary><div class="mv-items">${g.items.map(row).join("")}</div></details>`;
@@ -9036,7 +9130,7 @@ const MV_ITEM_ICONS = [[/oil/, "drop"], [/filter/, "fan"], [/spark|hv_|battery|e
 function maintenanceSheetPaint(box, ms, deps, write) {
   const live = box._html && box._first && box.firstElementChild === box._first && box.querySelector(".mv-groups");
   const seen = live ? maintenanceOpen(box, new Map()) : new Map();
-  const d = { t: T, num: (n) => deps.fmtNum(n, 0), date: deps.fmtLong, icon: (n, c) => ico(MV_ICONS[n], c), itemIcon: (id) => ico((MV_ITEM_ICONS.find(([re]) => re.test(id)) || [0, "wrench"])[1]) };
+  const U = deps.U || haUnits(null), d = { t: U.t, U, num: (n) => deps.fmtNum(n, 0), date: deps.fmtLong, icon: (n, c) => ico(MV_ICONS[n], c), itemIcon: (id) => ico((MV_ITEM_ICONS.find(([re]) => re.test(id)) || [0, "wrench"])[1]) };
   /* the card only reads: every button is a link to the place in the Control Center that does it */
   const go = (kind, text, quiet) => `<a class="dk-go"${quiet ? " data-quiet" : ""} href="/deepal-companion#${kind}"><span>${esc(T(text))}</span></a>`;
   const off = !ms || ms.status === "disabled", ready = !off && ms.item && ms.status !== "setup_required", open = go("maintenance", "Open Maintenance page", true);
@@ -10128,11 +10222,6 @@ function tripsPlace(order) {
  * Every text here is translated once, by T. data-ha-name keeps the card's text watcher out, which would translate the name of a
  * zone ("Home") or a word of a translation again. */
 const tripKnown = (v) => typeof v === "number" && Number.isFinite(v);
-/* The card counts in the unit of the car's own odometer; without one, in the unit of Home Assistant. */
-function tripUnits(hass, unit) {
-  const miles = unit ? /^mi/i.test(unit) : hass?.config?.unit_system?.length === "mi";
-  return miles ? { d: "mi", v: "mph", per: "100 mi", k: 0.621371192 } : { d: "km", v: "km/h", per: "100 km", k: 1 };
-}
 /* whole calendar days between two days, and the day n days after one */
 const tripDays = (from, to) => Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 864e5);
 const tripShift = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
@@ -10140,13 +10229,13 @@ const tripShift = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e
 const tripMonth = (iso, n = 0) => new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1 + n, 1)).toISOString().slice(0, 10);
 const tripLower = (text) => (text ? text.charAt(0).toLowerCase() + text.slice(1) : "");
 function tripText(hass, unit) {
-  const F = haFmt(hass), U = tripUnits(hass, unit), dash = "—";
+  const F = haFmt(hass), U = haUnits(hass, unit), dash = "—";
   /* a calendar day has no time zone: its weekday is read at noon UTC, through the same shared formatter */
   const Fday = haFmt({ ...hass, locale: { ...(hass?.locale || {}), time_zone: "UTC" } }), noon = (iso) => Date.parse(iso + "T12:00:00Z");
   const x = {
     F, U,
     dist(km) { if (!tripKnown(km)) return dash; const v = km * U.k; return F.num(v, v < 100 ? 1 : 0, 0) + "\u00a0" + U.d; },
-    speed: (kmh) => (tripKnown(kmh) ? F.num(kmh * U.k, 0) + " " + T(U.v) : dash),
+    speed: (kmh) => (tripKnown(kmh) ? F.num(kmh * U.k, 0) + " " + U.t("km/h") : dash),
     use: (per100, name) => (tripKnown(per100) ? "≈ " + F.num(per100 / U.k, 1) + " " + name + "/" + U.per : dash),
     span(seconds) {
       if (!tripKnown(seconds) || seconds < 0) return dash;
@@ -10466,7 +10555,7 @@ class CompanionTrips {
     }
     if (this.d.canSettings?.()) rows.push(KIT.row({ icon: ico("sliders"), title: T("Map and trips settings"), tag: "button", end: KIT.chev(), attrs: { "data-tr": "settings" } }));
     const fix = m.mapped ? locFix(m) : T(m.home ? "Map shows your home zone" : m.status === "none" ? "Choose a location entity" : "Location not available"), note = fix ? this.middle(fix) : "";
-    return { map: m.mapped || m.home ? {} : null, rows: note + KIT.list(rows) + (this.error ? this.fault(this.error) : t && !t.available ? this.middle(T("The car does not report its kilometres, so there are no trips.")) : "") };
+    return { map: m.mapped || m.home ? {} : null, rows: note + KIT.list(rows) + (this.error ? this.fault(this.error) : t && !t.available ? this.middle(x.U.t("The car does not report its kilometres, so there are no trips.")) : "") };
   }
 
   dayParts(m, x, week) {
@@ -10478,7 +10567,7 @@ class CompanionTrips {
     const settings = this.settings(week);
     if (w.error) return { top, map: null, rows: this.fault(w.error) + settings };
     if (!list) return { top, map: null, rows: this.wait() };
-    if (!list.available) return { map: null, rows: this.middle(T("The car does not report its kilometres, so there are no trips.")) };
+    if (!list.available) return { map: null, rows: this.middle(x.U.t("The car does not report its kilometres, so there are no trips.")) };
     if (pick) return { top, map: null, rows: this.days(x, list) + settings };
     if (week) return { top, map: null, rows: this.week(x, list, first, today) + settings };
     const tone = (i) => TRIP_TONES[i % TRIP_TONES.length], waiting = list.rows.some((r) => r.has_line && !w.lines.has(r.id));
@@ -10512,7 +10601,7 @@ class CompanionTrips {
     const rows = list.rows.filter((trip) => x.dayOf(trip) === sel);
     return `<div class="dk-card"><div class="tr-bars" role="group" aria-label="${esc(T("Distance per day"))}">${bars}</div></div>` + KIT.label(x.weekday(sel, true), rows.length ? KIT.value(x.dist(of(sel).km)) : "")
       + (rows.length ? KIT.list(rows.map((trip) => this.openRow(trip, x, "--cp-accent"))) : this.middle(T("No trips on this day")))
-      + this.middle(T("Without a position only time, distance and use are kept. A line on the map needs a position."));
+      + this.middle(x.U.t("Without a position only time, distance and use are kept. A line on the map needs a position."));
   }
 
   /* The one switch. Only an administrator sees it, and only for a car whose own integration can report a place. */

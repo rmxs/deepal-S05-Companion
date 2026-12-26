@@ -102,7 +102,7 @@ Every command that asks first (lock, unlock, windows, trunk, climate, lights, ho
    - **Session energy meter** — select the charger’s session energy sensor.
    - **Charger power** — select the charger’s power sensor.
 7. Select the matching entity if the source needs one.
-8. Set charging efficiency when using battery estimates. The field is also shown for free profiles, because it still sets the estimated kWh of those charges.
+8. Set charging efficiency when using battery estimates. The field is also shown for free profiles, because it still sets the estimated kWh of those charges. When you have entered the receipt kWh of at least three charges (5 kWh or more each), Companion shows the efficiency they give under the field, with a button such as **Use 84%**. It changes only later charges, and only when you tap it.
 9. Choose **Save profiles**.
 
 Each location can use a different charger sensor. Energy sensors use Wh or kWh; power sensors use W or kW. Choose a total or session energy meter rather than a daily energy meter.
@@ -137,7 +137,7 @@ While the car is charging you can change the location right away: tap the locati
 5. Enter a price per kWh, measured energy, total paid or free charging as appropriate.
 6. Save the charge.
 
-You can enter a one-off payment without creating a location. Entering **Total paid** automatically selects **Manual charge (no profile)** and clears the free-charging selection. A total payment overrides the calculated amount. **Not priced** means a price has not been assigned; **Free charging** means zero cost. Changing a location’s tariff does not reprice charges already assigned to it.
+You can enter a one-off payment without creating a location. Entering **Total paid** keeps the charging profile you chose and clears the free-charging selection; without a profile the charge becomes a **Manual charge (no profile)**. A total payment overrides the calculated amount. **Not priced** means a price has not been assigned; **Free charging** means zero cost. Changing a location’s tariff does not reprice charges already assigned to it.
 
 If a **Charging detected** reminder appears on the card, select a profile and assign it, open charging costs, or dismiss it until the next charge. Assigning the cost in Charging Sessions clears the reminder too. Enable **Card & appearance → Advanced → Charging records → Charging reminder** to show these reminders. **Charging costs** controls the separate cost block. Either block can stay off while the other is on; your saved sessions and costs are kept.
 
@@ -208,11 +208,11 @@ Detected refuellings are estimates. The first time detection is set up, the last
 5. Check **Low** and **High** for the charging-current range.
 6. Close the popup using its X button or Escape.
 
-Curves use amps over time and fit the recorded charging interval. Dots mark changed readings. Battery percentages appear below the time axis when battery readings are available. The final zero reading marks the charging stop; Low/High describe the active charging current.
+Curves use amps over time and fit the recorded charging interval. Tap, drag or use the arrow keys to mark a reading. Battery percentages appear below the time axis when battery readings are available. The final zero reading marks the charging stop; Low/High describe the active charging current.
 
 To display the current charge on the main card, enable **Card & appearance → Advanced → Charging records → Charging curve**. It appears while charging. Saved curves remain available from each archived charge when readings were captured or imported.
 
-The curve is a step line: each reported current is held until the next change, so nothing is drawn between readings the car never sent. Changes smaller than 0.2 A are not drawn. Dots mark the moments the charging current changed. A stretch with no battery progress for longer than **Card & appearance → Advanced → Charging records → A stop longer than this starts a new charge (min)** is joined by a lighter grey line; hover or touch it to see that data is missing, and when it started and ended. Turn this off with **Highlight Missing Data**. While the car charges, the line continues from the last dot to the current time and battery level, so a steady current still shows progress. If the car reports nothing new, the line is refreshed every few minutes (**Card & appearance → Advanced → Charging records → Refresh the charging curve every (min)**, default 5).
+The curve is a step line: each reported current is held until the next change, so nothing is drawn between readings the car never sent. Changes smaller than 0.2 A are not drawn. A stretch with no battery progress for longer than **Card & appearance → Advanced → Charging records → A stop longer than this starts a new charge (min)** is joined by a lighter grey line; hover or touch it to see that data is missing, and when it started and ended. Turn this off with **Highlight Missing Data**. While the car charges, the line continues from the last reading to the current time and battery level, so a steady current still shows progress. If the car reports nothing new, the line is refreshed every few minutes (**Card & appearance → Advanced → Charging records → Refresh the charging curve every (min)**, default 5).
 
 ### Correct or delete a charge (administrators)
 
@@ -313,6 +313,12 @@ Tap a number tile on the card, such as **Odometer**, **Fuel**, **Inside** or **H
 3. Read the figures under the chart: **Efficiency** (your real range compared with the car’s figure), **Per 1% battery** (real kilometres per 1 % of battery) and **Per 100 km** (battery energy in kWh, plus petrol in litres on hybrids). Once there is enough data, bars show the real range by outside temperature.
 
 The car’s own range is only the battery level times a fixed factor, so Companion works out the real range from the kilometres you drove and the battery you used. Short trips count. Trips with the engine running, trips that end below 15 % battery and trips with charging in the middle are left out, so a few days of driving are needed before the figures settle.
+
+### Miles instead of kilometres
+
+There is nothing to switch on. Companion looks at the unit your **odometer** has in Home Assistant: with `mi`, every distance is in miles, speeds are in mph, energy and petrol use are per 100 mi, the cost is per mile, and maintenance follows the official service schedule of the United Kingdom. With `km`, nothing changes.
+
+To change the unit, open the odometer in Home Assistant, choose the gear, and set **Unit of measurement** to `mi`. That is the only one to change: the ranges, the limit of the **Low fuel** alert and the full-tank range in the settings follow the odometer, even when their own sensors still report kilometres. A sensor that already reports miles is not converted again. You can go back to `km` in the same way; nothing you saved is changed.
 
 ## 18. Check that everything works
 

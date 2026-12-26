@@ -5,7 +5,7 @@ const assert = require("assert"), fs = require("fs"), path = require("path");
 (async () => {
   const code = fs.readFileSync(path.resolve(__dirname, "../source/ui/formatters.js"), "utf8");
   const lib = await import("data:text/javascript;base64," + Buffer.from(
-    code + "\nexport { haDateOnly, haDateLabel, haClock, haDayIso, haNumberLocale, haNumber, haMoney, haFmt, haDisplayZone };\n").toString("base64"));
+    code + "\nexport { haDateOnly, haDateLabel, haClock, haDayIso, haNumberLocale, haNumber, haMoney, haFmt, haDisplayZone, haUnits, MILE_WORDS };\n").toString("base64"));
   const hass = (language, { date = "language", time = "language", number = "language", currency = "EUR", tz = "Europe/Athens" } = {}) => ({
     locale: { language, date_format: date, time_format: time, number_format: number },
     config: { currency, time_zone: tz },
@@ -187,5 +187,18 @@ const assert = require("assert"), fs = require("fs"), path = require("path");
   const week = (first_weekday, language = "en-US") => { const f = lib.haFmt({ locale: { language, first_weekday }, config: {} }); return [0, 5, 6].map((d) => f.weekOffset(d)).join(); };
   assert.deepStrictEqual(["monday", "sunday", "saturday", undefined, "unknown"].map((d) => week(d)), ["0,5,6", "1,6,0", "2,0,1", "0,5,6", "0,5,6"], "a named first day");
   assert.deepStrictEqual([week("language", "en-US"), week("language", "el"), week("language", "de")], ["1,6,0", "0,5,6", "0,5,6"], "the first day of the language");
+  /* The car's own unit: a km car reads exactly the plain translation, a miles car never reads a kilometre. */
+  globalThis.T = (text, ...a) => a.length ? text.replace(/\{(\d+)\}/g, (m, i) => a[i] ?? "") : text;
+  globalThis.I18N = { miles: null };
+  const metric = { config: { unit_system: { length: "km" } } }, imperial = { config: { unit_system: { length: "mi" } } };
+  const km = lib.haUnits(imperial, "km"), mi = lib.haUnits(metric, "mi");
+  assert.deepStrictEqual([km.miles, km.d, km.v, km.per, km.k, km.t("Due at {0} km", 5), km.t("Every how many kilometres")], [false, "km", "km/h", "100 km", 1, "Due at 5 km", "Every how many kilometres"], "a km car stays as it was, also in a miles home");
+  assert.deepStrictEqual([mi.miles, mi.d, mi.v, mi.per, mi.k], [true, "mi", "mph", "100 mi", 0.621371192]);
+  assert.deepStrictEqual([mi.t("Due at {0} km", "5 km"), mi.t("km/h"), mi.t("Every how many kilometres"), mi.t("Kmh")], ["Due at 5 km mi", "mph", "Every how many miles", "Kmh"], "the sentence changes, an argument never");
+  assert.deepStrictEqual([mi.from("km") * 100, mi.from("mi"), mi.from("miles"), mi.from(""), mi.from(undefined), mi.from("m"), km.from("km"), km.from(undefined), Math.round(km.from("mi") * 100)], [62.1371192, 1, 1, 1, 1, 1, 1, 1, 161], "another sensor's distance in the unit of the car, never converted twice");
+  assert.deepStrictEqual([lib.haUnits(imperial).d, lib.haUnits(metric).d, lib.haUnits(null).d, lib.haUnits(metric, "miles").d], ["mi", "km", "km", "mi"], "without an odometer the Home Assistant unit system decides");
+  globalThis.I18N = { miles: { "Mileage": "Μίλια" } }; globalThis.T = (text) => ({ "Mileage": "Χιλιόμετρα", "km/h": "km/ώ." })[text] || text;
+  assert.deepStrictEqual([lib.haUnits(metric, "mi").t("Mileage"), lib.haUnits(metric, "mi").t("km/h"), lib.haUnits(metric, "km").t("Mileage")], ["Μίλια", "mph", "Χιλιόμετρα"], "a language brings its own words");
+  assert.strictEqual(Math.round(940 * mi.k), 584, "the full tank of the hybrid in miles");
   console.log("PASS: Home Assistant date, number and currency formatting (including HA number format and date/time compliance)");
 })().catch((error) => { console.error(error); process.exit(1); });

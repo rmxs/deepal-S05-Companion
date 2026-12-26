@@ -21,6 +21,7 @@ const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 let failed = false;
 
 // Load the dictionaries the same way the language audit does: the file sets window.__DEEPAL_COMPANION_LANGS[code].dict.
+const mileTables = {};
 function loadDicts() {
   const out = {};
   for (const code of CODES) {
@@ -28,6 +29,7 @@ function loadDicts() {
     vm.createContext(ctx);
     vm.runInContext(fs.readFileSync(path.join(LANG_DIR, code + ".js"), "utf8"), ctx, { filename: code + ".js" });
     out[code] = ctx.window.__DEEPAL_COMPANION_LANGS[code].dict;
+    mileTables[code] = ctx.window.__DEEPAL_COMPANION_LANGS[code].miles || {};
   }
   return out;
 }
@@ -60,13 +62,36 @@ for (const [key, value] of Object.entries(dicts.el)) {
   failed = true; console.log(`FAIL unit: el ${JSON.stringify(key)} mixes unit words: ${JSON.stringify(value)}`);
 }
 
+// 1c) A car that counts miles (haUnits in source/ui/formatters.js): "km" becomes "mi" by itself, a sentence with the word needs its own
+//     wording in `miles`. The four tables have the same keys, and after both steps no kilometre is left in any text still in use.
+const KM_WORD = /kilomet|kilóm|quilom|χιλιομ|χιλιόμ|κιλομετ|chilom|contachil|(?<![\p{L}\p{N}_])km(?![\p{L}\p{N}_])/iu;
+const formatters = fs.readFileSync(path.join(SOURCE, "ui", "formatters.js"), "utf8");
+const inMiles = vm.runInNewContext(`(${/function inMiles\(text\) \{[\s\S]*?\n\}/.exec(formatters)[0]})`);
+const mileWords = vm.runInNewContext(`(${/const MILE_WORDS = (\{[\s\S]*?\n\});/.exec(formatters)[1]})`);
+const mileKeys = new Set(CODES.flatMap((code) => Object.keys(mileTables[code]))), mileFailures = [];
+/* Never shown on a miles car: old keys no page reads any more, and the notes of the European schedule (a miles car follows the UK one). */
+const KM_ONLY = new Set(["Total mileage", "Due mileage", "Remaining kilometres", "Custom mileage interval (km)", "Mileage source", "Fuel mileage", "Fuel mileage sensor", "Fuel mileage at service", "Next due mileage",
+  "Enter a valid mileage", "Enter a valid kilometres", "Show Odometer", "Current mileage", "Total odometer", "Odometer, fuel, charging, etc.",
+  "Worked out from the kilometres you drove and the battery used on {0} days. The car's own figure is the battery level times a fixed factor."]);
+for (const code of CODES) {
+  for (const key of [...mileKeys, ...Object.keys(mileWords)]) if (!has(mileTables[code], key)) mileFailures.push(`${code} has no miles wording for ${JSON.stringify(key)}`);
+  for (const key of Object.keys(mileTables[code])) if (!has(dicts[code], key)) mileFailures.push(`${code}: ${JSON.stringify(key)} is not in the dictionary`);
+  for (const key of Object.keys(dicts[code])) {
+    const text = mileTables[code][key] ?? inMiles(dicts[code][key]);
+    if (KM_WORD.test(text) && !KM_ONLY.has(key)) mileFailures.push(`${code} ${JSON.stringify(key)} still reads ${JSON.stringify(text)}`);
+  }
+}
+for (const key of union) if (KM_WORD.test(mileWords[key] ?? inMiles(key)) && !KM_ONLY.has(key)) mileFailures.push(`en ${JSON.stringify(key)} still names a kilometre`);
+if (mileFailures.length) { failed = true; for (const text of new Set(mileFailures)) console.log("FAIL miles: " + text); }
+else console.log(`PASS miles: ${mileKeys.size} sentences have their own wording in 4 languages; no other text names a kilometre on a miles car`);
+
 // 2) Literal keys used in code and missing from every dictionary
 const files = [
   ...fs.readdirSync(SOURCE).filter((f) => f.endsWith(".js")).map((f) => path.join(SOURCE, f)),
   ...fs.readdirSync(FRONT).filter((f) => f.endsWith(".js")).map((f) => path.join(FRONT, f)),
 ];
 // T('..') / T("..") / this.t(..) / panel.t(..) where the literal is the whole argument (followed by , or )).
-const CALL = /(?<![\w$.])(?:T|this\.t|panel\.t)\(\s*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)')(?=\s*[,)])/g;
+const CALL = /(?<![\w$.])(?:T|this\.t|panel\.t|(?:[\w$]+\.)?U\.t|this\._(?:range|car)Units\(\)\.t)\(\s*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)')(?=\s*[,)])/g;
 const unescape = (raw) => raw.replace(/\\(.)/g, (m, c) => ({ n: "\n", t: "\t" })[c] ?? c);
 const firstSeen = new Map();
 for (const file of files) {

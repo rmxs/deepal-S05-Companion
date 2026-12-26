@@ -1,6 +1,6 @@
 # Feature showcase images
 
-Banners are 1920 × 1080 WebP files in `docs/images/`, generated from the built 2.1.4 frontend (revision `20261224-03`) with synthetic data. All of them were remade for 2.1.4. Every screen in them is taken at the size of a phone (390 × 844).
+Banners are 1920 × 1080 WebP files in `docs/images/`, generated from the built 2.1.4 frontend (revision `20261224-03`) with synthetic data. All of them were remade for 2.1.4; `header.webp` was made again for 2.1.5. Every screen in them is taken at the size of a phone (390 × 844).
 
 ## Rebuild
 

@@ -72,7 +72,16 @@ const styles=`
 `;
 
 export async function mountMaintenance(panel,stage,options={}){
-  const t=(...args)=>panel.t(...args);
+  /* The car's units: the unit the backend counted with, before the first answer the odometer's. Deadlines, services and
+     intervals are stored in km; on a car that counts miles they are shown and typed in whole miles. */
+  const carUnits=()=>window.__DEEPAL_COMPANION_UI.carUnits(panel._hass,panel.config);
+  let U=carUnits();
+  const t=(...args)=>U.miles?U.t(...args):panel.t(...args);
+  const far=n=>U.miles&&typeof n==='number'?Math.round(n*U.k):n; /* km -> shown */
+  const farNow=()=>U.miles?Math.floor(data.mileage*U.k+1e-3):Math.floor(data.mileage); /* the odometer never rounds up */
+  /* shown -> km; a figure that was not changed keeps the exact km it came from, and a text that is no whole number goes as typed */
+  const near=(value,was)=>!U.miles||value===''||value==null||!Number.isInteger(Number(value))?value:typeof was==='number'&&far(was)===Number(value)?was:Math.round(Number(value)/U.k);
+  const adopt=fresh=>{data=fresh;U=fresh?.unit?window.__DEEPAL_COMPANION_UI.units(panel._hass,fresh.unit):carUnits();};
   const host=document.createElement('div');host.className='mt';host.innerHTML='<style>'+window.__DEEPAL_COMPANION_UI.maintenance.css()+styles+'</style><div class="mt-root"></div>';stage.append(host);
   const root=host.querySelector('.mt-root'),owner={...panel.selected},admin=!!panel._hass?.user?.is_admin,embedded=!!options.embedded;
   let dead=false,data=null,busy=false,again=false,unsub=null,timer=null,note='',flash='',historyExtra=[],generation=0,lastSig=null,coalesce=null;
@@ -82,7 +91,8 @@ export async function mountMaintenance(panel,stage,options={}){
   const ui=window.__DEEPAL_COMPANION_UI,K=ui.kit,line=ui.maintenance,localeOf=()=>ui?.numberLocale?ui.numberLocale(panel._hass):panel._hass?.locale?.language||undefined;
   let nf=null,nfKey=null;
   const nfNow=()=>{const key=String(localeOf()??'');if(key!==nfKey){nfKey=key;nf=new Intl.NumberFormat(key||undefined,{maximumFractionDigits:1});}return nf;};
-  const num=n=>has(n)?nfNow().format(n):'–',km=n=>has(n)?t('{0} km',nfNow().format(n)):'–';
+  const num=n=>has(n)?nfNow().format(n):'–',km=n=>has(n)?t('{0} km',nfNow().format(far(n))):'–';
+  const kmNow=()=>U.miles?t('{0} km',nfNow().format(farNow())):km(data.mileage);
   const days=n=>!has(n)?'–':t(Math.abs(n)===1?'{0} day':'{0} days',nfNow().format(n));
   const count=n=>t(n===1?'{0} item':'{0} items',nfNow().format(n));
   /* A service date is a calendar day: it never shifts through a time zone, and follows the Home Assistant date format. */
@@ -94,7 +104,7 @@ export async function mountMaintenance(panel,stage,options={}){
   const say=(text,tone,role)=>text?'<div class="mt-say">'+K.box(text,{icon:icon(tone==='ok'?'mdi:check-circle-outline':'mdi:alert-circle-outline'),tone,attrs:{role}})+'</div>':'';
   /* a date in the Home Assistant format with the native field over it, and a whole number in a tile; both keep the plain machine value */
   const day=({label,name,value,attrs={},off=false})=>K.time({type:'date',icon:icon('mdi:calendar-month-outline'),label,name,text:value?date(value):t('Choose'),value:value||'',disabled:off,attrs:{max:data.today,...attrs}});
-  const distance=({label,name,value,attrs={},off=false})=>'<label class="dk-tile num"><small>'+icon('mdi:speedometer')+escape(label)+'</small><span><input'+K.attrs({type:'number',inputmode:'numeric',min:0,step:1,value:String(value??''),placeholder:'\u2013',disabled:off,'aria-label':name||null,...attrs})+'><i>km</i></span></label>';
+  const distance=({label,name,value,attrs={},off=false})=>'<label class="dk-tile num"><small>'+icon('mdi:speedometer')+escape(label)+'</small><span><input'+K.attrs({type:'number',inputmode:'numeric',min:0,step:1,value:String(value??''),placeholder:'\u2013',disabled:off,'aria-label':name||null,...attrs})+'><i>'+U.d+'</i></span></label>';
   const field=(label,sub,attrs,unit='')=>'<label class="dk-row"><span class="dk-x">'+escape(label)+(sub?'<small>'+escape(sub)+'</small>':'')+'</span><input class="dk-in"'+K.attrs(attrs)+'>'+(unit?'<span class="unit">'+escape(unit)+'</span>':'')+'</label>';
   const opt=(value,label,sel)=>'<option value="'+escape(value)+'"'+(sel?' selected':'')+'>'+escape(label)+'</option>';
   const dis=admin?'':' disabled';
@@ -105,19 +115,19 @@ export async function mountMaintenance(panel,stage,options={}){
   const kinds=(x,name=KIND_NAME)=>(x.kinds||[]).map(k=>t(name[k]||k)).join(' · ');
   /* the shared Service Timeline (source/companion-info-tiles.js): the same markup as the vehicle card's Maintenance sheet */
   const GLYPH={alert:'mdi:alert-circle-outline',chevron:'mdi:chevron-right',wrench:'mdi:wrench-outline'};
-  const look={t,num,date:iso=>ui.dateOnly(iso,panel._hass,true)||date(iso),pick:true,icon:(name,cls)=>icon(GLYPH[name]).replace('<ha-icon','<ha-icon class="'+(cls||'')+'"'),itemIcon:id=>icon(itemIcon(id))};
+  const look={t,num,get U(){return U;},date:iso=>ui.dateOnly(iso,panel._hass,true)||date(iso),pick:true,icon:(name,cls)=>icon(GLYPH[name]).replace('<ha-icon','<ha-icon class="'+(cls||'')+'"'),itemIcon:id=>icon(itemIcon(id))};
   const opened=new Map(); /* what the reader opened or closed in the timeline, kept while this workspace is open */
 
   async function call(op,payload){
     busy=true;note='';const mine=++generation;
-    try{const fresh=await panel.request(op,payload||{},owner);if(!dead&&mine===generation){generation++;data=fresh;}return true;}
+    try{const fresh=await panel.request(op,payload||{},owner);if(!dead&&mine===generation){generation++;adopt(fresh);}return true;}
     catch(error){if(!dead&&mine===generation)note=String(error?.message||error||t('The request could not be completed'));return false;}
     finally{busy=false;}
   }
   async function load(){
     if(busy){again=true;return;}busy=true;
     const mine=++generation;
-    try{const fresh=await panel.request('maintenance_get',{},owner);if(!dead&&mine===generation){data=fresh;note='';}}
+    try{const fresh=await panel.request('maintenance_get',{},owner);if(!dead&&mine===generation){adopt(fresh);note='';}}
     catch(error){if(!dead&&mine===generation)note=String(error?.message||error);}
     finally{busy=false;if(!dead&&mine===generation)draw();}
     if(!dead&&again&&!busy){again=false;load();}
@@ -130,7 +140,7 @@ export async function mountMaintenance(panel,stage,options={}){
     const hero=ready?line.summary(s,look):line.empty(s,look,{record,fresh:K.go(t('It is new, none has been done'),{quiet:true,attrs:{'data-act':'fresh'}}),list:K.go(t('Open the schedule'),{attrs:{'data-act':'schedule'}}),note:admin?'':t('Only an administrator can change maintenance.')});
     const last=(data.history||[])[0];
     const rows=K.list([K.row({tag:'button',icon:icon('mdi:history'),tone:'service',title:t('Last service'),sub:last?[date(last.date),has(last.km)?km(last.km):'',count((last.items||[]).length),has(last.cost)?money(last.cost,last.currency||data.currency):''].filter(Boolean).join(' \u00b7 '):t('Not recorded yet'),end:K.chev(),attrs:{'data-act':'history','data-recent':true}}),
-      K.row({icon:icon('mdi:speedometer'),tone:'service',title:t('Mileage now'),sub:has(data.mileage)?'':t('Mileage unavailable'),end:has(data.mileage)?K.value(km(data.mileage),{strong:true}):'',attrs:{'data-mileage':true}})]);
+      K.row({icon:icon('mdi:speedometer'),tone:'service',title:t('Mileage now'),sub:has(data.mileage)?'':t('Mileage unavailable'),end:has(data.mileage)?K.value(kmNow(),{strong:true}):'',attrs:{'data-mileage':true}})]);
     return `<div class="dk ov">${hero}${ready||last?`<div class="dk" data-side>${rows}${ready?record:''}</div>`:''}${timeline()}</div>`;
   }
   const itemIcon=id=>ITEM_ICON[id]||CAT_ICON[itemOf(id)?.category]||'mdi:wrench-outline';
@@ -175,8 +185,8 @@ export async function mountMaintenance(panel,stage,options={}){
     const base=`<div data-baseline>${K.label(t('Vehicle baseline'))}${K.list([
       K.pick({icon:icon('mdi:car-info'),tone:'service',title:t('Vehicle history'),options:[['',t('Not set')],['new',t('New vehicle, no previous service')],['serviced',t('Vehicle with previous service')]],value:f.mode,shown:f.mode==='new'?t('New vehicle'):served?t('Serviced before'):t('Not set'),attrs:{'data-s':'mode'},disabled:off}),
       K.pick({icon:icon('mdi:road-variant'),tone:'service',title:t('Driving conditions'),options:[['normal',t('Normal')],...(data.severe_available===false?[]:[['severe',t('Severe')]])],value:f.driving,attrs:{'data-s':'driving'},disabled:off})])}
-      ${f.mode?`${K.label(served?t('Last service'):t('Purchase or delivery'))}<div class="dk-two">${day({label:t('Date'),name:served?t('Last service date'):t('Purchase or delivery date'),value:f.date,attrs:{'data-s':'date'},off})}${distance({label:t('Mileage'),name:served?t('Mileage at last service'):t('Mileage at delivery'),value:f.km,attrs:{'data-s':'km'},off})}</div>
-      ${admin&&has(data.mileage)?`<div class="dk-lab"><span>${escape(t('Mileage now')+': '+km(data.mileage))}</span>${link(t('Use'),{'data-act':'use-km','aria-label':t('Use current mileage')})}</div>`:''}`:''}
+      ${f.mode?`${K.label(served?t('Last service'):t('Purchase or delivery'))}<div class="dk-two">${day({label:t('Date'),name:served?t('Last service date'):t('Purchase or delivery date'),value:f.date,attrs:{'data-s':'date'},off})}${distance({label:t('Mileage'),name:served?t('Mileage at last service'):t('Mileage at delivery'),value:far(f.km),attrs:{'data-s':'km'},off})}</div>
+      ${admin&&has(data.mileage)?`<div class="dk-lab"><span>${escape(t('Mileage now')+': '+kmNow())}</span>${link(t('Use'),{'data-act':'use-km','aria-label':t('Use current mileage')})}</div>`:''}`:''}
       ${served?K.label(t('Maintenance items actually completed'))+`<div class="dk-list ilist">${all.map(i=>`<div class="pick${f.completed.includes(i.id)?' on':''}"><label><input type="checkbox" data-done="${escape(i.id)}"${f.completed.includes(i.id)?' checked':''}${dis}><span class="nm">${escape(t(i.name))}</span></label></div>`).join('')}</div>`:''}
       ${data.severe_available===false?K.note(t('Severe driving conditions are only part of the PHEV manual, so a BEV keeps the normal intervals.')):''}
       ${admin?'<p class="msg" data-err role="alert"></p>'+K.go(t('Save'),{quiet:!draft,attrs:{'data-act':'setup-save'}}):''}</div>`;
@@ -185,9 +195,10 @@ export async function mountMaintenance(panel,stage,options={}){
   /* Maintenance reminders (days and kilometres ahead, what to send, phones): the backend owns the values (maintenance_get /
      maintenance_patch {notify}); every change is saved at once through the same call() the rest of this workspace uses. */
   const LEAD={days:{high:365,start:7,label:'Days before',hint:'Remind me when this many days are left',unit:'{0} days'},km:{high:50000,start:250,label:'Kilometres before',hint:'Remind me when this many kilometres are left',unit:'{0} km'}},MAX_LEADS=6;
+  const leadKm=(kind,n)=>kind==='km'?far(n):n;
   function remindersCard(){
     const n=data.config.notify||{},off=!admin,devices=data.devices||[];
-    const lead=kind=>{const L=LEAD[kind],vals=n[kind]||[];return `<div class="lead" data-mt-lead="${kind}"><span class="dk-x">${escape(t(L.label))}<small>${escape(t(L.hint))}</small></span><div class="dk-chips dk-wrap" data-mt-list="${kind}">${vals.map(v=>{const text=t(L.unit,nfNow().format(v));return `<button type="button" class="dk-chip mtr-chip" data-mt-remove="${kind}" data-value="${v}" aria-label="${escape(t('Remove')+' '+text)}"${dis}><span>${escape(text)}</span>${off?'':K.sign('close')}</button>`;}).join('')}</div>${off?'':`<div class="mtr-add"><input type="number" inputmode="numeric" min="1" max="${L.high}" step="1" value="${L.start}" data-mt-new="${kind}" aria-label="${escape(t('New reminder')+': '+t(L.label))}">${K.pill(t('Add'),{icon:K.sign('plus'),attrs:{'data-mt-add':kind}})}</div>`}</div>`;};
+    const lead=kind=>{const L=LEAD[kind],vals=n[kind]||[];return `<div class="lead" data-mt-lead="${kind}"><span class="dk-x">${escape(t(L.label))}<small>${escape(t(L.hint))}</small></span><div class="dk-chips dk-wrap" data-mt-list="${kind}">${vals.map(v=>{const text=t(L.unit,nfNow().format(leadKm(kind,v)));return `<button type="button" class="dk-chip mtr-chip" data-mt-remove="${kind}" data-value="${v}" aria-label="${escape(t('Remove')+' '+text)}"${dis}><span>${escape(text)}</span>${off?'':K.sign('close')}</button>`;}).join('')}</div>${off?'':`<div class="mtr-add"><input type="number" inputmode="numeric" min="1" max="${leadKm(kind,L.high)}" step="1" value="${kind==='km'&&U.miles?150:L.start}" data-mt-new="${kind}" aria-label="${escape(t('New reminder')+': '+t(L.label))}">${K.pill(t('Add'),{icon:K.sign('plus'),attrs:{'data-mt-add':kind}})}</div>`}</div>`;};
     const sw=(key,label,sub,ic)=>K.row({icon:ic?icon(ic):'',tone:'service',title:t(label),sub:t(sub),end:K.toggle(t(label),!!n[key],{disabled:off,attrs:{'data-mt-switch':key}})});
     const known=new Set(devices.map(d=>d.svc)),phones=[...devices.map(d=>[d.svc,d.name||d.svc]),...(n.devices||[]).filter(svc=>!known.has(svc)).map(svc=>[svc,svc+' \u00b7 '+t('Unavailable')])],sends=svc=>(n.devices||[]).includes(svc);
     return `<div class="dk" data-mt-reminders>${K.label(t('Reminders'))}${K.list([sw('enabled','Maintenance reminders','Reminders for service dates and mileage','mdi:bell-outline'),lead('days'),lead('km')])}${data.enabled===false?K.note(t('Maintenance is switched off on the Maintenance page, so no reminders are sent.')):''}
@@ -219,7 +230,7 @@ export async function mountMaintenance(panel,stage,options={}){
     const cat=(ic,text)=>`<div class="cat">${icon(ic)}${escape(text)}</div>`;
     const groups=(due.length?cat('mdi:calendar-check-outline',t('Due at this service'))+due.map(pick).join(''):'')+byCategory(rest).map(([id,list])=>cat(CAT_ICON[id]||'mdi:wrench-outline',catName(id))+list.map(pick).join('')).join('');
     return `<div class="ed" tabindex="-1" data-editor="record">${edHead(ed.id?t('Edit service record'):t('Record Service'),t('Add a completed service to your history'),'mdi:clipboard-text-outline')}
-      <div class="dk-two">${day({label:t('Date'),name:t('Service date'),value:ed.date,attrs:{name:'date'}})}${distance({label:t('Mileage'),name:t('Mileage at service'),value:ed.km,attrs:{name:'km'}})}</div>
+      <div class="dk-two">${day({label:t('Date'),name:t('Service date'),value:ed.date,attrs:{name:'date'}})}${distance({label:t('Mileage'),name:t('Mileage at service'),value:far(ed.km),attrs:{name:'km'}})}</div>
       ${K.note(t('Check the mileage: for a past service enter the mileage of that day.'))}
       <div class="dk-lab"><span>${escape(t('Completed items'))}</span><span data-count>${escape(t('{0} selected',nfNow().format(ed.items.size)))}</span></div>
       ${next.size&&!ed.id?K.add(t('Select due items'),{'data-act':'pick-next'}):''}
@@ -234,16 +245,16 @@ export async function mountMaintenance(panel,stage,options={}){
     const state=!item.enabled?info('mdi:bell-off-outline',t('This item is off'),t('It has no deadline and sends no reminder.'),'neutral')
       :item.status==='setup_required'?info('mdi:calendar-question',t('No deadline yet'),t('Enter below when it was last done.')):line.summary({...item,name:'Next service',attention:0},look);
     const factory=(value,text)=>has(value)?t('Factory')+': '+text(value):'',every=n=>t('{0} months',nfNow().format(n));
-    const interval=(key,own)=>item.custom&&own!==item['factory_'+key]?String(own??''):'';
+    const interval=(key,own)=>item.custom&&own!==item['factory_'+key]?String((key==='km'?far(own):own)??''):'';
     const last=base.date?date(base.date)+(!item.time_only&&has(base.km)?' \u00b7 '+km(base.km):''):'';
     return `<div class="ed" tabindex="-1" data-editor="item" data-item-body="${escape(item.id)}">${edHead(t(item.name),[...new Set([catName(item.category),kinds(item)])].filter(Boolean).join(' \u00b7 '),itemIcon(item.id))}
       ${state}${item.note?K.note(t(item.note)):''}
       ${K.label(t('How often'),admin&&item.custom?link(t('Restore factory defaults'),{'data-act':'item-reset'}):'')}
       ${K.list([K.row({title:t('Enabled'),sub:item.time_only?t('Time-based only'):'',end:K.toggle(t('Enabled'),!!item.enabled,{disabled:off,attrs:{'data-f':'enabled'}})}),
         field(t('Every how many months'),factory(item.factory_months,every),{type:'number',inputmode:'numeric',min:1,max:240,step:1,'data-f':'months',value:interval('months',item.interval_months),placeholder:item.factory_months??'\u2013',disabled:off}),
-        item.time_only?'':field(t('Every how many kilometres'),factory(item.factory_km,km),{type:'number',inputmode:'numeric',min:1,step:1,'data-f':'km',value:interval('km',item.interval_km),placeholder:item.factory_km??'\u2013',disabled:off})])}
+        item.time_only?'':field(t('Every how many kilometres'),factory(item.factory_km,km),{type:'number',inputmode:'numeric',min:1,step:1,'data-f':'km',value:interval('km',item.interval_km),placeholder:far(item.factory_km)??'\u2013',disabled:off})])}
       ${K.label(t('Last completed service'),admin&&own?link(t('Clear last service'),{'data-act':'item-clear'}):'')}
-      <div class="${item.time_only?'dk':'dk-two'}">${day({label:t('Date'),value:own?base.date:'',attrs:{'data-f':'base_date'},off})}${item.time_only?'':distance({label:t('Mileage'),value:own&&has(base.km)?base.km:'',attrs:{'data-f':'base_km'},off})}</div>
+      <div class="${item.time_only?'dk':'dk-two'}">${day({label:t('Date'),value:own?base.date:'',attrs:{'data-f':'base_date'},off})}${item.time_only?'':distance({label:t('Mileage'),value:own&&has(base.km)?far(base.km):'',attrs:{'data-f':'base_km'},off})}</div>
       ${last&&!own?K.note(t('Counted from {0}',last)):''}
       ${edFoot(t('Save'))}</div>`;
   }
@@ -279,13 +290,13 @@ export async function mountMaintenance(panel,stage,options={}){
   const edErr=text=>{const e=root.querySelector('[data-err]');if(e)e.textContent=text||'';};
   function startRecord(existing){
     const items=new Map((existing?.items||[]).map(x=>[x.id,x.action]));
-    openEditor({kind:'record',id:existing?.id||null,date:existing?.date||data.today,km:existing?existing.km:has(data.mileage)?Math.floor(data.mileage):'',items,workshop:existing?.workshop||'',cost:existing?.cost??'',notes:existing?.notes||'',currency:existing?.currency||null});
+    openEditor({kind:'record',id:existing?.id||null,date:existing?.date||data.today,km:existing?existing.km:has(data.mileage)?near(farNow()):'',items,workshop:existing?.workshop||'',cost:existing?.cost??'',notes:existing?.notes||'',currency:existing?.currency||null});
   }
   /* the draft lives in the editor object, so a redraw of the item list keeps typed values */
   function readRecord(){
     const q=s=>root.querySelector(s);
     if(!editor||editor.kind!=='record')return;
-    editor.date=q('[name=date]').value;editor.km=q('[name=km]').value;editor.workshop=q('[name=workshop]').value;editor.cost=q('[name=cost]').value;editor.notes=q('[name=notes]').value;
+    editor.date=q('[name=date]').value;editor.km=near(q('[name=km]').value,editor.km);editor.workshop=q('[name=workshop]').value;editor.cost=q('[name=cost]').value;editor.notes=q('[name=notes]').value;
   }
   function syncPicks(){
     for(const row of root.querySelectorAll('[data-pick]')){const on=editor.items.has(row.dataset.pick),box=row.querySelector('[data-it]');row.classList.toggle('on',on);if(box)box.checked=on;}
@@ -313,7 +324,7 @@ export async function mountMaintenance(panel,stage,options={}){
   async function saveItem(reset){
     const box=root.querySelector('[data-item-body]');if(!box)return;const id=box.dataset.itemBody,f=name=>box.querySelector('[data-f="'+name+'"]');
     const change=reset?{reset:true}:{enabled:f('enabled').checked,months:numOrNull(f('months')?.value)};
-    if(!reset){if(f('km'))change.km=numOrNull(f('km').value);const bd=f('base_date')?.value;if(bd)change.base={date:bd,km:f('base_km')?numOrNull(f('base_km').value):null};}
+    if(!reset){const was=itemOf(id)||{};if(f('km'))change.km=numOrNull(near(f('km').value,was.interval_km));const bd=f('base_date')?.value;if(bd)change.base={date:bd,km:f('base_km')?numOrNull(near(f('base_km').value,was.base?.km)):null};}
     const save=root.querySelector('[data-act=ed-save]');if(save)save.disabled=true;
     const ok=await call('maintenance_patch',{items:{[id]:change}});
     if(dead)return;if(ok)closeEditor(t('Saved'));else{if(save)save.disabled=false;edErr(t(note));note='';}
@@ -326,7 +337,7 @@ export async function mountMaintenance(panel,stage,options={}){
     const mtAdd=e.target.closest('[data-mt-add]'),mtRemove=e.target.closest('[data-mt-remove]'),mtDevice=e.target.closest('[data-mt-device]');
     if((mtAdd||mtRemove||mtDevice)&&admin&&data&&!busy){
       const cur=structuredClone(data.config.notify||{});cur.days=cur.days||[];cur.km=cur.km||[];cur.devices=cur.devices||[];
-      if(mtAdd){const kind=mtAdd.dataset.mtAdd,L=LEAD[kind],value=Number(root.querySelector('[data-mt-new="'+kind+'"]').value);
+      if(mtAdd){const kind=mtAdd.dataset.mtAdd,L=LEAD[kind],typedLead=Number(root.querySelector('[data-mt-new="'+kind+'"]').value),value=kind==='km'?near(typedLead):typedLead;
         if(!Number.isInteger(value)||value<1||value>L.high){note=t('Enter whole numbers within the allowed range');draw(true);return;}
         if(!cur[kind].includes(value)&&cur[kind].length>=MAX_LEADS){note=t('Up to {0} reminders',MAX_LEADS);draw(true);return;}
         note='';cur[kind]=[...new Set([...cur[kind],value])].sort((a,b)=>b-a);}
@@ -353,7 +364,7 @@ export async function mountMaintenance(panel,stage,options={}){
     if(act==='item-reset'){if(await panel.confirmDialog(t('Restore factory defaults'),t('The interval returns to the manual. The service history stays.'),t('Restore')))return saveItem(true);return;}
     if(act==='all-on'){await call('maintenance_patch',{all_items:'enable'});draw(true);return;}
     if(act==='all-off'){if(await panel.confirmDialog(t('Disable all'),t('Every item is switched off. Settings and history stay.'),t('Disable all'))){await call('maintenance_patch',{all_items:'disable'});draw(true);}return;}
-    if(act==='use-km'){const input=root.querySelector('[data-s=km]');if(input&&has(data.mileage)&&await panel.confirmDialog(t('Use current mileage'),t('Use {0} as the mileage of this service date?',km(Math.floor(data.mileage))),t('Use'))){input.value=Math.floor(data.mileage);typed({km:input.value});}return;}
+    if(act==='use-km'){const input=root.querySelector('[data-s=km]');if(input&&has(data.mileage)&&await panel.confirmDialog(t('Use current mileage'),t('Use {0} as the mileage of this service date?',t('{0} km',nfNow().format(farNow()))),t('Use'))){input.value=farNow();typed({km:near(input.value)});}return;}
     if(act==='setup-save'){
       const f=baseline();edErr('');button.disabled=true;
       const ok=await call('maintenance_patch',{driving:f.driving,initial:f.mode?{mode:f.mode,date:f.date,km:numOrNull(f.km),completed:[...f.completed]}:{mode:null}});
@@ -366,7 +377,7 @@ export async function mountMaintenance(panel,stage,options={}){
   /* the baseline form: what is typed goes to the draft; only a choice that changes the form writes it again */
   function typed(change){draft={...baseline(),...change};root.querySelector('[data-act=setup-save]')?.removeAttribute('data-quiet');}
   function startNew(){view='setup';flash='';note='';draft=null;if(baseline().mode!=='new')draft={...baseline(),mode:'new',date:'',km:'',completed:[]};draw(true);toTop();root.querySelector('[role=tab][data-tab=setup]')?.focus({preventScroll:true});}
-  root.addEventListener('input',e=>{const el=e.target;if(!editor&&el.matches('[data-s=date],[data-s=km]'))typed({[el.dataset.s]:el.value});});
+  root.addEventListener('input',e=>{const el=e.target;if(!editor&&el.matches('[data-s=date],[data-s=km]'))typed({[el.dataset.s]:el.dataset.s==='km'?near(el.value,data.config.initial?.km):el.value});});
   root.addEventListener('change',async e=>{
     const el=e.target;
     if(el.matches('.dk-time>input'))el.previousElementSibling.textContent=el.value?date(el.value):t('Choose');

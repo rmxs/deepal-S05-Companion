@@ -19,7 +19,7 @@ from .const import (CAR_LOG_SIGNAL, CARD_PANEL_URL, CHARGE_TARGET_FINE_FROM, CHA
                     CHARGE_TARGET_MIN, CHARGE_TARGET_STEP, DEFAULT_PROFILES, DOMAIN, PLAN_SIGNAL, RANGES, SETTING_CONSTRAINTS,
                     SHARED_KEYS, SIGNAL, legacy_charge_target, valid_charge_target)
 from .database import UNDO_DAYS
-from .pricing import charge_day_totals, expense_summary, refuel_day_totals
+from .pricing import charge_day_totals, efficiency_suggestions, expense_summary, refuel_day_totals
 
 _LOGGER = logging.getLogger(__name__)
 ENTITY = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
@@ -734,6 +734,9 @@ async def request(hass, connection, msg):
         elif op == "view":
             name = str(data.get("name", ""))[:100].strip()
             result = await hub.db("view", vehicle, data.get("action"), msg.get("view_id"), name, data.get("source"))
+        elif op == "costs_get" and data.get("efficiency") is True:  # only what the receipts show, for the open profile editor
+            result = {"efficiency": await hub.read_db(lambda store: efficiency_suggestions(
+                store.get(vehicle, "costs", {}), store.sessions(vehicle)))}
         elif op == "costs_get":
             result = {"value": await hub.db("get", vehicle, "costs", {})}
         elif op == "costs_set":

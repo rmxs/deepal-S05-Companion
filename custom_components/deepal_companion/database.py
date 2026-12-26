@@ -10,7 +10,7 @@ import time
 from uuid import uuid4
 
 from .const import DEFAULT_HIDDEN, DEFAULT_PROFILES, DEFAULT_PROMPT_MIN_GAIN, DEFAULT_PROMPT_RECENT, FLAG_SECTIONS, RANGES, SHARED_KEYS, VIEW_LOOK_KEYS
-from .names import NameStorage, in_unit, same_unit
+from .names import NameStorage, in_unit, same_unit, unit_spans
 from .refuel import RefuelStorage
 from .storage import HOUR, HistoryStorage
 from .trips import TripStorage
@@ -642,7 +642,7 @@ class Database(RefuelStorage, TripStorage, NameStorage, HistoryStorage):
         instead. `units` {entity: unit} is what the reader takes the values for: a distance saved in another unit is converted.
         `paired` (odometer, battery): kilometres under an earlier name are left out where the battery level was not recorded,
         because a day's consumption is worked out from both. `at`: see entity_names()."""
-        result, damaged = {}, []
+        result, damaged, spans = {}, [], {}
         with self._use(db) as conn:
             for entity in entities:
                 bad = None if strict else []
@@ -654,6 +654,9 @@ class Database(RefuelStorage, TripStorage, NameStorage, HistoryStorage):
                         rows = [r for r in rows if not r.get("older")]
                 wanted = (units or {}).get(entity) or (self.named_unit(conn, vehicle, names, end) if len(names) > 1 else "")
                 if wanted:
+                    other = unit_spans(rows, wanted)
+                    if other:
+                        spans[entity] = other
                     values = [(r, in_unit(r["state"], r["unit"], wanted)) for r in rows]
                     # A unit that cannot be converted: readings under the present name stay as they always were shown.
                     rows = [{**r, "state": r["state"] if state is None else state} for r, state in values if state is not None or not r.get("older")]
@@ -670,6 +673,8 @@ class Database(RefuelStorage, TripStorage, NameStorage, HistoryStorage):
                 points = [{"lu": r["t"], "s": r["state"]} for r in rows]
                 result[entity] = sorted(points + markers, key=lambda p: p["lu"]) if markers else points
                 damaged += [{"entity_id": entity, "start": max(s, start), "end": min(e, end)} for s, e in gaps]
+        if spans:
+            result["_unit_spans"] = spans  # {entity: unit_spans()}: the reader converts the recorder's own rows of those times
         if damaged:
             result["_damaged"] = damaged  # not an entity id: readers of single entities are not affected
         return result

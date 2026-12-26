@@ -2040,6 +2040,38 @@
       "level": "optional"
     },
     {
+      "name": "test_browser.cjs MILES_ONLY",
+      "cmd": [
+        "{node}",
+        "tests/test_browser.cjs"
+      ],
+      "env": {
+        "MILES_ONLY": "1"
+      },
+      "cwd": ".",
+      "requires_build": true,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "browser_default",
+      "npm_script": "test:browser",
+      "evidence": null,
+      "contract": "harness_exit_code",
+      "count_regex": null,
+      "risk": "medium",
+      "artifacts": [],
+      "parallel_safe_future": false,
+      "timeout_s": 900,
+      "measured_ms": 60000,
+      "groups": [],
+      "id": "browser_MILES_ONLY",
+      "kind": "browser_mode",
+      "mode": "MILES_ONLY",
+      "category": "browser",
+      "order": 249,
+      "level": "optional"
+    },
+    {
       "name": "test_browser.cjs ACCENT_ONLY",
       "cmd": [
         "{node}",

@@ -102,6 +102,8 @@ window.__DEEPAL_COMPANION_UI = {
   kit: KIT, /* rings, day dial, rows, choice bar, tiles and the picture slot (ui/design-kit.js); its stylesheet is kit.css */
   drawer: (layer, options) => UI.drawer(layer, options),
   noChain: (layer) => UI.noChain(layer),
+  reveal: (node) => UI.reveal(node),
+  holdScroll: (node) => UI.holdScroll(node),
   outsideClose: (dialog, close) => UI.outsideClose(dialog, close),
   modal: (dialog, close) => UI.modal(dialog, close),
   confirmDialog: (host, title, text, label, config) => UI.confirmDialog(host, title, text, label, config),
@@ -160,8 +162,11 @@ window.__DEEPAL_COMPANION_UI = {
   money: (hass, value, currency, digits) => haMoney(hass, value, currency, digits),
   currencySymbol,
   numberLocale: hass => haNumberLocale(hass),
+  /* kilometres or miles: the unit, the factor and the wording of the car (ui/formatters.js). `config` is the card's configuration of that car */
+  units: (hass, unit) => haUnits(hass, unit),
+  carUnits: (hass, config) => haUnits(hass, hass?.states?.[resolveId(hass, config || {}, "sensor.total_odometer")]?.attributes?.unit_of_measurement),
   loadEnergy,
-  notificationContext: {T, resolveId, TIRES, DIAG, OPEN_ITEMS},
+  notificationContext: {T, resolveId, TIRES, DIAG, OPEN_ITEMS, units: haUnits},
   settingsCss: SETTINGS_CSS,
   settingsAppCss: companionSettingsAppCss,
   loaderCss: LOADER_CSS,
@@ -310,7 +315,7 @@ window.__DEEPAL_COMPANION_UI = {
     card._saveYaml=card._doSaveYaml=card._saveRemote=()=>{};
     card._watchChanges=()=>{};
     card._previewInitialLast={...card._last};
-    card._n=function(key){const raw=this._s(key),value=raw===null?null:parseFloat(raw);return Number.isFinite(value)?value:null;};
+    card._reading=function(key){const raw=this._s(key),value=raw===null?null:parseFloat(raw);return Number.isFinite(value)?value:null;};
     card._nl=function(key){return {v:this._n(key),stale:false};};
     card._compConfigSignature="read-only-preview";card._remoteLoaded=true;
     card._compViewName=config.companion_design||"mobile";

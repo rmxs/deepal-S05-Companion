@@ -126,6 +126,7 @@ const hasFuel = (hass, c) => c.powertrain === "ev" ? false : c.powertrain === "p
 /* HA server time zone everywhere; user profile still supplies language, date order and 12/24-hour formatting. */
 /*@include ui/gestures.js*/
 /*@include ui/formatters.js*/
+const RANGE_KEYS = ["sensor.remaining_range", "sensor.fuel_range"]; /* shown in the unit of the odometer, whatever unit their own sensor uses */
 const LEVEL_KEYS = ["sensor.battery_level", "sensor.fuel_level", "sensor.remaining_range", "sensor.fuel_range"]; /* levels protected from 0/unavailable values from the API */
 const BATT_KWH = { phev: 18.4, ev: 68.8 };
 const autoKwh = (hass, c) => {
@@ -240,6 +241,7 @@ const I18N = {
   },
   _set(code, table) {
     this.lang = code; this.memo.clear();
+    this.miles = table ? table.miles || {} : null; /* the wording of a car that counts in miles (ui/formatters.js, haUnits) */
     if (!table) { this.dict = null; this.tdict = null; this.re = null; return; }
     const d = {}, cp = (s, f) => (s ? f(s[0]) + s.slice(1) : s);
     const full = { ...(table.dict || {}), ...(this.extras[code] || {}) }; /* extras: translations from lazy modules (e.g. notifications) */
@@ -802,6 +804,10 @@ class DeepalS05Card extends HTMLElement {
   /* Levels/ranges: the vehicle API sometimes sends 0 or unavailable for a moment. We do not show it; we keep the last good value until the next good sync
      (0 accepted only if the previous value was already very low) */
   _n(key) {
+    const v = this._reading(key);
+    return v !== null && RANGE_KEYS.includes(key) ? v * this._units().from(this._obj(key)?.attributes?.unit_of_measurement) : v;
+  }
+  _reading(key) {
     const s = this._s(key), raw = s === null ? null : parseFloat(s), v = Number.isFinite(raw) ? raw : null;
     if (!LEVEL_KEYS.includes(key)) return v;
     const good = this._last[key], bad = v === null || (v === 0 && good !== undefined && good > 5);
@@ -809,7 +815,9 @@ class DeepalS05Card extends HTMLElement {
     if (v !== null && good !== v) { this._last[key] = v; lsWrite(`deepal-s05-last:${this._c.prefix}`, this._last); }
     return v;
   }
-  _unit(key) { return this._obj(key)?.attributes?.unit_of_measurement || ""; }
+  _unit(key) { return RANGE_KEYS.includes(key) ? this._units().d : this._obj(key)?.attributes?.unit_of_measurement || ""; }
+  /* the car counts in the unit of its odometer (formatters.js haUnits) */
+  _units() { return haUnits(this._hass, this._unit("sensor.total_odometer")); }
   _eobj(id) { return this._hass?.states?.[id]; }
   /* last known value (when the sensor becomes unavailable) */
   _nl(key) {
@@ -938,8 +946,10 @@ class DeepalS05Card extends HTMLElement {
   /* Home Assistant resets "last changed" whenever the integration reloads, so the real lock and engine times come from the recorded history: the start of the current run of the same state, ignoring unavailable/unknown gaps. Loaded only when one of them changes. */
   _runStart(rows) {
     const t = (r) => (typeof (r.lu ?? r.lc) === "number" ? (r.lu ?? r.lc) * 1000 : Date.parse(r.last_updated || r.last_changed));
+    /* a distance that only changed its unit is the same reading, give or take the rounding: the car was not driven */
+    const same = (a, b) => a === b || (a !== null && Math.abs(Number(a) - Number(b)) < 0.05);
     let cur = null, since = NaN;
-    for (const r of rows || []) { const st = r.s ?? r.state; if (st === undefined || st === "unavailable" || st === "unknown") continue; if (st !== cur) { cur = st; since = t(r); } }
+    for (const r of rows || []) { const st = r.s ?? r.state; if (st === undefined || st === "unavailable" || st === "unknown") continue; if (!same(cur, st)) { cur = st; since = t(r); } }
     return { state: cur, since };
   }
   _lockKick() {
@@ -2251,7 +2261,7 @@ class DeepalS05Card extends HTMLElement {
     /* range / temperature */
     const bat = v.battery, range = this._n("sensor.remaining_range"), fuel = this._n("sensor.fuel_range"), temp = this._n("sensor.inside_temperature");
     const fl = this._n("sensor.fuel_level");
-    const fuelPct = fl !== null && this._unit("sensor.fuel_level") === "%" ? fl : fuel !== null ? (fuel / (Number(c.fuel_max)>0?Number(c.fuel_max):AUTO_FUEL_RANGE)) * 100 : null;
+    const fuelPct = fl !== null && this._unit("sensor.fuel_level") === "%" ? fl : fuel !== null ? (fuel / ((Number(c.fuel_max)>0?Number(c.fuel_max):AUTO_FUEL_RANGE) * this._units().k)) * 100 : null;
     const hex2rgb = UI.hex2rgb;
     const LC = { r: hex2rgb(c.lvl_red, "248,113,113"), o: hex2rgb(c.lvl_orange, "251,146,60"), y: hex2rgb(c.lvl_yellow, "250,204,21"), g: hex2rgb(c.lvl_green, "52,211,153") };
     const lvl = (p, t1, t2, t3, top = LC.g) => (p === null ? "148,163,184" : p < t1 ? LC.r : p < t2 ? LC.o : p < t3 ? LC.y : top);
@@ -2261,7 +2271,7 @@ class DeepalS05Card extends HTMLElement {
     el.card.style.setProperty("--ds-ev", evRgb); el.card.style.setProperty("--ds-fu", fuRgb);
     const num = (n) => (n === null ? "--" : Math.round(n));
     const fu = hasFuel(this._hass, c);
-    const parts = [range, fu ? fuel : null].filter((x) => x !== null), total = parts.length ? parts.reduce((s, x) => s + x, 0) : null;
+    const parts = [range, fu && fuel !== null ? fuel : null].filter((x) => x !== null), total = parts.length ? parts.reduce((s, x) => s + x, 0) : null;
     el.total.dataset.ent = this._id("sensor.remaining_range");
     el.total.innerHTML = `<div class="w"><div class="big">${num(total)}<small>${esc(this._unit("sensor.remaining_range") || "km")}</small></div><div class="cap">${fu ? "total range" : "range"}</div></div>`;
     const cl = (x) => (x === null ? 0 : Math.min(100, Math.max(0, x)));
@@ -2310,7 +2320,7 @@ class DeepalS05Card extends HTMLElement {
       hasFuel: () => hasFuel(this._hass, c), chargerLimitTile: () => this._clTile(v),
       plan: () => { if (!this._planHas()) return null; const on = this._planOn(); return { on, text: this._planVal(on, this._planTime("charge_schedule_start"), this._planTime("charge_schedule_end"), this._planFull()) }; },
       numeric: (id) => this._nl(id), str: (id) => this._s(id), fmtNum: (n, d) => this._fmtNum(n, d), unit: (id) => this._unit(id), entityId: (id) => this._id(id), entity: (id) => this._eobj(id),
-      maintenance: () => this._maintenance(), fmtDate: (iso) => this._fmtDate(iso) });
+      maintenance: () => this._maintenance(), fmtDate: (iso) => this._fmtDate(iso), U: this._units() });
     /* diagnostics: indicator icons over the image, only when there is something to see */
     const hidSec = new Set(c.hidden), items = this._diagItems(), all = false; /* only warnings are drawn; the full list is in the Diagnostics sheet (top button) */
     const rank = { bad: 0, warn: 1, na: 2, ok: 3 }, dvis = items.filter((x) => all || x.on), grp = new Map();
@@ -2419,7 +2429,7 @@ class DeepalS05Card extends HTMLElement {
       this._numRender(el.box);
       el.sheet.classList.add("show");
     } else if (this._stSheet) {
-      if (this._stSheet === "__maintenance") { el.box.className = "box wide ms-sheet"; maintenanceSheetPaint(el.box, this._maintenance(), { fmtNum: (n, d) => this._fmtNum(n, d), fmtLong: (iso) => haDateOnly(iso, this._hass, true), admin: !!(this._rawHass || this._hass)?.user?.is_admin }, (html) => this._boxHtml(html)); }
+      if (this._stSheet === "__maintenance") { el.box.className = "box wide ms-sheet"; maintenanceSheetPaint(el.box, this._maintenance(), { fmtNum: (n, d) => this._fmtNum(n, d), fmtLong: (iso) => haDateOnly(iso, this._hass, true), U: this._units(), admin: !!(this._rawHass || this._hass)?.user?.is_admin }, (html) => this._boxHtml(html)); }
       else this._stats().render(el.box, this._stSheet); /* sensor statistics: same popup style as the other sheets */
       el.sheet.classList.add("show");
     } else {
@@ -2667,7 +2677,7 @@ function loadEnergy() {
   if (_enP) return _enP;
   const Eg = () => window.__DEEPAL_S05_ENERGY;
   return (_enP = new Promise((res) => {
-    const ok = () => { const E = Eg(); if (E && E.init) { E.init({ T, tError, ico, esc, haFmt, loaderHtml, resolveId, I18N }); I18N.addExtra(E.lang); res(true); } else bad(); };
+    const ok = () => { const E = Eg(); if (E && E.init) { E.init({ T, tError, ico, esc, haFmt, haUnits, loaderHtml, resolveId, I18N }); I18N.addExtra(E.lang); res(true); } else bad(); };
     const bad = () => { _enP = null; res(false); };
     if (Eg() && Eg().init) return ok();
     const sc = document.createElement("script");

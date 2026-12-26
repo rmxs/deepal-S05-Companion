@@ -238,6 +238,7 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   if(process.env.FIRST_RUN_ONLY){await require('./test_first_run.cjs')(page);await require('./test_image_loading.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.TILE_ONLY){await require('./test_tile_settings.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.SECTIONS_ONLY){await require('./test_settings_sections.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
+  if(process.env.MILES_ONLY){await require('./test_miles_car.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.STAT_ONLY){await require('./test_stat_history.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.ACCENT_ONLY){await require('./test_accent_colour.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.SETTINGS_ONLY){await require('./settings_roundtrip.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
@@ -411,6 +412,7 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   await page.close();
   await runOnOwnPage("test_seat_indicators.cjs");
   await runOnOwnPage("test_energy_liquid.cjs");
+  await runOnOwnPage("test_miles_car.cjs");
   assert.equal(errors.length,0,errors.join("\n"));
   console.log("PASS: retained card and 5 organized settings menus; 3 independent cards; visual card profile picker and native preview events; application settings without a card/modal; direct charger settings, profile duplication and archive.");
  } finally {

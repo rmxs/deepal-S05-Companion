@@ -4,10 +4,10 @@
    read and saved by exactly one controller. This is the only application: the old page addresses (#card, #sessions,
    #notifications ...) are routes into its workspaces (#control-center/<workspace>), handled by the panel's openRoute.
    Widget figures come from the existing backend operations; nothing is priced, aggregated over currencies or rounded here. */
-import { preconditionStatus as canonicalPreconditionStatus } from "./companion-precondition.js?v=2.1.4&rev=20261226-06";
-import { carLogGroup } from "./companion-car-log.js?v=2.1.4&rev=20261226-06";
-import { buildRegistry, searchRegistry, fold as foldText } from "./settings-search.js?v=2.1.4&rev=20261226-06";
-import { temperatureRing, temperatureChoice, durationChoice, minuteStepper, paintClimate, climateStep, bindHold, comfortControls, comfortRows, comfortSummary, CLIMATE_CSS, INTELLIGENT_CSS, intelligentControls, intelligentPreview, intelligentStart, intelligentProblem, intelligentSet, intelligentTargetLimits, intelligentMark, bindIntelligentRange, decideIntelligent } from "./precondition-controls.js?v=2.1.4&rev=20261226-06";
+import { preconditionStatus as canonicalPreconditionStatus } from "./companion-precondition.js?v=2.1.5&rev=20261226-15";
+import { carLogGroup } from "./companion-car-log.js?v=2.1.5&rev=20261226-15";
+import { buildRegistry, searchRegistry, fold as foldText } from "./settings-search.js?v=2.1.5&rev=20261226-15";
+import { temperatureRing, temperatureChoice, durationChoice, minuteStepper, paintClimate, climateStep, bindHold, comfortControls, comfortRows, comfortSummary, CLIMATE_CSS, INTELLIGENT_CSS, intelligentControls, intelligentPreview, intelligentStart, intelligentProblem, intelligentSet, intelligentTargetLimits, intelligentMark, bindIntelligentRange, decideIntelligent } from "./precondition-controls.js?v=2.1.5&rev=20261226-15";
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DAY = 86400000;
 /* Accent table and feature tones: generated from source/colour-tokens.json by scripts/build-tokens.cjs.
@@ -1297,7 +1297,14 @@ class ControlCenter extends HTMLElement {
   get panel() { return this.page; }
   get hass() { return this.page?._hass; }
   get UI() { return window.__DEEPAL_COMPANION_UI; }
-  t(key, ...args) { return this.page ? this.page.t(key, ...args) : key; }
+  /* The car's units (km, or miles when its odometer counts miles). Every text goes through them, so a car that counts miles
+     never reads a kilometre; figures the backend gives in km are multiplied by U.k where they are shown. */
+  get U() {
+    const hass = this.hass, config = this.page?.config;
+    if (!this.units || this.units.hass !== hass || this.units.config !== config || this.units.lib !== this.UI) this.units = { hass, config, lib: this.UI, value: this.UI?.carUnits?.(hass, config) || { miles: false, d: "km", k: 1, per: "100 km" } };
+    return this.units.value;
+  }
+  t(key, ...args) { const U = this.U; return !this.page ? key : U.miles ? U.t(key, ...args) : this.page.t(key, ...args); }
   admin() { return !!this.hass?.user?.is_admin; }
   /* The charge plan is a vehicle operation: the backend (plan_debug_get access) says whether this user may change it, the same
      rule as the vehicle card. An older backend gives no answer; then only an administrator is offered the editor. */
@@ -1711,7 +1718,7 @@ class ControlCenter extends HTMLElement {
   DR() { return window.__DEEPAL_COMPANION_DATE_RANGE; }
   drReady() {
     if (window.__DEEPAL_COMPANION_DATE_RANGE) return Promise.resolve();
-    this.drLoad = this.drLoad || import("./date-range.js?v=2.1.4&rev=20261226-06").catch(() => null);
+    this.drLoad = this.drLoad || import("./date-range.js?v=2.1.5&rev=20261226-15").catch(() => null);
     return this.drLoad;
   }
   vehicleKey() { return this.page?.selected?.vehicle_id || "default"; }
@@ -2121,7 +2128,7 @@ class ControlCenter extends HTMLElement {
     if (this.errors.maintenance) items.push(item("service", "mdi:wrench-outline", this.t("Service"), this.t("Unavailable"), "", "open:maintenance", "warn"));
     else if (!mt) items.push(item("service", "mdi:wrench-outline", this.t("Service"), "", "", "open:maintenance", "", "loading"));
     else if (mt.enabled !== false) {
-      const due = summary.due_date ? this.dateOnly(summary.due_date) : Number.isFinite(Number(summary.due_km)) && summary.due_km !== null ? this.t("Due at {0} km", this.n(summary.due_km, 0)) : "";
+      const due = summary.due_date ? this.dateOnly(summary.due_date) : Number.isFinite(Number(summary.due_km)) && summary.due_km !== null ? this.t("Due at {0} km", this.n(summary.due_km * this.U.k, 0)) : "";
       const st = summary.status;
       items.push(item("service", "mdi:wrench-outline", summary.name ? this.t(summary.name) : this.t("Service"), st === "overdue" ? this.t("Overdue") : due || this.t("Not scheduled"), st === "overdue" && due ? due : "", "open:maintenance", st === "overdue" ? "bad" : st === "due" || st === "due_soon" ? "warn" : "service"));
     }
@@ -2349,7 +2356,7 @@ class ControlCenter extends HTMLElement {
   /* the currency of the period's refuellings: the priced ones' own, else the one the backend names, else Home Assistant's */
   fuelCurrency(fuel = this.data.fuel) { return fuel?.summary?.currency || fuel?.currency || this.currency(); }
   /* fill-to-fill average of all refuellings, worked out by the backend; "" while there are too few of them */
-  fuelUse() { const a = this.data.fuel?.average; return this.isAmount(a?.l_per_100km) ? this.n(a.l_per_100km, 1) : ""; }
+  fuelUse() { const a = this.data.fuel?.average; return this.isAmount(a?.l_per_100km) ? this.n(a.l_per_100km / this.U.k, 1) : ""; }
   fuelHero(fuel) {
     if (!this.data.fuel) return '<div class="hero2"><div class="hero"><b>' + this.skeleton("120px") + '</b></div></div>';
     const summary = fuel?.summary;
@@ -2831,7 +2838,7 @@ class ControlCenter extends HTMLElement {
           + '<p class="hz-fn">' + escape(this.t("“Sent” means Home Assistant accepted the alert; it does not confirm that the phone received it. A failed send shows its error below.")) + '</p>'
           + '<button type="button" class="hz-link" data-act="open:alerts">' + this.icon("mdi:help-circle-outline", "lead") + '<span><strong>' + escape(this.t("Why isn’t an alert sending?")) + '</strong><small>' + escape(this.t("Open the alert in the Alert Center and choose “Why isn’t it sending?”")) + '</small></span>' + this.icon("mdi:chevron-right") + '</button></div><div class="hz-embed"></div>';
         const holder = document.createElement("section"); holder.className = "design-history"; this.healthShadow(box.querySelector(".hz-embed")).append(holder);
-        const { mountActivity } = await import("./notification-activity.js?v=2.1.4&rev=20261226-06");
+        const { mountActivity } = await import("./notification-activity.js?v=2.1.5&rev=20261226-15");
         if (!alive()) return;
         const activity = mountActivity(holder, (op, data) => this.req(op, data), this.UI, (message, error) => this.page.status?.(message, error ? "error" : "success"), () => this.hass);
         activity.set(res.activity || { rows: (res.history || []).slice(0, 5), total: (res.history || []).length, has_more: false, readonly: true });
@@ -2858,7 +2865,7 @@ class ControlCenter extends HTMLElement {
       if (area === "climate") {
         box.innerHTML = '<div class="hz-embed"></div>';
         const inner = document.createElement("div"); this.healthShadow(box.querySelector(".hz-embed")).append(inner);
-        const module = await import("./companion-precondition.js?v=2.1.4&rev=20261226-06");
+        const module = await import("./companion-precondition.js?v=2.1.5&rev=20261226-15");
         if (!alive()) return;
         const UI = this.UI, handle = box.__handle = module.mountPrecondition(inner, { request: (op, data) => this.req(op, data), t: UI.t, loaderHtml: UI.loaderHtml, loaderCss: sheetLoaderCss(), mode: "diagnostics", admin: this.admin(), notify: (message, error) => this.page.status?.(message, error ? "error" : "success"), getHass: () => this.hass, onMore: null });
         (this.healthHandles ||= []).push(handle);
@@ -3048,13 +3055,13 @@ class ControlCenter extends HTMLElement {
     const tone = STATUS_TONE[status] || "off";
     const km = summary.remaining_km;
     const hasKm = km !== null && km !== undefined && Number.isFinite(Number(km));
-    const due = summary.due_km !== null && summary.due_km !== undefined && Number.isFinite(Number(summary.due_km)) ? this.t("Due at {0} km", this.n(summary.due_km, 0)) : "";
+    const due = summary.due_km !== null && summary.due_km !== undefined && Number.isFinite(Number(summary.due_km)) ? this.t("Due at {0} km", this.n(summary.due_km * this.U.k, 0)) : "";
     const overdue = Number(counts.overdue || 0), soon = Number(counts.due_soon || 0) + Number(counts.due || 0);
     const metric = (value, label) => '<div class="mt"><b>' + escape(value) + '</b><small>' + escape(label) + '</small></div>';
     return '<section class="w w-maint" data-tone="' + (tone === "bad" ? "bad" : tone === "warn" ? "warn" : "") + '">'
       + '<div class="w-head"><div class="w-id"><span class="w-ico">' + head + '</span><div class="w-title"><h3>' + escape(summary.name ? this.t(summary.name) : this.t("Maintenance")) + '</h3><p>' + escape(this.t("Maintenance")) + '</p></div></div><span class="chip" data-tone="' + tone + '">' + escape(this.t(STATUS_TEXT[status] || status)) + '</span></div>'
       + (status === "disabled" ? '<p class="note">' + escape(this.t("Maintenance is disabled")) + '</p>'
-        : '<div class="mts">' + (hasKm ? metric(Number(km) < 0 ? this.t("{0} km over", this.n(-Number(km), 0)) : this.n(km, 0) + " km", [this.t("Distance remaining"), due].filter(Boolean).join(" · ")) : due ? metric(due, this.t("Distance")) : "")
+        : '<div class="mts">' + (hasKm ? metric(Number(km) < 0 ? this.t("{0} km over", this.n(-Number(km) * this.U.k, 0)) : this.n(km * this.U.k, 0) + " " + this.U.d, [this.t("Distance remaining"), due].filter(Boolean).join(" · ")) : due ? metric(due, this.t("Distance")) : "")
           + metric(this.t("{0} overdue", this.n(overdue, 0)), soon ? this.t("{0} due soon", this.n(soon, 0)) : summary.attention ? this.t("{0} more items need attention", summary.attention) : this.t("Nothing else due")) + '</div>')
       + '<div class="foot">' + this.shortLink("open:maintenance", this.t("Details"), this.t("Service details")) + (this.admin() && status !== "disabled" ? this.link("open:record", this.t("Record Service"), "mdi:plus") : "") + '</div>'
       + '</section>';
@@ -3205,10 +3212,10 @@ class ControlCenter extends HTMLElement {
       quiet: ["Quiet hours", "compact", null, "mdi:weather-night", "Alerts wait until these hours end", "security"],
       comfort: ["Comfort defaults", "standard", null, "mdi:car-seat-heater", "For Start and for new schedules", "climate"],
       charge: ["Charge target", "standard", null, "mdi:ev-plug-type2", "Target for the card and the Charger limit", "charge"],
-      "charger-setup": ["Charger Setup", "task", async body => (await import("./companion-charger.js?v=2.1.4&rev=20261226-06")).mountCharger(this.page, body), "mdi:ev-station", "Charger, sensors and stop control", "charge"],
-      maintenance: ["Maintenance", "task", async (body, options = {}) => (await import("./companion-maintenance.js?v=2.1.4&rev=20261226-06")).mountMaintenance(this.page, body, { embedded: true, open: kind => this.open(kind), head: over => this.sheetHead(over), view: options.record ? "record" : options.fresh ? "new" : options.view }), "mdi:wrench-outline", "Service, history and configuration", "service"],
-      activity: ["Car logs", "wide", async body => (await import("./companion-car-log.js?v=2.1.4&rev=20261226-06")).mountCarLog(this.page, body), "mdi:timer-outline", "Vehicle activity timeline", "security"],
-      diagnostics: ["Health", "task", async (body, options = {}) => (await import("./companion-health.js?v=2.1.4&rev=20261226-06")).mountHealth(this.page, body, { focus: options.focus }), "mdi:heart-pulse", "System checks, diagnostics and reports", "health"],
+      "charger-setup": ["Charger Setup", "task", async body => (await import("./companion-charger.js?v=2.1.5&rev=20261226-15")).mountCharger(this.page, body), "mdi:ev-station", "Charger, sensors and stop control", "charge"],
+      maintenance: ["Maintenance", "task", async (body, options = {}) => (await import("./companion-maintenance.js?v=2.1.5&rev=20261226-15")).mountMaintenance(this.page, body, { embedded: true, open: kind => this.open(kind), head: over => this.sheetHead(over), view: options.record ? "record" : options.fresh ? "new" : options.view }), "mdi:wrench-outline", "Service, history and configuration", "service"],
+      activity: ["Car logs", "wide", async body => (await import("./companion-car-log.js?v=2.1.5&rev=20261226-15")).mountCarLog(this.page, body), "mdi:timer-outline", "Vehicle activity timeline", "security"],
+      diagnostics: ["Health", "task", async (body, options = {}) => (await import("./companion-health.js?v=2.1.5&rev=20261226-15")).mountHealth(this.page, body, { focus: options.focus }), "mdi:heart-pulse", "System checks, diagnostics and reports", "health"],
       energy: ["Energy", "full", null, "mdi:lightning-bolt", "Charging, costs and session history", "charge"],
       fuel: ["Fuel & Refuelling", "full", null, "mdi:gas-station-outline", "Refuelling, costs and consumption", "neutral"],
       plan: ["Charge Plan", "standard", null, "mdi:clock-outline", "Scheduled charging (vehicle)", "charge"],
@@ -3351,7 +3358,7 @@ class ControlCenter extends HTMLElement {
        is the same Alert Center limited to its Quiet hours section: one model, one draft, one validation and one save. */
     if (kind === "alerts" || kind === "quiet") {
       try {
-        const handle = await (await import("./companion-alert-center.js?v=2.1.4&rev=20261226-06")).mountAlertCenter(this, body, sheet, kind === "quiet" ? { ...options, only: "quiet", onSaved: () => { if (this.sheetOpen && this.sheetKind === "quiet") this.closeSheet(); } } : options);
+        const handle = await (await import("./companion-alert-center.js?v=2.1.5&rev=20261226-15")).mountAlertCenter(this, body, sheet, kind === "quiet" ? { ...options, only: "quiet", onSaved: () => { if (this.sheetOpen && this.sheetKind === "quiet") this.closeSheet(); } } : options);
         if (!this.sheetOpen || this.sheetKind !== kind) { handle?.destroy?.(); return; }
         this.sheetHandle = handle;
       } catch (error) { body.innerHTML = '<p role="alert">' + escape(this.UI?.tError?.(error?.message) || error?.message || String(error)) + '</p>'; }
@@ -3642,7 +3649,7 @@ class ControlCenter extends HTMLElement {
     const sheetKind = this.sheetKind, record = this.pcNow = { host, handle: null };
     slot.replaceWith(host);
     try {
-      const module = await import("./companion-precondition.js?v=2.1.4&rev=20261226-06");
+      const module = await import("./companion-precondition.js?v=2.1.5&rev=20261226-15");
       if (this.pcNow !== record || !this.sheetOpen || this.sheetKind !== sheetKind) return;
       const UI = this.UI;
       record.handle = module.mountPrecondition(inner, { request: (op, data) => this.req(op, data), t: UI.t, loaderHtml: UI.loaderHtml, loaderCss: sheetLoaderCss(), mode: "quick", admin: this.admin(), notify: (message, error) => this.page.status?.(message, error ? "error" : "success"), getHass: () => this.hass, onMore: null });
@@ -3735,7 +3742,7 @@ class ControlCenter extends HTMLElement {
   }
   async loadComfort() {
     if (this.comfortIcons) return;
-    try { const mod = await import("./companion-precondition.js?v=2.1.4&rev=20261226-06"); this.comfortIcons = mod.COMFORT_ICON_SVG; this.cycleComfort = mod.cycleComfortLevel; }
+    try { const mod = await import("./companion-precondition.js?v=2.1.5&rev=20261226-15"); this.comfortIcons = mod.COMFORT_ICON_SVG; this.cycleComfort = mod.cycleComfortLevel; }
     catch (_) { this.comfortIcons = {}; } /* without the module the editor still works, the buttons only lose their glyphs */
   }
   openSchedule(item) {
@@ -4254,12 +4261,12 @@ class ControlCenter extends HTMLElement {
     if (!rows.some(row => row[3])) return title ? K.list(K.row({ icon: this.icon("mdi:road-variant"), tone: "neutral", title, sub: this.t("Shown once there are trips and every price is known") }), { "data-en-facts": "none" }) : "";
     return K.list(rows.map(([icon, tone, name, value, line]) => K.row({ icon: this.icon(icon), tone, title: name, sub: line, end: K.value(value || "–", { strong: !!value }) })), { "data-en-facts": "known" });
   }
-  distanceFact() { const km = this.data.expenses?.total?.distance_km; return ["mdi:map-marker-distance", "neutral", this.t("Distance"), this.isAmount(km) ? this.n(km, 0) + " km" : "", this.isAmount(km) ? "" : this.t("No distance recorded")]; }
+  distanceFact() { const km = this.data.expenses?.total?.distance_km; return ["mdi:map-marker-distance", "neutral", this.t("Distance"), this.isAmount(km) ? this.n(km * this.U.k, 0) + " " + this.U.d : "", this.isAmount(km) ? "" : this.t("No distance recorded")]; }
   costPerKmFact() {
-    const total = this.data.expenses?.total, per = total?.cost_per_km, known = this.isAmount(per);
-    return ["mdi:cash-multiple", "finance", this.t("Cost per km"), known ? this.approx(this.data.expenses?.electricity?.cost_estimated, this.money(per, this.currency())) : "", known ? "" : this.t(Number(total?.unknown) ? "Needs every price" : "Needs a recorded distance")];
+    const total = this.data.expenses?.total, per = this.U.miles ? total?.cost_per_mi : total?.cost_per_km, known = this.isAmount(per);
+    return ["mdi:cash-multiple", "finance", this.t("Cost per km"), known ? this.approx(this.data.expenses?.electricity?.cost_estimated, this.money(per, this.currency())) : "", known || (this.U.miles && this.isAmount(total?.cost_per_km)) ? "" : this.t(Number(total?.unknown) ? "Needs every price" : "Needs a recorded distance")];
   }
-  fuelUseFact() { const use = this.fuelUse(); return ["mdi:gas-station-outline", "fuel", this.t("Average fuel use"), use ? use + " L/100 km" : "", this.t(use ? "Between refuellings" : "Needs two refuellings")]; }
+  fuelUseFact() { const use = this.fuelUse(); return ["mdi:gas-station-outline", "fuel", this.t("Average fuel use"), use ? use + " L/" + this.U.per : "", this.t(use ? "Between refuellings" : "Needs two refuellings")]; }
   /* Combined (plug-in hybrid): the same period's electricity and fuel together; each keeps its own unit and editor
      (Charging and Fuel tabs). Nothing here is a new calculation: the figures are the backend's period totals. */
   combinedWorkspace(range) {
@@ -4510,7 +4517,7 @@ class ControlCenter extends HTMLElement {
   async mountSessionCurve(row) {
     const state = this.energy;
     try {
-      const [module, data] = await Promise.all([import("./charging-curve.js?v=2.1.4&rev=20261226-06"), this.req("session_curve", { session_id: row.id })]);
+      const [module, data] = await Promise.all([import("./charging-curve.js?v=2.1.5&rev=20261226-15"), this.req("session_curve", { session_id: row.id })]);
       if (!this.energy || this.energy.detail !== row) return;
       const box = this.shadowRoot.querySelector(".cc-sheet [data-curve]"); if (!box) return;
       box.replaceChildren();
@@ -4543,7 +4550,7 @@ class ControlCenter extends HTMLElement {
     const K = this.UI.kit, level = this.carNumber("sensor.fuel_level"), litres = this.carNumber("sensor.fuel_volume"), reach = this.carNumber("sensor.fuel_range");
     if (!level && !litres) return "";
     const part = level ? Math.max(0, Math.min(1, level.value / 100)) : 0, low = level && level.value <= 10, value = level ? this.n(level.value, 0) : this.n(litres.value, 1), unit = level ? "%" : "L", text = this.t("in the tank");
-    const range = reach ? this.t("{0} range", this.n(reach.value, 0) + " " + (reach.unit || "km")) : "";
+    const U = this.UI.carUnits(this.hass, this.page?.config), range = reach ? this.t("{0} range", this.n(reach.value * U.from(reach.unit), 0) + " " + U.d) : "";
     return '<div class="en-tank">' + K.ring({ n: 48, size: 200, tone: low ? "warn" : "fuel", to: part, at: low ? null : () => "var(--series-fuel)", icon: this.icon("mdi:gas-station-outline"), value, unit, sub: text, label: value + " " + unit + " " + text, attrs: { "data-en-tank": true } })
       + K.chips([range ? K.chip(range, { icon: this.icon("mdi:road-variant"), tone: "fuel" }) : "", level && litres ? K.chip(this.n(litres.value, 1) + " L", { icon: this.icon("mdi:water-outline"), tone: "fuel" }) : ""]) + '</div>';
   }
@@ -4678,7 +4685,7 @@ class ControlCenter extends HTMLElement {
     if (!this.sortableLoad) {
       this.sortableLoad = new Promise((resolve, reject) => {
         const script = document.createElement("script");
-        script.src = "/deepal_companion/frontend/sortable.min.js?v=2.1.4&rev=20261226-06";
+        script.src = "/deepal_companion/frontend/sortable.min.js?v=2.1.5&rev=20261226-15";
         script.onload = () => window.Sortable ? resolve(window.Sortable) : reject(Error("The drag engine did not start"));
         script.onerror = () => reject(Error("The drag engine could not be loaded"));
         document.head.append(script);
@@ -4961,7 +4968,7 @@ class ControlCenter extends HTMLElement {
     this.pendingReveal = button.dataset.sr ? this.searchById?.get(button.dataset.sr) || null : null;
     try {
       if (action === "customize") { this.beginEdit(); return; }
-      if (action === "add-dashboard") { import("./companion-dashboard.js?v=2.1.4&rev=20261226-06").then(module => module.showDashboardAdd(this.page)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
+      if (action === "add-dashboard") { import("./companion-dashboard.js?v=2.1.5&rev=20261226-15").then(module => module.showDashboardAdd(this.page)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
       if (action.startsWith("view:")) { this.go(action.slice(5)); return; }
       if (action === "close" || action === "sheet:cancel") { this.closeSheet(); return; }
       if (action === "dismiss") { this.closeSheet(false, false, true); return; }

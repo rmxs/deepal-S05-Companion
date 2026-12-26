@@ -18,6 +18,11 @@ module.exports=async page=>{
  });
  const card=page.locator('#curve-qa-card');try{await card.locator('.curve-chart').waitFor();}catch(error){console.error('Curve state:',await card.evaluate(card=>({current:card._n('sensor.ac_charge_current'),enabled:card._c?.charge_curve,hidden:card._c?.hidden,loading:!!card._curveLoad,controller:!!card._chargingCurve,text:card.shadowRoot.querySelector('.charging-curve-block')?.textContent,requests:window.curveHistoryCalls})));throw error;}
  assert.equal(await card.locator('.curve-dot').count(),3);assert.equal(await card.locator('.curve-line').count(),3,'Readings further apart than the stop time are separate line pieces');assert.equal(await card.locator('.curve-missing').count(),2,'Each silent stretch without battery progress is a grey missing-data segment');assert((await card.locator('.curve-line').last().getAttribute('d')).includes('H'),'The line is a step line');
+ /* the dots are there to be pointed at, not drawn: a charge with many changes hid its own line under them */
+ const dotLook=()=>card.evaluate(card=>[...card.shadowRoot.querySelectorAll('.curve-dot')].map(dot=>getComputedStyle(dot).opacity).join());
+ assert.equal(await dotLook(),'0,0,0','No reading is marked until it is pointed at');
+ await card.evaluate(card=>{const dot=card.shadowRoot.querySelector('.curve-dot');dot.classList.add('is-selected');});assert.equal(await dotLook(),'1,0,0','The selected reading is marked');
+ await card.evaluate(card=>card.shadowRoot.querySelector('.curve-dot').classList.remove('is-selected'));
  const requests=await page.evaluate(()=>window.curveHistoryCalls);
  await page.evaluate(()=>{const card=document.getElementById('curve-qa-card');card.hass={...window.curveHass};card._force();});
  assert.equal(await page.evaluate(()=>window.curveHistoryCalls),requests,'Unchanged HA updates must not refetch history');

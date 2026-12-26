@@ -837,6 +837,8 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(c.errors)
         c = await self.request("costs_get")
         self.assertEqual(c.results[0]["value"]["profiles"][1]["id"], "work")
+        self.assertEqual(set(c.results[0]), {"value"})
+        self.assertEqual((await self.request("costs_get", {"efficiency": True})).results[0], {"efficiency": {}}, "only what the receipts show, when asked")
 
     async def test_invalid_cost_source_rejected(self):
         import copy

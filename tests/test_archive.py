@@ -241,6 +241,20 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(self.db.history("one", ["sensor.ac"], 0, 200)["sensor.ac"], [])
         self.assertIsNone(self.db.get("one", "engine"))
 
+    def test_history_says_when_a_distance_was_saved_in_another_unit(self):
+        entity = "sensor.s05_fuel_range"
+        for stamp, state, unit in ((100, 498, "km"), (200, 497, "km"), (300, 308, "mi")):
+            self.db.sample("one", entity, stamp, state, unit)
+        miles = self.db.history("one", [entity], 50, 350, units={entity: "mi"})
+        self.assertEqual(miles["_unit_spans"], {entity: [[None, 100, 200, 300, 1 / 1.609344]]})
+        self.assertEqual([round(float(r["s"])) for r in miles[entity]], [309, 309, 308])
+        self.assertNotIn("_unit_spans", self.db.history("one", [entity], 50, 250, units={entity: "km"}), "one unit: nothing changed")
+        # back to kilometres: the readings taken in miles are converted too
+        self.db.sample("one", entity, 400, 495, "km")
+        back = self.db.history("one", [entity], 50, 450, units={entity: "km"})
+        self.assertEqual(back["_unit_spans"], {entity: [[200, 300, 300, 400, 1.609344]]}, "only the readings taken in miles")
+        self.assertEqual([round(float(r["s"])) for r in back[entity]], [498, 497, 496, 495])
+
     def test_fuel_range_archive_is_vehicle_scoped_without_schema_change(self):
         with closing(sqlite3.connect(self.path)) as sql:
             tables_before = sorted(row[0] for row in sql.execute("SELECT name FROM sqlite_master WHERE type='table'"))

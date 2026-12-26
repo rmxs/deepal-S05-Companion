@@ -256,6 +256,17 @@ const UI = {
     layer.addEventListener("dragstart", (e) => { if (e.target.closest?.(o.grip)) e.preventDefault(); }); /* a native text drag would cancel the gesture */
     return api;
   },
+  /* what a button just opened comes into view: only as far as needed, from its top when it is taller than the window */
+  reveal(node) {
+    const calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    node?.scrollIntoView?.({ block: "nearest", behavior: calm ? "auto" : "smooth" });
+  },
+  /* a redraw keeps the place: remembers every scrolled box around the node, and the returned function puts them back */
+  holdScroll(node) {
+    const boxes = [];
+    for (let n = node; n; n = n.parentElement || n.getRootNode?.().host) if (n.scrollTop) boxes.push([n, n.scrollTop]);
+    return () => { for (const [n, top] of boxes) if (n.scrollTop !== top) n.scrollTop = top; };
+  },
   /* while a window is open, dragging does not "pass through" to the HA page behind it: only what scrolls inside the window scrolls, and at its ends it does not pass further */
   noChain(sheet) {
     let y0 = 0, x0 = 0, axis = null;

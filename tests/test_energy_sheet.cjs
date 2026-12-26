@@ -440,4 +440,47 @@ const assert=require("assert"),fs=require("fs"),path=require("path"),{openSheetP
   console.log("PASS: Costs tab custom range, its own saved workspace, the profiles return and the free-only summary.");
   console.log("PASS: Costs chart columns follow the window length (30, 90, 180, 366 days) with unchanged totals.");
  } finally {await close();}
+ await costsKeepTheirPlace();
 })().catch(error=>{console.error(error);process.exitCode=1;});
+/* its own page: the saved period and editors of the checks above must not decide what is shown here */
+async function costsKeepTheirPlace(){
+ const {page,errors,close}=await openSheetPage({energy:true});
+ try {
+  /* the Costs tab on a phone: a refresh keeps the place and never replaces an open editor; what a button opens comes into view */
+  await page.setViewportSize({width:390,height:760});
+  await page.evaluate(()=>{
+    const now=Date.now(),rows=Array.from({length:6},(_,i)=>({id:"r"+i,t:now-(i+1)*6e4,litres:20+i,litres_estimated:20+i,litres_corrected:null,source:"manual",quantity_source:"manual",total:30+i,price_per_litre:1.5,currency:"EUR",revision:0}));
+    window.pageMocks={...(window.pageMocks||{}),refuel_list:async()=>{if(window.slowRead)await new Promise(r=>setTimeout(r,window.slowRead));return {rows,summary:{count:6,litres:120,cost:100,average_price:1.5,unpriced_count:0},total:{},pending:0,available:true,detection:true,currency:"EUR"};},
+      expenses_get:async()=>({total:{amount:100,state:"known",unknown:0},electricity:{cost:10,paid_sessions:1,free_sessions:0,sessions:1,energy:10},fuel:{cost:90}})};
+    const original=window.setInterval;window.timedRefresh=null;window.setInterval=(f,ms,...a)=>{if(ms===120000)window.timedRefresh=f;return original(f,ms,...a);};
+  });
+  await page.evaluate(()=>{const c=document.getElementById("mobile");c._compOpenCosts=true;c._enSheet=true;c._force();window.PB=()=>c._el.box;window.PS=()=>PB().querySelector(".en-body");
+    window.inView=q=>{const n=PB().querySelector(q);if(!n)return null;const s=PS().getBoundingClientRect(),r=n.getBoundingClientRect();return r.top>=s.top-2&&(r.bottom<=s.bottom+2||r.top<=s.top+2);};});
+  await page.waitForFunction(()=>!!PB().querySelector(".fh-x .fh-row")&&!!PB().querySelector(".cct-acts")&&!PB().querySelector(".is-period-loading")&&!!window.timedRefresh,null,{timeout:20000});
+  /* Safari has no scroll anchoring: without it the page must hold its own place */
+  await page.evaluate(()=>{const s=document.createElement("style");s.textContent=".enpanel,.enpanel *{overflow-anchor:none!important}";PB().append(s);});await page.waitForTimeout(400);
+  const refreshed=async()=>{const before=await page.evaluate(()=>{const s=PS();s.scrollTop=1e6;const top=s.scrollTop;s.querySelector(".cct").dataset.old="1";window.timedRefresh();return top;});await page.waitForTimeout(700);return page.evaluate(before=>({before,after:PS().scrollTop,redrawn:!PS().querySelector('.cct[data-old]')}),before);};
+  let place=await refreshed();assert.ok(place.before>100&&place.redrawn&&Math.abs(place.after-place.before)<=2,"a refresh keeps the place "+JSON.stringify(place));
+  await page.evaluate(()=>{window.slowRead=500;window.timedRefresh();});await page.waitForTimeout(100);
+  await page.evaluate(()=>{PB().querySelector('[data-fh=add]').click();const i=PB().querySelector('.fh-new [data-fp=litres]');i.value="30";i.dispatchEvent(new Event("input",{bubbles:true}));});
+  await page.waitForTimeout(1200);
+  assert.deepEqual(await page.evaluate(()=>[PB().querySelector('.fh-new [data-fp=litres]')?.value,inView('.fh-new .fh-edit')]),["30",true],"a refresh that was already running does not remove the refuelling being typed, and the form is in view");
+  await page.evaluate(()=>{window.slowRead=0;PB().querySelector('[data-fh=add]').click();PS().scrollTop=0;PB().querySelector('.cct-acts [data-cc=profiles]').click();});await page.waitForTimeout(1200);
+  assert.ok(await page.evaluate(()=>inView('.cc-editor form')),"the opened charging profiles are in view");
+  assert.equal(await page.evaluate(()=>getComputedStyle(PB().querySelector('.cc-editor form')).borderTopWidth),"0px","the list of locations has one frame, not two");
+  place=await refreshed();assert.ok(!place.redrawn&&place.after===place.before,"open charging profiles are not redrawn by the timed refresh "+JSON.stringify(place));
+  await page.evaluate(()=>PB().querySelector('[data-cc=add]').click());await page.waitForTimeout(1500);
+  const added=await page.evaluate(()=>{const row=PB().querySelector('.cc-location-details:last-of-type'),a=PB().getRootNode().activeElement;return {open:row.open,name:a?.name,mine:row.contains(a),view:inView('.cc-location-details:last-of-type .cc-name-field')};});
+  assert.deepEqual(added,{open:true,name:"name",mine:true,view:true},"a new location opens in view with its name ready, also after the automatic save");
+  const typed=await page.evaluate(async()=>{const row=PB().querySelector('.cc-location-details:last-of-type'),i=row.querySelector('[name=price]');i.focus();i.value="0.4";i.dispatchEvent(new Event("input",{bubbles:true}));const top=PS().scrollTop;await new Promise(r=>setTimeout(r,3200));return {same:PB().getRootNode().activeElement===i,moved:Math.abs(PS().scrollTop-top),saved:window.costs.profiles?.length,status:PB().querySelector('.cc-editor [role=status]').textContent};});
+  assert.ok(typed.same&&typed.moved<=2&&/Saved automatically/.test(typed.status),"the automatic save keeps the field in use and the place "+JSON.stringify(typed));
+  /* a fuel sensor that drops out changes only details of the capability answer: the card and its open window stay */
+  const steady=await page.evaluate(async()=>{const c=document.getElementById("mobile"),keep=window.testHass.callWS,out=[];let cap;window.testHass.callWS=async m=>{const r=await keep(m);if(m.op==="config_get")r.config={...r.config,capability:cap};return r;};
+    cap={has_fuel:true,auto_capacity_kwh:18.4,source:"telemetry",available:{fuel:true}};await c._loadRemote();await new Promise(r=>setTimeout(r,300));
+    const panel=c._enEl;cap={...cap,source:"registered",available:{fuel:false}};await c._loadRemote();await new Promise(r=>setTimeout(r,300));out.push(!!panel&&c._enEl===panel&&panel.isConnected);
+    const signature=c._compConfigSignature;cap={...cap,has_fuel:false,auto_capacity_kwh:68.8};await c._loadRemote();out.push(c._compConfigSignature!==signature);window.testHass.callWS=keep;return out;});
+  assert.deepEqual(steady,[true,true],"only a real change of the car type builds the card again");
+  assert.equal(errors.length,0,errors.join("\n"));
+  console.log("PASS: Costs tab keeps its place on a refresh, open editors stay, opened editors come into view, one frame, no rebuild from a fuel sensor dropout.");
+ } finally {await close();}
+}

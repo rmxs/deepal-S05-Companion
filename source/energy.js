@@ -18,6 +18,17 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 /* ───── Data: history → series → charges, drives, daily figures ───── */
 const DAYS_BACK = 5, CHG_A = 0.5, GAP = 15 * 60e3, MIN_CHG = 8 * 60e3, DRV_GAP = 12 * 60e3, DEF_KWH = 18.4;
 const RATE_MIN_KM = 5, FUEL_AVG_MIN_KM = 50; /* Per day: no kWh/100 km for a day under 5 km; petrol is shown in litres only, with one L/100 km average for a period of more than 50 km */
+/* Every distance here is the sensor's own number. A car that counts miles is only named in miles, and the limits, which are written in km,
+   are brought to its unit: `raw.k` = { odo, range } (miles per km of the odometer and of the petrol range; 1 on a km car). */
+const KM_UNITS = { miles: false, d: "km", per: "100 km", k: 1, from: () => 1, t: (s, ...a) => T(s, ...a) };
+const unitsOf = (hass, state) => K?.haUnits?.(hass, state?.attributes?.unit_of_measurement) || KM_UNITS;
+/* A range as the windows show it: in the unit of the odometer. The calculations read the sensor itself. */
+const rangeShown = (U, state) => {
+  const n = num(state?.state); if (!state || !Number.isFinite(n)) return state;
+  return { ...state, state: String(n * U.from(state.attributes?.unit_of_measurement)), attributes: { ...state.attributes, unit_of_measurement: U.d } };
+};
+const shownStates = (hass, st, id) => { const U = unitsOf(hass, st[id.odo]); return Object.fromEntries(Object.keys(ENT).map((k) => [k, k === "range" || k === "fuelRange" ? rangeShown(U, st[id[k]]) : st[id[k]]])); };
+const rawUnits = (hass, st, id) => ({ odo: unitsOf(hass, st[id.odo]).k, range: unitsOf(hass, st[id.fuelRange]).k });
 const AUTO_FUEL_RANGE = 940, FUEL_CTX_LOOKBACK_DAYS = [30, 90, 180], FUEL_CTX_TTL_MS = 120000, FUEL_QUANTITY_OUTAGE_MS = 72 * 3600e3, FUEL_LATE_RANGE_MS = 5e3, FUEL_CTX_EDGE_MS = 5 * 60e3, FUEL_CTX_MAX_SPAN_DAYS = 365; /* the archive refuses a longer history request */
 const ts = (v) => { if (typeof v === "number") return v > 1e11 ? v : v * 1000; const n = Date.parse(v); return Number.isFinite(n) ? n : NaN; };
 const num = (s) => { if (s === null || s === undefined || s === "" || s === "unknown" || s === "unavailable") return NaN; const n = Number(s); return Number.isFinite(n) ? n : NaN; };
@@ -84,7 +95,7 @@ function chargeSegments(acRows, dcRows, now, liveOk = true) {
   return segs.filter((g) => g.e - g.s >= MIN_CHG).map((g) => ({ s: g.s, e: g.e, dc: dcTime(g.s, g.e) >= (g.e - g.s) / 2, live: liveOk && g.e >= now - 3 * 60e3 && state(times[times.length - 1]) !== false }));
 }
 /* Drives: periods when the car is on (power_status = on) and the odometer increases; without power_status: from odometer increases */
-function driveSegments(powRows, odo, now) {
+function driveSegments(powRows, odo, now, k = 1) {
   const km = (s, e) => Math.max(0, at(odo, e) - at(odo, s));
   let out = [];
   if (powRows.length) {
@@ -101,7 +112,7 @@ function driveSegments(powRows, odo, now) {
       if (l && s - l.e <= DRV_GAP) l.e = odo[i][0]; else out.push({ s, e: odo[i][0] });
     }
   }
-  return out.map((d) => ({ s: d.s, e: d.e, km: km(d.s, d.e) })).filter((d) => d.km >= 0.2 && d.km < 800);
+  return out.map((d) => ({ s: d.s, e: d.e, km: km(d.s, d.e) })).filter((d) => d.km >= 0.2 * k && d.km < 800 * k);
 }
 /* Petrol sensor: we ignore momentary "holes" (e.g. 68 → 0 → 68 within a few minutes) that would otherwise count as huge consumption */
 function despike(ser) {
@@ -145,11 +156,12 @@ function chartSeries(ser) {
    An empty unit counts as litres there too: the Deepal fuel volume sensor reports litres. */
 const LITRE_UNITS = ["", "l", "litre", "litres", "liter", "liters", "lt", "ltr"];
 const litreUnit = (unit) => LITRE_UNITS.includes(String(unit ?? "").trim().toLowerCase());
-/* Effective fuel settings: reuse fuel_tank_l (20-120 L, else 51 L), fuel_max (0 = AUTO_FUEL_RANGE 940 km) and refuel_source (volume default, level option). */
-function fuelSettings(cfg) {
+/* Effective fuel settings: reuse fuel_tank_l (20-120 L, else 51 L), fuel_max (0 = AUTO_FUEL_RANGE 940 km) and refuel_source (volume default, level option).
+   The setting is kept in km; fullRange and k0 (litres per unit of petrol range) are in the unit of the petrol-range sensor. */
+function fuelSettings(cfg, k = 1) {
   cfg = cfg || {};
   const set = num(cfg.fuel_tank_l), tank = set >= 20 && set <= 120 ? set : 51;
-  const fm = num(cfg.fuel_max), fullRange = fm > 0 ? fm : AUTO_FUEL_RANGE;
+  const fm = num(cfg.fuel_max), fullRange = (fm > 0 ? fm : AUTO_FUEL_RANGE) * k;
   const source = cfg.refuel_source === "level" ? "level" : "volume";
   return { tank, fullRange, k0: tank / fullRange, source, volumeQuantum: 1, levelQuantum: tank / 100 };
 }
@@ -168,7 +180,7 @@ function fuelOutages(rows) {
 /* Litres for Per day and refuelling: the fuel level (%) x tank (the same tank rule as refuel.py tank_litres: the setting, or 51 L when missing or outside 20-120 L) stands in before the first real litre reading, and from that reading on only the real litres are used. With refuel_source "level" everything is derived. volumeJoin marks the first real reading so the model never turns the join into a drop or a refill. */
 function fuelLitres(raw, cfg) {
   cfg = cfg || {};
-  const s = fuelSettings(cfg), tank = s.tank;
+  const s = fuelSettings(cfg, raw.k?.range), tank = s.tank;
   const derived = (raw.fuel || []).map(([t, v]) => [t, num(v)]).filter(([, n]) => Number.isFinite(n) && n >= 0 && n <= 100).map(([t, n]) => [t, n * tank / 100]);
   delete raw.volumeJoin;
   const volumeOutages = fuelOutages(raw.volume);
@@ -222,7 +234,7 @@ function fuelRangeSteps(ctx, tz, now, refills = [], jumpKm = Infinity) {
     ? Math.max(lastValid[0], Number.isFinite(ctx.fuelRangeEnd) ? ctx.fuelRangeEnd : (Number.isFinite(now) ? now : lastValid[0]))
     : lastRow[0];
   const odo = numSeries(ctx && ctx.odo || []);
-  const drv = driveSegments((ctx && ctx.pow) || [], odo, Number.isFinite(now) ? now : Date.now());
+  const drv = driveSegments((ctx && ctx.pow) || [], odo, Number.isFinite(now) ? now : Date.now(), ctx?.k?.odo);
   const steps = [], seen = new Set();
   for (let di = 0; di < drv.length; di++) {
     const d = drv[di];
@@ -259,7 +271,7 @@ function fuelCtxWindow(t0, lb, real) {
    range estimates bounded by one step of the active quantity source and the remaining tank.
    Legacy quantity attribution stays for periods without any range history; out-of-window drops are kept unallocated. */
 function fuelReconcile(raw, cfg, now, tz, days, displayDrv) {
-  const ctx = raw.fuelCtx || raw, base = fuelSettings(raw.cfg || cfg);
+  const ctx = raw.fuelCtx || raw, base = fuelSettings(raw.cfg || cfg, (ctx.k || raw.k)?.range);
   const meta = ctx.fuelMeta || raw.fuelMeta || null;
   const s = meta ? { tank: meta.tank, k0: meta.k0, used: meta.used, levelQuantum: meta.levelQuantum, volumeQuantum: meta.volumeQuantum } : { ...base, used: base.source };
   const tank = s.tank > 0 ? s.tank : base.tank, k0 = s.k0 > 0 ? s.k0 : base.k0;
@@ -309,7 +321,7 @@ function fuelReconcile(raw, cfg, now, tz, days, displayDrv) {
   };
   const driveFor = (t, drv) => drv.find((d, j) => t > d.s && t <= Math.min(d.e + 10 * 60e3, j + 1 < drv.length ? drv[j + 1].s : Infinity));
   const legacyDrop = (ev) => {
-    const id = ctx === raw ? (displayDrv || []) : driveSegments(ctx.pow || [], numSeries(ctx.odo || []), Number.isFinite(now) ? now : Date.now());
+    const id = ctx === raw ? (displayDrv || []) : driveSegments(ctx.pow || [], numSeries(ctx.odo || []), Number.isFinite(now) ? now : Date.now(), ctx.k?.odo);
     const d = driveFor(ev.t, id);
     if (!d) { unallocated += ev.drop; intervals.push({ t: ev.t, anchorT: ev.anchorT, drop: ev.drop, allocated: {}, unallocated: ev.drop, rangeKm: null, reason: "outside_drive" }); return; }
     d.fuel = (d.fuel || 0) + ev.drop;
@@ -351,7 +363,7 @@ function fuelReconcile(raw, cfg, now, tz, days, displayDrv) {
           const beforeRange = t <= range.firstT + FUEL_CTX_EDGE_MS && anchorT < range.firstT - FUEL_CTX_EDGE_MS;
           const afterRange = anchorT >= range.lastT - FUEL_CTX_EDGE_MS;
           if (!covered && (beforeRange || afterRange)) {
-            const id = driveSegments(ctx.pow || [], numSeries(ctx.odo || []), Number.isFinite(now) ? now : Date.now());
+            const id = driveSegments(ctx.pow || [], numSeries(ctx.odo || []), Number.isFinite(now) ? now : Date.now(), ctx.k?.odo);
             const d = driveFor(t, id);
             if (!d) { rec.unallocated = drop; rec.reason = "outside_drive"; unallocated += drop; }
             else { d.fuel = (d.fuel || 0) + drop; const k = dayKey(t, tz); rec.allocated[k] = drop; add(k, "reconciled", drop); allocatedTotal += drop; rec.reason = "quantity_drive_no_range"; }
@@ -415,7 +427,7 @@ function model(raw, now, cap, t0in, nDays = DAYS_BACK, liveOk = true, timezone) 
     const endT = g.live ? now : Math.min(now, g.e + 10 * 60e3); g.to = at(batt, endT);
     g.kwh = cap > 0 && Number.isFinite(g.from) && Number.isFinite(g.to) && g.to > g.from ? (g.to - g.from) / 100 * cap : null;
   });
-  const drv = driveSegments(raw.pow, odo, now);
+  const drv = driveSegments(raw.pow, odo, now, raw.k?.odo);
   const days = [], t0 = t0in !== undefined ? t0in : energyDayStart(-(nDays-1),timezone,now);
   for (let i = 0; i < nDays; i++) { const s = energyDayStart(i,timezone,t0); days.push({ t: s, key: dayKey(s,timezone), km: 0, kwh: 0, n: 0 }); }
   /* A drive that crosses local midnight (HA time zone, DST-safe through energyDayStart) is split at every day boundary by
@@ -487,11 +499,12 @@ const PCSS = `
 /* Icons are SVG strokes. The card's global .i rule (stroke: currentColor) is not in this sheet when it opens in the panel, so the X drew nothing: give the sheet the same rule. */
 .enpanel .i {width:var(--is,20px);height:var(--is,20px);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .enpanel .cc-button.danger{margin-top:10px}
-.enpanel .cc-reprice p{margin:0}.enpanel .cc-reprice .cc-field{max-width:220px}.enpanel .cc-reprice-confirm{margin-top:8px}
+.enpanel .cc-eff{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;line-height:1.4}.enpanel .cc-eff[hidden]{display:none}.enpanel .cc-eff small{display:block;font-size:12px;color:var(--ds-fg2)}.enpanel .cc-eff .cc-button{flex:none;white-space:nowrap}.enpanel .cc-reprice p{margin:0}.enpanel .cc-reprice .cc-field{max-width:220px}.enpanel .cc-reprice-confirm{margin-top:8px}
 .enpanel .cc-delete-confirm{border:1px solid rgba(var(--ds-bad),.35);border-radius:12px;padding:12px;margin-top:12px}.enpanel .cc-delete-confirm p{font-size:13px;line-height:1.5;margin:0 0 10px}
 .enpanel .cc-name-field{position:relative}.enpanel .cc-name-options{position:absolute;top:100%;left:0;right:0;z-index:5;padding:4px;background:var(--ds-card);border:1px solid var(--ds-line);border-radius:11px;box-shadow:0 8px 24px #0004}.enpanel .cc-name-options[hidden]{display:none}.enpanel .cc-name-options button{display:block;width:100%;min-height:42px;border:0;border-radius:7px;padding:8px 10px;text-align:left;font:inherit;color:var(--ds-fg);background:transparent}.enpanel .cc-name-options button:hover,.enpanel .cc-name-options button[aria-selected=true]{background:var(--cp-on-bg);color:var(--cp-accent)}
 .enpanel .cc-editor:empty {display:none}
 .enpanel .cc-editor form {border:1px solid var(--cp-off-line);border-radius:var(--cp-block-r);padding:var(--cp-block-p);background:var(--cp-block-bg)}
+.enpanel .cc-editor form[data-cc-form=profiles] {padding:0;border:0;border-radius:0;background:none} /* the list of locations has its own frame */
 .enpanel .cc-editor-head,.enpanel .cc-actions {display:flex;align-items:center;justify-content:space-between;gap:8px}
 .enpanel .cc-editor-head b {font-size:14px}
 .enpanel .cc-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
@@ -552,8 +565,10 @@ const PCSS = `
 .enpanel .en-tb .ok { color:var(--energy-charge); } .enpanel .en-tb .bu { color:var(--energy-battery); } .enpanel .en-tb .fu { color:var(--energy-fuel); } .enpanel .en-tb .z { color:var(--ds-fg2); opacity:.7; }
 .enpanel .en-cn { display:flex; flex-direction:column; line-height:1.2; } .enpanel .en-cn b { font-size:16px; font-weight:700; color:var(--energy-battery); } .enpanel .en-cn b small, .enpanel .en-ch b small { font-size:10.5px; font-weight:400; color:var(--ds-fg2); } .enpanel .en-cn small { font-size:11px; color:var(--ds-fg2); } .enpanel .en-ch b { font-weight:600; color:var(--energy-charge); }
 .enpanel .en-dx { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; margin-top:2px; padding-top:8px; border-top:1px solid var(--ds-line); font-size:12px; color:var(--ds-fg2); text-align:left; } .enpanel .en-dx > * { text-align:left; }
-.enpanel .en-dxm { display:grid; gap:2px; min-width:0; flex:1 1 140px; } .enpanel .en-dxm .soc { color:var(--energy-charge); font-weight:600; }
-.enpanel .en-dx-cost { display:inline-flex; align-items:center; gap:5px; max-width:100%; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:600; color:var(--energy-charge); background:color-mix(in srgb,var(--energy-charge) 14%,transparent); } .enpanel .en-dx-cost .bd { margin-left:0; vertical-align:0; } .enpanel .en-dx-cost[hidden] { display:none; } .enpanel .en-dx-cost .i { --is:13px; width:13px; height:13px; flex:none; } .enpanel .en-dx-cost b { font-weight:600; white-space:normal; overflow-wrap:anywhere; } .enpanel .en-dx-cost b.cc-day-cost.unpriced { color:var(--ds-fg2); font-weight:400; }
+.enpanel .en-dxm { display:grid; gap:2px; min-width:0; flex:1 1 140px; } .enpanel .en-dxm .soc { color:var(--ds-fg2); }
+.enpanel .en-dxc { flex:1 1 100%; display:grid; gap:7px; box-sizing:border-box; min-width:0; padding:9px 11px; border-radius:12px; color:var(--ds-fg); background:color-mix(in srgb,var(--energy-charge) 12%,transparent); } .enpanel .en-dxr { display:flex; align-items:center; justify-content:space-between; gap:4px 10px; min-width:0; } .enpanel .en-dxr[hidden] { display:none; } .enpanel .en-dxr > .l { min-width:0; color:var(--ds-fg2); } .enpanel .en-dxr > b { flex:none; font-weight:700; }
+.enpanel .en-dxl { display:inline-flex; align-items:center; gap:6px; color:var(--energy-charge); font-weight:700; white-space:nowrap; } .enpanel .en-dxl .i { --is:13px; width:13px; height:13px; flex:none; } .enpanel .en-dxl .bd { margin-left:0; vertical-align:0; }
+.enpanel .en-dx-cost { min-width:0; text-align:right; } .enpanel .en-dx-cost[hidden] { display:none; } .enpanel .en-dx-cost b { font-weight:700; white-space:normal; overflow-wrap:anywhere; } .enpanel .en-dx-cost b.cc-day-cost { margin:0; font-size:inherit; color:var(--ds-fg); } .enpanel .en-dx-cost b.cc-day-cost.unpriced { color:var(--ds-fg2); font-weight:400; }
 .enpanel .en-dxf { flex:1 1 100%; display:flex; align-items:flex-start; gap:6px; color:var(--energy-fuel); } .enpanel .en-dxf .i { --is:13px; width:13px; height:13px; flex:none; margin-top:1px; }
 .enpanel .en-dn { display:inline-flex; align-items:center; gap:5px; } .enpanel .en-fdot { display:inline-block; flex:none; width:6px; height:6px; border-radius:50%; background:var(--energy-fuel); }
 .enpanel .en-hl { font-size:11px; line-height:1.15; text-align:right; } .enpanel .en-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
@@ -812,7 +827,7 @@ class ChargingCosts {
         this.data.profiles=this.collectProfiles(false);const [profile]=this.data.profiles.splice(from,1);this.data.profiles.splice(to,0,profile);this.renderEditor();
       },()=>this.scheduleProfileSave());
     });
-    host.addEventListener("input",e=>{if(e.target.name==="reprice_since")e.target.closest(".cc-reprice")?.querySelector(".cc-reprice-confirm")?.remove(); /* a new date needs a new count before anything is sent */if(e.target.name==="total")this.manualTotal(e.target.closest("form"));if(e.target.closest("[data-cc-form]"))this.updateDirty();if(e.target.closest('[data-cc-form="profiles"]'))this.scheduleProfileSave(2000);});
+    host.addEventListener("input",e=>{if(e.target.name==="reprice_since")e.target.closest(".cc-reprice")?.querySelector(".cc-reprice-confirm")?.remove(); /* a new date needs a new count before anything is sent */if(e.target.name==="total")this.manualTotal(e.target.closest("form"));if(e.target.name==="efficiency")this.paintEfficiency();if(e.target.closest("[data-cc-form]"))this.updateDirty();if(e.target.closest('[data-cc-form="profiles"]'))this.scheduleProfileSave(2000);});
     host.addEventListener("change",e=>{
       if(e.target.name==="reprice_since"){e.target.closest(".cc-reprice")?.querySelector(".cc-reprice-confirm")?.remove();return;}
 
@@ -866,10 +881,10 @@ class ChargingCosts {
     let profiles;try{profiles=this.collectProfiles();}catch(error){show(tError(error.message));return;}
     if(!this.editorNode.querySelector('form').reportValidity())return;
     if(JSON.stringify(profiles)===JSON.stringify(this.data.profiles)&&JSON.stringify(this.data)===this.savedData)return;
-    const previousProfiles=this.data.profiles;this.data.profiles=profiles;this.saving=true;const before=this.formState(),ui=this.captureUi();
+    const previousProfiles=this.data.profiles;this.data.profiles=profiles;this.saving=true;const before=this.formState();
     const run=(async()=>{
       try{await this.save();this.noteRepriced(previousProfiles,profiles);this.formBaseline=before;this.savedOk=true;if(!this.live())return;this.updateDirty();
-        if(this.formState()===before){await this.refreshShown();if(!this.live())return;this.restoreUi(ui);const note=this.editorNode?.querySelector('[role="status"]');if(note){note.hidden=false;note.textContent=T("Saved automatically.");}this.message=T("Saved automatically.");}
+        if(this.formState()===before){await this.refreshShown();if(!this.live())return;const note=this.editorNode?.querySelector('[role="status"]');if(note){note.hidden=false;note.textContent=T("Saved automatically.");}this.message=T("Saved automatically.");}
         else this.scheduleProfileSave();}
       catch(error){this.savedOk=false;show(tError(error.message));}
       finally{this.saving=false;}
@@ -937,7 +952,7 @@ class ChargingCosts {
      closes on save but redraws the panel list) */
   live(){return !this.disposed&&(typeof this.isLive==="function"?!!this.isLive():!!this.host?.isConnected);}
   /* redo the skipped load once (the Energy sheet sets rerun; elsewhere the shown model is read and drawn again); true when started */
-  resume(){if(!this.missedRun||this.loading||this.dirty||!this.live()||(!this.rerun&&!this.model))return false;this.missedRun=false;if(this.rerun)this.rerun();else this.refreshShown();return true;}
+  resume(){if(!this.missedRun||this.loading||this.dirty||this.hold?.()||!this.live()||(!this.rerun&&!this.model))return false;this.missedRun=false;if(this.rerun)this.rerun();else this.refreshShown();return true;}
   async history(m) {
     /* the backend session read: it copies each row's backend pricing onto the shown charges and keeps the backend's Per day
        charging cost (day_totals). An older backend sends no day totals: then no day cost is shown, never one added up here.
@@ -976,7 +991,12 @@ class ChargingCosts {
   /* the costs tab timeline: no session cards and no charging summary card; both editors open in place */
   timeline(m,ctx) {
     const b=this.host.querySelector(".en-body");if(!b)return;
-    m.costTimeline.paint();b.querySelectorAll(".cc-editor").forEach(n=>n.remove());
+    const typing=this.editor==="profiles"&&b.contains(this.editorNode)&&!!this.captureUi().focus;
+    m.costTimeline.paint();
+    if(typing){ /* the field in use is never replaced: that would close the phone's keyboard. Only the offers under the form follow the save */
+      this.editorNode.querySelectorAll(".cc-reprice").forEach(n=>n.remove());this.editorNode.insertAdjacentHTML("beforeend",this.repriceOffers());return;
+    }
+    b.querySelectorAll(".cc-editor").forEach(n=>n.remove());
     const editor=document.createElement("div");editor.className="cc-added cc-editor";
     /* a charge is edited under its own row, the charging profiles under their button */
     const row=this.editor&&this.editor!=="profiles"?[...b.querySelectorAll(".cct-c")].find(n=>n.dataset.charge===String(this.editor)):null;
@@ -984,7 +1004,12 @@ class ChargingCosts {
     const anchor=row||b.querySelector(".cct-acts")||b.querySelector(".cct");if(anchor?.matches(".cct"))anchor.append(editor);else if(anchor)anchor.after(editor);else b.append(editor);
     this.editorNode=editor;this.renderEditor();
   }
+  /* every redraw keeps the place, the open location and the field in use */
   decorate(m,ctx) {
+    const back=window.__DEEPAL_COMPANION_UI.holdScroll(this.host.querySelector(".en-body")),ui=this.editorNode?.isConnected?this.captureUi():null;
+    this.draw(m,ctx);if(ui&&this.editorNode)this.restoreUi(ui);back();
+  }
+  draw(m,ctx) {
     this.model=m;this.ctx=ctx;if(m.costTimeline)return this.timeline(m,ctx);const b=this.host.querySelector(".en-body");if(!b)return;
     const graph=b.querySelector(".cc-charts");if(graph&&EN.renderChargingChart)graph.outerHTML=EN.renderChargingChart(m.chg,this.card._hass.locale?.language||"en",m.now,{fmt:ctx.fmt,currency:this.card._hass?.config?.currency});
     b.querySelectorAll(".cc-added").forEach(n=>n.remove());
@@ -1005,7 +1030,8 @@ class ChargingCosts {
       note.className="cc-day-cost"+(priced?x.free?" free":"":" unpriced");
       const dur=slot.dataset.dur||"";note.textContent=(priced?(x.free?T("Free charging"):(x.estimated?"≈ ":"")+this.money(x.cost))+(priced<count?" *":""):T("Price not set"))+(dur?" · "+dur:"");
       note.title=T("Charging cost. * = some sessions have no price.");
-      const side=charges.map(g=>g.pricing?.energy);if(side.every(Number.isFinite))note.title+=" · "+T("From charger {0} kWh",this.number(side.reduce((a,b)=>a+b,0))); /* the charger side only when the backend priced every charge of the day; the Charged column is the battery side */
+      /* the charger side is the backend's sum too, and only when it covers every charge of the day; "≈" only when it is worked out, not measured or from a receipt */
+      const side=box.querySelector(".en-dx-side");if(side&&x&&Number.isFinite(x.energy)&&x.energy>0&&x.sessions>=charges.length){side.querySelector("b").textContent=(x.energy_estimated?"≈ ":"")+new Intl.NumberFormat(this.numLocale(this.card._hass),{minimumFractionDigits:1,maximumFractionDigits:1}).format(x.energy)+" kWh";side.hidden=false;}
       slot.hidden=false;
     });
     const list=m.chg.slice().reverse();
@@ -1057,7 +1083,24 @@ class ChargingCosts {
     this.onDirtyChange?.(false);this.onCanceled?.();this.resume();
   }
   options(value){return [["battery",T("Battery estimate")],["total",T("Total energy meter")],["session",T("Session energy meter")],["power",T("Charger power")]].map(([v,l])=>'<option value="'+v+'"'+(v===value?" selected":"")+">"+esc(l)+"</option>").join("");}
+  /* What the owner's receipts say about the charging loss, worked out by the backend (costs_get with efficiency). It is
+     offered under the efficiency of each profile and changes nothing until it is tapped. Read once per opening. */
+  async loadEfficiency(){
+    if(this.efficiencyRead||!this.card._hass?.companionRequest||this.card._hass?.user?.is_admin===false)return;
+    this.efficiencyRead=true;
+    try{this.efficiency=(await this.card._hass.companionRequest("costs_get",{efficiency:true}))?.efficiency||null;}catch(_){this.efficiency=null;}
+    if(!this.disposed&&this.editor==="profiles")this.paintEfficiency();
+  }
+  paintEfficiency(){
+    this.editorNode?.querySelectorAll(".cc-profile").forEach(group=>{
+      const box=group.querySelector(".cc-eff"),x=this.efficiency?.[this.data.profiles[Number(group.dataset.index)]?.id];if(!box)return;
+      box.hidden=!Number.isFinite(x?.percent)||x.percent===(cn(group.querySelector("[name=efficiency]").value)??90);if(box.hidden){box.replaceChildren();return;}
+      const percent=this.number(x.percent);
+      box.innerHTML='<span>'+esc(T("Your receipts show {0}%",percent))+'<small>'+esc(T(x.own?"{0} charges of this profile with receipt energy":"{0} charges from all paid profiles with receipt energy",x.receipts))+'</small></span><button type="button" class="cc-button primary" data-cc="use-efficiency" data-percent="'+esc(x.percent)+'">'+esc(T("Use {0}%",percent))+'</button>';
+    });
+  }
   renderEditor() {
+    if(this.editor!=="profiles")this.efficiencyRead=false; /* a receipt may change before the profiles are opened again */
     if(!this.editorNode)return;if(!this.editor){this.editorNode.innerHTML="";return;}
     const close='<button class="cc-button cc-close" data-cc="close" aria-label="'+esc(T("Close"))+'" title="'+esc(T("Close"))+'">'+ico("close")+'</button>',message=this.message?'<p class="cc-info" role="status">ⓘ '+esc(this.message)+"</p>":'<p class="cc-info" role="status" hidden></p>';
     if(this.editor==="profiles"){
@@ -1072,9 +1115,10 @@ class ChargingCosts {
           +'<fieldset class="cc-profile dk" data-index="'+i+'"><legend class="dk-sr">'+esc(profileName(p))+'</legend>'+this.field(T("Name"),"name",p.name||profileName(p))
           +DK.list([DK.row({tag:"label",title:T("Free charging"),end:DK.toggle(T("Free charging"),!!p.free,{attrs:{name:"free"}})}),DK.row({tag:"label",title:T("Suggest for new charges"),end:DK.toggle(T("Suggest for new charges"),!!p.default,{attrs:{name:"default"}})})])
           +'<div class="cc-paid"'+(p.free?' hidden':'')+'><div class="cc-grid">'+this.field(this.unit()+"/kWh","price",p.price,"number",'inputmode="decimal"')+'<label class="cc-field">'+esc(T("Energy source"))+'<select name="source" data-cc-source>'+this.options(p.source)+'</select></label><div data-cc-entity-field'+(p.source==="battery"?' hidden':'')+'><input type="hidden" name="entity" value="'+esc(p.entity||'')+'"><div class="cc-entity-picker"></div><small class="cc-entity-name"></small></div></div></div>'
-          +this.field(T("Battery estimate efficiency (%)"),"efficiency",p.efficiency,"number",'min="1" max="100" inputmode="decimal"')+DK.note(T("Efficiency applies only to battery-based estimates. Charger and receipt energy are used as measured."))
+          +this.field(T("Battery estimate efficiency (%)"),"efficiency",p.efficiency,"number",'min="1" max="100" inputmode="decimal"')+'<div class="cc-eff" hidden></div>'+DK.note(T("Efficiency applies only to battery-based estimates. Charger and receipt energy are used as measured."))
           +'<button type="button" class="cc-button danger" data-cc="remove-profile">'+esc(T("Delete charging profile"))+'</button></fieldset></details>';}).join("");
       this.editorNode.innerHTML='<form class="dk" data-cc-form="profiles"><div class="cc-editor-head"><b>'+esc(T("Charging profiles"))+'</b>'+close+'</div><datalist id="cc-sensors">'+sensorOptions+'</datalist>'+(profiles?'':DK.note(T("There are no locations yet.")))+'<div class="cc-profiles dk-list">'+profiles+'</div>'+DK.add(T("Add location"),{"data-cc":"add"})+message+DK.note(T("Charges that are already done keep their price."))+'</form>'+this.repriceOffers();
+      this.paintEfficiency();this.loadEfficiency();
     } else {
       const g=this.model.chg.find(g=>String(g.s)===String(this.editor));if(!g){this.editor=null;return;}const r=this.record(g),p=r?.profile,result=this.result(g);
       const locations=this.data.profiles.map(x=>{
@@ -1082,7 +1126,7 @@ class ChargingCosts {
         return '<option value="'+esc(x.id)+'"'+(x.id===p?.id?" selected":"")+">"+esc(profileName(x)+" · "+rate)+"</option>";
       }).join("")+'<option value="__manual__"'+(p?.id==="manual"?" selected":"")+'>'+esc(T("Manual charge (no profile)"))+"</option>";
       const advanced=this.field(this.unit()+"/kWh","price",p?.price,"number")+'<label class="cc-check"><input name="free" type="checkbox" role="switch" class="sw"'+(p?.free?" checked":"")+">"+esc(T("Free charging"))+"</label>"+this.field(T("Receipt energy (kWh), optional"),"energy",r?.energy,"number")+this.field(T("Total paid ({0}), optional",this.unit()),"total",r?.total,"number");
-      this.editorNode.innerHTML='<form data-cc-form="session"><div class="cc-editor-head"><b>'+esc(T("Edit charging session"))+" · "+esc(this.ctx.fmt.hm(g.s))+"</b>"+close+'</div><label class="cc-field cc-location">'+esc(T("Charging profile"))+'<select name="profile"><option value="">'+esc(T("Choose a charging profile"))+"</option>"+locations+'</select></label><p class="cc-hint">'+esc(T("The selected charging profile supplies the price or free charging."))+'</p><details class="cc-advanced"'+(p?.id==="manual"?" open":"")+'><summary>'+esc(T("Receipt or manual correction"))+'</summary><div class="cc-grid">'+advanced+'</div><p class="cc-hint">'+esc(T("Enter {0}/kWh and kWh, or only the total paid. The total wins if both are entered.",this.unit()))+'</p></details><div class="cc-actions"><button class="cc-button" data-cc="cancel">'+esc(T("Cancel changes"))+'</button><button class="cc-button primary" data-cc="save-session">'+esc(T("Save changes"))+"</button></div>"+message+"</form>";
+      this.editorNode.innerHTML='<form data-cc-form="session"><div class="cc-editor-head"><b>'+esc(T("Edit charging session"))+" · "+esc(this.ctx.fmt.hm(g.s))+"</b>"+close+'</div><label class="cc-field cc-location">'+esc(T("Charging profile"))+'<select name="profile"><option value="">'+esc(T("Choose a charging profile"))+"</option>"+locations+'</select></label><p class="cc-hint">'+esc(T("The selected charging profile supplies the price or free charging."))+'</p><details class="cc-advanced"'+(p?.id==="manual"||cn(r?.energy)!==null||cn(r?.total)!==null?" open":"")+'><summary>'+esc(T("Receipt or manual correction"))+'</summary><div class="cc-grid">'+advanced+'</div><p class="cc-hint">'+esc(T("Enter {0}/kWh and kWh, or only the total paid. The total wins if both are entered.",this.unit()))+'</p></details><div class="cc-actions"><button class="cc-button" data-cc="cancel">'+esc(T("Cancel changes"))+'</button><button class="cc-button primary" data-cc="save-session">'+esc(T("Save changes"))+"</button></div>"+message+"</form>";
     }
     if(this.editor!=='profiles'&&this.profileRemoved(this.record(this.model.chg.find(g=>String(g.s)===String(this.editor)))?.profile)){const notice=document.createElement('p');notice.className='cc-info cc-removed-profile';notice.setAttribute('role','note');notice.textContent=T("This charging profile was removed. The profile details and cost are kept. Pick another charging profile to reassign it.");this.editorNode.querySelector('.cc-location').after(notice);}
     this.editorNode.querySelectorAll('.cc-location-details').forEach(details=>{let toPrice=false;
@@ -1103,10 +1147,14 @@ class ChargingCosts {
     });
     this.formBaseline=this.formState();this.updateDirty();
   }
+  /* A total paid belongs to the chosen charging profile, so the station is kept; only a charge without one becomes a manual
+     charge. An amount was paid, so Free goes off, and comes back when the total is emptied again. */
   manualTotal(form){
-    if(!form?.elements.total||cn(form.elements.total.value)===null)return;
-    const profile=form.elements.profile;if(profile.value!=='__manual__')form.elements.price.value='';
-    profile.value='__manual__';if(profile._compPicker)profile._compPicker.value='__manual__';form.elements.free.checked=false;
+    if(!form?.elements.total)return;
+    const profile=form.elements.profile,free=form.elements.free;
+    if(cn(form.elements.total.value)===null){if(form.dataset.wasFree){free.checked=true;delete form.dataset.wasFree;}return;}
+    if(free.checked){form.dataset.wasFree="1";free.checked=false;}
+    if(!profile.value){form.elements.price.value='';profile.value='__manual__';if(profile._compPicker)profile._compPicker.value='__manual__';}
     form.querySelector('.cc-advanced').open=true;
   }
   bindProfileNames(){
@@ -1122,6 +1170,7 @@ class ChargingCosts {
     }
   }
   selectLocation(form) {
+    delete form.dataset.wasFree;
     const id=form.elements.profile.value,old=this.record(this.model.chg.find(g=>String(g.s)===String(this.editor)));
     if(id==="__manual__"){
       form.elements.price.value=old?.profile?.id==="manual"?old.profile.price??"":"";
@@ -1130,7 +1179,7 @@ class ChargingCosts {
     }
     const p=this.data.profiles.find(p=>p.id===id);if(!p)return;
     form.elements.price.value=p.price??"";form.elements.free.checked=!!p.free;
-    if(form.elements.total&&p.id!==old?.profile?.id)form.elements.total.value="";
+    if(form.elements.total&&p.free)form.elements.total.value=""; /* a typed total goes with the new profile, except to a free one */
   }
   collectProfiles(validate=true) {
     return [...this.editorNode.querySelectorAll(".cc-profile")].map(group=>{
@@ -1149,6 +1198,10 @@ class ChargingCosts {
       const group=button.closest('.cc-profile');if(group.querySelector('.cc-delete-confirm'))return;
       const notice=document.createElement('div');notice.className='cc-delete-confirm';notice.setAttribute('role','group');notice.setAttribute('aria-label',T('Delete charging profile'));
       notice.innerHTML='<p>'+esc(T("Delete this charging profile? Existing charging sessions and saved costs will be kept."))+'</p><button type="button" class="cc-button" data-cc="remove-cancel">'+esc(T("Cancel"))+'</button> <button type="button" class="cc-button danger" data-cc="remove-confirm">'+esc(T("Delete charging profile"))+'</button>';group.append(notice);notice.querySelector('button').focus();return;
+    }
+    if(action==='use-efficiency'){
+      const input=button.closest('.cc-profile').querySelector('[name=efficiency]');input.value=button.dataset.percent;
+      for(const type of ['input','change'])input.dispatchEvent(new Event(type,{bubbles:true}));input.focus({preventScroll:true});return;
     }
     if(action==='remove-cancel'){button.closest('.cc-delete-confirm').remove();return;}
     if(action==='reprice'){
@@ -1193,14 +1246,17 @@ class ChargingCosts {
     if((action==="profiles"&&this.editor==="profiles")||(action==="session"&&this.editor!==null&&String(this.editor)===String(button.dataset.start))){ /* the same opener again closes what it opened, like the close button */
       await this.closeEditor();return;
     }
-    if(action==="profiles"||action==="session"){this.editor=action==="profiles"?"profiles":button.dataset.start;this.message="";this.dirty=false;const anchor=action==="session"?(button.closest('.cc-session-row,.cct-c')||button):this.host.querySelector(".cc-summary,.cct-acts");if(anchor)anchor.after(this.editorNode);this.renderEditor();return;}
+    if(action==="profiles"||action==="session"){this.editor=action==="profiles"?"profiles":button.dataset.start;this.message="";this.dirty=false;const anchor=action==="session"?(button.closest('.cc-session-row,.cct-c')||button):this.host.querySelector(".cc-summary,.cct-acts");if(anchor)anchor.after(this.editorNode);this.renderEditor();window.__DEEPAL_COMPANION_UI.reveal(this.editorNode);return;}
     if(action==="cancel"){this.cancelChanges();return;}
     if(action==="close"){await this.closeEditor();return;}
     if(this.saving)return;
     button.disabled=true;
     try {
       if((action==="save-profiles"||action==="save-session")&&!this.editorNode.querySelector("form").reportValidity())return;
-      if(action==="add"){this.data.profiles=this.collectProfiles();if(this.data.profiles.length>=12)throw Error("Maximum 12 locations.");this.data.profiles.push({id:"place_"+Date.now(),name:T("New location"),price:null,free:false,source:"battery",entity:"",efficiency:90});this.dirty=true;this.renderEditor();this.scheduleProfileSave();return;}
+      if(action==="add"){this.data.profiles=this.collectProfiles();if(this.data.profiles.length>=12)throw Error("Maximum 12 locations.");this.data.profiles.push({id:"place_"+Date.now(),name:T("New location"),price:null,free:false,source:"battery",entity:"",efficiency:90});this.dirty=true;this.renderEditor();
+        /* the new location is open, in view and ready for its name */
+        const added=[...this.editorNode.querySelectorAll('.cc-location-details')].at(-1),name=added.querySelector('[name=name]');added.open=true;name.focus({preventScroll:true});name.select();window.__DEEPAL_COMPANION_UI.reveal(added);
+        this.scheduleProfileSave();return;}
       if(action==="save-profiles"){const previousProfiles=this.data.profiles;this.data.profiles=this.collectProfiles();this.noteRepriced(previousProfiles,this.data.profiles);}
       if(action==="save-session"){
         this.manualTotal(this.editorNode.querySelector("form"));
@@ -1294,23 +1350,23 @@ function energyChartHead(m,ctx,o){
 }
 
 /* Per day list: one card per day, sortable headers (Day · km · Consumption · Charged), today tinted in the theme colour.
-   Top tier: day, km, consumption (+ total kWh), charged. Bottom tier: battery start → end, trips and driving time, the charge
-   pill (duration; the day's backend charging cost is put in front by ChargingCosts.decorate through data-dx) and, plug-in
+   Top tier: day, km, consumption (+ total kWh), charged. Bottom tier: the battery of the day (start → end), trips and driving time, the charge
+   box (each charge with its own levels, duration, kWh to the battery; the day's backend charging cost and charger kWh are added by ChargingCosts.decorate through data-dx) and, plug-in
    hybrid only, one fuel line (fuel consumed, refuelling the backend recorded that day). No expanding, no petrol column. */
 function perDayTable(m, ctx, f, lbl) {
-  const { hasFuel, now } = ctx, fmt = ctx.fmt, today = fmt.dayStart(now), yday = fmt.dayStart(now, -1);
+  const { hasFuel, now } = ctx, U = ctx.U || KM_UNITS, fmt = ctx.fmt, today = fmt.dayStart(now), yday = fmt.dayStart(now, -1);
   const weekday = (t) => fmt.weekdayShort?.(t) || "";
   const refuels = new Map(), rf = ctx.refuels;
   for (const row of rf?.rows || []) { if (!Number.isFinite(row?.t) || !(row.litres > 0)) continue; const key = dayKey(row.t, m.timezone), x = refuels.get(key) || { litres: 0 }; x.litres += row.litres; refuels.set(key, x); }
   /* the amount paid that day is the backend's sum (refuel_list day_totals); a day it left out (unpriced or mixed currencies) or an older backend: no cost line */
   const paidOn = (t) => { const x = rf?.dayTotals?.[energyDateKey(t, m.timezone)]; return x && Number.isFinite(x.total) && rf.money ? rf.money(x.total, x.currency) : ""; };
   const fu = !!hasFuel, fuelRate = fu && !!m.fuelUsed; /* fuel consumed only when the volume really dropped while driving */
-  const per100 = (d) => d.batteryUsed > 0 && d.km >= RATE_MIN_KM ? d.batteryUsed / d.km * 100 : null;
+  const per100 = (d) => d.batteryUsed > 0 && d.km >= RATE_MIN_KM * U.k ? d.batteryUsed / d.km * 100 : null;
   const bat = (d) => batteryPer100 ? per100(d) : (d.batteryUsed > 0 ? d.batteryUsed : null);
   const val = { day: (d) => d.t, km: (d) => d.km > 0 ? d.km : null, chg: (d) => d.n ? (d.kwh > 0 ? d.kwh : 0) : null, bat };
   const sortK = val[daySort.k] ? daySort.k : "day", dir = sortK === daySort.k ? daySort.dir : -1;
   const rows = m.days.filter((d) => d.t <= now).sort((a, b) => { const x = val[sortK](a), y = val[sortK](b); if (x === null && y === null) return b.t - a.t; if (x === null) return 1; if (y === null) return -1; return x === y ? b.t - a.t : (x - y) * dir; });
-  const unit = batteryPer100 ? "kWh/100 km" : "kWh";
+  const unit = batteryPer100 ? "kWh/" + U.per : "kWh";
   const head = (k, label, inner) => { const on = sortK === k, arrow = on ? ico(dir < 0 ? "down" : "up", "en-sa") : ""; return `<span role="columnheader" aria-sort="${on ? (dir < 0 ? "descending" : "ascending") : "none"}"><button type="button" class="en-sh${on ? " on" : ""}" data-ensort="${k}" aria-label="${esc(T("Sort by {0}", label))}" title="${esc(T("Sort by {0}", label))}">${inner}${arrow}</button></span>`; };
   const dash = '<span class="z">–</span>', litresOf = (v) => rf?.fm?.litres ? rf.fm.litres(v) : f(v, 1) + " L";
   const smallLitres = (v) => (v > 0 && v < 0.1 ? f(v, v < 0.01 ? 3 : 2) + " L" : litresOf(v));
@@ -1318,7 +1374,7 @@ function perDayTable(m, ctx, f, lbl) {
   const mins = (n) => { n = Math.max(1, Math.round(n)); return n >= 60 ? `${Math.floor(n / 60)}${T("h")} ${n % 60}′` : `${n}′`; };
   let h = `<div class="en-pd" data-sort="${sortK}"><h4>${esc(T("Per day"))}</h4><div class="en-pd-t" role="table" aria-label="${esc(T("Per day"))}"><div class="en-tb h" role="row">`
     + head("day", T("Day"), `<span class="en-dl">${esc(T("Day"))}</span>`)
-    + head("km", T("Km"), `<span class="en-hl">km</span>`)
+    + head("km", U.t("Km"), `<span class="en-hl">${U.d}</span>`)
     + head("bat", T("Consumption"), `<span class="en-hl bu">${esc(T("Consumption"))}</span>`)
     + head("chg", T("Charged"), `<span class="en-hl ok" title="${esc(T("Added to battery"))}">${esc(T("Charged"))}</span>`) + `</div>`;
   rows.forEach((d) => {
@@ -1337,12 +1393,16 @@ function perDayTable(m, ctx, f, lbl) {
     const allActive = dayCharges.length > 0 && dayCharges.every((g) => Number.isFinite(g.active_ms));
     const chMin = dayCharges.reduce((a, g) => a + (Number.isFinite(g.active_ms) ? Math.max(0, g.active_ms) : Math.max(0, (g.live ? now : g.e) - g.s)) / 60e3, 0);
     let left = "";
-    if (Number.isFinite(s0) && Number.isFinite(s1)) left += `<span class="soc">${esc(f(s0, 0))}% → ${esc(f(s1, 0))}%</span>`;
+    if (Number.isFinite(s0) && Number.isFinite(s1)) left += `<span class="soc">${esc(T(isToday ? "Battery today" : "Battery of the day"))} ${esc(f(s0, 0))}% → ${esc(f(s1, 0))}%</span>`;
     if (trips.length) left += `<span>${esc(T(trips.length === 1 ? "{0} trip" : "{0} trips", trips.length))} · ${esc(driveMin >= 59.5 ? T("{0} h {1} min driving", Math.floor(Math.round(driveMin) / 60), Math.round(driveMin) % 60) : T("{0} min driving", Math.max(1, Math.round(driveMin))))}</span>`;
     const dur = chMin > 0 ? mins(chMin) : "";
-    const kinds = [...new Set((m.chg || []).filter((g) => dayKey(g.s, m.timezone) === d.key).map((g) => (g.dc ? "DC" : "AC")))];
-    const kind = kinds.length > 1 ? "AC + DC" : kinds[0] || "";
-    const pill = d.n ? `<span class="en-dx-cost" data-dur="${esc(dur)}" data-dur-kind="${allActive ? "active" : "session"}" title="${esc(allActive ? T("Charging time") : T("Session duration"))}"${dur ? "" : " hidden"}><span aria-hidden="true">${ico("bolt")}</span>${kind ? `<span class="bd">${esc(kind)}</span>` : ""}<b>${esc(dur)}</b></span>` : "";
+    /* each charge has its own line with its own levels (the battery of the day is another figure); the amounts are the day's totals */
+    const chargeLine = (g) => `<span class="en-dxl"><span aria-hidden="true">${ico("bolt")}</span><span class="bd">${g.dc ? "DC" : "AC"}</span>${Number.isFinite(g.from) && Number.isFinite(g.to) ? `<span class="en-dxs">${esc(f(g.from, 0))}% → ${esc(f(g.to, 0))}%</span>` : ""}</span>`;
+    const lines = dayCharges.map(chargeLine), dxr = (label, value) => `<div class="en-dxr">${label}${value}</div>`;
+    const cost = `<span class="en-dx-cost" data-dur="${esc(dur)}" data-dur-kind="${allActive ? "active" : "session"}" title="${esc(allActive ? T("Charging time") : T("Session duration"))}"${dur ? "" : " hidden"}><b>${esc(dur)}</b></span>`;
+    const pill = d.n ? `<div class="en-dxc">${lines.length > 1 ? lines.map((line) => dxr(line, "")).join("") + dxr(`<span class="l">${esc(T("{0} charges", lines.length))}</span>`, cost) : dxr(lines[0] || `<span class="l">${esc(T("Charging"))}</span>`, cost)}`
+      + (d.kwh > 0 ? dxr(`<span class="l">${esc(T("Added to battery"))}</span>`, `<b>${esc(f(d.kwh, 1))} kWh</b>`) : "")
+      + `<div class="en-dxr en-dx-side" hidden><span class="l">${esc(T("From charger"))}</span><b></b></div></div>` : "";
     /* two lines: the petrol used (drop icon) and the petrol added (pump icon), each with its own details */
     const fline = (icon, parts) => `<span class="en-dxf"><span aria-hidden="true">${ico(icon)}</span><span>${esc(parts.join(" · "))}</span></span>`;
     let fuel = "";
@@ -1357,21 +1417,21 @@ function perDayTable(m, ctx, f, lbl) {
   });
   /* the shown period: all petrol used (also what no day could be given) over all kilometres, electric ones included */
   const sumKm = m.days.reduce((a, d) => a + (d.km > 0 ? d.km : 0), 0), sumFuel = m.days.reduce((a, d) => a + (d.fuel > 0 ? d.fuel : 0), 0) + (m.fuelModel?.unallocatedInPeriod || 0);
-  const avgText = fuelRate && sumFuel > 0 && sumKm > FUEL_AVG_MIN_KM ? T("≈ {0} L/100 km (average)", fuelRateText(sumFuel / sumKm * 100)) : "";
+  const avgText = fuelRate && sumFuel > 0 && sumKm > FUEL_AVG_MIN_KM * U.k ? U.t("≈ {0} L/100 km (average)", fuelRateText(sumFuel / sumKm * 100)) : "";
   const fmo = m.fuelModel;
   const unal = fmo && fmo.unallocatedInPeriod > 0 ? `<p class="hint en-fuel-unalloc">${esc(T("Unallocated fuel: {0}", smallLitres(fmo.unallocatedInPeriod)))}</p>` : "";
   const note = !(fmo && fmo.estimated) ? "" : fmo.incomplete ? T("Some fuel estimates are incomplete because sensor data is missing.") : fmo.awaiting ? T("Some fuel estimates are awaiting updated fuel readings.") : "";
   const inc = note ? `<p class="hint en-fuel-incomplete">${esc(note)}</p>` : "";
-  h += `</div>${avgText ? `<p class="hint en-fuel-avg" title="${esc(T("Petrol used in this period divided by all its kilometres, including the electric ones."))}">${esc(avgText)}</p>` : ""}${unal}${inc}<div class="en-pd-u"><span title="${esc(T("Added to battery"))}">${esc(T("Charged"))} kWh</span><button type="button" class="en-tog" data-entoggle aria-pressed="${batteryPer100}" title="${esc(T("Tap to switch between kWh and kWh/100 km"))}">${ico("battery")}${unit}</button></div></div>`;
+  h += `</div>${avgText ? `<p class="hint en-fuel-avg" title="${esc(U.t("Petrol used in this period divided by all its kilometres, including the electric ones."))}">${esc(avgText)}</p>` : ""}${unal}${inc}<div class="en-pd-u"><span title="${esc(T("Added to battery"))}">${esc(T("Charged"))} kWh</span><button type="button" class="en-tog" data-entoggle aria-pressed="${batteryPer100}" title="${esc(U.t("Tap to switch between kWh and kWh/100 km"))}">${ico("battery")}${unit}</button></div></div>`;
   return h;
 }
 function view(m, ctx) {
-  const { lang, cap, st, hasFuel, now } = ctx, nl = ctx.fmt?.numberLocale || lang, f = (n, d) => new Intl.NumberFormat(nl, { maximumFractionDigits: d, minimumFractionDigits: d }).format(n);
+  const { lang, cap, st, hasFuel, now } = ctx, U = ctx.U || KM_UNITS, nl = ctx.fmt?.numberLocale || lang, f = (n, d) => new Intl.NumberFormat(nl, { maximumFractionDigits: d, minimumFractionDigits: d }).format(n);
   const hm = (t) => ctx.fmt.hm(t);
   const wd = (t) => ctx.fmt.dm(t);
   const lbl = (t) => { const key=ctx.fmt.dayStart(t);return key===ctx.fmt.dayStart(now)?T("Today"):key===ctx.fmt.dayStart(now,-1)?T("Yesterday"):wd(t); };
   const v = (id) => { const s = st[id]; return s ? s.state : undefined; };
-  const unitOf = (id) => st[id]?.attributes?.unit_of_measurement || "km"; /* a range is written in the unit of its own sensor (km or mi) */
+  const unitOf = (id) => st[id]?.attributes?.unit_of_measurement || "km"; /* shownStates: the ranges are in the unit of the odometer */
   const bat = (() => { const x = num(v("batt")), g = m.batt.length ? m.batt[m.batt.length - 1][1] : NaN; return (!Number.isFinite(x) || (x === 0 && g > 5)) && Number.isFinite(g) ? g : x; })(), range = num(v("range")), fuelPct = num(v("fuel")), fuelRange = num(v("fuelRange")), liveSeg = m.chg.find((g) => g.live);
   const acN = num(v("ac")), dcN = num(v("dc")), curA = Math.max(Number.isFinite(acN) ? acN : 0, Number.isFinite(dcN) ? dcN : 0);
   const chgNow = !!liveSeg || curA > CHG_A, on = v("pow") === "on";
@@ -1402,12 +1462,12 @@ function view(m, ctx) {
     const petrol = hasFuel && m.fuelUsed ? m.days.reduce((a, d) => a + (d.fuel > 0 ? d.fuel : 0), 0) + (m.fuelModel?.unallocatedInPeriod || 0) : 0, near = m.fuelModel?.estimated ? "≈ " : "";
     /* the same arithmetic as the day list below: battery used over all kilometres, only from RATE_MIN_KM */
     const tile = (label, value, unit, sub, cls = "", tip = "") => `<div${tip ? ` title="${esc(tip)}"` : ""}>${esc(label)}<b${cls ? ` class="${cls}"` : ""}>${value}${unit ? ` <i>${esc(unit)}</i>` : ""}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</div>`;
-    const rate = used > 0 && km >= RATE_MIN_KM;
+    const rate = used > 0 && km >= RATE_MIN_KM * U.k;
     h += `<section class="en-card en-period"><div class="en-nav"></div><div class="en-tot" data-n="${petrol > 0 ? 4 : 3}">`
-      + tile(T("Distance driven"), esc(f(km, 0)), "km")
-      + tile(T("Consumption"), rate ? esc(f(used / km * 100, 1)) : used > 0 ? esc(f(used, 1)) : "–", rate ? "kWh/100 km" : used > 0 ? "kWh" : "", rate ? T("{0} kWh total", f(used, 1)) : "", "bu")
+      + tile(T("Distance driven"), esc(f(km, 0)), U.d)
+      + tile(T("Consumption"), rate ? esc(f(used / km * 100, 1)) : used > 0 ? esc(f(used, 1)) : "–", rate ? "kWh/" + U.per : used > 0 ? "kWh" : "", rate ? T("{0} kWh total", f(used, 1)) : "", "bu")
       + tile(T("Energy added"), kwh > 0 ? esc(f(kwh, 1)) : "–", kwh > 0 ? "kWh" : "", T(m.chg.length === 1 ? "1 charge" : "{0} charges", m.chg.length), "ok", T("Added to battery"))
-      + (petrol > 0 ? tile(T("Fuel consumed"), near + esc(f(petrol, petrol < 1 ? 2 : 1)), "L", km > FUEL_AVG_MIN_KM ? T("≈ {0} L/100 km (average)", f(petrol / km * 100, petrol / km * 100 < 0.1 ? 2 : 1)) : "", "fu", T("Petrol used in this period divided by all its kilometres, including the electric ones.")) : "")
+      + (petrol > 0 ? tile(T("Fuel consumed"), near + esc(f(petrol, petrol < 1 ? 2 : 1)), "L", km > FUEL_AVG_MIN_KM * U.k ? U.t("≈ {0} L/100 km (average)", f(petrol / km * 100, petrol / km * 100 < 0.1 ? 2 : 1)) : "", "fu", U.t("Petrol used in this period divided by all its kilometres, including the electric ones.")) : "")
       + `</div></section>`;
   }
   /* 3. the day list and the charges, then the battery chart and the calculation notes, both folded */
@@ -1456,7 +1516,7 @@ EN.panel = (d, card, options = {}) => {
   };
   /* Bounded fuel reconciliation context: one history request per lookback (30/90/180 d) through now, cached per panel. */
   const loadFuelCtx = async (hass, st, id, cfg, t0, real, my) => {
-    const key = [vehKey, id.fuel, id.fuelRange, cfg.fuel_tank_l ?? "", cfg.fuel_max ?? "", cfg.refuel_source ?? "", t0].join("|");
+    const k = rawUnits(hass, st, id), key = [vehKey, id.fuel, id.fuelRange, k.odo, k.range, cfg.fuel_tank_l ?? "", cfg.fuel_max ?? "", cfg.refuel_source ?? "", t0].join("|");
     const hit = fuelCtxCache.get(key);
     if (hit && real - hit.at < FUEL_CTX_TTL_MS) return hit.raw;
     /* Only what the petrol estimate reads. The charging currents are by far the largest history (tens of thousands of rows) and it never uses them. */
@@ -1473,7 +1533,7 @@ EN.panel = (d, card, options = {}) => {
       /* Without a numeric petrol-range history in the window the existing quantity-based display path is kept. */
       if (!r.fuelRange.some(([, s]) => { const n = Number(s); return Number.isFinite(n) && n > 0; })) return false; /* answered, nothing to use; null is a failed or interrupted read */
       if (!litreUnit(st[id.volume]?.attributes?.unit_of_measurement)) r.volume = [];
-      r.cfg = cfg; r.fuelCtx = r;
+      r.cfg = cfg; r.k = k; r.fuelCtx = r;
       if (end === real && st[id.fuelRange] && num(st[id.fuelRange].state) > 0) r.fuelRangeEnd = real;
       fuelLitres(r, cfg);
       const ok = fuelBoundary(r, start, t0);
@@ -1611,9 +1671,20 @@ EN.panel = (d, card, options = {}) => {
     const target=b.querySelector('.en-tot,.cct-top')||b.querySelector('.en-cw')||b, /* over the figures that are being replaced: they are always in view, the chart may be folded */
       loader=document.createElement('div');loader.className='en-period-loader';loader.setAttribute('role','status');loader.setAttribute('aria-label',T('Loading history'));loader.innerHTML=LOAD();target.append(loader);
   };
-  const run = async (first, force) => {
-    if (costs.dirty && !stop) costs.missedRun = true; /* redone after the edit is saved or cancelled (costs.resume) */
-    if (stop || !get() || costs.dirty || (!force && d.querySelector(".fh-x .fh-edit")) || (busy && !force)) return; /* an open refuelling editor is never replaced by the timed refresh */ busy = true; const my = ++reqId;
+  const refuelOpen = () => !!d.querySelector(".fh-x .fh-edit");
+  /* a redraw that the user did not ask for keeps the place, the open location and the field in use */
+  const keepPlace = () => {
+    const back = window.__DEEPAL_COMPANION_UI.holdScroll(body()), ui = costs.editor && costs.editorNode?.isConnected ? costs.captureUi() : null;
+    return () => { if (ui && costs.editor) costs.restoreUi(ui); back(); };
+  };
+  costs.hold = refuelOpen;
+  /* run(first, force, redo): run(true…) = opened or changed by the user, run(false) = the timed refresh, redo = a skipped load done again */
+  const run = async (first, force, redo) => {
+    const timed = !first && !force;
+    /* asked before the load and again before the body is replaced, because an editor may be opened meanwhile. The timed refresh is simply
+       skipped while any editor is open; a load the user asked for is redone after the edit is saved, closed or cancelled (costs.resume) */
+    const blocked = () => timed ? costs.dirty || refuelOpen() || !!d.querySelector(".cc-editor form") : (costs.dirty || (!!redo && refuelOpen())) && (costs.missedRun = true);
+    if (stop || !get() || blocked() || (busy && !force)) return; busy = true; const my = ++reqId;
     costs.loading = my; costs.missedRun = false;
     try {
       await costs.ready; if (stop || !d.isConnected) return;
@@ -1650,7 +1721,7 @@ EN.panel = (d, card, options = {}) => {
       if (my !== reqId || stop || !d.isConnected) return;
       const raw = {}; for (const k of ["batt", "ac", "dc", "odo", "pow", "fuel", "volume"]) raw[k] = rowsOf(res && res[id[k]]);
       if(!litreUnit(st[id.volume]?.attributes?.unit_of_measurement))raw.volume=[];
-      raw.cfg = cfg;
+      raw.cfg = cfg; raw.k = rawUnits(hass, st, id);
       if (fctx) raw.fuelCtx = fctx;
       /* refuelling from the fuel level: litres = level % x tank (the same source and tank setting the backend uses) */
       fuelLitres(raw,cfg);
@@ -1660,7 +1731,7 @@ EN.panel = (d, card, options = {}) => {
       paintNav(lang);
       const m = model(raw, tEnd, cap, t0, nDS, cur, K.haFmt(hass).timeZone);m.curveRaw=raw;
       if (!m.hasData) { empty("info", T("No battery history yet. The Home Assistant recorder must record it.")); return; }
-      const ctx = { zoomRange:chartRange,yMode:chartAxis,hidden:chartHidden,chartWidth: chartW(), fmt: K.haFmt(hass), lang, cap, cur, st: Object.fromEntries(Object.keys(ENT).map((k) => [k, st[id[k]]])), hasFuel: fuelOn && !!st[id.fuel], now: real, tabs: !!d.querySelector(".en-cost-tabs") };
+      const ctx = { zoomRange:chartRange,yMode:chartAxis,hidden:chartHidden,chartWidth: chartW(), fmt: K.haFmt(hass), U: unitsOf(hass, st[id.odo]), lang, cap, cur, st: shownStates(hass, st, id), hasFuel: fuelOn && !!st[id.fuel], now: real, tabs: !!d.querySelector(".en-cost-tabs") };
       if (stop || !d.isConnected) return; /* detached or dismissed while the history loaded: no session request */
       const fresh = await costs.history(m);
       if (my !== reqId || stop) return;
@@ -1681,14 +1752,16 @@ EN.panel = (d, card, options = {}) => {
         if(chart){dropZooms(body());body().replaceChildren(chart);body().insertAdjacentHTML("afterbegin",'<div class="en-nav"></div>');paintNav(lang);bind(m,ctx);}else empty("info",T("No battery history yet. The Home Assistant recorder must record it."));
         return;
       }
+      if (blocked()) return;
+      const back = first ? null : keepPlace();
       dropZooms(body());
-      body().innerHTML = view(m, ctx); paintNav(lang); bind(m, ctx); costs.decorate(m, ctx); sayUnread(ctx);
+      body().innerHTML = view(m, ctx); paintNav(lang); bind(m, ctx); costs.decorate(m, ctx); sayUnread(ctx); back?.();
       if (res?._companion_damaged) { const note = document.createElement("p"); note.className = "en-load-error en-damaged"; note.setAttribute("role", "status"); note.textContent = T("Part of the saved history is damaged and could not be read."); body().prepend(note); }
     } finally { if (costs.loading === my) costs.loading = 0; if (my === reqId && !stop){busy = false;const b=body();if(b){b.querySelectorAll('.en-period-loader').forEach(node=>node.remove());b.classList.remove('is-period-loading');b.removeAttribute('aria-busy');b.style.minHeight='';}resizeChart();} if (my === reqId && !stop && d.isConnected) costs.resume?.(); }
   };
   /* A part that could not be read is named: it must not look like "no data". */
   const sayUnread = (ctx) => { for (const text of [...(ctx.unread || [])].reverse()) { const note = document.createElement("p"); note.className = "en-load-error en-unread"; note.setAttribute("role", "status"); note.textContent = text; body().prepend(note); } };
-  costs.rerun = () => run(false, true); /* a load skipped or made stale by a save is redone once (ChargingCosts.resume) */
+  costs.rerun = () => run(false, true, true); /* a load skipped or made stale by a save is redone once (ChargingCosts.resume) */
   d.classList.add("enpanel");
   d.innerHTML = `<style>${PCSS}</style><div class="en-body"><div class="en-nav"></div>${LOAD()}</div>`;
   infoOpen = false;
@@ -1702,6 +1775,7 @@ EN.panel = (d, card, options = {}) => {
   d.addEventListener("toggle", (e) => {
     const key = e.target?.dataset?.enSec; if (!key || !(key in secOpen)) return; secOpen[key] = e.target.open;
   }, true);
+  d.addEventListener("click", () => { if (costs.missedRun) setTimeout(() => costs.resume(), 0); }); /* a refuelling editor that held a load back may just have been closed */
   d.addEventListener("click", (e) => {
     if (e.target.closest("[data-cc]")) return;
     const sortBtn = e.target.closest("[data-ensort]"), unitBtn = e.target.closest("[data-entoggle]");
@@ -1711,10 +1785,9 @@ EN.panel = (d, card, options = {}) => {
       if (lastChart) {
         const {m,ctx}=lastChart;
         // Re-rendering the body resets scroll positions; keep them where the user was.
-        const scrolls=[];for(let n=body()||d;n;n=n.parentElement||n.getRootNode?.().host)if(n.scrollTop)scrolls.push([n,n.scrollTop]);
-        const winY=window.scrollY;
+        const back=keepPlace();
         dropZooms(body()); body().innerHTML = view(m, ctx); paintNav(ctx.lang); costs.decorate(m, ctx); bind(m, ctx); sayUnread(ctx);
-        for(const [n,y] of scrolls)n.scrollTop=y;window.scrollTo(0,winY);
+        back();
         (unitBtn ? d.querySelector("[data-entoggle]") : [...d.querySelectorAll("[data-ensort]")].find((n) => n.dataset.ensort === sortBtn.dataset.ensort))?.focus({preventScroll:true});
       }
       return;
@@ -1743,11 +1816,11 @@ EN.panel = (d, card, options = {}) => {
   const resizeChart=()=>{
     if(stop||busy||!d.isConnected||!lastChart||costs.dirty||!body()?.querySelector('svg.en-ch'))return;
     const width=chartW();if(Math.abs(width-lastChart.ctx.chartWidth)<8)return;
-    const {m,ctx}=lastChart;ctx.chartWidth=width;
+    const {m,ctx}=lastChart,back=keepPlace();ctx.chartWidth=width;
     dropZooms(body());
     if(options.chartOnly){const template=document.createElement('template');template.innerHTML=view(m,ctx);const chart=template.content.querySelector('.energy-chart-block');if(chart){body().replaceChildren(chart);body().insertAdjacentHTML("afterbegin",'<div class="en-nav"></div>');paintNav(ctx.lang);}}
     else{body().innerHTML=view(m,ctx);paintNav(ctx.lang);costs.decorate(m,ctx);sayUnread(ctx);}
-    bind(m,ctx);
+    bind(m,ctx);back();
   };chartObserver=new ResizeObserver(resizeChart);chartObserver.observe(d);
   /* A hidden browser tab skips the periodic history refresh; the one it missed runs once when the tab is shown again. */
   let missed=false;

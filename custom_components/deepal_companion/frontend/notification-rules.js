@@ -255,7 +255,7 @@ const BASE_HELP = {
 };
 const LATER = "Counted from the sensor’s last change. A Home Assistant restart resets it.";
 function ruleChecks(x, evId) {
-  const { E, n } = x, e = n.events[evId], s = EV[evId], lg = logic(x, evId, e), out = [];
+  const T = x.t, { E, n } = x, e = n.events[evId], s = EV[evId], lg = logic(x, evId, e), out = [];
   const wrap = (expr, pre) => `${pre ? pre + "\n" : ""}{{ ${expr} }}`;
   const mins = (en) => `{{ ((now() - states.${en}.last_changed).total_seconds() / 60) | round(0) | int }}`;
   const now = (en) => `{{ states('${en}') }} (${T("changed {0} min ago", mins(en))})`;
@@ -297,7 +297,7 @@ function context(hass, cfg) {
     left: id("sensor.remaining_charge_time_h_mm"), ac: id("sensor.ac_charge_current"), dc: id("sensor.dc_charge_current"),
   };
   const devs = devices(hass), tracker = (svc) => { const d = devs.find((v) => v.svc === svc); return d && d.tracker ? eid(d.tracker) : ""; };
-  return { hass, cfg, n, id, E, has: (e) => !!st[e], tracker, px: slug(cfg.prefix), name: String(cfg.name || "Deepal S05") };
+  return { hass, cfg, n, id, E, t: K.units ? K.units(hass, st[E.odo]?.attributes?.unit_of_measurement).t : T, has: (e) => !!st[e], tracker, px: slug(cfg.prefix), name: String(cfg.name || "Deepal S05") };
 }
 /* Does this update make sense for this vehicle? (e.g. fuel only on a plug-in hybrid) */
 function available(hass, cfg, evId) {
@@ -468,6 +468,17 @@ NF.customRule = (hass,cfg,c) => {
     url:x.n.url||'/deepal-companion',buttons:['dismiss','open','lock'].filter(b=>(c.actions||[]).includes(b)),
     data:{notification_icon:/^mdi:[a-z0-9-]{1,80}$/.test(c.icon||'')?c.icon:'mdi:bell-outline'},clear_on_resolve:true};
 };
+/* The two ranges in a text: written and saved with "km" ("{range} km"), shown in the unit the car counts in, as the message is
+   sent (notifications.py, sensor_units). `kept` turns the shown text back into the saved one. */
+NF.units = (hass, cfg) => K.units(hass, hass?.states?.[context(hass, cfg).E.odo]?.attributes?.unit_of_measurement);
+/* A limit in km (EV.fuel_low) as the car counts: the limit is saved in whole km, shown and typed in the car's unit. */
+NF.limit = (hass, cfg, thr) => {
+  const U = thr.unit === "km" ? NF.units(hass, cfg) : { k: 1 }, show = (v) => (U.k === 1 ? v : Math.round(v * U.k));
+  return { min: show(thr.min), max: show(thr.max), step: U.k === 1 ? thr.step || 1 : 1, show, keep: (v) => (U.k === 1 || !Number.isFinite(v) ? v : Math.min(thr.max, Math.max(thr.min, Math.round(v / U.k)))) };
+};
+const UNIT_AFTER = /(\{(range|fuel_range)\}\s*)(km|mi)(?![\p{L}\p{N}_])/gu;
+NF.shownText = (hass, cfg, text) => String(text ?? "").replace(UNIT_AFTER, (_, before) => before + NF.units(hass, cfg).d);
+NF.keptText = (hass, cfg, text) => String(text ?? "").replace(UNIT_AFTER, (all, before) => NF.units(hass, cfg).miles ? before + "km" : all);
 NF.normAdv = normAdv;
 NF.ADV_MAX = ADV_MAX;
 Object.assign(NF,{EV,EV_IDS,norm,compact,presets:PRESETS,diagnosticChoices:(hass,cfg,id)=>diagOpts(context(hass,cfg),id).filter(([key])=>hass?.states?.[K.resolveId(hass,cfg,key)])});

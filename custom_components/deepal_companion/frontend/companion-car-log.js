@@ -204,7 +204,7 @@ export async function mountCarLog(panel,stage){
   const q=selector=>host.querySelector(selector);
   /* day: null is today, also after midnight. pick: start of the chosen moment; null is the latest one. */
   let dead=false,busy=false,again=false,timer=null,soon=null,unsub=null,data=null,failure='',day=null,cal=null,pick=null,all=false,board=null,trips=null,tripsAt=0,gen=0,drag=false;
-  const owner={...panel.selected},F=()=>panelFormat(panel._hass),X=()=>D.text(panel._hass,data?.status?.range_unit);
+  const owner={...panel.selected},F=()=>panelFormat(panel._hass),X=()=>D.text(panel._hass,data?.status?.odometer_unit);
   const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;};
   const mdi=name=>{const i=document.createElement('ha-icon');i.setAttribute('icon',name);i.setAttribute('aria-hidden','true');return i;};
   /* the card's own drawings: a car window, not the window of a house */
