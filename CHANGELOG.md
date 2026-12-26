@@ -91,7 +91,7 @@ Deepal Companion 2.1.4 brings **Departure** (say once when you leave), **Map and
 - **Undo for Quick alerts.** After you turn an alert on or off in the Control Center, the message offers **Undo** for 8 seconds.
 - **First day of the week.** Energy, Trips and the charts begin the week on the day set in your Home Assistant profile.
 - **Fahrenheit.** The colours of the climate tile and the temperature wheel are right in °F, and preconditioning no longer writes °C values next to °F.
-- **Miles.** The range bar and its description no longer say km in a home that uses miles.
+- **Miles.** The range bar, its description and the range in the Energy window no longer say km in a home that uses miles.
 - **Car View, top view:** the short welcome light also plays when you look at the car from above.
 - **Portable charger.** When it is not plugged in, Health says **Not connected** in a quiet colour instead of a warning.
 - **Clearer texts.** The card says **All closed**, the Energy filter says **All profiles**, maintenance rows say **Recommended change**, and the last English labels in Charges are translated.

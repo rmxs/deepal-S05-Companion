@@ -164,15 +164,19 @@ module.exports = async page => {
   await ev(`(()=>{const c=${C};c.data.fuel=${fuelSaved};c.paint();})()`);
 
   /* BF-14: Run checks shows that it runs, never runs twice at once, and reports completion with the time. */
-  await ev(`(()=>{window.__hz=0;const real=window.pageMocks.health_get;window.__hzReal=real;window.pageMocks.health_get=()=>{window.__hz++;return new Promise(r=>setTimeout(()=>r({...real(),checked:Math.floor(Date.now()/1000)+3600*(window.__hzSeq=(window.__hzSeq||0)+1)}),400));};})()`); /* every answer is an hour later than the last, so a repaint with the old time cannot pass */
+  await ev(`(()=>{window.__hz=0;const real=window.pageMocks.health_get;window.__hzReal=real;window.__hzHeld=null;window.pageMocks.health_get=()=>{window.__hz++;return new Promise(r=>{const go=()=>r({...real(),checked:Math.floor(Date.now()/1000)+3600*(window.__hzSeq=(window.__hzSeq||0)+1)});if(window.__hzHeld)window.__hzHeld.push(go);else setTimeout(go,50);});};})()`); /* every answer is an hour later than the last, so a repaint with the old time cannot pass */
   await ev(`${C}.open('diagnostics')`); await page.waitForFunction(`!!${q('.cc-sheet [data-act="health:run"]')}`);
-  await page.waitForTimeout(600); await ev('window.__hz=0');
+  await page.waitForTimeout(600); await ev('window.__hzHeld=[];window.__hz=0'); /* from here the answer waits until the test lets it go, so a slow computer cannot finish the check before the second click */
   const whenBefore = await ev(`${q('.cc-sheet .hz-when')}.textContent`);
   await ev(`${q('.cc-sheet [data-act="health:run"]')}.click()`);
   assert.equal(await ev(`${q('.cc-sheet [data-act="health:run"]')}.getAttribute('aria-busy')`), 'true', 'Run checks shows its running state');
-  await ev(`${C}.healthAction('run', ${q('.cc-sheet [data-act="health:run"]')})`); /* a second request while it runs (the button itself is disabled) */
-  await page.waitForFunction(`!${q('.cc-sheet [data-act="health:run"]')}.disabled`);
+  await ev(`void ${C}.healthAction('run', ${q('.cc-sheet [data-act="health:run"]')})`); /* a second request while it runs (the button itself is disabled) */
+  await page.waitForTimeout(100);
+  assert.equal(await ev(`${C}.healthRunning`), true, 'the first check still runs at the second click');
   assert.equal(await ev('window.__hz'), 1, 'a second click while it runs starts nothing');
+  await ev('(()=>{const held=window.__hzHeld;window.__hzHeld=null;held.forEach(go=>go());})()');
+  await page.waitForFunction(`!${q('.cc-sheet [data-act="health:run"]')}.disabled`);
+  assert.equal(await ev('window.__hz'), 1, 'nor does it start one when the first check finishes');
   const whenAfter = await ev(`${q('.cc-sheet .hz-when')}.textContent`);
   assert.match(whenAfter, /Last checked/, 'completion shows the time of the check'); assert.notEqual(whenAfter, whenBefore, 'the shown time changed to the new check (' + whenBefore + ' -> ' + whenAfter + ')');
   /* a failed Run checks: the error is reported, the button is usable again and the last good summary stays */

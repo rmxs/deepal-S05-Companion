@@ -19,6 +19,7 @@ const todayLeft=n=>n>=60?Math.floor(n/60)+T("h")+" "+n%60+"′":n+"′";
 /* the live state: while charging, the progress and the finish time come first */
 function todayLive(x){
   const v=id=>x.st[id]?.state,bat=num(v("batt")),range=num(v("range")),fuel=num(v("fuel")),fuelRange=num(v("fuelRange")),amps=Math.max(num(v("ac"))||0,num(v("dc"))||0);
+  const unit=id=>x.st[id]?.attributes?.unit_of_measurement||"km"; /* the range in the unit of its own sensor (km or mi) */
   const live=x.live,charging=amps>CHG_A||!!live,f=(n,d=0)=>todayNum(x,n,d);
   const metric=(label,value,unit,extra)=>'<div class="en-m"><small>'+esc(label)+'</small><b>'+value+(unit?'<i>'+esc(unit)+'</i>':'')+'</b>'+(extra?'<em>'+esc(extra)+'</em>':'')+'</div>';
   const known=n=>Number.isFinite(n),pct=n=>known(n)?esc(f(n))+"%":"–";
@@ -34,8 +35,8 @@ function todayLive(x){
   }else h+='<div class="en-st"><span class="s">'+(v("pow")==="on"?ico("engine")+esc(T("Vehicle on")):ico("info")+esc(T("Parked")))+'</span></div>';
   const days=x.usual>0&&known(range)&&range>0?range/x.usual:null;
   h+='<div class="en-metrics">'+(charging?"":metric(T("Battery"),pct(bat)))+(x.hasFuel?metric(T("Petrol"),pct(fuel)):"")
-    +metric(x.hasFuel?T("Electric range"):T("Range"),known(range)?esc(f(range)):"–","km")
-    +(x.hasFuel&&known(fuelRange)?metric(T("Fuel range"),esc(f(fuelRange)),"km"):"")+'</div>';
+    +metric(x.hasFuel?T("Electric range"):T("Range"),known(range)?esc(f(range)):"–",unit("range"))
+    +(x.hasFuel&&known(fuelRange)?metric(T("Fuel range"),esc(f(fuelRange)),unit("fuelRange")):"")+'</div>';
   if(days!==null)h+='<p class="td-days" title="'+esc(T("Your average distance per day over the last four weeks: {0} km",f(x.usual)))+'">'+ico("battery")+'<span>'+esc(days<1?T("≈ less than a day of your usual driving on battery"):T(days<1.5?"≈ {0} day of your usual driving on battery":"≈ {0} days of your usual driving on battery",f(days<10?Math.floor(days*2)/2:Math.floor(days),days<10&&Math.floor(days*2)%2?1:0)))+'</span></p>';
   const last=x.last;
   if(!charging&&last){const ok=known(last.from)&&known(last.to),kwh=Number.isFinite(last.kwh)&&last.kwh>0;

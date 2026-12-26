@@ -1371,6 +1371,7 @@ function view(m, ctx) {
   const wd = (t) => ctx.fmt.dm(t);
   const lbl = (t) => { const key=ctx.fmt.dayStart(t);return key===ctx.fmt.dayStart(now)?T("Today"):key===ctx.fmt.dayStart(now,-1)?T("Yesterday"):wd(t); };
   const v = (id) => { const s = st[id]; return s ? s.state : undefined; };
+  const unitOf = (id) => st[id]?.attributes?.unit_of_measurement || "km"; /* a range is written in the unit of its own sensor (km or mi) */
   const bat = (() => { const x = num(v("batt")), g = m.batt.length ? m.batt[m.batt.length - 1][1] : NaN; return (!Number.isFinite(x) || (x === 0 && g > 5)) && Number.isFinite(g) ? g : x; })(), range = num(v("range")), fuelPct = num(v("fuel")), fuelRange = num(v("fuelRange")), liveSeg = m.chg.find((g) => g.live);
   const acN = num(v("ac")), dcN = num(v("dc")), curA = Math.max(Number.isFinite(acN) ? acN : 0, Number.isFinite(dcN) ? dcN : 0);
   const chgNow = !!liveSeg || curA > CHG_A, on = v("pow") === "on";
@@ -1387,7 +1388,7 @@ function view(m, ctx) {
     h += `<section class="en-now${chgNow ? " chg" : ""}" aria-label="${esc(T("Vehicle status"))}"><div class="en-st"><span class="s">${state[0]}${esc(state[1])}</span><small>${esc(meta)}</small></div><div class="en-metrics">`
       + metric(T("Battery"), Number.isFinite(bat) ? esc(f(bat, 0)) + "%" : "–")
       + (hasFuel ? metric(T("Petrol"), Number.isFinite(fuelPct) ? esc(f(fuelPct, 0)) + "%" : "–") : "")
-      + metric(rangeLabel, Number.isFinite(range) ? esc(f(range, 0)) : "–", "km", hasFuel && Number.isFinite(fuelRange) ? T("Fuel range") + " " + f(fuelRange, 0) + " km" : "")
+      + metric(rangeLabel, Number.isFinite(range) ? esc(f(range, 0)) : "–", unitOf("range"), hasFuel && Number.isFinite(fuelRange) ? T("Fuel range") + " " + f(fuelRange, 0) + " " + unitOf("fuelRange") : "")
       + `</div>`;
     h += chgNow && liveSeg
       ? `<div class="en-last"><b>${esc(T("Charging"))}</b><span>${Number.isFinite(liveSeg.from) ? esc(T("From {0}% at {1}", f(liveSeg.from, 0), hm(liveSeg.s))) : esc(hm(liveSeg.s))}${liveSeg.kwh ? ` · <i class="ok">+${esc(f(liveSeg.kwh, 1))} kWh</i>` : ""}</span></div>`

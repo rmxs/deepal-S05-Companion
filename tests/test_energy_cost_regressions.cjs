@@ -1000,14 +1000,15 @@ assert.deepEqual(perDay.rates,{short:['Fuel consumed 2.5 L','1.5 kWh',null],five
     const allText=txt+'|'+txtc+'|'+txt5+'|'+txt21+'|'+txt36+'|'+txt48;
     check('45 rendered finite',!/NaN|Infinity/.test(allText)&&!/\s-\d/.test(allText));
     /* info explanation through the existing info panel */
-    let info='',infoLegacy='';
+    let info='',infoMiles='',infoLegacy='';
     try{
       const ctx={lang:'en',cap:18.4,hasFuel:true,now,cur:false,st:{batt:{state:'50'}},fmt:fmtDot,chartWidth:360};
-      info=E.view(m,ctx);
+      info=E.view(m,ctx);infoMiles=E.view(m,{...ctx,cur:true,st:{batt:{state:'50'},range:{state:'229',attributes:{unit_of_measurement:'mi'}},fuelRange:{state:'400',attributes:{unit_of_measurement:'mi'}}}});
       const raw24=rig([drv(T0+8*H,10)],[],[[T0-2*H,25],[T0+8*H+5*60e3,24]],[]),m24=run(clone(raw24),C,T0+12*H,T0,1);
       infoLegacy=E.view(m24,{...ctx,now:T0+12*H});
     }catch(e){info='ERR:'+e.message;}
     check('info explanation',info.includes('Daily petrol consumption is estimated from vehicle range and fuel readings. Earlier estimates may be adjusted when updated fuel measurements arrive.'),info.slice(0,200));
+    check('range in miles',/229<i>mi<\/i>/.test(infoMiles)&&/Fuel range 400 mi/.test(infoMiles),infoMiles.slice(0,600));
     check('legacy explanation',infoLegacy.includes('Petrol use: fuel drops recorded while driving.')&&!infoLegacy.includes('Daily petrol consumption is estimated from vehicle range'),infoLegacy.slice(0,200));
     return fails;
   });
@@ -1018,13 +1019,14 @@ assert.deepEqual(perDay.rates,{short:['Fuel consumed 2.5 L','1.5 kWh',null],five
     out.usual=T.usualKm({days:days(29,()=>30),firstReading:d0});out.rest=T.usualKm({days:days(29,i=>i%2?40:0),firstReading:d0});out.few=T.usualKm({days:days(29,()=>30),firstReading:d0+25*D});out.parked=T.usualKm({days:days(29,()=>0),firstReading:d0});
     const st=(o)=>({batt:{state:'60'},range:{state:'90'},fuel:{state:'50'},fuelRange:{state:'400'},ac:{state:'0'},dc:{state:'0'},pow:{state:'off'},...o});
     const x={fmt:F,lang:'en',now:d0+12*36e5,hasFuel:true,admin:true,symbol:'€',money:v=>'€'+v.toFixed(2),rate:v=>'€'+v+'/kWh',profiles:[{id:'home',name:'Home',price:.2},{id:'work',name:'Work',free:true},{id:'odd',name:'Odd',price:null}],st:st(),usual:30};
-    out.live=T.live(x);out.noUsual=T.live({...x,usual:null});out.ev=T.live({...x,hasFuel:false});out.unknown=T.live({...x,st:st({batt:{state:'unavailable'}})});out.charging=T.live({...x,left:'02:10',st:st({ac:{state:'16'}})});
+    out.live=T.live(x);const mi={unit_of_measurement:'mi'};out.miles=T.live({...x,usual:null,st:st({range:{state:'229',attributes:mi},fuelRange:{state:'400',attributes:mi}})});out.noUsual=T.live({...x,usual:null});out.ev=T.live({...x,hasFuel:false});out.unknown=T.live({...x,st:st({batt:{state:'unavailable'}})});out.charging=T.live({...x,left:'02:10',st:st({ac:{state:'16'}})});
     const charge={kind:'charge',t:d0,row:{id:'c1',s:d0,kwh:8}},fuel={kind:'refuel',t:d0,row:{id:'r1',t:d0,litres:30}};
     out.prices=T.prices({...x,unpriced:[charge,fuel]});out.reader=T.prices({...x,admin:false,unpriced:[charge]});out.none=T.prices({...x,unpriced:[]});out.more=T.prices({...x,unpriced:[charge,charge,charge,charge,charge]});
     out.failed=T.cost({...x,expenses:null});out.waiting=T.cost(x);
     out.week=T.week({...x,days:days(7,i=>i*5).map((d,i)=>({...d,fuel:i===6?1:0}))});out.still=T.week({...x,days:days(7,()=>0)});return out;});
   assert.deepEqual([today.usual,today.rest,today.few,today.parked],[30,20,null,null],'usual distance: days without a drive count, too little history or driving gives none');
-  assert.match(today.live,/≈ 3 days of your usual driving/);assert(!/usual driving/.test(today.noUsual),'no estimate without history');assert(/Petrol/.test(today.live)&&!/Petrol|Fuel range/.test(today.ev),'an electric car sees no petrol');
+  assert.match(today.live,/≈ 3 days of your usual driving/);assert.match(today.live,/90<i>km<\/i>/);assert.match(today.miles,/229<i>mi<\/i>.*400<i>mi<\/i>/);assert(!/km/.test(today.miles),'a range sensor in miles is written in miles');
+  assert(!/usual driving/.test(today.noUsual),'no estimate without history');assert(/Petrol/.test(today.live)&&!/Petrol|Fuel range/.test(today.ev),'an electric car sees no petrol');
   assert(/–/.test(today.unknown)&&!/>0%/.test(today.unknown),'an unknown battery is never 0');assert(/2h 10′ left/.test(today.charging)&&/Full at/.test(today.charging),'charging: finish time first');
   assert.equal((today.prices.match(/data-td-assign/g)||[]).length,2,'own profiles with a known price or free, for charges only');assert.equal((today.prices.match(/data-td-price/g)||[]).length,2);
   assert(/Charging/.test(today.reader)&&!/<button/.test(today.reader),'a user who cannot change prices gets no buttons');assert.equal(today.none,'');assert.match(today.more,/Show 2 more in Costs/);

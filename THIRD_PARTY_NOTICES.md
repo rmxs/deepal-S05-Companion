@@ -42,6 +42,11 @@ They depict a real vehicle model; Deepal and Changan names and designs remain th
 The four time-of-day backgrounds, the parking bay, and the charger and plug pictures were created by the project author with
 an AI image generator and are released under the same GPLv3 licence as the project’s own artwork.
 
+## Holiday pictures (`images/xmas`)
+
+The winter scene, and the snow and wreath layers taken from the same picture, were created by the project author with an AI
+image generator and are released under the same GPLv3 licence as the project’s own artwork.
+
 ## Window backgrounds (`images/control-center`)
 
 The window backgrounds `battery-protection-bg`, `charge-plan-bg`, `climate-bg`, `departure-bg`, `fuel-bg`, `maintenance-bg`, `quiet-hours-bg`

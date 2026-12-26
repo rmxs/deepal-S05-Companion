@@ -76,6 +76,8 @@ Simulated states use the same card display with example vehicle readings. Demo c
 8. In **Appearance → Car View**, set **Car side** to Auto, Driver or Passenger side to mirror the 3/4 picture so the car faces the side you prefer. The plate text stays readable.
 9. Open **Card & appearance → Vehicle** to change the car colour and wheels. Use **Card & appearance → Advanced → Vehicle and sensors** for custom photos, and **Card & appearance → Advanced → App** for the **Data update rate** (Live, 5 min or 10 min).
 
+**Xmas mode (1 December to 7 January):** in Car View, tap the small round button with a tree at the bottom right of the image. It shows a winter evening with falling snow, a lit tree, lights on the car and a wreath. Tap again to turn it off. It is off until you tap it, and each device remembers its own choice. If you do not see the button, check that you are in the 3/4 view of Car View and that the cable is unplugged: it is not shown on photos, in the top view or while the car is plugged in.
+
 Card appearance changes update the preview as you work. Check the save feedback before leaving a page. Where **Save** and **Cancel changes** are shown, save to keep edits or cancel to return to the saved values.
 
 ## 6. Use vehicle controls

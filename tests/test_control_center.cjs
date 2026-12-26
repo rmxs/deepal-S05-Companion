@@ -103,6 +103,9 @@ module.exports = async page => {
 
   /* Classic retirement: the Control Center is the only application. The panel never leaves it and every old page name is a route. */
   assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').mode), 'control-center', 'the application is the Control Center');
+  /* the first start must have finished asking: on a slow computer its late requests would be counted with those of the second start */
+  await wait(() => !!document.querySelector('deepal-companion-panel').controlCenter);
+  await page.evaluate(async () => { const end = Date.now() + 15000; let seen = -1, since = Date.now(); while (Date.now() < end && Date.now() - since < 600) { if (window.calls.length !== seen) { seen = window.calls.length; since = Date.now(); } await new Promise(done => setTimeout(done, 50)); } });
   /* the mocks of this module are installed now: start the application again on them (as a profile switch does) */
   await page.evaluate(async () => { window.calls.length = 0; const panel = document.querySelector('deepal-companion-panel'); panel.render(); await panel.mount(); });
   await wait(() => !!document.querySelector('deepal-companion-panel').controlCenter);
