@@ -15,12 +15,12 @@
 /* a long word gets the gap between two buttons and, on a narrow card, a slightly smaller size before it is cut */
 .cell .cap { max-width:calc(100% + 4px); margin-inline:-2px; font-size:clamp(10px, 3.1cqw, 12px); line-height:1.15; text-align:center; color: var(--ds-fg2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .cell .cap.t { color: var(--ds-fg); font-weight:600; font-size:clamp(10.5px, 3.25cqw, 12.5px); }
-.cell .cap.s.wait { white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; text-wrap:balance; } /* the waiting text (Car waking up · 12s) wraps instead of being cut with … */
+.cell .cap.s.wait { font-variant-numeric:tabular-nums; letter-spacing:-.01em; } /* the waiting text (Waking · 12s) keeps to its one line: a second line pushed the whole card down */
 .cell.warn .cap.s, .cell.bad .cap.s { color: rgb(var(--c)); }
 .act { --c: var(--ds-info); position:relative; flex:none; display:grid; place-items:center; width: var(--bs); height: var(--bs); padding:0; cursor:pointer; border-radius:50%;
   border:1px solid var(--ds-line); background: var(--ds-soft); color: var(--ds-fg);
-  -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring), background .25s ease, border-color .25s ease, box-shadow .25s ease; }
-.act .i { width: 46%; height: 46%; stroke-width: 1.65; overflow: visible; color: var(--ds-fg); transition: color .25s ease; } .act .i.w { width: 72%; height: auto; }
+  -webkit-tap-highlight-color: transparent; transition: background .25s ease, border-color .25s ease, box-shadow .25s ease; }
+.act .i { width: 46%; height: 46%; stroke-width: 1.65; overflow: visible; color: var(--ds-fg); transition: color .25s ease; } .act .i.w { width: 72%; height: auto; } .act ha-icon.i { --mdc-icon-size: 100%; } /* Home Assistant draws the glyph in its own size: a zone's icon has to fill the box, or it stands small in the corner */
 .act.ok { --c: var(--ds-ac); } .cell.ok { --c: var(--ds-ac); }
 .act.warn { --c: var(--ds-warn); } .act.bad { --c: var(--ds-bad); }
 .act.warn:not(.on), .act.bad:not(.on) { border-color: rgba(var(--c), .55); } .act.warn:not(.on) .i, .act.bad:not(.on) .i { color: rgb(var(--c)); }
@@ -28,7 +28,7 @@
 .act.warn[data-id="lock"], .cell.warn:has(> .act[data-id="lock"]) { --c: var(--ds-warnlock); }
 .act.on { background: rgb(var(--c)); border-color: transparent; box-shadow: 0 6px 18px rgba(var(--c), .35); }
 .act.on .i { color:#fff; } .act.on.warn .i { color:#1d1400; }
-.act { --cp-press:.92; } .act:focus-visible { outline: 2px solid rgb(var(--c)); outline-offset: 2px; }
+ .act:focus-visible { outline: 2px solid rgb(var(--c)); outline-offset: 2px; }
 .act[disabled] { opacity:.4; cursor:not-allowed; }
 .act .dot { position:absolute; top:5px; right:5px; width:7px; height:7px; border-radius:50%; background: rgb(var(--c)); }
 .act.on .dot { background:#fff; }

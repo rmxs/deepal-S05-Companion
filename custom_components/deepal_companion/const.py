@@ -1,7 +1,7 @@
 """Constants for Deepal Companion."""
 DOMAIN = "deepal_companion"
-VERSION = "2.1.5"
-FRONTEND_REVISION = "20261226-15"
+VERSION = "2.2.0"
+FRONTEND_REVISION = "20261229-23"
 # The single query every served frontend URL carries (loader, panels, Lovelace resources). The build writes the same
 # version and revision into the bundled files, so a revision change always produces new URLs.
 FRONTEND_QUERY = f"?v={VERSION}&rev={FRONTEND_REVISION}"
@@ -71,7 +71,7 @@ def vehicle_entity(runtime, logical):
 
 # What the car looks like: one car, so the same in every display profile. Profiles keep a shadowed copy
 # of these from before they were shared; Database.config() falls back to the oldest copy until a vehicle value is saved.
-VIEW_LOOK_KEYS = ("car_color", "iso_wheels", "hero_style", "hero_sky", "car_side", "image_path", "images")
+VIEW_LOOK_KEYS = ("car_color", "iso_wheels", "hero_style", "hero_sky", "car_costume", "car_side", "image_path", "images")
 SHARED_KEYS = frozenset({
     "prefix", "entities", "powertrain", "drive", "battery_kwh", "fuel_max",
     "charge_prompt_min_gain", "charge_prompt_recent", "charge_spike_jump",
@@ -79,6 +79,7 @@ SHARED_KEYS = frozenset({
     "refuel_source",  # the one fuel source of refuelling detection: "volume" (litres, default) or "level" (fuel level % x tank)
     "fuel_tank_l",  # tank capacity in litres: turns the fuel level (%) into litres for refuelling detection
     "charge_target",  # one car, one charger limit: every profile and the limiter see the same target
+    "phone_car_sensor", "phone_car_value", "phone_tracker",  # the car's position from the phone inside it (phone_position.py)
     *VIEW_LOOK_KEYS,
 })
 # Visibility of card sections lives only in the profile's `hidden` list (the card's default is ["charge", "costs"]).

@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/header.webp" alt="Deepal Companion 2.1.5: unified vehicle control for Deepal S05, a Home Assistant integration" width="100%"></p>
+<p align="center"><img src="docs/images/header.webp" alt="Deepal Companion 2.2.0: unified vehicle control for Deepal S05, a Home Assistant integration" width="100%"></p>
 
 
 
@@ -15,12 +15,23 @@ Deepal Companion works with [**Deepal Alternative**](https://github.com/Sunek0/h
 [![Open your Home Assistant instance and add this repository to HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rmxs&repository=deepal-S05-Companion&category=integration)
 
 
-[Installation](docs/INSTALLATION.md) · [User guide](docs/USAGE.md) · [All settings](docs/SETTINGS.md) · [Preconditioning](docs/PRECONDITIONING.md) · [Notifications and Live notifications](docs/NOTIFICATIONS.md) · [Changelog](CHANGELOG.md)
+[Installation](docs/INSTALLATION.md) · [User manual](docs/USAGE.md) · [All settings](docs/SETTINGS.md) · [Preconditioning](docs/PRECONDITIONING.md) · [Notifications and Live notifications](docs/NOTIFICATIONS.md) · [Changelog](CHANGELOG.md)
 
-## What’s new in 2.1.5
+## What’s new in 2.2.0
 
 > [!IMPORTANT]
-> **Coming from 2.0.0 or a 2.0.1 beta?** Make a backup first. Since 2.1.0 your saved data uses a database format that 2.0.0 cannot open, so going back needs a backup made before the update. Use [Deepal Alternative v1.9.0](https://github.com/Sunek0/ha-deepal-alternative/releases/tag/v1.9.0) or newer. Updating from 2.1.4 needs no special steps. Coming from 2.1.3 or earlier, the Companion database is upgraded too (since 2.1.4): make a backup first if you may want to go back.
+> **Coming from 2.0.0 or a 2.0.1 beta?** Make a backup first. Since 2.1.0 your saved data uses a database format that 2.0.0 cannot open, so going back needs a backup made before the update. Use [Deepal Alternative v1.9.0](https://github.com/Sunek0/ha-deepal-alternative/releases/tag/v1.9.0) or newer. Updating from 2.1.4 or 2.1.5 needs no special steps. Coming from 2.1.3 or earlier, the Companion database is upgraded too (since 2.1.4): make a backup first if you may want to go back.
+
+- **Costumes for the car:** Christmas, New Year, Carnival, Easter bunny, Summer, Halloween, Ghost and Tron, from the side and from above. They follow the calendar by themselves, or you choose one, or none. [See them move](#costumes-for-every-season).
+- **A new climate window:** one point sets the temperature and the minutes, and one start sends both. The air looks like real air, and the round climate button shows the way to the temperature you chose.
+- **Trips show their consumption,** one by one with the arrows, and say whether the line came from the car or your phone.
+- **Position from your phone** for a car that gives none, only while you are in the car.
+- **A window for Power:** when the car was on, for each of the last seven days.
+- **Settings are easier to find and safer to change:** the search opens the exact setting, custom dates are chosen in one calendar, and a value that cannot be saved is explained.
+- **A calmer card:** it keeps its place when new readings arrive, and only the numbers change while the car charges.
+- **A new [user manual](docs/USAGE.md),** task by task.
+
+### New in 2.1.5
 
 - **Miles everywhere, by itself:** when the odometer of your car counts miles in Home Assistant, every distance, speed, consumption and cost follows, in every window and in the notifications. Service then follows the official schedule of the United Kingdom. A car that counts kilometres stays exactly as it was.
 - **Costs tab:** it keeps its place while the car charges, and what you open comes into view.
@@ -31,7 +42,7 @@ Deepal Companion works with [**Deepal Alternative**](https://github.com/Sunek0/h
 ### New since 2.1.4
 
 - **Departure:** say once when you leave, and the car is charged and the cabin ready at that time. Your normal charge plan returns afterwards.
-- **Map and trips:** where the car is, and the trips of each day with distance, time, battery and petrol. Optional, and it also works for cars without a position.
+- **Map & Trips:** where the car is, and the trips of each day with distance, time, battery and petrol. Optional, and it also works for cars without a position.
 - **Always one active charge plan (S05):** after you save a plan from Home Assistant and the car confirms it, Companion deletes older plans that are still on, so the car does not charge at both times. Plans that are off stay. Not tried on a real car yet.
 - **One look for every window:** the windows of the card and the Control Center share the same rings, lists and buttons, in light and dark themes.
 - **Renamed sensors keep their history,** and the cost per km also uses Home Assistant's own long-term statistics.
@@ -61,6 +72,17 @@ After updating, restart Home Assistant and refresh the dashboard (Ctrl+F5). Your
 <tr><td width="50%"><img src="docs/images/feature-safe-commands.webp" alt="Confirmation before a command"></td><td width="50%"><img src="docs/images/feature-tyres-warnings.webp" alt="Tyre pressure and vehicle warnings"></td></tr>
 <tr><td width="50%"><img src="docs/images/feature-statistics.webp" alt="Statistics and range windows"></td><td width="50%"><img src="docs/images/feature-card-energy.webp" alt="Energy window on the card"></td></tr>
 <tr><td width="50%"><img src="docs/images/feature-top-view.webp" alt="The car from above"></td><td width="50%"><img src="docs/images/feature-trips.webp" alt="Trips of the week"></td></tr>
+</table>
+
+### Costumes for every season
+
+The car dresses by itself for the time of year, from the side and from above. Choose one, or **Automatic**, under **Card & appearance → Appearance → Costume (Car View)**.
+
+<table>
+<tr><td width="50%"><a href="docs/videos/costume-christmas.mp4"><img src="docs/images/costume-christmas.webp" alt="Christmas costume on the car" width="100%"></a><br><b>Christmas</b><br>Video: <a href="docs/videos/costume-christmas.mp4">from the side</a> · <a href="docs/videos/costume-christmas-top.mp4">from above</a></td><td width="50%"><a href="docs/videos/costume-new-year.mp4"><img src="docs/images/costume-new-year.webp" alt="New Year costume on the car" width="100%"></a><br><b>New Year</b><br>Video: <a href="docs/videos/costume-new-year.mp4">from the side</a> · <a href="docs/videos/costume-new-year-top.mp4">from above</a></td></tr>
+<tr><td width="50%"><a href="docs/videos/costume-carnival.mp4"><img src="docs/images/costume-carnival.webp" alt="Carnival costume on the car" width="100%"></a><br><b>Carnival</b><br>Video: <a href="docs/videos/costume-carnival.mp4">from the side</a> · <a href="docs/videos/costume-carnival-top.mp4">from above</a></td><td width="50%"><a href="docs/videos/costume-easter-bunny.mp4"><img src="docs/images/costume-easter-bunny.webp" alt="Easter bunny costume on the car" width="100%"></a><br><b>Easter bunny</b><br>Video: <a href="docs/videos/costume-easter-bunny.mp4">from the side</a> · <a href="docs/videos/costume-easter-bunny-top.mp4">from above</a></td></tr>
+<tr><td width="50%"><a href="docs/videos/costume-summer.mp4"><img src="docs/images/costume-summer.webp" alt="Summer costume on the car" width="100%"></a><br><b>Summer</b><br>Video: <a href="docs/videos/costume-summer.mp4">from the side</a> · <a href="docs/videos/costume-summer-top.mp4">from above</a></td><td width="50%"><a href="docs/videos/costume-halloween.mp4"><img src="docs/images/costume-halloween.webp" alt="Halloween costume on the car" width="100%"></a><br><b>Halloween</b><br>Video: <a href="docs/videos/costume-halloween.mp4">from the side</a> · <a href="docs/videos/costume-halloween-top.mp4">from above</a></td></tr>
+<tr><td width="50%"><a href="docs/videos/costume-ghost.mp4"><img src="docs/images/costume-ghost.webp" alt="Ghost costume on the car" width="100%"></a><br><b>Ghost: the sheet lifts when something opens</b><br>Video: <a href="docs/videos/costume-ghost.mp4">from the side</a> · <a href="docs/videos/costume-ghost-top.mp4">from above</a></td><td width="50%"><a href="docs/videos/costume-tron.mp4"><img src="docs/images/costume-tron.webp" alt="Tron costume on the car" width="100%"></a><br><b>Tron</b><br>Video: <a href="docs/videos/costume-tron.mp4">from the side</a> · <a href="docs/videos/costume-tron-top.mp4">from above</a></td></tr>
 </table>
 
 ### Energy, charging and costs
@@ -154,7 +176,7 @@ A change in either place is saved once and seen in the other, per Home Assistant
 - Battery level and electric range, plus fuel level and fuel range on plug-in hybrids, with odometer, temperatures and humidity. Electric cars show no fuel items anywhere.
 - Climate temperature controls, seat heating and ventilation, and steering-wheel heating where available.
 - Tyre pressures in bar, kPa or psi, with vehicle warnings and adjustable pressure limits.
-- Vehicle diagnostics, selectable warning indicators and custom sensor tiles.
+- Vehicle diagnostics, every warning the car reports and custom sensor tiles.
 - **Range window:** tap the range number for your real range on a full battery, kilometres per 1 % of battery and energy per 100 km, with a 7 day, 30 day or 12 month chart.
 - Statistics window for number tiles: chart for 7 days, 30 days or 12 months, with distance, fuel used, last refuel and temperature range.
 - **Charge plan:** set the charging schedule (start, end or **Until full**) from the Energy tile or a Charge plan tile, with a check in **Health**. One plan is active at a time.
@@ -163,7 +185,10 @@ A change in either place is saved once and seen in the other, per Home Assistant
 - **Car logs:** one day at a glance: a row for each part of the car (unlocked, doors, windows, trunk, driving, charging, warnings), and a tap on a time says what happened there.
 - Car View with five paint colours, three wheel choices, 3/4 or top views, a **Car side** setting that mirrors the 3/4 picture, and a background that stays plain black, shows one fixed scene, or follows the time of day (morning, afternoon, evening and night, or the neon city).
 - Vehicle images that reflect doors, windows, bonnet, tailgate, lights and charging state.
-- **Map and trips, the map:** the car on Home Assistant's own map, either embedded on the Overview, expandable, as a popup button or inside the vehicle image. It needs a location source that supplies coordinates (the Deepal Alternative `device_tracker`, or another `device_tracker` you point it at), and Home Assistant zones for Home, Work and your own places. No address lookup and no outside service. See [Map and trips](docs/VEHICLE_LOCATION.md) for the limits.
+- **Map & Trips, the map:** the car on Home Assistant's own map, either expandable, as a popup button, inside the vehicle image, or behind the summary of the day. It needs a location source that supplies coordinates (the Deepal Alternative `device_tracker`, or another `device_tracker` you point it at), and Home Assistant zones for Home, Work and your own places. No address lookup and no outside service. See [Map & Trips](docs/VEHICLE_LOCATION.md) for the limits.
+
+> **Note: a workaround until the car gives its own GPS position.** Until the car's GPS is activated, your phone can give the position while you are in the car: in **Settings, Map & Trips**, leave **Vehicle location** on **Automatic** and choose your phone under it (CarPlay or Android Auto). The marker stays where you park. When the car starts giving its own position, that is used instead. See [Position from the phone](docs/VEHICLE_LOCATION.md#position-from-the-phone).
+
 
 ### Make the card your own
 
@@ -213,7 +238,7 @@ A change in either place is saved once and seen in the other, per Home Assistant
 
 ### Preconditioning
 
-- Start and stop the cabin climate from the card (a **Preconditioning** button with a quick panel, or the slim line in the climate pop-up). **Preconditioning** in the Control Center shows the status, schedules and diagnostics. The last choices are remembered.
+- Start and stop the cabin climate from the card (a **Preconditioning** button with a quick panel, or the climate pop-up). **Preconditioning** in the Control Center shows the status, schedules and diagnostics. The last choices are remembered.
 - Schedules: once, daily, Mon–Fri or custom days, either **Start at** a time or **Ready by** a time. Scheduling is off by default.
 - **Intelligent Climate** (optional, per schedule): the schedule runs only when the cabin is colder than your **Heat below** temperature or warmer than your **Cool above** temperature, and skips in between. It uses the cabin temperature, never the outside temperature, and a skipped schedule is not run later. [Details](docs/PRECONDITIONING.md#schedules)
 - Every start and stop refreshes the car’s data first, asks the car for a fresh report right after the command and again while waiting, and refreshes once more afterwards. A command counts only when the car’s fresh report confirms it, with limited retries that are skipped when the car already reached the wanted state.
@@ -303,9 +328,9 @@ The Control Center has **Overview**, **Settings** and **Health**. Everything bel
 | **Card & appearance → Card profile / Card design** | Profile name, Duplicate / New profile / Delete, design style (Mobile/Tablet/Energy), maximum width and the Deepal Alternative connection badge |
 | **Card & appearance → Layout** | Section order and visibility, buttons, information tiles and items on the vehicle image |
 | **Card & appearance → Appearance** | Theme colour (Style), the car image and Car View: image style, view, background, and on-screen messages |
-| **Card & appearance → Controls** | Climate tile, temperature selector, confirm temperature change, and Button behaviour (waiting effect and action confirmations) |
+| **Card & appearance → Controls** | Climate tile, confirm temperature change, and Button behaviour (waiting effect and action confirmations) |
 | **Card & appearance → Charging** | Charging details and effect on the card, the Energy tile and charging text, the charge plan button and cost selector |
-| **Card & appearance → Vehicle** | Entity prefix, vehicle type, battery capacity, car colour and wheels, diagnostic indicators and tyre pressure limits |
+| **Card & appearance → Vehicle** | Entity prefix, vehicle type, battery capacity, car colour and wheels, and tyre pressure limits |
 | **Card & appearance → Advanced** | Four categories: **App** (card name, card page, sidebar, data update rate), **Vehicle and sensors** (full-tank range, photos, climate on-mode, new sensors, entity mapping), **Look** (image size and space, margins, airflow, level and notification colours) and **Charging records** (charging reminder, charge detection, charging curve) |
 | **Alert Center** | Rules and custom alerts, devices, timing, messages, quiet hours, Live notifications, tests and activity |
 | **Schedules** (Quick access), **Comfort defaults**, **Automation protection** | Preconditioning start/stop and schedules, default temperature, duration and seats, battery protection and retries |
@@ -314,7 +339,7 @@ The Control Center has **Overview**, **Settings** and **Health**. Everything bel
 
 Charging history, costs and curves are on the Overview under **All sessions** and **Energy**.
 
-For every available option, see the [settings reference](docs/SETTINGS.md). For practical tasks, follow the [step-by-step user guide](docs/USAGE.md).
+For every available option, see the [settings reference](docs/SETTINGS.md). For practical tasks, follow the [user manual](docs/USAGE.md).
 
 ## Your charging archive
 
@@ -335,10 +360,10 @@ Use **Settings → Data management** to import available Recorder charges, expor
 ## Help
 
 - [Installation and updates](docs/INSTALLATION.md)
-- [Step-by-step user guide](docs/USAGE.md)
+- [User manual, task by task](docs/USAGE.md)
 - [Complete settings reference](docs/SETTINGS.md)
 - [Preconditioning](docs/PRECONDITIONING.md)
-- [Map and trips](docs/VEHICLE_LOCATION.md)
+- [Map & Trips](docs/VEHICLE_LOCATION.md)
 - [Phone alerts and Live notifications](docs/NOTIFICATIONS.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Backend manual: integration and vehicle settings](docs/BACKEND_MANUAL.md)

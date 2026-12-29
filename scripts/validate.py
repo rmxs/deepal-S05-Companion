@@ -5,7 +5,7 @@ The test list lives in scripts/test-registry.json. Dependencies are read from th
 the browser harness routes in tests/test_browser.cjs, and which test files name which frontend files). Each run executes
 its tests again unless an earlier pass is still valid (result reuse, see below); only a retry (--failed) is narrowed: it reruns just the failed checks, a failed browser group narrows to
 the test modules that actually failed, and a build whose inputs and outputs are still the ones a successful build left is
-reused instead of run again. Tests run one after another. Reports and task snapshots are written outside the repository
+reused instead of run again. After the build, checks run at the same time (--jobs, --one-at-a-time). Reports and task snapshots are written outside the repository
 (see --output-dir). Python 3.12, standard library only.
 
 Examples
@@ -24,6 +24,11 @@ Every run that builds or tests holds validate.lock in the working tree's default
 it; a lock left by a dead process is reclaimed. Each run prints RUN_ID and writes runs/<run_id>/report.json (--run-id names it),
 and rewrites that report after every check, so a timeout, a stop signal or a hard kill keeps the checks that finished (the rest
 are listed NOT_EXECUTED and --failed picks them up).
+Every development run has a time budget (60, 120 or 180 s, by what changed). --fast and --focused run what fits and list the
+rest as PENDING (STATUS: PARTIAL, exit 4), never as passed. A broad mode (--affected, --integration, --backend, --frontend,
+--full, --release), a whole suite, or anything over the budget starts only with --authorize CODE: the refusal and --plan print the
+code, which is good for that operation on that tree and for one run. The code proves a deliberate start, not that the owner agreed.
+--focused without a scope takes what changed since the last such run (snapshot "iteration"); --affected keeps the cumulative scope.
 The quick checks (registry, generated files, revision) and the build run first; when one of them fails, nothing else starts.
 The lock records pid and process creation time: --lock-status prints AVAILABLE, ACTIVE, STALE (owner gone or pid reused)
 or UNKNOWN (cannot be confirmed: blocked), never waiting; --reclaim-stale-lock removes only a confirmed STALE lock. Never
@@ -37,13 +42,13 @@ import argparse
 import ast
 import collections
 import datetime as _dt
-import fnmatch
 import functools
 import gzip
 import hashlib
 import json
 import os
 import pathlib
+import queue
 import re
 import shutil
 import signal
@@ -51,12 +56,13 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 
 REGISTRY_REL = "scripts/test-registry.json"
 FRONT_REL = "custom_components/deepal_companion/frontend"
 BACKEND_REL = "custom_components/deepal_companion"
 KINDS = {"internal", "python_suite", "python_module", "node", "browser_standalone", "browser_harness", "browser_mode", "build", "ci_only"}
-STATUSES = ("PASSED", "FAILED", "BLOCKED", "SKIPPED", "NOT_EXECUTED", "UNVERIFIED", "PENDING_CI")
+STATUSES = ("PASSED", "FAILED", "BLOCKED", "SKIPPED", "NOT_EXECUTED", "UNVERIFIED", "PENDING_CI", "PENDING")  # PENDING: selected, left out by the time budget
 RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
 REQUIRED_FIELDS = ("id", "name", "kind", "category", "order", "mandatory", "ci", "scope", "requires_build", "timeout_s", "contract")
 
@@ -354,6 +360,7 @@ def check_registry(repo: pathlib.Path, registry: dict) -> list[str]:
                 and t["id"] not in shared | {i for g in ("build_tooling", "test_harness") for i in registry["groups"].get(g, [])}:
             problems.append(f"{t['id']} is mandatory but not in the group frontend_all, so a shared frontend change would not run it")
     problems += component_problems(repo, registry)
+    problems += part_problems(repo, registry)
     # CI workflow and package.json.
     problems += check_ci(repo, registry)
     pkg = json.loads(read(repo, "package.json")).get("scripts", {})
@@ -362,6 +369,56 @@ def check_registry(repo: pathlib.Path, registry: dict) -> list[str]:
         if (script.startswith("test:") or script == "build") and script not in registered_npm:
             problems.append(f"package.json script not in registry: {script}")
     return problems
+
+
+def part_problems(repo: pathlib.Path, registry: dict) -> list[str]:
+    """The parts a long check is cut into must be exactly the parts its test file knows: a part nobody runs is a test lost."""
+    problems = []
+    for test in registry.get("tests", []):
+        parts = test.get("parts")
+        if not parts:
+            continue
+        tid, known = test["id"], None
+        if bool(parts.get("env")) == bool(parts.get("flag")):
+            problems.append(f"{tid}: parts need either env or flag")
+        elif parts.get("env") == "BROWSER_PART":
+            found = re.search(r"const PARTS=\[([^\]]*)\]", read(repo, registry["harness"]))
+            known = re.findall(r'"([\w-]+)"', found[1]) if found else []
+        elif parts.get("env") == "CC_PART":
+            found = re.search(r"const LATE = \{\n(.*?)\n  \};", read(repo, "tests/test_control_center.cjs"), re.S)
+            known = ["main", *re.findall(r"^    (\w+): \[", found[1], re.M)] if found else []
+        elif parts.get("flag") == "--part":
+            groups = registry.get("python_parts", {})
+            skipped = set(registry.get("python_tooling_tests", [])) if "--skip-tooling" in parts.get("cmd", test["cmd"]) else set()
+            known = [name for name, modules in groups.items() if set(modules) - skipped] + ["rest"]
+        if known is None or sorted(known) != sorted(parts.get("each", {})):
+            problems.append(f"{tid}: the parts in the registry {sorted(parts.get('each', {}))} are not the ones its test file has {sorted(known or [])}")
+    listed = [module for group in registry.get("python_parts", {}).values() for module in group]
+    problems += [f"python_parts names {m} twice" for m in sorted({m for m in listed if listed.count(m) > 1})]
+    problems += [f"python_parts names {m}, which has no test file" for m in sorted(set(listed)) if not (repo / "tests" / (m + ".py")).exists()]
+    return problems
+
+
+CI_PARTS = re.compile(r"for part in \$\{\{ matrix\.parts \}\}; do (\w+)=\$part npm run test:browser \|\| exit 1; done")
+
+
+def ci_part_problems(text: str, registry: dict) -> tuple[set, list[str]]:
+    """The checks GitHub runs in parts: (ids, problems). The job's matrix must name every part of the check exactly once."""
+    ids, problems = set(), []
+    for job in re.split(r"(?m)^  (?=[\w-]+:\s*$)", text):
+        loop = CI_PARTS.search(job)
+        if not loop:
+            continue
+        row = re.search(r"(?m)^\s+parts: \[([^\]]*)\]\s*$", job)
+        given = [part for group in (row[1].split(",") if row else []) for part in group.split()]
+        tests = [t for t in registry["tests"] if (t.get("parts") or {}).get("env") == loop[1] and all(f"{k}: '{v}'" in job for k, v in t["env"].items())]
+        if not tests:
+            problems.append(f"CI runs parts of {loop[1]}, which no registry entry has")
+        for test in tests:
+            ids.add(test["id"])
+            if sorted(given) != sorted(test["parts"]["each"]):
+                problems.append(f"CI runs the parts {sorted(given)} of {test['id']}, the registry has {sorted(test['parts']['each'])}")
+    return ids, problems
 
 
 def ci_steps(text: str) -> list[dict]:
@@ -418,7 +475,7 @@ def check_ci(repo: pathlib.Path, registry: dict) -> list[str]:
     pkg = json.loads(read(repo, "package.json")).get("scripts", {})
     setup = [re.compile(p) for p in registry.get("ci_setup_steps", [])]
     inline = registry.get("ci_inline_steps", {})
-    ci_ids, problems = set(), []
+    ci_ids, problems = ci_part_problems(text, registry)
 
     def by_command(cmd: str) -> set:
         """Registry ids whose command is this `node <file>` / `python ...` line."""
@@ -435,7 +492,7 @@ def check_ci(repo: pathlib.Path, registry: dict) -> list[str]:
                 else:
                     problems.append(f"CI step '{step}' runs inline code that no registry entry covers")
                 continue
-            if any(rx.search(cmd) for rx in setup):
+            if any(rx.search(cmd) for rx in setup) or CI_PARTS.fullmatch(cmd):
                 continue
             npm = re.fullmatch(r"npm run ([\w:-]+)", cmd)
             if npm:
@@ -597,11 +654,35 @@ def snapshot_path(output: pathlib.Path, name: str) -> pathlib.Path:
     return output / "snapshots" / (name + ".json")
 
 
+REVISION_STAMP = re.compile(rb"rev=\d{8}-\d+")
+
+
+def neutral_hashes(repo: pathlib.Path, paths) -> dict:
+    """Frontend file -> hash of its content without the FRONTEND_REVISION stamp (a .gz by its unpacked content)."""
+    out = {}
+    for rel in paths:
+        if rel.startswith(FRONT_REL) and rel.endswith((".js", ".css", ".js.gz")):
+            try:
+                data = (repo / rel).read_bytes()
+                out[rel] = hashlib.sha256(REVISION_STAMP.sub(b"rev=", gzip.decompress(data) if rel.endswith(".gz") else data)).hexdigest()
+            except (OSError, EOFError, zlib.error):
+                pass
+    return out
+
+
+def only_stamped(repo: pathlib.Path, neutral: dict, changes: list[dict], current: dict) -> set:
+    """The changed frontend files that differ only in their revision stamp. No baseline, or a file that is no longer the
+    one that was scanned, means a real change."""
+    known = [c["path"] for c in changes if c["change"] == "modified" and c["path"] in neutral]
+    now = neutral_hashes(repo, known)
+    return {p for p in known if now.get(p) == neutral[p] and _file_sha256(str(repo / p), verify=True) == current.get(p)}
+
+
 def snapshot_create(repo: pathlib.Path, registry: dict, output: pathlib.Path, name: str) -> dict:
     path = snapshot_path(output, name)
     files = scanned_files(repo, registry, verify=True)
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = {"created": _dt.datetime.now().isoformat(timespec="seconds"), "repo": str(repo), "files": files}
+    data = {"created": _dt.datetime.now().isoformat(timespec="seconds"), "repo": str(repo), "files": files, "neutral": neutral_hashes(repo, files)}
     # Baseline text of the few files that may get a reduced VISUAL selection: without it no change is ever called visual.
     texts = {}
     comp_files = [r for c in (registry.get("components") or {}).values() if isinstance(c, dict)
@@ -625,14 +706,17 @@ def snapshot_changes(repo: pathlib.Path, registry: dict, output: pathlib.Path, n
     old = snap["files"]
     new = scanned_files(repo, registry, verify=True)
     changes = _snapshot_changes(old, new)
+    stamped = only_stamped(repo, snap.get("neutral") or {}, changes, new)
     for change in changes:
+        if change["path"] in stamped:
+            change["revision_only"] = True
         visual = visual_change(repo, registry, snap, old, new, change)
         if visual:
             change["classification"] = visual
         base_const = (snap.get("texts") or {}).get(CONST_REL)
         if change["path"] == CONST_REL and change["change"] == "modified" and base_const is not None \
                 and hashlib.sha256(base_const.encode("utf-8")).hexdigest() == old.get(CONST_REL) and constants_id(base_const) == current_constants(repo):
-            change["classification"] = "REVISION_ONLY"
+            change["classification"], change["revision_only"] = "REVISION_ONLY", True
     generated_provenance(repo, registry, snap, old, new, changes)
     return changes
 
@@ -840,6 +924,9 @@ class Plan:
         self.escalations = []      # why a focused selection grew into a broad one (each needs an explicit --escalate reason)
         self.escalated_by = None   # the owner's reason, when one was given
         self.registry_changed = False
+        self.near = set()          # focused: checks that belong to the changed files themselves (they run before the rest)
+        self.known_failures = set()
+        self.iteration = None      # paths changed since the iteration baseline, when there is one
         self.constants_validated = False  # every check already passed with the present const.py, apart from its revision line
 
     def add(self, tid: str, reason: str):
@@ -872,14 +959,21 @@ def resolve_test_file(rel: str, registry: dict, routes: dict) -> list[str]:
     return ids
 
 
+@functools.lru_cache(maxsize=None)
+def mentions(name: str, rx: re.Pattern, text: str) -> bool:
+    """rx.search(text) for a pattern that contains `name` literally. The plain search first and the cache keep the answer the
+    same and take the repeated reading of every test file out of a selection with many changed files."""
+    return name in text and rx.search(text) is not None
+
+
 def naming_test_ids(rel: str, registry: dict, routes: dict, texts: dict) -> list[str]:
     """Test ids of every test file that names this helper or data file, directly or through another helper."""
     ids, seen, stack = [], {rel}, [rel]
     while stack:
-        name = stack.pop().split("/")[-1]
-        rx = re.compile(r"(?<![\w-])" + re.escape(name.removesuffix(".py")) + r"(?![\w-])")  # Python imports drop the ending
+        name = stack.pop().split("/")[-1].removesuffix(".py")
+        rx = re.compile(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])")  # Python imports drop the ending
         for test_rel, text in texts.items():
-            if test_rel in seen or not rx.search(text):
+            if test_rel in seen or not mentions(name, rx, text):
                 continue
             seen.add(test_rel)
             found = resolve_test_file(test_rel, registry, routes)
@@ -954,6 +1048,27 @@ def revision_only_change(repo: pathlib.Path, rel: str) -> bool:
     return before != after and strip(before) == strip(after)
 
 
+GENERATED_BUNDLE = re.compile(re.escape(FRONT_REL) + r"/(companion-card|energy/energy|companion-notifications-design|companion-cost-design)\.js$")
+
+
+def iteration_inputs(changes: list[dict], plan: Plan) -> list[dict]:
+    """Focused: the changes that can select tests. Left out, because the build checks of the same run cover them: files whose
+    only change is the revision stamp, a .gz beside its changed .js, and a bundle whose source is in the change list."""
+    paths, kept, left = {c["path"] for c in changes}, [], []
+    from_source = any(p.startswith("source/") for p in paths)
+    for change in changes:
+        rel = change["path"]
+        derived = rel.endswith(".js.gz") and rel[:-3] in paths or from_source and GENERATED_BUNDLE.search(rel.removesuffix(".gz"))
+        (left if change["change"] != "deleted" and (change.get("revision_only") or derived) else kept).append(change)
+    if left:
+        plan.build_required = True
+        plan.near.add("test_asset_revision")
+        plan.add("test_asset_revision", "generated or restamped frontend files: the served revision")
+        plan.areas += [{"path": c["path"], "area": "frontend_revision" if c.get("revision_only") else "generated_from_source", "risk": "low"} for c in left]
+        plan.notes.append(f"{len(left)} generated or only restamped file(s) are checked by the build pipeline and select no other test")
+    return kept
+
+
 def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) -> Plan:
     tests = by_id(registry)
     areas = [(re.compile(a["pattern"]), a) for a in registry["areas"]]
@@ -982,6 +1097,8 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
         return [suite if tid == "py_unittest" and not keep else tid for tid in full_ids(registry)]
 
     plan.changes = changes
+    if plan.level == "focused":
+        changes = iteration_inputs(changes, plan)
     if plan.mode == "affected" and registry.get("components"):
         problems = component_problems(repo, registry)
         scope = None if problems else component_scope(registry, changes)
@@ -994,6 +1111,7 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
             for cid in scope:
                 for tid in comps[cid]["tests"] + comps[cid].get("integration", []):
                     plan.add(tid, f"component {cid}")
+                    plan.near.add(tid)
                 if comps[cid].get("requires_build"):
                     plan.build_required = True
             for change in changes:
@@ -1017,6 +1135,7 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
             # The whole suite is the integration level; the safety of a high-risk module is kept by naming its own tests.
             record["targeted"] = sorted(direct_chosen)
             for n in direct_chosen:
+                plan.near.add("py:" + n)
                 plan.add("py:" + n, f"{rel}: focused, the Python test that loads {sorted(loads[n] & ({module} if module in loads[n] else affected))} (high-risk or shared module {module}, imported directly by {len(direct)}; the whole suite is --integration)")
             return "high"
         if module in high_backend or shared or unreadable:
@@ -1034,6 +1153,7 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
             plan.add(suite, f"no Python test loads {module}; running all Python tests")
             return "high"
         for n in chosen:
+            plan.near.add("py:" + n)
             plan.add("py:" + n, f"loads {sorted(loads[n] & affected)} (affected by {rel})")
         for n in unknown:
             plan.add("py:" + n, "its backend dependencies could not be read from the source")
@@ -1084,7 +1204,8 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
             continue
         if rel in registry.get("shared_frontend", []):
             risk = "high"
-            plan.escalations.append(f"{rel} is shared frontend infrastructure")
+            if plan.level != "focused":  # focused runs the checks nearest to the file; the rest of the group stays PENDING
+                plan.escalations.append(f"{rel} is shared frontend infrastructure")
             record["escalated"] = "shared frontend file"
             for tid in groups.get("frontend_all", []):
                 plan.add(tid, f"{rel} is shared frontend infrastructure")
@@ -1116,6 +1237,8 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
                     plan.add(tid, f"{rel} is checked by CI ({area['area']})")
             elif directive.startswith("group:"):
                 for tid in groups.get(directive[6:], []):
+                    if directive != "group:frontend_all":
+                        plan.near.add(tid)
                     plan.add(tid, f"{rel} ({area['area']}) -> group {directive[6:]}")
             elif directive in tests:
                 if plan.level == "focused" and rel in focus and tests[directive]["kind"] == "browser_harness":
@@ -1142,6 +1265,8 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
                         moved = sorted(p for p in unlisted if p in dirty)
                     except UsageError:
                         moved = unlisted
+                    if plan.iteration is not None:  # an older uncommitted config change is cumulative scope, not this iteration
+                        moved = [p for p in moved if p in plan.iteration]
                     for config in moved:
                         record.setdefault("generated_config_changed", []).append(config)
                         if data_readers(config, f"{rel}: generated {config} differs from git HEAD", record) == "high":
@@ -1165,6 +1290,8 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
                     record["escalated"] = "test file with no known route"
                     ids = every_check()
                 for tid in ids:
+                    if "escalated" not in record:
+                        plan.near.add(tid)
                     plan.add(tid, f"{rel} is part of this test")
             elif directive == "naming_tests":
                 # A data file of the tests: the tests that name it. One that no test names keeps the broad fallback.
@@ -1193,18 +1320,21 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
                 parents = ({tests[g].get("covered_by") for g in focus.get(rel, []) if g in tests} | {"browser_default"}) if plan.level == "focused" and rel in focus else set()
                 for test_rel, text in texts.items():
                     # a helper every browser mode loads (the harness) counts only when it names the changed file itself
-                    hits = sorted(n for n, rx in (own if plan.level == "focused" and test_rel in harness else patterns).items() if rx.search(text))
+                    hits = sorted(n for n, rx in (own if plan.level == "focused" and test_rel in harness else patterns).items() if mentions(n, rx, text))
                     if hits:
                         # a helper has no command of its own: the tests that load it
                         for tid in resolve_test_file(test_rel, registry, routes) or naming_test_ids(test_rel, registry, routes, texts):
                             if tid in parents:
                                 continue  # covered by this file's declared focus groups
+                            if any(mentions(n, rx, text) for n, rx in own.items()):
+                                plan.near.add(tid)
                             plan.add(tid, f"{test_rel} names {hits[:4]}")
             else:
                 raise ValueError(f"unknown selection directive {directive} in area {area['area']}")
         if plan.level == "focused" and rel in focus:
             for gid in focus[rel]:
                 if gid in tests:
+                    plan.near.add(gid)
                     plan.add(gid, f"{rel}: its declared focused check")
         if area.get("requires_build"):
             plan.build_required = True
@@ -1901,7 +2031,8 @@ def load_ledger(output: pathlib.Path) -> dict:
 
 def save_ledger(output: pathlib.Path, ledger: dict):
     used = {r["snap"] for r in ledger["passed"].values()}
-    ledger["snapshots"] = {k: v for k, v in ledger["snapshots"].items() if k in used}
+    for part in ("snapshots", "neutral"):
+        ledger[part] = {k: v for k, v in (ledger.get(part) or {}).items() if k in used}
     output.mkdir(parents=True, exist_ok=True)
     tmp = output / f"{LEDGER_NAME}.{os.getpid()}.tmp"
     tmp.write_text(json.dumps(ledger), encoding="utf-8")
@@ -1930,7 +2061,11 @@ def reusable_results(repo: pathlib.Path, registry: dict, entries: list[dict], le
     current = without_outputs(current, ledger)
     for snap_id, members in groups.items():
         changes = _snapshot_changes(without_outputs(ledger["snapshots"][snap_id], ledger), current)
-        affected, reason = set(), None
+        affected, reason, alone = set(), None, set()
+        stamped = only_stamped(repo, (ledger.get("neutral") or {}).get(snap_id) or {}, changes, current)
+        if stamped:  # a new revision number in the served addresses changes nothing else in these files
+            changes = [c for c in changes if c["path"] not in stamped]
+            affected.add("test_asset_revision")
         if changes:
             plan = Plan("affected")
             constants = current_constants(repo)
@@ -1942,18 +2077,23 @@ def reusable_results(repo: pathlib.Path, registry: dict, entries: list[dict], le
             else:
                 if plan.fallback:
                     reason = f"the change selection fell back to a broad run ({plan.fallback})"
-                affected = set(plan.ids)
+                affected |= set(plan.ids)
+                python = {a for a in affected if tests_kind(registry, a) in ("python_module", "python_suite")}
+                if all(c["path"].startswith(("source/", FRONT_REL)) for c in changes) and all(a.startswith("py:") for a in python):
+                    alone = python  # frontend files only: the Python tests that read them can run on their own
         # A registry edit alone invalidates the checks that read the registry (tooling) and any entry whose own definition
         # changed (the definition hash above); it must not cascade into the application suites.
         cascade = any(c["path"] != REGISTRY_REL for c in changes)
         for test, rec in members:
             tid, kind = test["id"], test["kind"]
             stale = reason or None
-            if not stale and changes:
+            if not stale and (changes or affected):
                 if tid in affected or (test.get("covered_by") and test["covered_by"] in affected):
                     stale = f"a changed file affects it ({len(changes)} file(s) changed since run {rec.get('run_id')})"
                 elif cascade and kind == "python_module" and suite in affected:
                     stale = "the Python suite is affected by a changed file"
+                elif cascade and kind == "python_suite" and alone:
+                    rec = dict(rec, rerun=sorted(alone))  # the suite's pass holds, except for these modules
                 elif cascade and kind == "python_suite" and any(tests_kind(registry, a) in ("python_module", "python_suite") for a in affected):
                     stale = "a Python test is affected by a changed file"
                 elif cascade and kind == "browser_harness" and any(tests_kind(registry, a).startswith("browser") for a in affected):
@@ -1974,7 +2114,7 @@ def record_passes(repo: pathlib.Path, registry: dict, entries: list[dict], resul
     """Store this run's real passes. Returns a note when nothing could be stored because the tree moved during the run."""
     tests = by_id(registry)
     for r in results:
-        if r["status"] not in ("PASSED", "PENDING_CI", "SKIPPED") and r["id"] in ledger["passed"]:
+        if r["status"] not in ("PASSED", "PENDING_CI", "SKIPPED", "PENDING") and r["id"] in ledger["passed"]:
             del ledger["passed"][r["id"]]  # a failure retires the old pass
     start, end = without_outputs(start, ledger), without_outputs(end, ledger)
     if start != end:
@@ -1998,6 +2138,8 @@ def record_passes(repo: pathlib.Path, registry: dict, entries: list[dict], resul
         if not test or r["status"] != "PASSED" or r.get("reused") or test["kind"] in NEVER_REUSED or test["scope"] != "local":
             continue
         ledger["snapshots"][sid] = start
+        if sid not in ledger.setdefault("neutral", {}):
+            ledger["neutral"][sid] = neutral_hashes(repo, start)
         ledger["passed"][r["id"]] = {"snap": sid, "def": definition_hash(test), "env": env, "run_id": run_id, "const": constants,
                                     "duration_ms": r.get("duration_ms") or 0, "count": r.get("count"),
                                     "at": _dt.datetime.now().isoformat(timespec="seconds")}
@@ -2007,12 +2149,14 @@ def record_passes(repo: pathlib.Path, registry: dict, entries: list[dict], resul
 
 
 # ------------------------------------------------------------------------------------- checks at the same time
-# The few long checks in the registry's "parallel_checks" run beside the others, which keep running one by one. They
-# start after the build, because only the build writes files that other checks read. The safeguards: too little free
-# memory means one by one; a check gets twice its time limit while others run; and a check that fails while others run
-# is repeated alone at the end, and only that second result counts (the report names it). Full and release runs and
-# --one-at-a-time never do this.
-PARALLEL_MEMORY_GB = 1.5  # free memory wanted for each check that runs beside the others
+# The build and the quick checks of the tree run first, alone, because only the build writes files that other checks read.
+# Then every other check runs beside others, the longest first. A long check is cut into the "parts" of its registry entry,
+# each a process of its own; the check passes only when every part passes. The safeguards: too little free memory means
+# fewer at a time; a check gets twice its time limit while others run; and a check or part that fails while others run is
+# repeated alone at the end, and only that second result counts (the report names it). This holds for every mode, --full
+# and --release too. --one-at-a-time runs every check whole and in order.
+PARALLEL_MEMORY_GB = 0.8  # free memory for each check at the same time; measured: a browser check uses 0.5 to 0.8 GB, a Python one less
+PARALLEL_MOST = 6  # measured: more at a time slows each one down without ending sooner
 PARALLEL_SLACK = 2
 QUICK_KINDS = ("internal", "build")  # run first; a failure among them stops the run
 REPEATED = ("FAILED", "UNVERIFIED", "BLOCKED")  # BLOCKED: the program could not be started, for example for lack of memory
@@ -2036,47 +2180,36 @@ def free_memory_gb() -> float | None:
         return None
 
 
-class SideChecks:
-    """The checks that run beside the others, each in its own thread. Only the main thread prints and writes reports."""
+def jobs_for(wanted: int | None = None) -> int:
+    """How many checks run at the same time: --jobs, else one for each processor up to PARALLEL_MOST; never more than the
+    free memory allows, and one when that is unknown."""
+    free = free_memory_gb()
+    room = 1 if free is None else int(free / PARALLEL_MEMORY_GB)
+    return max(1, min(wanted or min(os.cpu_count() or 1, PARALLEL_MOST), room))
 
-    def __init__(self, run_one):
-        self.run_one, self.threads, self.found = run_one, {}, {}
 
-    def start(self, test: dict):
-        def work():
-            try:
-                self.found[test["id"]] = self.run_one(test, True)
-            except BaseException as error:  # a thread must always leave a result; the check is then repeated alone
-                self.found[test["id"]] = {"status": "FAILED", "detail": f"the check could not run: {type(error).__name__}: {error}"}
-        thread = threading.Thread(target=work, name="check-" + test["id"], daemon=True)
-        thread.start()
-        self.threads[test["id"]] = thread
-
-    def busy(self) -> bool:
-        return any(thread.is_alive() for thread in self.threads.values())
-
-    def finished(self) -> list:
-        """[(id, result)] of the checks that ended since the last call."""
-        ended = [tid for tid, thread in self.threads.items() if not thread.is_alive()]
-        for tid in ended:
-            del self.threads[tid]
-        return [(tid, self.found.pop(tid)) for tid in ended]
-
-    def stop(self):
-        """The run was interrupted: stop what still runs, and wait until nothing is left."""
-        until = time.monotonic() + 30
-        while self.busy() and time.monotonic() < until:
-            for proc in list(_RUNNING):
-                kill_tree(proc)
-            for thread in self.threads.values():
-                thread.join(0.5)
+def units_of(test: dict) -> list[dict]:
+    """What runs for one check beside others: its parts, or the check itself. A unit has the command, the environment, the
+    text that proves the pass and the expected time."""
+    parts = test.get("parts")
+    if not parts:
+        return [{"test": test, "part": None, "cmd": test["cmd"], "env": test.get("env", {}), "ms": estimate_ms(test)}]
+    units = []
+    for name, ms in parts["each"].items():
+        env = {**test.get("env", {}), **({parts["env"]: name} if parts.get("env") else {})}
+        cmd = [*parts.get("cmd", test["cmd"]), *([parts["flag"], name] if parts.get("flag") else [])]
+        unit = {"test": test, "part": name, "cmd": cmd, "env": env, "ms": ms}
+        if parts.get("evidence"):
+            unit["evidence"] = parts["evidence"].replace("{part}", name)
+        units.append(unit)
+    return units
 
 
 def execute(repo: pathlib.Path, registry: dict, entries: list[dict], run_dir: pathlib.Path, runner=subprocess_runner,
-            progress=None, prior_build: dict | None = None, reuse: dict | None = None, parallel: bool = False) -> list[dict]:
-    """Runs the selected checks in order. Prints one line when a check starts and one with its result (with the elapsed
-    time and the time the rest of the run needs), and calls progress(results) after every check so the caller can keep a
-    partial report. A build whose inputs and outputs are unchanged since a successful prior build (--failed) is reused."""
+            progress=None, prior_build: dict | None = None, reuse: dict | None = None, jobs: int = 1) -> list[dict]:
+    """Runs the selected checks: the quick ones and the build in order, then the others in order (jobs=1) or up to `jobs`
+    at the same time. Prints one line when a check starts and one with its result (with the elapsed time), and calls
+    progress(results) after every check so the caller can keep a partial report. Only this thread prints and writes reports. A build whose inputs and outputs are unchanged since a successful prior build (--failed) is reused."""
     ctx = {"python": python_command(repo, registry), "node": shutil.which("node") or "node", "output": str(run_dir), "repo": str(repo)}
     results, build_failed, before_build, build_reused = [], False, None, False
     total, run_started = len(entries), time.perf_counter()
@@ -2096,78 +2229,67 @@ def execute(repo: pathlib.Path, registry: dict, entries: list[dict], run_dir: pa
         if progress:
             progress(results)
 
-    def run_one(test, beside=False):
+    def name_of(unit):
+        return unit["test"]["id"] + ("." + unit["part"] if unit["part"] else "")
+
+    def run_one(unit, beside=False):
         """Run one command and judge it. `beside`: other checks run at the same time."""
-        args = [expand(a, ctx) for a in test["cmd"]]
+        test = {**unit["test"], **({"evidence": unit["evidence"]} if unit.get("evidence") else {})}
+        args = [expand(a, ctx) for a in unit["cmd"]]
         env = dict(os.environ)
-        env.update({k: expand(v, ctx) for k, v in test.get("env", {}).items()})
+        env.update({k: expand(v, ctx) for k, v in unit["env"].items()})
         if args[0] == "node" and not shutil.which("node"):
-            return {"command": args, "status": "BLOCKED", "detail": "node is not on PATH"}
-        if test["id"] in side_ids and env.get(CHILD_ENV):  # its own record, next to the one of the checks in order
-            env[CHILD_ENV] = env[CHILD_ENV][:-len(CHILD_SUFFIX)] + "." + re.sub(r"\W", "_", test["id"]) + CHILD_SUFFIX
-        log = log_of(test["id"])
+            return {"command": args, "status": "BLOCKED", "detail": "node is not on PATH", "duration_ms": 0, "exit_code": None, "count": None, "output": ""}
+        if beside and env.get(CHILD_ENV):  # a record of its own, so a killed run can name every process it left behind
+            env[CHILD_ENV] = env[CHILD_ENV][:-len(CHILD_SUFFIX)] + "." + re.sub(r"\W", "_", name_of(unit)) + CHILD_SUFFIX
+        log = log_of(name_of(unit))
         run = runner(args, repo / test.get("cwd", "."), env, int(test["timeout_s"]) * (PARALLEL_SLACK if beside else 1), log)
         status, detail, count = judge(test, run)
-        return {"command": args, "exit_code": run["rc"], "duration_ms": run["ms"], "status": status, "count": count, "log": str(log),
+        return {"command": args, "exit_code": run["rc"], "duration_ms": run["ms"], "status": status, "count": count, "log": str(log), "output": run["output"],
                 "detail": (detail + ("\n" + excerpt(run["output"]) if status != "PASSED" and run["output"] else "")) if detail else None}
 
-    side_ids, prepared, again, stopped_by = set(), True, [], []
+    def whole(test):
+        return {"test": test, "part": None, "cmd": test["cmd"], "env": test.get("env", {}), "ms": estimate_ms(test)}
+
+    def record_of(test, found):
+        """One record for a check from the results of its units: [(unit, result)]. The worst result is the check's result."""
+        if len(found) == 1 and not found[0][0]["part"]:
+            return {k: v for k, v in found[0][1].items() if k != "output"}
+        bad = [(unit, r) for unit, r in found if r["status"] != "PASSED"]
+        worst = next((s for s in ("FAILED", "BLOCKED", "UNVERIFIED") if any(r["status"] == s for _, r in bad)), "PASSED")
+        log, counts = log_of(test["id"]), [r["count"] for _, r in found if r["count"] is not None]
+        log.write_text("\n".join(f"===== part {unit['part']}: {r['status']} in {r['duration_ms'] / 1000:.1f} s\n{r['output']}" for unit, r in found), encoding="utf-8", errors="replace")
+        return {"command": [expand(a, ctx) for a in test["cmd"]], "status": worst, "exit_code": next((r["exit_code"] for _, r in bad), 0),
+                "duration_ms": sum(r["duration_ms"] for _, r in found), "count": sum(counts) if counts else None, "log": str(log),
+                "parts": {unit["part"]: {"status": r["status"], "duration_ms": r["duration_ms"]} for unit, r in found},
+                "detail": "\n".join(f"part {unit['part']}: {r['detail']}" for unit, r in bad) or None}
+
+    stopped_by, waiting = [], []
     # The quick checks of the tree and the build come first: nothing else runs while files are written, and a mistake
     # they find stops the run before the long checks start.
     first = [e for e in entries if e["kind"] in QUICK_KINDS]
     entries = first + [e for e in entries if e["kind"] not in QUICK_KINDS]
-    if parallel:
-        wanted = [e for e in entries if e["id"] in registry.get("parallel_checks", []) and e["scope"] == "local" and e["id"] not in (reuse or {})]
-        others = [e for e in entries if e not in first and e not in wanted and e["scope"] == "local" and e["id"] not in (reuse or {})]
-        if wanted and len(wanted) + len(others) > 1:
-            side_ids, prepared = {e["id"] for e in wanted}, False
     places = {e["id"]: number for number, e in enumerate(entries, 1)}
-    sides = SideChecks(run_one)
-
-    def collect():
-        for tid, found in sides.finished():
-            rec = blank(by_id(registry)[tid])
-            rec.update(found)
-            if rec["status"] in REPEATED:
-                again.append((by_id(registry)[tid], rec))
-            finish(places[tid], rec)
-
-    def begin():
-        """Start the long checks beside the others, as many as the free memory allows; the rest run in order."""
-        free, started = free_memory_gb(), 0
-        for test in [e for e in entries if e["id"] in side_ids]:
-            if build_failed and test["requires_build"]:
-                side_ids.discard(test["id"])
-            elif free is None or free < PARALLEL_MEMORY_GB * (started + 1):
-                side_ids.discard(test["id"])
-                print(f"note: {test['id']} runs in order: not enough free memory to run it beside the others", flush=True)
-            else:
-                sides.start(test)
-                started += 1
-                print(f"[{places[test['id']]}/{total}] {test['id']} ... runs beside the others", flush=True)
 
     def in_order():
-        nonlocal build_failed, before_build, build_reused, prepared
+        nonlocal build_failed, before_build, build_reused
         for index, test in enumerate(entries, 1):
             tid, start = test["id"], time.perf_counter()
             if test["kind"] not in QUICK_KINDS and not stopped_by:
                 stopped_by.extend(r["id"] for r in results if r["kind"] in QUICK_KINDS and r["status"] == "FAILED")
                 if stopped_by:
-                    prepared = True
-                    side_ids.clear()
                     print(f"STOPPED: {', '.join(stopped_by)} failed, so the remaining checks do not start; fix it, then run --failed", flush=True)
-            if not prepared and test["kind"] not in QUICK_KINDS:
-                prepared = True
-                begin()
-            if prepared and tid in side_ids:
-                continue  # reported when it ends
-            left = sum((e.get("measured_ms") or 15000) for e in entries[index - 1:] if e["scope"] == "local" and e["id"] not in side_ids) / 1000
-            print(f"[{index}/{total}] {tid} ... (about {left:.0f} s left in this run)", flush=True)
+            if (jobs > 1 and test["kind"] not in QUICK_KINDS and test["scope"] != "ci-only" and tid not in (reuse or {})
+                    and not stopped_by and not (test["requires_build"] and build_failed)):
+                waiting.append(test)
+                continue  # runs beside others, after this loop
+            if jobs == 1:
+                left = sum((e.get("measured_ms") or 15000) for e in entries[index - 1:] if e["scope"] == "local") / 1000
+                print(f"[{index}/{total}] {tid} ... (about {left:.0f} s left in this run)", flush=True)
             log, rec = log_of(tid), blank(test)
 
             def done():
                 finish(index, rec)
-                collect()
 
             if test["scope"] == "ci-only":
                 rec.update(status="PENDING_CI", detail="runs only in GitHub Actions; not executed locally")
@@ -2228,56 +2350,125 @@ def execute(repo: pathlib.Path, registry: dict, entries: list[dict], run_dir: pa
                            count=len(problems), log=str(log), duration_ms=round((time.perf_counter() - start) * 1000))
                 done()
                 continue
-            beside = sides.busy()
-            rec.update(run_one(test, beside))
+            rec.update(record_of(test, [(whole(test), run_one(whole(test)))]))
             if test["kind"] == "build":
                 rec["build_outputs"] = build_outputs_hash(repo)
                 build_failed |= rec["status"] != "PASSED"
-            if beside and rec["status"] in REPEATED:
-                again.append((test, rec))
             done()
 
-    def repeat_alone():
-        """A check that failed while others ran may only have been slowed down: its result alone is the one that counts.
-        The shortest goes first. Once a check has failed with nothing beside it, this run cannot pass any more, so the others keep
-        their failure and are not repeated now; --failed runs them again after the fix."""
-        waiting = {test["id"] for test, _ in again}
-        certain = next((r["id"] for r in results if r["status"] in REPEATED and r["id"] not in waiting), None)
-        for test, rec in sorted(again, key=lambda pair: pair[1]["duration_ms"]):
-            if certain:
-                rec["detail"] = f"failed while other checks ran; not repeated, because {certain} failed on its own\n{rec['detail'] or ''}"
-                print(f"[{places[test['id']]}/{total}] {test['id']} ... not repeated: {certain} failed on its own", flush=True)
-                if progress:
-                    progress(results)
-                continue
-            print(f"[{places[test['id']]}/{total}] {test['id']} ... again, alone (it failed while other checks ran)", flush=True)
-            log = log_of(test["id"])
-            if log.exists():
-                os.replace(log, log.with_suffix(".beside.log"))
-            rec.update({**blank(test), "repeated": True}, **run_one(test))
-            if rec["status"] == "PASSED":
-                rec["detail"] = "failed while other checks ran at the same time and passed alone; first output: " + log.with_suffix(".beside.log").name
-            if rec["status"] in REPEATED:
-                certain = test["id"]
-            print(f"[{places[test['id']]}/{total}] {test['id']}: {rec['status']} alone in {rec['duration_ms'] / 1000:.1f} s", flush=True)
-            if progress:
-                progress(results)
+    def side_by_side():
+        """Run the waiting checks, up to `jobs` units at a time, the longest first. Then repeat alone what failed: it may only
+        have been slowed down. The shortest goes first. Once one fails alone, this run cannot pass any more, so the others
+        keep their failure and are not repeated now; --failed runs them again after the fix."""
+        units = sorted((unit for test in waiting for unit in units_of(test)), key=lambda unit: -unit["ms"])
+        if not units:
+            return
+        together = len(units) > 1
+        print(f"{len(waiting)} checks in {len(units)} parts, up to {jobs} at the same time", flush=True)
+        found: dict = {test["id"]: {} for test in waiting}
+        expected = {test["id"]: len(units_of(test)) for test in waiting}
+        held: list = []  # checks with a failed unit: reported after the repeat
+        ended: queue.Queue = queue.Queue()
 
-    try:
-        in_order()
-        while sides.busy():
-            time.sleep(0.2)
-            collect()
-        collect()
-        repeat_alone()
-    except BaseException:
-        sides.stop()
-        raise
+        def work(unit):
+            try:
+                ended.put((unit, run_one(unit, together)))
+            except Exception as error:  # a thread must always leave a result; the check is then repeated alone
+                ended.put((unit, {"command": unit["cmd"], "status": "FAILED", "exit_code": None, "duration_ms": 0, "count": None, "output": "", "log": None,
+                                  "detail": f"the check could not run: {type(error).__name__}: {error}"}))
+            except BaseException as error:  # a stop: this thread hands it to the main one
+                ended.put((unit, error))
+
+        def report(test, **extra):
+            rec = blank(test)
+            order = [unit["part"] for unit in units_of(test)]
+            rec.update(record_of(test, sorted(found[test["id"]].values(), key=lambda pair: order.index(pair[0]["part"]))), **extra)
+            return rec
+
+        def take(unit, result):
+            test, tid = unit["test"], unit["test"]["id"]
+            found[tid][unit["part"]] = (unit, result)
+            if unit["part"]:
+                print(f"    {name_of(unit)}: {result['status']} in {result['duration_ms'] / 1000:.1f} s", flush=True)
+            if len(found[tid]) < expected[tid]:
+                return
+            rec = report(test)
+            if together and rec["status"] in REPEATED:
+                held.append(test)
+                print(f"[{places[tid]}/{total}] {tid}: {rec['status']} beside others", flush=True)
+            else:
+                finish(places[tid], rec)
+
+        threads, alive = [], 0
+        try:
+            while units or alive:
+                while units and alive < jobs:
+                    unit = units.pop(0)
+                    print(f"[{places[unit['test']['id']]}/{total}] {name_of(unit)} ... started", flush=True)
+                    alive += 1
+                    if not together:  # nothing to run beside it: no thread
+                        ended.put((unit, run_one(unit)))
+                        break
+                    threads.append(threading.Thread(target=work, args=(unit,), name="check-" + name_of(unit), daemon=True))
+                    threads[-1].start()
+                try:
+                    unit, result = ended.get(timeout=0.5)  # a short wait, so that a stop signal is noticed on Windows too
+                except queue.Empty:
+                    continue
+                alive -= 1
+                if isinstance(result, BaseException):
+                    raise result
+                take(unit, result)
+        except BaseException:
+            while not ended.empty():  # what ended before the stop still counts; what is stopped below does not
+                unit, result = ended.get()
+                if not isinstance(result, BaseException):
+                    take(unit, result)
+            until = time.monotonic() + 30
+            while any(thread.is_alive() for thread in threads) and time.monotonic() < until:
+                for proc in list(_RUNNING):
+                    kill_tree(proc)
+                for thread in threads:
+                    thread.join(0.2)
+            raise
+
+        certain = next((r["id"] for r in results if r["status"] in REPEATED), None)
+        notes: dict = {test["id"]: [] for test in held}
+        repeated: set = set()
+        failed = [(test, unit, result) for test in held for unit, result in found[test["id"]].values() if result["status"] in REPEATED]
+        for test, unit, result in sorted(failed, key=lambda row: row[2]["duration_ms"]):
+            tid, name = test["id"], name_of(unit)
+            if certain:
+                notes[tid].append(f"{name} failed while other checks ran; not repeated, because {certain} failed on its own")
+            elif unit["ms"] > DEFAULT_BUDGET[2] * 1000:
+                notes[tid].append(f"{name} failed while other checks ran; too long to repeat automatically, --failed retries its smallest part")
+            else:
+                print(f"[{places[tid]}/{total}] {name} ... again, alone (it failed while other checks ran)", flush=True)
+                log = log_of(name)
+                if log.exists():
+                    os.replace(log, log.with_suffix(".beside.log"))
+                again = run_one(unit)
+                found[tid][unit["part"]] = (unit, again)
+                repeated.add(tid)
+                print(f"[{places[tid]}/{total}] {name}: {again['status']} alone in {again['duration_ms'] / 1000:.1f} s", flush=True)
+                if again["status"] == "PASSED":
+                    notes[tid].append(f"{name} failed while other checks ran at the same time and passed alone; first output: {log.with_suffix('.beside.log').name}")
+                else:
+                    certain = name
+        for test in held:
+            rec = report(test, **({"repeated": True} if test["id"] in repeated else {}))
+            rec["detail"] = "\n".join([*notes[test["id"]], *([rec["detail"]] if rec["detail"] else [])]) or None
+            finish(places[test["id"]], rec)
+
+    in_order()
+    if waiting:
+        side_by_side()
     return results
 
 
 # --------------------------------------------------------------------------------------------------- reports
-def summarise(plan: Plan, entries: list[dict], results: list[dict] | None, report_path: str | None, started: float, label: str) -> dict:
+def summarise(plan: Plan, entries: list[dict], results: list[dict] | None, report_path: str | None, started: float, label: str,
+              ledger: dict | None = None, reuse: dict | None = None) -> dict:
     counts = {s: 0 for s in STATUSES}
     for r in results or []:
         counts[r["status"]] += 1
@@ -2292,8 +2483,8 @@ def summarise(plan: Plan, entries: list[dict], results: list[dict] | None, repor
     elif counts["PENDING_CI"] and counts["PASSED"] == 0:
         status = "PENDING_CI_ONLY"
     else:
-        status = "PASS"
-    estimate = sum((15000 if e.get("measured_ms") is None else e["measured_ms"]) for e in entries if e["scope"] == "local")
+        status = "PARTIAL" if counts["PENDING"] else "PASS"
+    estimate = sum(estimate_ms(e, ledger) for e in entries if e["scope"] == "local" and e["id"] not in (reuse or {}))
     return {
         "STATUS": status + (" (LOCAL VALIDATION ONLY; CI-only checks pending)" if counts["PENDING_CI"] and status == "PASS" else ""),
         "MODE": plan.mode, "CHANGE_SCOPE": describe_scope(plan), "RISK": plan.risk.upper(),
@@ -2306,7 +2497,7 @@ def summarise(plan: Plan, entries: list[dict], results: list[dict] | None, repor
         "REUSED": sum(1 for r in results or [] if r.get("reused")),
         "REUSED_SAVED": f"{sum((r.get('saved_ms') or 0) for r in results or [] if r.get('reused')) / 1000:.0f} s of earlier run time",
         **{k: counts[k] for k in ("PASSED", "FAILED", "BLOCKED", "SKIPPED", "UNVERIFIED", "PENDING_CI")},
-        "NOT_EXECUTED": counts["NOT_EXECUTED"],
+        "NOT_EXECUTED": counts["NOT_EXECUTED"], "PENDING": counts["PENDING"],
         "TOTAL_DURATION": f"{time.perf_counter() - started:.1f} s" if results is not None else f"estimate {estimate / 1000:.0f} s (historical timings)",
         "REPORT_PATH": report_path or "none (plan only)",
     }
@@ -2336,15 +2527,15 @@ def print_summary(summary: dict, plan: Plan, entries: list[dict], results: list[
                 print(f"  {r['status']}: {r['id']}" + (f"\n    {r['detail'].replace(chr(10), chr(10) + '    ')}" if r.get("detail") else ""))
 
 
-def print_preview(entries: list[dict], reuse: dict, plan: Plan):
+def print_preview(entries: list[dict], reuse: dict, plan: Plan, ledger: dict | None = None):
     """Before anything starts: what will run, what is reused and why, and the estimated time (historical measurements)."""
     run = [e for e in entries if e["id"] not in reuse and e["scope"] == "local"]
-    estimate = sum((15000 if e.get("measured_ms") is None else e["measured_ms"]) for e in run) / 1000
+    estimate = sum(estimate_ms(e, ledger) for e in run) / 1000
     saved = sum((rec.get("duration_ms") or 0) for rec in reuse.values()) / 1000
     print(f"PLAN: {len(run)} to run (about {estimate:.0f} s by historical timings), {len(reuse)} reused (saves about {saved:.0f} s)"
           + (f", level {plan.level}" if plan.level else ""), flush=True)
     for e in run:
-        print(f"  RUN    {e['id']:38} ~{(e.get('measured_ms') or 15000) / 1000:5.0f} s  {'; '.join(plan.reasons.get(e['id'], [])[:1])[:110]}", flush=True)
+        print(f"  RUN    {e['id']:38} ~{estimate_ms(e, ledger) / 1000:5.0f} s  {'; '.join(plan.reasons.get(e['id'], [])[:1])[:110]}", flush=True)
     for tid, rec in sorted(reuse.items()):
         print(f"  REUSE  {tid:38} from run {rec.get('run_id')}", flush=True)
 
@@ -2358,6 +2549,125 @@ def write_report(output: pathlib.Path, run_dir: pathlib.Path, report: dict) -> p
     latest.write_text(json.dumps({"report": str(path)}), encoding="utf-8")
     os.replace(latest, output / "latest.json")
     return path
+
+
+# ------------------------------------------------------------------------------------- time budgets and authorization
+# (name, files, target s, most without approval s). Anything else, and any mix, gets the last line.
+BUDGETS = (("text or translation", re.compile(r"/lang/[^/]+\.js$|/translations/|/phone_text/|/strings\.json$"), 30, 60),
+           ("style", re.compile(r"\.css$"), 60, 120))
+DEFAULT_BUDGET = ("functional", 180, 180)
+BROAD_MODES = {"affected", "integration", "backend", "frontend", "full", "release"}
+WHOLE_SUITES = {"python_suite", "browser_harness"}
+CHEAP_MS = 3000
+ITERATION = "iteration"  # the snapshot --focused compares with when no scope is given
+
+
+def estimate_ms(test: dict, ledger: dict | None = None) -> int:
+    """Expected duration: the last recorded pass, else the registry's measurement, else a rough figure for its kind."""
+    last = ((ledger or {}).get("passed", {}).get(test["id"]) or {}).get("duration_ms")
+    return last or (test["measured_ms"] if test.get("measured_ms") is not None else 2500 if test["kind"] == "python_module" else 15000)
+
+
+def budget_of(plan: Plan) -> tuple:
+    """The budget of the files that were edited; restamped, generated and documentation files do not raise it."""
+    quiet = {a["path"] for a in plan.areas if a["area"] in ("frontend_revision", "generated_from_source", "documentation", "ignored", "test_output")}
+    paths = [c["path"] for c in plan.changes if c["path"] not in quiet]
+    found = {next((name for name, rx, *_ in BUDGETS if rx.search(p.removesuffix(".gz"))), None) for p in paths}
+    if not found or None in found:
+        return DEFAULT_BUDGET
+    return max(((name, target, most) for name, _, target, most in BUDGETS if name in found), key=lambda b: b[2])
+
+
+def near_by_name(plan: Plan, test: dict) -> bool:
+    """A check named after the changed file (card-trips.css, test_trips_window). Used only to decide what runs first."""
+    words = {w for c in plan.changes if not c.get("revision_only") for w in re.split(r"[-_./]", c["path"].split("/")[-1].lower())[:-1]
+             if len(w) > 3 and w not in ("card", "companion", "sheet", "frontend")}
+    name = test["id"].lower()
+    return any(w in name or w.rstrip("s") in name for w in words)
+
+
+def fit_budget(registry: dict, plan: Plan, wanted: set, entries: list[dict], reuse: dict, ledger: dict, budget: tuple) -> tuple[list, list]:
+    """(to run, PENDING): the part of a fast or focused selection that fits its time budget. Quick checks, the build and reused
+    results always stay. Known failures come first, then the checks nearest to the change, each group shortest first. A whole
+    suite never fits; the parts of it that the change selected take its place."""
+    cost = lambda e: estimate_ms(e, ledger)
+    keep = [e for e in entries if e["kind"] in QUICK_KINDS or e["scope"] != "local" or e["id"] in reuse]
+    rest = [e for e in entries if e not in keep]
+    big = {e["id"]: e for e in rest if e["kind"] in WHOLE_SUITES or cost(e) > budget[2] * 1000}
+    parts = [t for t in registry["tests"] if t.get("covered_by") in big and t["id"] not in big
+             and (t["id"] in wanted or big[t["covered_by"]]["kind"] == "browser_mode")]
+    keep += [t for t in parts if t["id"] in reuse]
+    pool = [e for e in rest if e["id"] not in big] + [t for t in parts if t["id"] not in reuse]
+    rank = {e["id"]: 0 if e["id"] in plan.known_failures else 1 if e["id"] in plan.near or near_by_name(plan, e) else 2 for e in pool}
+    spent, late, some = sum(cost(e) for e in keep if e["id"] not in reuse), [], any(r < 2 for r in rank.values())
+    for test in sorted(pool, key=lambda e: (rank[e["id"]], cost(e))):
+        close = rank[test["id"]] < 2
+        # A check that is not near the change runs only when it is very short, or when nothing nearer exists.
+        limit = budget[2] if close else budget[1]
+        if spent + cost(test) <= limit * 1000 and (close or not some or cost(test) <= CHEAP_MS):
+            keep.append(test)
+            spent += cost(test)
+        else:
+            late.append(test)
+    ran = {e["id"] for e in keep}
+    late = [e for e in late if not (e.get("covered_by") in big)] + list(big.values())  # a late part is pending with its suite
+    order = lambda t: (t["order"], t["id"])
+    return sorted(keep, key=order), sorted((e for e in late if e["id"] not in ran), key=order)
+
+
+def pending_rows(deferred: list[dict], budget: tuple | None) -> list[dict]:
+    return [{"id": e["id"], "name": e["name"], "kind": e["kind"], "command": None, "exit_code": None, "duration_ms": 0, "status": "PENDING",
+             "count": None, "log": None, "detail": f"not run: outside the {budget[2]} s budget ({budget[0]})"} for e in deferred]
+
+
+def tree_code(registry: dict, files: dict, ledger: dict) -> str:
+    """Fingerprint of the files that can select a check (documentation and notes left out)."""
+    areas = [(re.compile(a["pattern"]), a) for a in registry["areas"]]
+    counts = lambda p: next((bool(a["select"]) for rx, a in areas if rx.search(p)), True)
+    return files_id({p: h for p, h in without_outputs(files, ledger).items() if counts(p)})
+
+
+def authorization_reason(operation: str, entries: list[dict], reuse: dict, ledger: dict, escalated: bool) -> str | None:
+    """Why this run needs --authorize, or None. (GitHub Actions starts its suites directly, not through these modes.)"""
+    fresh = [e for e in entries if e["scope"] == "local" and e["kind"] != "internal" and e["id"] not in reuse]
+    if not fresh:
+        return None
+    seconds = sum(estimate_ms(e, ledger) for e in fresh) / 1000
+    if operation in BROAD_MODES:
+        return f"--{operation} is a broad run (about {seconds:.0f} s)"
+    if escalated:
+        return f"--escalate turns this into a broad run (about {seconds:.0f} s)"
+    suites = [e["id"] for e in fresh if e["kind"] in WHOLE_SUITES]
+    if suites:
+        return f"it runs a whole suite: {', '.join(suites)} (about {seconds:.0f} s)"
+    return f"about {seconds:.0f} s, over the {DEFAULT_BUDGET[2]} s development budget" if seconds > DEFAULT_BUDGET[2] else None
+
+
+def authorization_code(registry: dict, operation: str, entries: list[dict], files: dict, ledger: dict) -> str:
+    """Bound to the operation, its checks and the present files; the counter makes it good for one run."""
+    text = json.dumps([operation, sorted(e["id"] for e in entries), tree_code(registry, files, ledger), ledger.get("authorized_runs", 0)])
+    return operation + "-" + hashlib.sha256(text.encode()).hexdigest()[:10]
+
+
+def update_open(registry: dict, ledger: dict, results: list[dict], run_id: str, trusted: bool):
+    """The checks still owed: FAILED, NOT_EXECUTED or PENDING until they, or the suite that contains them, really pass."""
+    owed, tests = ledger.setdefault("open", {}), by_id(registry)
+    tooling = {"py:" + n for n in registry.get("python_tooling_tests", [])}
+    for r in results:
+        tid, status = r["id"], r["status"]
+        if tid not in tests or tests[tid]["kind"] in NEVER_REUSED:
+            continue
+        if status == "PASSED":
+            if trusted:
+                for other in [o for o in owed if o == tid or tests.get(o, {}).get("covered_by") == tid
+                              or tests[tid]["kind"] == "python_suite" and o.startswith("py:") and (tid == "py_unittest" or o not in tooling)]:
+                    del owed[other]
+        elif status in ("FAILED", "PENDING", "NOT_EXECUTED", "UNVERIFIED", "BLOCKED"):
+            status = status if status in ("FAILED", "PENDING") else "NOT_EXECUTED"
+            if status == "FAILED" or tid not in owed:
+                owed[tid] = {"status": status, "run_id": run_id}
+    for tid in [t for t in owed if t not in tests]:
+        del owed[tid]
 
 
 # --------------------------------------------------------------------------------------------------- CLI
@@ -2391,10 +2701,12 @@ def build_parser() -> argparse.ArgumentParser:
     scope.add_argument("--base", metavar="REF", help="git commit to compare with (with --affected)")
     scope.add_argument("--since-snapshot", metavar="NAME", help="compare with a task snapshot (with --affected)")
     p.add_argument("--no-reuse", action="store_true", help="run every selected check even when an earlier pass is still valid")
-    p.add_argument("--one-at-a-time", action="store_true", help="run the long checks in order too, not beside the others (always so with --full and --release)")
+    p.add_argument("--jobs", type=int, metavar="N", help=f"how many checks may run at the same time (default: one for each processor, at most {PARALLEL_MOST}; less when memory is short)")
+    p.add_argument("--one-at-a-time", action="store_true", help="run every check whole and in order")
     p.add_argument("--plan", action="store_true", help="show the plan only; runs no build and no test")
     p.add_argument("--report", metavar="PATH", help="report to rerun from (with --failed); default: latest")
     p.add_argument("--escalate", metavar="REASON", help="allow a focused run to grow into the broad selection it was stopped at, and record this justification in the report")
+    p.add_argument("--authorize", metavar="CODE", help="start a broad or over-budget run after the owner agreed to it; the refusal and --plan print the code (one operation, one tree, one run)")
     p.add_argument("--output-dir", metavar="DIR", help="where reports, logs and snapshots go (default: outside the repository)")
     p.add_argument("--json", action="store_true", help="print the machine-readable report")
     p.add_argument("--run-id", metavar="ID", help="name of this run and of its folder under runs/ (default: time stamp and mode)")
@@ -2405,7 +2717,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    level = "fast" if args.fast else "integration" if args.integration else None
+    level = "fast" if args.fast else "integration" if args.integration else "focused" if args.focused else None
     if args.fast or args.focused or args.integration:
         args.affected = True
     if (args.files or args.base or args.since_snapshot) and not args.affected:
@@ -2429,7 +2741,7 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
                 raise UsageError(f"unknown group {args.group}; groups: {', '.join(sorted(registry.get('groups', {})))}")
             args.tests = list(registry["groups"][args.group])
         if args.status:
-            return print_status(output)
+            return print_status(output, repo, registry)
         if args.list:
             for t in sorted(registry["tests"], key=lambda t: (t["order"], t["id"])):
                 print(f"{t['id']:34} {t['kind']:18} {'mandatory' if t['mandatory'] else t.get('covered_by') and 'covered by ' + t['covered_by'] or 'optional'}")
@@ -2485,11 +2797,16 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
             if args.affected:
                 plan = Plan("affected")
                 plan.level = "focused" if args.focused else None
+                stamps = {}
+                if args.focused and snapshot_path(output, ITERATION).exists():
+                    since = snapshot_changes(repo, registry, output, ITERATION)
+                    plan.iteration, stamps = {c["path"] for c in since}, {c["path"]: c for c in since}
                 if args.files:
                     changes = [{"path": normalise(repo, f), "change": "named by the task", "source": "task files"} for f in args.files]
                     for c in changes:
                         if not (repo / c["path"]).exists():
                             c["change"] = "named by the task (missing on disk: treated as deleted)"
+                        c.update({k: v for k, v in stamps.get(c["path"], {}).items() if k in ("classification", "revision_only")})
                     try:
                         known = [c for c in git_changes(repo, registry, None) if c["source"] != "ignored"]
                         outstanding, kinds = {c["path"] for c in known}, {}
@@ -2506,8 +2823,13 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
                         plan.notes.append(f"working tree could not be compared with git: {error}")
                 elif args.since_snapshot:
                     changes = snapshot_changes(repo, registry, output, args.since_snapshot)
+                elif plan.iteration is not None and not args.base:
+                    changes = list(stamps.values())
+                    plan.notes.append("iteration scope: what changed since the last focused run or --snapshot-create iteration; --affected has the cumulative scope")
                 else:
                     changes = git_changes(repo, registry, args.base)
+                    if args.focused and not args.base:
+                        plan.notes.append("no iteration baseline yet: --snapshot-create iteration before an edit narrows the next focused run")
                     if not args.base:
                         plan.notes.append("no task scope given: using every outstanding change in the working tree")
                 plan.constants_validated = constants_validated(repo, registry, load_ledger(output))
@@ -2522,8 +2844,8 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
                         print("STATUS: ESCALATION_REQUIRED\nREASON: this focused selection grows into a broad run; nothing was started.", file=sys.stderr)
                         for item in plan.escalations[:8]:
                             print(f"  - {item}", file=sys.stderr)
-                        print("Either narrow the files, declare the file in focus_groups, use --integration, or repeat with "
-                              "--escalate \"<why the broad run is needed>\".", file=sys.stderr)
+                        print("Either narrow the files (or record --snapshot-create iteration before the next edit), declare the file in "
+                              "focus_groups, or, with the owner's approval, repeat with --escalate \"<why the broad run is needed>\".", file=sys.stderr)
                         return 2
                     plan.escalated_by = args.escalate
                     plan.notes.append("ESCALATED by request: " + args.escalate + " | " + "; ".join(plan.escalations[:4]))
@@ -2539,10 +2861,20 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
                     for tid in mode_ids(registry, label):
                         plan.add(tid, f"part of --{label}")
                     plan.risk = "high" if label in ("full", "release") else "medium"
+        owed = {t: o for t, o in (load_ledger(output).get("open") or {}).items() if t in tests}
+        if args.focused:
+            for tid in [t for t, o in owed.items() if o["status"] == "FAILED"]:
+                plan.known_failures.add(tid)
+                plan.add(tid, f"failed in run {owed[tid]['run_id']} and has not passed since")
+        elif args.affected and not args.fast:
+            for tid, o in owed.items():
+                if tests[tid]["kind"] != "python_suite" or tid == registry.get("affected_python_suite"):
+                    plan.add(tid, f"{o['status']} since run {o['run_id']}")
         if level == "integration":
             for tid in mode_ids(registry, "backend") + mode_ids(registry, "frontend"):
                 plan.add(tid, "integration level: the whole backend and frontend suites (unchanged ones are reused)")
             plan.raise_risk("medium")
+        wanted = set(plan.ids)
         entries = finalise(registry, plan)
         if level == "fast":
             slow = {"python_suite", "browser_harness", "browser_mode", "browser_standalone"}
@@ -2552,9 +2884,45 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
                                   + " (run --focused for them before finishing the task)")
             entries = kept
         label = plan.mode
+        operation = level or plan.mode
+        deferred, budget = [], budget_of(plan) if level in ("fast", "focused") and not plan.escalated_by else None
+
+        def settle(files, ledger):
+            """Reuse, the part that fits the budget, and whether the run needs an authorization: (reuse, reason, code)."""
+            nonlocal entries, deferred
+            reuse = {}
+            if plan.mode not in NO_REUSE_MODES and not args.no_reuse:
+                seen = {e["id"] for e in entries}
+                parts = [t for t in registry["tests"] if budget and t.get("covered_by") in seen and t["id"] not in seen]
+                reuse, why = reusable_results(repo, registry, entries + parts, ledger, files)
+                extra = [tests[m] for m in sorted({m for e in entries for m in (reuse.get(e["id"]) or {}).get("rerun", [])} - seen)]
+                if extra:
+                    plan.notes.append("the Python suite is reused; run on their own, because they read changed frontend files: " + ", ".join(e["id"] for e in extra))
+                    entries = sorted(entries + extra, key=lambda t: (t["order"], t["id"]))
+                    reuse.update(reusable_results(repo, registry, extra, ledger, files)[0])
+                for tid, cause in sorted(why.items()):
+                    if tid in seen:
+                        plan.notes.append(f"{tid} runs: {cause}")
+            elif plan.mode in NO_REUSE_MODES:
+                plan.notes.append("release and full runs never reuse an earlier result")
+            if budget:
+                entries, deferred = fit_budget(registry, plan, wanted, entries, reuse, ledger, budget)
+                reuse = {t: r for t, r in reuse.items() if t in {e["id"] for e in entries}}
+            cause = authorization_reason(operation, entries, reuse, ledger, bool(plan.escalated_by))
+            return reuse, cause, authorization_code(registry, operation, entries, files, ledger) if cause else None
+
         if args.plan:
-            summary = summarise(plan, entries, None, None, started, label)
+            ledger = load_ledger(output)
+            reuse, cause, code = settle(scanned_files(repo, registry), ledger)
+            summary = summarise(plan, entries, None, None, started, label, ledger, reuse)
+            summary["PENDING"] = len(deferred)
             print_summary(summary, plan, entries, None)
+            if budget:
+                print(f"BUDGET: {budget[0]}, target {budget[1]} s, at most {budget[2]} s without approval")
+            for e in deferred:
+                print(f"  PENDING {e['id']}  ~{estimate_ms(e, ledger) / 1000:.0f} s")
+            if cause:
+                print(f"AUTHORIZATION: needed, {cause}\nAUTHORIZATION_CODE: {code}")
             if args.json:
                 print(json.dumps({"summary": summary, "plan": [e["id"] for e in entries], "reasons": plan.reasons, "areas": plan.areas,
                                   "changes": plan.changes, "notes": plan.notes}, indent=1))
@@ -2570,7 +2938,7 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
         def persist(results_so_far):
             """Keep the report current: completed checks stay, the rest are listed NOT_EXECUTED for --failed to pick up."""
             finished = {r["id"] for r in results_so_far}
-            partial = list(results_so_far) + [
+            partial = list(results_so_far) + pending_rows(deferred, budget) + [
                 {"id": e["id"], "name": e["name"], "kind": e["kind"], "command": None, "exit_code": None, "duration_ms": 0,
                  "status": "NOT_EXECUTED", "count": None, "log": None, "detail": "the run stopped before this check"}
                 for e in entries if e["id"] not in finished]
@@ -2586,27 +2954,51 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
             reclaimed = acquire_lock(lock_dir(repo), run_id, sys.argv if argv is None else ["validate.py", *argv])
             if reclaimed:
                 print(f"note: {reclaimed}")
+            ledger = load_ledger(output)
+            start_files = scanned_files(repo, registry, verify=True)
+            reuse, cause, code = settle(start_files, ledger)
+            if cause and args.authorize != code:
+                print("STATUS: AUTHORIZATION_REQUIRED" + (" (the code given is for another operation, tree or run)" if args.authorize else "")
+                      + f"\nREASON: {cause}. Nothing was started.\nAsk the owner first. Only after a clear yes, repeat the same command with"
+                      + f"\n  --authorize {code}\nThe code is good for one run on the present files; it does not show that the owner agreed.", file=sys.stderr)
+                return 2
+            if cause:
+                ledger["authorized_runs"] = ledger.get("authorized_runs", 0) + 1
+                save_ledger(output, ledger)  # used from now on, also when this run is stopped
+                plan.notes.append(f"started with --authorize {code} ({cause})")
             print(f"RUN_ID: {run_id}", flush=True)
             run_dir.mkdir(parents=True, exist_ok=True)
             os.environ[CHILD_ENV] = str(child_file)
-            ledger, reuse = load_ledger(output), {}
-            start_files = scanned_files(repo, registry, verify=True)
-            if plan.mode not in NO_REUSE_MODES and not args.no_reuse:
-                reuse, why = reusable_results(repo, registry, entries, ledger, start_files)
-                for tid, reason in sorted(why.items()):
-                    plan.notes.append(f"{tid} runs: {reason}")
-            elif plan.mode in NO_REUSE_MODES:
-                plan.notes.append("release and full runs never reuse an earlier result")
-            print_preview(entries, reuse, plan)
+            print_preview(entries, reuse, plan, ledger)
+            for e in deferred:
+                print(f"  PENDING {e['id']:36} ~{estimate_ms(e, ledger) / 1000:5.0f} s  outside the {budget[2]} s budget ({budget[0]})", flush=True)
             results = execute(repo, registry, entries, run_dir, runner, progress=persist, prior_build=prior_build, reuse=reuse,
-                              parallel=plan.mode not in NO_REUSE_MODES and not args.one_at_a_time)
+                              jobs=1 if args.one_at_a_time else jobs_for(args.jobs))
             for r in results:
                 if r.get("repeated"):
                     plan.notes.append(f"{r['id']} failed while other checks ran at the same time; alone it {r['status']}")
+            spent = time.perf_counter() - started
+            if budget and spent > budget[2]:
+                plan.notes.append(f"over budget: {spent:.0f} s instead of at most {budget[2]} s")
+            results += pending_rows(deferred, budget)
             try:
-                kept_note = record_passes(repo, registry, entries, results, ledger, start_files,
-                                          scanned_files(repo, registry, verify=True), run_id)
+                end_files = scanned_files(repo, registry, verify=True)
+                kept_note = record_passes(repo, registry, entries, results, ledger, start_files, end_files, run_id)
+                steady = without_outputs(start_files, ledger) == without_outputs(end_files, ledger)
+                if not args.fast:
+                    update_open(registry, ledger, results, run_id, steady)
+                clean = all(r["status"] in ("PASSED", "PENDING_CI", "SKIPPED") for r in results)
+                if args.failed and clean:  # the smallest parts passed; the whole suites they stand for were not run again
+                    for r in previous["results"]:
+                        if r["status"] == "FAILED" and r["id"] in ledger.get("open", {}) and r["id"] not in wanted:
+                            ledger["open"][r["id"]] = {"status": "PENDING", "run_id": run_id}
+                whole = operation in ("affected", "integration", "full", "release") and not args.files
+                if whole and clean and steady:
+                    ledger["integration"] = {"run_id": run_id, "mode": operation, "since": args.since_snapshot or args.base or "HEAD", "tree": tree_code(registry, start_files, ledger)}
                 save_ledger(output, ledger)
+                # Every check of this iteration now has a result or is listed as owed, so the next one starts from here.
+                if steady and (args.focused or whole) and not (args.files or args.base or args.since_snapshot):
+                    snapshot_create(repo, registry, output, ITERATION)
                 if kept_note:
                     plan.notes.append(kept_note)
             except OSError as error:
@@ -2632,6 +3024,8 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
                 restore()
         if summary["STATUS"] == "PENDING_CI_ONLY":
             return 3
+        if summary["STATUS"] == "PARTIAL":
+            return 4
         return 0 if summary["STATUS"].startswith(("PASS ", "NO_CHANGES", "NO_TESTS_NEEDED")) or summary["STATUS"] == "PASS" else 1
     except UsageError as error:
         print(f"STATUS: BLOCKED\nREASON: {error}", file=sys.stderr)
@@ -2647,7 +3041,7 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
         return 130
 
 
-def print_status(output: pathlib.Path) -> int:
+def print_status(output: pathlib.Path, repo: pathlib.Path, registry: dict) -> int:
     """The latest report in a few lines: this is what an agent reads instead of a whole log."""
     pointer = output / "latest.json"
     if not pointer.exists():
@@ -2656,16 +3050,30 @@ def print_status(output: pathlib.Path) -> int:
     report_path = pathlib.Path(json.loads(pointer.read_text(encoding="utf-8"))["report"])
     report = json.loads(report_path.read_text(encoding="utf-8"))
     summary, results = report["summary"], report["results"]
-    print(f"RUN_ID: {report.get('run_id')}  STATUS: {summary['STATUS']}  MODE: {summary['MODE']}  TOTAL: {summary['TOTAL_DURATION']}")
+    status = summary["STATUS"]
+    if report.get("partial"):  # the run never wrote its final report
+        state, holder, _, _ = classify_lock(lock_dir(repo) / LOCK_NAME)
+        status = "RUNNING" if state == "ACTIVE" and holder.get("run_id") == report.get("run_id") else "INTERRUPTED"
+    print(f"RUN_ID: {report.get('run_id')}  STATUS: {status}  MODE: {summary['MODE']}  TOTAL: {summary['TOTAL_DURATION']}")
     print(f"selected {summary['TESTS_SELECTED']}: newly executed {summary['TESTS_EXECUTED']}, reused {summary.get('REUSED', 0)}"
-          f" ({summary.get('REUSED_SAVED', '0 s')}), failed {summary['FAILED']}, blocked {summary['BLOCKED']}, pending CI {summary['PENDING_CI']}")
+          f" ({summary.get('REUSED_SAVED', '0 s')}), failed {summary['FAILED']}, blocked {summary['BLOCKED']}, pending {summary.get('PENDING', 0)}, pending CI {summary['PENDING_CI']}")
     for r in results:
-        if r["status"] not in ("PASSED", "PENDING_CI"):
+        if r["status"] not in ("PASSED", "PENDING_CI", "PENDING"):
             print(f"  {r['status']}: {r['id']}  log: {r.get('log')}")
     slow = sorted((r for r in results if not r.get("reused")), key=lambda r: -(r.get("duration_ms") or 0))[:3]
     print("slowest: " + ", ".join(f"{r['id']} {r['duration_ms'] / 1000:.0f}s" for r in slow))
     print(f"report: {report_path}")
-    return 0 if summary["STATUS"].startswith(("PASS", "NO_")) else 1
+    ledger = load_ledger(output)
+    owed, last = ledger.get("open") or {}, ledger.get("integration")
+    for kind in ("FAILED", "NOT_EXECUTED", "PENDING"):
+        ids = sorted(t for t, o in owed.items() if o["status"] == kind)
+        if ids:
+            print(f"owed, {kind} ({len(ids)}): {', '.join(ids)}")
+    if last:
+        same = last["tree"] == tree_code(registry, scanned_files(repo, registry), ledger)
+        print(f"integration: --{last['mode']} (changes since {last['since']}) passed in run {last['run_id']}; "
+              + ("still valid for the present files" if same else "the files changed since, so the present state is NOT integration-validated"))
+    return 0 if status.startswith(("PASS", "NO_")) else 1
 
 
 def lock_command(path: pathlib.Path, reclaim: bool) -> int:

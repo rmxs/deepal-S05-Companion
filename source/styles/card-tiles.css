@@ -1,7 +1,7 @@
 /* Temperature / battery tiles */
 .stats { display:grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .t2 { position:relative; overflow:hidden; min-height:118px; padding: 10px 14px 12px; border-radius: var(--ds-tr); background: var(--ds-soft); border:1px solid var(--ds-line); text-align:left; color: var(--ds-fg); }
-.t2[data-open] { cursor:pointer; -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring); } .t2[data-open] { --cp-press:.985; }
+.t2[data-open] { cursor:pointer; -webkit-tap-highlight-color: transparent; }
 .t2 .tt { position:relative; z-index:1; font-size: 14.5px; font-weight: 600; letter-spacing:-.01em; }
 .t2 .ts { margin-top: 2px; font-size: 12.5px; color: var(--ds-fg2); line-height:1.35; }
 .t2 .ts b { font-weight:600; color: var(--ds-fg); font-size: 13px; }
@@ -44,8 +44,8 @@
 /* Climate tile: temperature inside, target with ± and an on/off button */
 .t2.temp { display:grid; grid-template-columns: 1fr auto; grid-template-rows: auto 1fr auto; align-items:start; min-height:132px; }
 .t2.temp .tt { grid-column:1; grid-row:1; align-self:start; } /* same title height as the Energy tile (it used to sit 2px lower because of the button) */
-.tpw { --kc: var(--ds-info); grid-column:2; grid-row:1; position:relative; width:40px; height:40px; margin:-6px -8px 0 0; border-radius:50%; border:1px solid var(--ds-line); background: var(--ds-soft); display:grid; place-items:center; padding:0; cursor:pointer; color: var(--ds-fg2); -webkit-tap-highlight-color: transparent; transition: background .25s ease, color .25s ease, scale .32s var(--cp-spring), box-shadow .25s ease; }
-.tpw::before { content:""; position:absolute; inset:-3px; } .tpw .i { --is:18px; } .tpw { --cp-press:.92; } .tpw[disabled] { opacity:.4; cursor:not-allowed; }
+.tpw { --kc: var(--ds-info); grid-column:2; grid-row:1; position:relative; width:40px; height:40px; margin:-6px -8px 0 0; border-radius:50%; border:1px solid var(--ds-line); background: var(--ds-soft); display:grid; place-items:center; padding:0; cursor:pointer; color: var(--ds-fg2); -webkit-tap-highlight-color: transparent; transition: background .25s ease, color .25s ease, box-shadow .25s ease; }
+.tpw::before { content:""; position:absolute; inset:-3px; } .tpw .i { --is:18px; } .tpw[disabled] { opacity:.4; cursor:not-allowed; }
 .tpw.on { background: rgb(var(--kc)); border-color: transparent; color:#fff; box-shadow: 0 4px 14px rgba(var(--kc), .4); }
 .tpw:focus-visible, .cs:focus-visible { outline: 2px solid rgb(var(--ds-info)); outline-offset: 2px; }
 .tpw .ring { position:absolute; inset:-3px; width: calc(100% + 6px); height: calc(100% + 6px); pointer-events:none; overflow:visible; }
@@ -57,8 +57,8 @@
 @container (max-width: 140px) { .t2.temp .ct:has(> .cmf) > .lbl { display:none; } } @container (max-width: 125px) { .t2.temp .tt { font-size:12.5px; } }
 .cstep { grid-column:1 / -1; grid-row:3; display:flex; align-items:center; justify-content:space-between; gap:6px; margin-top:6px; padding:3px; border-radius:999px; background: rgba(0,0,0,.22); border:1px solid var(--ds-line); }
 .cstep.idle .cv b { color: var(--ds-fg2); } ha-card[data-scheme=light] .cstep { background: var(--ds-soft); }
-.cs { position:relative; width:34px; height:34px; flex:none; border-radius:50%; border:0; display:grid; place-items:center; padding:0; cursor:pointer; background: var(--ds-soft); color: var(--ds-fg); -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring), background .2s ease; }
-.cs::before { content:""; position:absolute; inset:-5px; } .cs .i { --is:16px; } .cs { --cp-press:.9; } .cs:active { background: rgba(var(--ds-info), .25); } .cs[disabled] { opacity:.4; }
+.cs { position:relative; width:34px; height:34px; flex:none; border-radius:50%; border:0; display:grid; place-items:center; padding:0; cursor:pointer; background: var(--ds-soft); color: var(--ds-fg); -webkit-tap-highlight-color: transparent; transition: background .2s ease; }
+.cs::before { content:""; position:absolute; inset:-5px; } .cs .i { --is:16px; } .cs:active { background: rgba(var(--ds-info), .25); } .cs[disabled] { opacity:.4; }
 .cv { display:flex; flex-direction:column; align-items:center; line-height:1.1; min-width:0; } .cv small { font-size:11px; color: var(--ds-fg2); } .cv b { font-size:15px; font-weight:600; color: rgb(var(--ds-info)); } ha-card[data-scheme=light] .cstep:not(.idle) .cv b { color: color-mix(in srgb, rgb(var(--ds-info)) 52%, var(--ds-fg)); }
 /* Climate tile, Ring design: the inside temperature on a ring from cool to warm, with the power button in its middle. The text column is in the
    normal flow and the ring stands at the right; cqw is the tile's inner width (99 px on a 296 px card, 155 px at 390 px). */
@@ -70,7 +70,7 @@
 .t2.dial .cmf { margin-top:auto; } .t2.dial .cmf::before { inset:-14px -12px -12px; } .t2.dial .cmf .it { width:22px; height:22px; } .t2.dial .cmf .it + .it { margin-left:-6px; }
 .dl-r { --d:clamp(66px, 63cqw, 88px); position:absolute; z-index:3; pointer-events:none; right:12px; bottom:calc(54px - var(--d) / 2); width:var(--d); height:var(--d); } .dl-r > svg { display:block; width:100%; height:100%; overflow:visible; }
 .t2.dial[data-on="0"] .dk-s.on { opacity:.55; } .dl-r .dk-s.go { opacity:.38; animation:dl-run 1.8s ease-in-out infinite; animation-delay:calc(var(--i) * .14s - 6s); } @keyframes dl-run { 0%,100% { opacity:.25; } 40% { opacity:.95; } }
-.dl-pw { pointer-events:auto; position:absolute; inset:15.5%; display:grid; place-items:center; padding:0; border:0; border-radius:50%; color:var(--ds-fg); background:var(--ds-soft); box-shadow:inset 0 0 0 1px var(--ds-line); cursor:pointer; --cp-press:.94; } .dl-pw .i { --is:26px; }
+.dl-pw { pointer-events:auto; position:absolute; inset:15.5%; display:grid; place-items:center; padding:0; border:0; border-radius:50%; color:var(--ds-fg); background:var(--ds-soft); box-shadow:inset 0 0 0 1px var(--ds-line); cursor:pointer; } .dl-pw .i { --is:26px; }
 .dl-pw.on { color:var(--ds-card); background:rgb(var(--ct)); box-shadow:0 3px 14px rgba(var(--ct), .35); } ha-card[data-scheme=light] .dl-pw.on { color:var(--ds-fg); } .dl-pw[disabled] { opacity:.4; cursor:not-allowed; } .dl-pw:focus-visible { outline:2px solid var(--ds-fg); outline-offset:2px; }
 .dl-pw .ring { position:absolute; inset:-3px; width:calc(100% + 6px); height:calc(100% + 6px); pointer-events:none; overflow:visible; } .dl-pw .ring rect { fill:none; stroke:rgb(var(--ct)); stroke-width:5; stroke-linecap:round; stroke-dasharray:20 80; animation:ds-dash 1.2s linear infinite; } .dl-pw.on .ring rect { stroke:var(--ds-fg); }
 @container (min-width: 190px) { .dl-t > b { font-size:34px; } .dl-go .i { display:none; } .dl-go i { display:inline; } .t2.dial .cmf .it + .it { margin-left:4px; } }

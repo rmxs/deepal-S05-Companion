@@ -9,7 +9,7 @@
  * (MIT) — see THIRD_PARTY_NOTICES.md in the card folder.
  */
 (() => {
-const CARD_VERSION = "2.1.5"; // the build overwrites this with the package version
+const CARD_VERSION = "2.2.0"; // the build overwrites this with the package version
 const CARD_CREDIT = "Made with ♥ in Greece · L.K.";
 const TAG = "deepal-companion-card";
 const SETTINGS_TAG = "deepal-companion-settings";
@@ -26,7 +26,7 @@ const CLIMATE_TURN_ON = 256; // ClimateEntityFeature.TURN_ON
 const SCRIPT_BASE = "/deepal_companion/frontend/";
 /* Bundled artwork takes the same version and revision query as the scripts: the frontend path is cached for 31 days,
    so a replaced photo must get a new URL. A user's image_path is used exactly as configured and never gets this query. */
-const assetUrl = (url) => `${url.replace(/\?.*$/, "")}?v=${CARD_VERSION}&rev=20261226-15`;
+const assetUrl = (url) => `${url.replace(/\?.*$/, "")}?v=${CARD_VERSION}&rev=20261229-23`;
 /* Car layers, neon scene, turn masks and seat layers are built from a folder base (see _layerBase), so the query cannot
    go into the base. Every finished bundled URL goes through this helper instead: same version and revision as the
    scripts. A user photo (a folder or file you set) never starts with SCRIPT_BASE, so it is used as it is. */
@@ -45,7 +45,7 @@ const SECTION_LABELS = {
   actions: "Control buttons",
   status: "Status (on the image)",
   stats: "Temperature & battery",
-  location: "Map and trips",
+  location: "Map & Trips",
   info: "Info",
   charge: "Charging (when plugged in)",
   costs: "Charging costs",
@@ -71,7 +71,7 @@ const BUTTON_LABELS = {
   flash: "Lights",
   honk: "Horn",
   find: "Lights + horn",
-  location: "Map and trips",
+  location: "Map & Trips",
   departure: "Departure",
   trips: "Trips",
   refresh: "Refresh",
@@ -106,16 +106,20 @@ const DEFAULTS = { companion_design: "", companion_width: 0,
   buttons_more: "collapse", // split: collapse (hidden behind "More") | show
   button_labels: "status", // none | status | title | both
   button_size: "m", // s | m | l
-  diag: null, // null = all
-  diag_ignore: [], // sensors found by "Discovery" that the user dismissed
+  diag: null, // retired choice of warnings, kept so older profiles still load: the card always shows all
+  diag_ignore: [], // retired: sensors dismissed in the old search for new sensors, kept so older profiles still load
   hero_show: ["name", "plate", "range", "cloud", "updated"], // what shows on the image: name, plate, range, cloud, updated
   info: ["odometer", "humidity", "charger_limit"],
   charge_cost_selector: true, // charging with the curve hidden: show the cost location selector until a location is saved
   info_order: ["odometer","outside_temp","inside_temp","humidity","fuel_level","fuel_volume","power_status","charge_status","charge_plan","charger_limit","next_service"],
-  location_on: false, // Map and trips: off by default, so an existing card never changes
+  location_on: false, // Map & Trips: off by default, so an existing card never changes
   location_entity: "", // device_tracker of the car; empty = automatic discovery of the vehicle's own tracker
-  location_mode: "expand", // embed (compact ambient map) | expand (compact location strip) | popup (Quick Action + window) | hero (the map replaces the vehicle in the hero) | trips (place, time and the trips of the day; opens Map and trips)
-  location_hide: false, // hide the section or the Quick Action while there is no usable position
+  phone_car_sensor: "", // the position from the phone in the car: a sensor of the phone ...
+  phone_car_value: "", // ... the value that means "in the car" (e.g. CarPlay) ...
+  phone_tracker: "", // ... and the phone's tracker. Used only while the car's own tracker gives no position
+  location_mode: "expand", // what the card shows: expand (compact location strip) | popup (only the button that opens the window) | trips (Summary: place, time and the trips of the day)
+  location_hero: false, // the map button in the vehicle image, next to any location_mode
+  location_hide: false, // hide the part on the card, the button and the map button while there is no usable position
   info_custom: [], // [{entity, label, icon, unit, tap_action}]; long press always opens more-info
   entities: {},
   images: {},
@@ -127,7 +131,8 @@ const DEFAULTS = { companion_design: "", companion_width: 0,
   hero_style: "carview", // hero image: photo (your black photos) | carview (3/4 render in colour; translucent view with cable while charging)
   hero_view: "iso", // Car View hero view: iso (3/4) | top (from above); the button in the hero changes it per device
   car_color: "black", // car colour in the Car View images: black · blue · grey · silver · white
-  hero_sky: "off", // Car View background: off (plain black) · auto (photo by time of day; sun.sun if present) · neon (automatic Neon city photo) · neon-day · neon-afternoon · neon-night · morning · afternoon · evening · night
+  hero_sky: "auto", // Car View background: off (plain black) · auto (default: photo by time of day; sun.sun if present) · neon (automatic Neon city photo) · neon-day · neon-afternoon · neon-night · morning · afternoon · evening · night
+  car_costume: "auto", // Car View costume: auto (by the calendar in companion-costumes.js) · none · xmas · newyear · carnival · bunny · summer · halloween · ghost · tron
   car_side: "auto", // Car View 3/4 side: auto (shows the passenger side while only passenger-side doors/windows are open) | driver | passenger
   iso_wheels: "cover", // wheels in Car View: cover (20" with caps) · open (20" without caps) · pro (18")
   charge_style: "split", // above · beside · split · icons
@@ -154,7 +159,7 @@ const DEFAULTS = { companion_design: "", companion_width: 0,
   toasts: true, // messages on the screen
   card_padding: "none", // normal | half | none (edge-to-edge image)
   popup_padding: "none", // normal | half | none
-  target_style: "wheel", // temperature selector in Climate: wheel | bar
+  target_style: "wheel", // retired: wheel or bar in the climate window, which has one field now; kept so older profiles still load
   accent_color: "green", // green | blue | violet | amber | rose | cyan | lime | coral | orange: theme colour of the whole card
   toast_position: "bottom", // on the image: bottom | top (capsule)
   toast_duration: 5, // seconds
@@ -825,6 +830,9 @@ const ICONS = {
   chevr: '<path d="M9.5 6.5l5.5 5.5-5.5 5.5"/>',
   pulse: '<path d="M3 12.5h4l2.2-5.5 3.6 11 2.4-5.5H21"/>',
   chevl: '<path d="M14.5 6.5l-5.5 5.5 5.5 5.5"/>',
+  rows: '<rect x="4" y="4" width="16" height="4.4" rx="1.6"/><rect class="a" x="4" y="9.8" width="16" height="4.4" rx="1.6"/><rect x="4" y="15.6" width="16" height="4.4" rx="1.6"/>', /* order of the card's sections */
+  corner: '<rect x="3.5" y="5" width="17" height="14" rx="3"/><circle class="k" cx="16.6" cy="9" r="1.4"/><circle class="k" cx="12.4" cy="9" r="1.4"/>', /* buttons in the picture's corner */
+  palette: '<path d="M12 3.8a8.2 8.2 0 1 0 0 16.4c1.3 0 2-.9 2-1.9 0-1.2-.9-1.6-.9-2.6 0-.9.7-1.5 1.6-1.5h2.1a3.4 3.4 0 0 0 3.4-3.4c0-3.9-3.7-7-8.2-7z"/><circle class="k" cx="8" cy="12.6" r="1.2"/><circle class="k" cx="9.6" cy="8.4" r="1.2"/><circle class="k" cx="14.2" cy="7.8" r="1.2"/>',
   sliders: '<path d="M4 7h8.2M17 7h3M4 17h3M12.2 17H20"/><circle cx="14.6" cy="7" r="2.3"/><circle cx="9.6" cy="17" r="2.3"/>',
   eye: '<path d="M2.8 12S6 6.2 12 6.2 21.2 12 21.2 12 18 17.8 12 17.8 2.8 12 2.8 12z"/><circle class="a" cx="12" cy="12" r="2.7"/>',
   trash: '<path d="M5 7h14M10 7V5h4v2M7 7l.8 12h8.4L17 7"/><path d="M10.2 10.5v5.5M13.8 10.5v5.5"/>',
@@ -845,6 +853,7 @@ const ICONS = {
   seatvent: '<path class="k" fill-rule="evenodd" d="M4.6 5.2C4.1 3.3 5.2 1.7 7 1.7c1.7 0 2.8 1.3 2.5 2.9l1.7 7.1c1.2.5 2 .6 3 .6h4.4c1.6 0 2.9 1.2 2.9 2.8 0 1.4-1.1 2.5-2.5 2.5H9.7c-1.2 0-2.2-.8-2.5-1.9zM5.74 5.53L8.04 13.93C8.3 14.45 9.1 14.73 10.2 14.73L18.5 14.73L18.5 15.68L10.2 15.68C9.5 15.68 9.1 14.8 8.96 13.68L6.66 5.28Z"/><path class="k" d="M7.6 19.3h12.4a.9.9 0 0 1 0 1.8H7.6a.9.9 0 0 1 0-1.8z"/><g fill="none" style="stroke:var(--w,#38bdf8)" stroke-width="1.5" stroke-linecap="round"><path d="M12.4 10.4c0-2.6 1.6-3.4 1.6-5.4"/><path d="M15.6 10.4c0-3.6 1.6-4.6 1.6-7.4"/><path d="M18.8 10.4c0-2.6 1.4-3.4 1.4-5.4"/></g>',
   door: '<path d="M8.4 4.8h7.4c1.1 0 2 .9 2 2v10.4c0 1.1-.9 2-2 2H8.4c-1.1 0-2-.9-2-2V6.8c0-1.1.9-2 2-2z"/><path class="a" d="M6.4 10.2 2.8 7.8v6.6l3.6 1.8z"/><path d="M9 9h6.2l.6 2.4H8.6z"/>',
   hood: '<path d="M3.2 17.6v-4.1l2.2-4.3h13.2l2.2 4.3v4.1z"/><path class="a" d="M7.4 9.2l.9-3.3h7.4l.9 3.3z"/><path d="M6 17.6v2M18 17.6v2"/>',
+  phone: '<rect x="7" y="2.8" width="10" height="18.4" rx="2.4"/><path d="M10.8 18.2h2.4"/>',
   /* ── Measurements ── */
   gauge: '<path d="M4.6 17.6a8.2 8.2 0 1 1 14.8 0"/><path class="a" d="M12 14.2l3.6-4.6 1 .8z"/><circle cx="12" cy="14.8" r="1.2" class="k"/>',
   thermo: '<path d="M10 14.2V5.9a2 2 0 1 1 4 0v8.3a3.9 3.9 0 1 1-4 0z"/><path d="M12 9.5v6.3" stroke-width="2"/>',
@@ -862,7 +871,7 @@ const ICONS = {
   key: '<circle cx="7.9" cy="12" r="3.5"/><path d="M11.4 12H21M17.4 12v3.2M20.1 12v2.2"/>',
   speedlimit: '<path d="M4.6 17.6a8.2 8.2 0 1 1 14.8 0"/><path d="M12 14.4l-3.6-3.2"/><path d="M5 20h14" stroke-width="1.8"/>',
   /* ── Devices (the owner's own kit: the car, a charger, a switch, a socket, a garage door) ── */
-  car: '<path d="M4.4 17.6v-3.2c0-.8.4-1.5 1.1-1.9l1.2-.7 1.5-3.1c.3-.7 1-1.1 1.8-1.1h4c.8 0 1.5.4 1.8 1.1l1.5 3.1 1.2.7c.7.4 1.1 1.1 1.1 1.9v3.2H4.4z"/><path class="a" d="M8.8 11.7l1.2-2.9h4l1.2 2.9z"/><path d="M7 13.5h2.3M14.7 13.5H17"/><path d="M7 17.6v1.7M17 17.6v1.7"/>',
+  car: '<path fill="currentColor" fill-rule="evenodd" stroke="none" d="M8.1 6.47C6.23 6.53 4.75 6.75 3.57 7.13C2.85 7.37 2.77 7.42 2.77 7.65C2.77 7.74 2.74 7.78 2.28 8.29C1.61 9.03 1.51 9.12 1.28 9.25C0.82 9.51 0.8 9.56 0.72 10.56C0.68 11.04 0.67 11.08 0.57 11.38C0.42 11.8 0.4 13.14 0.54 13.54C0.65 13.84 0.79 14.13 0.87 14.22C0.92 14.27 0.95 14.35 0.99 14.55C1.21 15.73 1.66 16.12 2.73 16.09C3.56 16.06 3.85 15.91 4.12 15.34C4.21 15.15 4.24 15.11 4.28 15.12C4.31 15.12 4.43 15.13 4.56 15.14C4.79 15.16 5.14 15.2 6.1 15.33C6.4 15.37 7.14 15.48 7.75 15.56C8.36 15.64 9.25 15.76 9.72 15.83C10.2 15.89 10.6 15.95 10.6 15.96C10.61 15.97 10.65 16.05 10.68 16.13C11 17.03 11.6 17.5 12.46 17.54C13.72 17.59 14.38 17.33 14.74 16.61C14.85 16.4 14.85 16.4 15.11 16.4C15.52 16.4 17.78 16.24 18.63 16.15C18.8 16.13 18.8 16.13 19 16.31C19.33 16.63 19.62 16.73 20.21 16.75C21.13 16.78 21.68 16.56 22.09 15.96C22.21 15.8 22.24 15.76 22.3 15.76C22.87 15.76 23.65 15.13 23.55 14.74C23.53 14.64 23.52 14.36 23.52 13.63C23.53 12.52 23.53 12.51 23.34 12.13C23.24 11.94 23.22 11.89 23.21 11.69C23.18 11.1 22.44 10.31 21.6 9.95C21.05 9.71 19.59 9.43 18.37 9.33C18.14 9.32 18.14 9.32 18.13 9.18C18.09 8.86 17.81 8.68 17.28 8.62C17.09 8.6 17.08 8.59 16.78 8.37C15.57 7.48 14.79 7.06 14 6.86C12.77 6.56 10.35 6.4 8.1 6.47M8 6.79C6.04 6.86 4.53 7.1 3.29 7.56C3.06 7.64 3.06 7.64 3.07 7.72C3.08 7.83 3.03 7.91 2.74 8.24C1.82 9.26 1.75 9.32 1.32 9.59C1.11 9.72 1.1 9.75 1.05 10.34C0.99 11.05 0.97 11.19 0.87 11.48C0.77 11.73 0.77 11.73 0.77 12.47C0.76 12.88 0.77 13.16 0.77 13.11C0.88 11.89 1.21 11.3 1.83 11.22C2.66 11.12 3.31 12.15 3.53 13.89C3.63 14.73 3.67 14.78 4.24 14.81C4.57 14.83 5.34 14.92 6.51 15.08C6.81 15.12 7.73 15.24 8.55 15.36C9.38 15.47 10.1 15.57 10.15 15.58C10.24 15.59 10.24 15.59 10.18 15.35C9.65 13.15 10.96 11.1 12.53 11.65C13.55 12.01 14.2 13.24 14.38 15.14C14.45 15.96 14.54 16.1 14.98 16.1C15.78 16.1 18.73 15.85 21.5 15.55C22.68 15.42 22.66 15.43 22.98 15.16C23.26 14.93 23.31 14.82 23.19 14.77C23.14 14.75 23.06 14.66 22.94 14.48C22.72 14.16 22.63 14.08 22.52 14.1C22.35 14.13 20.67 14.25 18.64 14.38C17.43 14.45 17.51 14.43 16.73 15.01C16.24 15.38 16.28 15.37 15.49 15.38C14.75 15.39 14.72 15.38 14.72 15.23C14.72 15.09 14.77 15.08 15.44 15.08C16.16 15.08 16.1 15.1 16.57 14.75C17.41 14.12 17.32 14.15 18.74 14.06C19.76 14 21.17 13.9 21.99 13.83C22.78 13.77 22.83 13.78 23.09 14.16C23.19 14.31 23.19 14.31 23.2 13.99C23.26 12.93 23.23 12.64 23.04 12.22C22.93 11.98 22.91 11.93 22.91 11.77C22.91 11.62 22.86 11.39 22.82 11.39C22.81 11.39 22.77 11.42 22.73 11.45C22.47 11.68 22.07 11.12 22.27 10.81C22.41 10.6 21.35 10.1 20.33 9.92C19.06 9.68 18.22 9.61 17.05 9.64C16.52 9.65 14.98 9.67 13.62 9.67C10.88 9.67 11.06 9.68 11.06 9.5C11.06 9.35 11.09 9.35 12 9.37C12.76 9.38 17.44 9.34 17.47 9.31C17.48 9.3 17.45 9.28 16.86 8.83C15.83 8.03 14.83 7.43 14.26 7.26C13.03 6.88 10.54 6.69 8 6.79M6.31 7.07C5.57 7.13 4.48 7.33 4.21 7.46C3.99 7.56 3.78 7.74 3.42 8.1C2.76 8.78 2.8 8.98 3.66 9.25C4.16 9.41 4.39 9.44 6.38 9.62C7.63 9.74 7.64 9.74 7.79 9.82C7.93 9.88 7.99 9.9 8.26 9.92C8.63 9.94 8.63 9.94 8.8 10.18C8.95 10.41 9.01 10.45 9.19 10.47C9.49 10.49 9.82 10.23 9.77 10C9.76 9.91 9.76 9.91 9.95 9.92C10.42 9.97 10.4 9.83 9.8 8.84C8.84 7.24 8.2 6.91 6.31 7.07M6.76 7.51C6.63 7.95 6.34 9.27 6.36 9.3C6.37 9.31 7.28 9.4 7.39 9.4C7.41 9.41 7.42 9.35 7.41 9.25C7.41 8.88 7.65 8.72 8.34 8.63C9.13 8.52 9.64 8.93 9.48 9.53C9.47 9.57 9.77 9.62 9.86 9.6C9.89 9.59 9.58 9.03 9.33 8.67C8.63 7.62 8.25 7.39 7.23 7.35C6.81 7.34 6.81 7.34 6.76 7.51M6.15 7.39C5.2 7.49 4.42 7.66 4.16 7.84C3.93 8 3.3 8.65 3.3 8.74C3.3 8.84 4.04 9.06 4.61 9.14C4.94 9.18 6.03 9.28 6.04 9.27C6.04 9.27 6.07 9.11 6.11 8.92C6.17 8.61 6.44 7.5 6.47 7.41C6.49 7.37 6.38 7.36 6.15 7.39M8.45 8.92C7.89 8.98 7.67 9.08 7.72 9.27C7.79 9.51 7.91 9.58 8.32 9.61C8.77 9.64 8.83 9.67 9.04 9.99C9.16 10.18 9.21 10.2 9.32 10.16C9.5 10.08 9.5 10.07 9.33 9.86C9.12 9.61 9.12 9.6 9.16 9.49C9.32 9.12 9.01 8.87 8.45 8.92M13.62 10.45C13.5 10.6 13.57 10.74 13.99 11.12C14.34 11.45 14.56 11.53 15.15 11.57C15.51 11.59 17.41 11.75 17.74 11.78C18.13 11.82 18.19 11.52 17.86 11.21C17.63 11 17.51 10.96 16.8 10.87C15.92 10.76 15.74 10.73 15.23 10.6C14.32 10.37 13.73 10.31 13.62 10.45M14.18 10.87C14.52 11.2 14.63 11.23 15.63 11.3C15.96 11.32 16.48 11.36 16.78 11.39C17.78 11.48 17.7 11.48 17.59 11.38C17.48 11.28 17.37 11.25 17.05 11.21C15.98 11.09 15.63 11.03 15.14 10.89C14.86 10.82 14.44 10.74 14.09 10.69C13.97 10.68 13.97 10.68 14.18 10.87M1.79 11.55C1.52 11.63 1.32 11.88 1.19 12.35C1.11 12.61 1.13 12.64 1.23 12.43C1.46 11.99 1.79 11.76 2.21 11.76C2.42 11.76 2.43 11.76 2.39 11.71C2.27 11.58 1.98 11.5 1.79 11.55M11.67 11.92C10.84 12.19 10.32 13.27 10.38 14.59C10.41 15.19 10.44 15.23 10.45 14.71C10.51 12.99 11.48 11.94 12.76 12.21C12.98 12.26 12.98 12.25 12.75 12.1C12.41 11.88 12.01 11.81 11.67 11.92M2 12.09C0.98 12.45 0.97 15.21 1.99 15.72C2.16 15.8 3.06 15.81 3.31 15.73C3.5 15.67 3.69 15.49 3.8 15.29C3.9 15.1 3.9 15.11 3.8 15.09C3.49 15.03 3.32 14.69 3.23 13.92C3.14 13.24 3.03 12.78 2.87 12.46C2.72 12.16 2.3 11.98 2 12.09M1.93 12.51C1.55 12.62 1.26 13.41 1.34 14.16C1.53 15.97 2.97 15.75 2.91 13.91C2.88 12.95 2.46 12.36 1.93 12.51M12.04 12.52C10.2 12.97 10.39 16.97 12.26 17.22C13.02 17.32 13.85 17.16 14.18 16.85C14.49 16.56 14.57 16.36 14.42 16.23C14.19 16.01 14.14 15.84 14.06 15.07C13.97 14.2 13.85 13.71 13.6 13.14C13.37 12.66 12.66 12.37 12.04 12.52M1.95 12.86C1.71 13.06 1.57 13.69 1.66 14.23C1.8 15.19 2.27 15.41 2.54 14.63C2.82 13.81 2.39 12.49 1.95 12.86M11.98 13.08C11.13 13.31 10.74 14.81 11.23 15.9C11.73 17 12.81 16.97 13.24 15.84C13.74 14.49 12.98 12.81 11.98 13.08M11.93 13.43C11.34 13.72 11.13 15.01 11.53 15.83C11.9 16.57 12.55 16.59 12.9 15.85C13.44 14.73 12.75 13.02 11.93 13.43M21.18 15.89C20.95 15.92 20.47 15.97 20.1 16C19.17 16.1 19.21 16.09 19.27 16.15C19.71 16.65 21.24 16.52 21.71 15.95C21.82 15.82 21.84 15.82 21.18 15.89"/>',
   charger: '<rect x="6.6" y="3.2" width="10.4" height="9.2" rx="2.2"/><path class="a" d="M12.9 5 10.1 8.7h2.2l-.8 2.6L15 8.7h-2.2z"/><path d="M11.8 12.4v8M9.2 20.4h5.2"/>',
   switch: '<rect x="2.8" y="7.6" width="18.4" height="8.8" rx="4.4"/><circle class="a" cx="16.2" cy="12" r="2.7"/>',
   socket: '<rect x="3.6" y="3.6" width="16.8" height="16.8" rx="4"/><path d="M12 7.2v2.8"/><circle class="k" cx="9.2" cy="14.4" r="1.1"/><circle class="k" cx="14.8" cy="14.4" r="1.1"/>',
@@ -1055,37 +1064,66 @@ const UI = {
     }
     return { goal, reached, eta };
   },
+  /* When this charge ends, the one answer for every place that shows it: at the charging target while one under 100 % is still
+     ahead, else at 100 %. pct: the level it ends at; minutes: how long still (null when the car does not say); eta: the moment. */
+  chargeEnd(battery, charging, remaining, target, now = Date.now()) {
+    const tg = UI.chargeTarget(battery, charging, remaining, target, now), m = /^(\d+):(\d{1,2})/.exec(String(UI.leftHm(remaining) || ""));
+    if (tg && tg.goal < 100 && tg.eta) return { pct: tg.goal, minutes: Math.max(1, Math.round((tg.eta - now) / 60000)), eta: tg.eta };
+    const minutes = m ? Number(m[1]) * 60 + Number(m[2]) : 0, level = battery === null || battery === undefined || battery === "" ? NaN : Number(battery);
+    return { pct: 100, minutes: minutes > 0 ? minutes : null, eta: charging && minutes > 0 && level < 100 ? new Date(now + minutes * 60000) : null };
+  },
   /* "#rrggbb" → "r,g,b" (or the default d) */
   hex2rgb(h, d) { const m = /^#?([0-9a-f]{6})$/i.exec(String(h || "").trim()); return m ? [0, 2, 4].map((i) => parseInt(m[1].substr(i, 2), 16)).join(",") : d; },
 
-  /* Sliding "pill" behind the active button (tabs, .seg choices). The container gets the class .hp.
-     prev = {x,w} from the previous render (the settings are rebuilt entirely) → the pill starts from there and slides. */
+  /* The choice bars and the one sliding highlight (.vpill) behind the chosen button; its look is in companion-shared.css, which
+     names the same bars. A page calls UI.slide(root) once; a bar needs no call of its own. */
+  BARS: ".seg,.tabs,.dk-seg,.studio-switch,.health-seg,.cc-tabs,.en-cost-tabs",
+  bars(node) { const list = [...node.querySelectorAll(UI.BARS)]; if (node.matches?.(UI.BARS)) list.unshift(node); return list; },
+  /* Watches one style root: new bars, a changed choice and a bar that is drawn again (it slides from where the removed one was).
+     Runs before the next paint. Attributes are watched only inside the bars. */
+  slide(root) {
+    if (!root || root._slide || typeof MutationObserver !== "function") return;
+    const see = (bar) => { mo.observe(bar, { subtree: true, attributes: true, attributeFilter: ["class", "aria-pressed", "aria-selected"] }); UI.pill(bar); };
+    const mo = root._slide = new MutationObserver((records) => {
+      const bars = new Set(), added = new Set(), gone = new Map();
+      for (const r of records) {
+        if (r.type === "attributes") { const bar = r.target.closest(UI.BARS); if (bar) bars.add(bar); continue; }
+        if (r.target.matches?.(UI.BARS)) bars.add(r.target);
+        for (const n of r.removedNodes) if (n.nodeType === 1) for (const bar of UI.bars(n)) if (bar._pos) gone.set(UI.pillKey(bar), bar._pos);
+        for (const n of r.addedNodes) if (n.nodeType === 1) for (const bar of UI.bars(n)) added.add(bar);
+      }
+      for (const bar of bars) if (bar.isConnected) UI.pill(bar);
+      for (const bar of added) if (bar.isConnected) { UI.pill(bar, gone.get(UI.pillKey(bar))); see(bar); }
+    });
+    mo.observe(root, { childList: true, subtree: true });
+    UI.bars(root).forEach(see);
+  },
+  /* Lays the highlight under the chosen button. prev = the place in the previous drawing: it starts there and slides. now = no slide. */
   pill(box, prev, now) {
-    /* if the container or button size changes (appearance, translation, font) we measure again without animation */
-    if (!box._ro && typeof ResizeObserver === "function") box._ro = new ResizeObserver(() => { const a = box.querySelector(":scope > button.on"); if (!box._pg || !a || box._pg !== `${a.offsetLeft}/${a.offsetWidth}`) UI.pill(box, null, true); });
-    if (box._ro) { box._ro.observe(box); box.querySelectorAll(":scope > button").forEach((b) => box._ro.observe(b)); }
-    const ab = box.querySelector(":scope > button.on");
-    if (!ab || !ab.offsetWidth) { box._pg = ""; return; }
-    box.classList.add("hp");
+    /* if the size of the bar or a button changes (appearance, translation, font) we measure again without animation */
+    if (!box._ro && typeof ResizeObserver === "function") { box._ro = new ResizeObserver(() => UI.pill(box, null, true)); box._rs = new WeakSet(); }
+    if (box._ro) for (const el of [box, ...box.querySelectorAll(":scope > button")]) if (!box._rs.has(el)) { box._rs.add(el); box._ro.observe(el); }
+    const on = box.querySelectorAll(":scope > button:is(.on,[aria-pressed=true],[aria-selected=true])"), ab = on[0];
     let p = box.querySelector(":scope > .vpill");
-    const fresh = !p;
-    if (fresh) { p = document.createElement("i"); p.className = "vpill"; box.appendChild(p); }
-    const set = (x, w) => { p.style.width = `${w}px`; p.style.transform = `translateX(${x}px)`; };
-    if (fresh || now) {
-      p.style.transition = "none";
-      set(fresh && prev ? prev.x : ab.offsetLeft, fresh && prev ? prev.w : ab.offsetWidth);
+    if (on.length !== 1) { p?.remove(); if (box.classList.contains("hp")) box.classList.remove("hp"); box._pg = ""; box._pos = null; return; }
+    if (!box.classList.contains("hp")) box.classList.add("hp"); /* before anything is measured: it makes the bar the frame of the places below, and the button never shows its own fill */
+    if (!ab.offsetWidth) { box._pg = ""; return; }
+    const at = { x: ab.offsetLeft, y: ab.offsetTop, w: ab.offsetWidth, h: ab.offsetHeight }, key = `${at.x}/${at.y}/${at.w}/${at.h}`, fresh = !p;
+    if (!fresh && box._pg === key) return;
+    if (fresh) { p = document.createElement("i"); p.className = "vpill"; p.setAttribute("aria-hidden", "true"); box.appendChild(p); }
+    const set = (g) => { p.style.width = `${g.w}px`; p.style.height = `${g.h}px`; p.style.transform = `translate(${g.x}px, ${g.y}px)`; };
+    if (fresh || now || !box._pg) {
+      p.style.transition = "none"; p.style.borderRadius = getComputedStyle(ab).borderRadius;
+      set((fresh && !now && (prev || box._pos)) || at);
       void p.offsetWidth; p.style.transition = "";
     }
-    set(ab.offsetLeft, ab.offsetWidth); box._pg = `${ab.offsetLeft}/${ab.offsetWidth}`;
+    set(at); box._pg = key; box._pos = at;
   },
-  pillKey(box) { return box.classList.contains("tabs") ? "tabs" : (d => d.sset?.split("|")[0] || d.k || "")((box.querySelector(":scope > button") || {}).dataset || {}); },
-  /* before a root is rebuilt: the pills' positions; after render: pillApply */
-  pillSnap(root) {
-    const m = new Map();
-    root.querySelectorAll(".seg.hp,.tabs.hp").forEach((b) => { const a = b.querySelector(":scope > button.on"), k = UI.pillKey(b); if (a && k) m.set(k, { x: a.offsetLeft, w: a.offsetWidth }); });
-    return m;
-  },
-  pillApply(root, snap) { root.querySelectorAll(".seg,.tabs").forEach((b) => UI.pill(b, snap && snap.get(UI.pillKey(b)))); },
+  /* the same bar in two drawings: its classes, its name and the data of its first button */
+  pillKey(box) { return [...box.classList].filter((c) => c !== "hp").concat(box.getAttribute("aria-label") || "", Object.values(box.querySelector(":scope > button")?.dataset || {})).join("|"); },
+  /* before a root is rebuilt: the places of the highlights; after render: pillApply */
+  pillSnap(root) { return new Map(UI.bars(root).filter((b) => b._pos).map((b) => [UI.pillKey(b), b._pos])); },
+  pillApply(root, snap) { UI.bars(root).forEach((b) => UI.pill(b, snap && snap.get(UI.pillKey(b)))); },
   /* a spring set by damping ratio (z) and response time in seconds (r): it always continues from the current
      position and speed, so an animation can be interrupted or taken over by a finger at any moment */
   spring(paint, alive) {
@@ -1229,6 +1267,48 @@ const UI = {
     for (let n = node; n; n = n.parentElement || n.getRootNode?.().host) if (n.scrollTop) boxes.push([n, n.scrollTop]);
     return () => { for (const [n, top] of boxes) if (n.scrollTop !== top) n.scrollTop = top; };
   },
+  /* Live values, the one way for the whole card: writes markup into a box that is already on screen and touches only what differs.
+     It compares with what the box really holds, never with a remembered text, so a value cannot stay old. What did not change
+     stays the same element: a press, the focus and a running animation survive a new reading. data-own marks an element
+     whose content belongs to another part of the card. */
+  patch(box, html) {
+    const tpl = document.createElement("template"); tpl.innerHTML = html;
+    const kids = (o, n) => {
+      const was = [...o.childNodes], now = [...n.childNodes];
+      now.forEach((x, i) => { const w = was[i]; if (!w) o.append(x); else if (w.nodeName !== x.nodeName) w.replaceWith(x); else node(w, x); });
+      was.slice(now.length).forEach((x) => x.remove());
+    };
+    const node = (o, n) => {
+      if (o.nodeType !== 1) { if (o.data !== n.data) o.data = n.data; return; }
+      for (const a of [...o.attributes]) if (!n.hasAttribute(a.name)) o.removeAttribute(a.name);
+      for (const a of n.attributes) if (o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value);
+      if (!n.hasAttribute("data-own")) kids(o, n);
+    };
+    kids(box, tpl.content);
+  },
+  /* A part that changes its height, or leaves, moves smoothly, so what is under it never jumps. change() makes the change; without it
+     the part closes together with the gap above it and is then removed. A new call, or UI.glideStop, ends the one that runs. */
+  glide(node, change) {
+    UI.glideStop(node);
+    const calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches, from = node.offsetHeight, st = getComputedStyle(node);
+    const first = { height: from + "px", marginTop: st.marginTop, paddingTop: st.paddingTop, paddingBottom: st.paddingBottom, borderTopWidth: st.borderTopWidth, borderBottomWidth: st.borderBottomWidth, opacity: 1 };
+    if (change) change();
+    const to = change ? node.offsetHeight : 0;
+    if (calm || !from || from === to || typeof node.animate !== "function") { if (!change) node.remove(); return; }
+    const gap = parseFloat(getComputedStyle(node.parentElement).rowGap) || 0, fixed = { boxSizing: "border-box", minHeight: 0, overflow: "hidden" };
+    const frames = change ? [{ ...fixed, height: from + "px" }, { ...fixed, height: to + "px" }]
+      : [{ ...fixed, ...first }, { ...fixed, height: 0, marginTop: -gap + "px", paddingTop: 0, paddingBottom: 0, borderTopWidth: 0, borderBottomWidth: 0, opacity: 0 }];
+    const run = node._glide = node.animate(frames, { duration: 280, easing: "cubic-bezier(.4,0,.2,1)", fill: change ? "none" : "forwards" });
+    run.onfinish = () => { if (node._glide !== run) return; node._glide = null; if (!change) node.remove(); };
+  },
+  /* While a box is written again it is empty for a moment. Safari may lay the page out right then: the page gets shorter, and a reader who
+     stands at its bottom is thrown up. The box keeps its height until the returned function is called. */
+  holdHeight(node) {
+    const h = node.isConnected ? node.getBoundingClientRect().height : 0; if (!h) return () => {};
+    node._holds = (node._holds || 0) + 1; node.style.minHeight = Math.ceil(h) + "px";
+    let done = false; return () => { if (done) return; done = true; if (!--node._holds) node.style.minHeight = ""; };
+  },
+  glideStop(node) { const run = node && node._glide; if (run) { node._glide = null; run.cancel(); } },
   /* while a window is open, dragging does not "pass through" to the HA page behind it: only what scrolls inside the window scrolls, and at its ends it does not pass further */
   noChain(sheet) {
     let y0 = 0, x0 = 0, axis = null;
@@ -1336,14 +1416,16 @@ const UI = {
 };
 
 /* The look of the shared popup lifecycle (UI.drawer): one backdrop, one movement, one drag handle, one question dialog.
-   Used by the card's own styles, by the Control Center's and, through UI.modal, inside each native dialog. */
+   Used by the card's own styles, by the Control Center's and, through UI.modal, inside each native dialog.
+   Every window starts beside an open Home Assistant sidebar: --ha-sidebar-width (--mdc-drawer-width before 2026.6) is its
+   width, and it is unset where the sidebar lies over the page (phone). */
 const POPUP_CSS = `
 .sheet,.cc-veil{background:color-mix(in srgb,var(--cp-scrim) calc(var(--scrim,1) * 100%),transparent);backdrop-filter:blur(calc(var(--scrim,1) * 12px));-webkit-backdrop-filter:blur(calc(var(--scrim,1) * 12px));overscroll-behavior:contain}
 .cc-veil[data-moving]>.cc-sheet,dialog.cp-modal[data-moving]{transform:translate3d(0,var(--dy,0px),0);will-change:transform}
-dialog.cp-modal{opacity:var(--scrim,1)}
+dialog.cp-modal{opacity:var(--scrim,1);inset-inline-start:var(--ha-sidebar-width,var(--mdc-drawer-width,0px))}
 dialog.cp-modal::backdrop{background:color-mix(in srgb,var(--cp-scrim,rgba(0,0,0,.6)) calc(var(--scrim,1) * 100%),transparent);backdrop-filter:blur(calc(var(--scrim,1) * 12px));-webkit-backdrop-filter:blur(calc(var(--scrim,1) * 12px))}
 @media (min-width:701px){.cc-veil>.cc-sheet{opacity:var(--scrim,1)}}
-.sheet[data-kb],.cc-veil[data-kb]{inset:auto;top:var(--kb-top,0px);left:0;right:0;height:var(--kb-h,100%)}
+.sheet[data-kb],.cc-veil[data-kb]{inset:auto;top:var(--kb-top,0px);inset-inline:var(--ha-sidebar-width,var(--mdc-drawer-width,0px)) 0;height:var(--kb-h,100%)}
 .sheet[data-kb]>.box,.cc-veil[data-kb]>.cc-sheet{max-height:100%;min-height:0}
 .cc-veil[data-kb]>.cc-sheet[data-size=full]{height:100%}
 dialog.cp-modal[data-kb]{max-height:calc(var(--kb-h,100dvh) - 24px);margin-block:calc(var(--kb-top,0px) + 12px) auto}
@@ -1369,7 +1451,6 @@ const CONTROLS_CSS = `
 .mt .tabs,.enpanel .en-cost-tabs{display:flex;gap:4px;box-sizing:border-box;padding:3px;border:1px solid var(--cp-off-line,var(--divider-color));border-radius:var(--cp-ctl-r,12px);background:var(--cp-off-bg)}
 :is(.mt .tabs,.enpanel .en-cost-tabs)>button{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:1 1 0;min-width:0;min-height:38px;padding:4px 12px;border:0;border-radius:calc(var(--cp-ctl-r,12px) - 3px);background:transparent;color:var(--ds-fg2,var(--secondary-text-color));font:inherit;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 :is(.mt .tabs,.enpanel .en-cost-tabs)>button{position:relative}:is(.mt .tabs,.enpanel .en-cost-tabs)>button::before{content:"";position:absolute;inset:-3px -2px}
-:is(.mt .tabs,.enpanel .en-cost-tabs)>button:is([aria-pressed=true],[aria-selected=true]){background:var(--cp-on-bg);color:var(--cp-accent-text,var(--cp-accent));box-shadow:inset 0 0 0 1px var(--cp-on-line)}
 :is(.mt .tabs,.enpanel .en-cost-tabs)>button:focus-visible{outline:2px solid var(--cp-accent);outline-offset:-2px}
 `;
 /* Shared header for all sheets (Settings, Notifications, Diagnostics, Energy): icon + title + close */
@@ -1419,7 +1500,6 @@ button.dk-chip{position:relative;margin:0;font-family:inherit;cursor:pointer}but
 /* equal choices, but never narrower than their own word: a long one takes its room from the short ones */
 .dk-seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(max-content,1fr);gap:4px;box-sizing:border-box;padding:4px;border:1px solid var(--cp-off-line);border-radius:14px;background:color-mix(in srgb,var(--card-background-color) 55%,var(--cp-off-bg))}
 .dk-seg>button{display:flex;align-items:center;justify-content:center;gap:6px;box-sizing:border-box;min-width:0;min-height:44px;margin:0;padding:4px 6px;border:0;border-radius:11px;background:transparent;color:var(--cp-muted-text,var(--secondary-text-color));font:inherit;font-size:13.5px;font-weight:600;line-height:1.2;text-align:center;white-space:nowrap;cursor:pointer}
-.dk-seg>button:is([aria-pressed=true],[aria-selected=true]){background:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.18);color:var(--cp-accent-text,var(--cp-accent));box-shadow:inset 0 0 0 1px rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.55)}
 .dk-seg>button:disabled{opacity:.5;cursor:default}.dk-seg>button[hidden]{display:none}
 .dk-lab>span+span{flex:none;white-space:nowrap}.dk-lab{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 2px -6px;font-size:13px;line-height:1.35;color:var(--cp-muted-text,var(--secondary-text-color))}
 .dk-lk{position:relative;display:inline-flex;align-items:center;gap:5px;min-width:0;min-height:0;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:end;cursor:pointer}.dk-lk::after{content:"";position:absolute;inset-block:-13px;inset-inline:-12px 0}.dk-lk :is(.i,ha-icon){--is:17px;--mdc-icon-size:17px;flex:none}.dk-lk[data-accent]{color:var(--cp-accent-text,var(--cp-accent));font-weight:700}
@@ -1457,11 +1537,7 @@ button.dk-chip{position:relative;margin:0;font-family:inherit;cursor:pointer}but
 .dk-pick{position:relative;cursor:pointer}.dk-pick>select{position:absolute;inset:0;box-sizing:border-box;width:100%;height:100%;margin:0;padding:0 14px;border:0;opacity:0;font:inherit;font-size:16px;cursor:pointer;-webkit-appearance:none;appearance:none}.dk-pick:has(>select:focus-visible){outline:2px solid var(--cp-accent);outline-offset:-3px;border-radius:14px}.dk-pick:has(>select:disabled){opacity:.55;cursor:default}
 .dk-list>summary{list-style:none}.dk-list>summary::-webkit-details-marker{display:none}
 details.dk-list[open]>summary+*{border-top:1px solid var(--cp-off-line)}
-.dk-sw{position:relative;flex:none;box-sizing:border-box;width:var(--cp-sw-w,44px);height:var(--cp-sw-h,24px);border-radius:999px;background:var(--cp-track,color-mix(in srgb,var(--primary-text-color) 18%,transparent));box-shadow:inset 0 0 0 1px var(--cp-off-line);transition:background-color .22s ease}
-.dk-sw::after{content:"";position:absolute;top:calc((var(--cp-sw-h,24px) - var(--cp-sw-k,20px)) / 2);inset-inline-start:calc((var(--cp-sw-h,24px) - var(--cp-sw-k,20px)) / 2);width:var(--cp-sw-k,20px);height:var(--cp-sw-k,20px);border-radius:50%;background:var(--cp-sw-knob,var(--primary-text-color));box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .3s cubic-bezier(.3,1.3,.5,1)}
-.dk-tg>input:checked~.dk-sw,.dk-row[aria-checked=true]>.dk-sw{background:var(--cp-sw-on,var(--cp-accent));box-shadow:inset 0 0 0 1px var(--cp-sw-edge,var(--cp-on-edge,transparent))}
-.dk-tg>input:checked~.dk-sw::after,.dk-row[aria-checked=true]>.dk-sw::after{transform:translateX(calc(var(--cp-sw-w,44px) - var(--cp-sw-h,24px)));background:var(--cp-sw-knob-on,var(--cp-ink))}
-.dk-tg{position:relative;flex:none;display:grid;place-items:center;width:max(44px,var(--cp-sw-w,44px));height:44px}.dk-tg>input{position:absolute;inset:0;z-index:1;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}.dk-tg>input:disabled{cursor:default}.dk-tg>input:disabled~.dk-sw{opacity:.45}.dk-tg>input:focus-visible~.dk-sw{outline:2px solid var(--cp-accent);outline-offset:2px}
+.dk-tg{position:relative;flex:none;display:grid;place-items:center;width:max(44px,var(--cp-sw-w,44px));height:44px}.dk-tg>input{position:absolute;inset:0;z-index:1;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}.dk-tg>input:disabled{cursor:default}
 .dk-pill{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:4px;box-sizing:border-box;flex:none;max-width:52%;min-height:36px;margin:0;padding:4px 13px;border:1px solid var(--cp-off-line);border-radius:11px;background:transparent;color:var(--primary-text-color);font:inherit;font-size:13px;font-weight:600;line-height:1.2;text-align:center}
 button.dk-pill{cursor:pointer}button.dk-pill::after{content:"";position:absolute;inset:-5px -3px}
 .dk-pill[data-tone]{border-color:rgba(var(--dk-t),.45);background:rgba(var(--dk-t),.1);color:color-mix(in srgb,rgb(var(--dk-t)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
@@ -1507,7 +1583,7 @@ label.dk-clock{cursor:pointer}.dk-clock>input{position:absolute;left:50%;bottom:
 .dk-art[data-pic]{background:var(--dk-img) var(--dk-ap,72% 18%)/var(--dk-as,cover) no-repeat;-webkit-mask-image:linear-gradient(180deg,rgba(0,0,0,.8),rgba(0,0,0,.64) 45%,transparent),linear-gradient(90deg,rgba(0,0,0,.3),#000 74%);-webkit-mask-composite:source-in;mask-image:linear-gradient(180deg,rgba(0,0,0,.8),rgba(0,0,0,.64) 45%,transparent),linear-gradient(90deg,rgba(0,0,0,.3),#000 74%);mask-composite:intersect}
 /* the pictures are drawn for a dark window; on a light one they keep their own colours, lighter and very faint */
 :host([data-scheme=light]) .dk-art[data-pic]{opacity:.36;filter:contrast(.6) brightness(1.55) saturate(1.5)}ha-card[data-scheme=light] .dk-art[data-pic]{opacity:.36;filter:contrast(.6) brightness(1.55) saturate(1.5)}
-@media (prefers-reduced-motion:reduce){.dk-chev,.dk-sw,.dk-sw::after{transition:none}}
+@media (prefers-reduced-motion:reduce){.dk-chev{transition:none}}
 .dk-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media (max-width:340px){.dk .dk-chips:not(.dk-wrap){gap:5px}.dk .dk-chips:not(.dk-wrap)>.dk-chip:not(:only-child){gap:4px;padding-inline:8px;font-size:11.5px}}
 @media (max-width:360px){.dk-chips:not(.dk-wrap){gap:6px}.dk-chips:not(.dk-wrap)>.dk-chip:not(:only-child){padding-inline:10px;font-size:12px}.dk-step{gap:8px}.dk-step .dk-ring{width:min(var(--dk-size,220px),calc(100% - 112px))}.dk-pm{width:46px;height:46px}.dk-seg>button{font-size:12.5px;padding:4px}.dk-tile{padding:10px 11px}.dk-tile>b{font-size:18px}.dk-row{gap:10px;padding:9px 11px}.dk-clock>b{font-size:46px}}
@@ -1635,9 +1711,9 @@ const KIT = {
     return `<span class="dk-art" aria-hidden="true" data-pic data-dk="${esc(tone)}" style="${size}--dk-img:url('${esc(layerAsset(`${SCRIPT_BASE}images/control-center/${pic[0]}`))}');--dk-ap:${esc(pic[1] || "72% 18%")}${pic[2] ? `;--dk-as:${esc(pic[2])}` : ""}"></span>`;
   },
 };
-/* the styles of Map and trips: in the card, and in a host outside it (tripsMount) */
+/* the styles of Map & Trips: in the card, and in a host outside it (tripsMount) */
 const TRIPS_CSS = `
-/* Map and trips (companion-trips.js): the strip on the card and its two windows. Rows, tabs, tiles and the period line are the
+/* Map & Trips (companion-trips.js): the strip on the card and its two windows. Rows, tabs, tiles and the period line are the
  * design kit's; only what the kit does not have is here. Every tone is a design token. */
 .trstrip { position:relative; display:flex; align-items:center; gap:12px; box-sizing:border-box; min-height:80px; padding:8px 12px 8px 8px; border:1px solid var(--ds-line); border-radius:18px; background:var(--ds-soft); color:var(--ds-fg); }
 .trstrip:hover { background:color-mix(in srgb, var(--ds-soft) 70%, var(--card-background-color)); }
@@ -1650,7 +1726,13 @@ const TRIPS_CSS = `
 .tr-thumb .stop { fill:var(--card-background-color); stroke:currentColor; stroke-width:3.4; }
 .tr-thumb .end { fill:currentColor; stroke:var(--card-background-color); stroke-width:3; }
 /* the picture is the real map at half its size: its own buttons and texts fall outside the frame, and the window shows them */
-.tr-thumb > .loc-map { position:absolute; left:50%; top:50%; width:264px; height:208px; margin:-104px 0 0 -132px; border-radius:0; transform:scale(.5); }
+.tr-thumb > .loc-map { position:absolute; left:calc(var(--tr-tx) * .48); top:50%; width:320%; height:calc(200% + 80px); border-radius:0; transform:translate(-50%, -50%) scale(.5); }
+/* with a position the map is the tile itself, edge to edge, the car stands at its left and it fades out behind the text.
+ * --tr-tx is where the text starts, earlier on a phone, where it keeps its line; --tr-end is where the fade ends, under the text */
+.trstrip[data-kind="map"] { --tr-tx:min(60%, max(41%, 100% - 215px)); --tr-end:min(94%, var(--tr-tx) + 42%); gap:6px; min-height:112px; padding:12px 14px 12px 16px; overflow:hidden; }
+.trstrip[data-kind="map"] .tr-thumb { position:absolute; inset:0; width:auto; height:auto; border-radius:0; background:none; -webkit-mask-image:linear-gradient(90deg, #000 calc(var(--tr-tx) * .84), rgba(0,0,0,.38) var(--tr-tx), rgba(0,0,0,.2) calc(var(--tr-tx) + 12%), rgba(0,0,0,.1) calc(var(--tr-tx) + 24%), transparent var(--tr-end)); mask-image:linear-gradient(90deg, #000 calc(var(--tr-tx) * .84), rgba(0,0,0,.38) var(--tr-tx), rgba(0,0,0,.2) calc(var(--tr-tx) + 12%), rgba(0,0,0,.1) calc(var(--tr-tx) + 24%), transparent var(--tr-end)); }
+.trstrip[data-kind="map"] .tr-tx { position:relative; margin-inline-start:var(--tr-tx); pointer-events:none; text-shadow:0 0 3px var(--card-background-color), 0 0 7px var(--card-background-color); }
+.trstrip[data-kind="map"] .dk-chev { position:relative; margin-inline-start:auto; padding:7px; border-radius:50%; background:var(--card-background-color); color:var(--ds-fg); pointer-events:none; }
 .tr-tx { flex:1; min-width:0; }
 .tr-tx b { display:block; font-size:15.5px; font-weight:700; line-height:1.25; overflow-wrap:anywhere; }
 .tr-tx small { display:block; margin-top:2px; font-size:12px; line-height:1.35; color:var(--ds-fg2); }
@@ -1666,6 +1748,27 @@ const TRIPS_CSS = `
 .tr-fab { position:absolute; right:10px; bottom:30px; z-index:2; display:grid; gap:8px; }
 .tr-fab > button { display:grid; place-items:center; box-sizing:border-box; width:44px; height:44px; margin:0; padding:0; border:1px solid var(--cp-off-line); border-radius:13px; background:color-mix(in srgb, var(--card-background-color) 90%, transparent); color:var(--primary-text-color); font:inherit; cursor:pointer; }
 .tr-ln { flex:none; width:5px; align-self:stretch; margin:5px 0; border-radius:3px; background:var(--t); }
+/* a trip in a list: its average and whose GPS drew its line */
+.tr-avg { flex:none; text-align:end; font-variant-numeric:tabular-nums; }
+.tr-avg > b { display:block; font-size:14px; line-height:1.3; }
+.tr-avg > small { font-size:10.5px; white-space:nowrap; color:var(--cp-muted-text, var(--secondary-text-color)); }
+.dk-row[data-tr="trip"]:has(> .tr-avg) { gap:10px; }
+.tr-avg ~ .dk-g { width:28px; height:28px; border-radius:9px; }
+.tr-avg ~ .dk-g .i { --is:18px; }
+.tr-avg ~ .dk-chev { margin-inline-start:-6px; }
+/* the line under the map that walks through the trips, and what one trip used */
+.dk-card.tr-walk { padding:10px; }
+.dk-card.tr-use { gap:14px; }
+.tr-bigs { display:flex; flex-wrap:wrap; gap:4px 24px; }
+.tr-bigs > .dk-big { font-size:32px; }
+.tr-bigs > .dk-big > i { margin:0; font-size:.45em; color:var(--cp-muted-text, var(--secondary-text-color)); }
+.tr-lv { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; font-size:13.5px; line-height:1.3; }
+.tr-lv > span { display:flex; align-items:center; gap:8px; min-width:0; color:var(--cp-muted-text, var(--secondary-text-color)); }
+.tr-lv > b { font-variant-numeric:tabular-nums; }
+.tr-lv .i { --is:20px; flex:none; color:color-mix(in srgb, rgb(var(--dk-t)) var(--cp-ink-keep, 100%), var(--primary-text-color)); }
+.tr-lvbar { grid-column:1 / -1; display:flex; height:10px; overflow:hidden; border-radius:5px; background:color-mix(in srgb, var(--primary-text-color) 12%, transparent); }
+.tr-lvbar > i { display:block; background:rgb(var(--dk-t)); }
+.tr-lvbar > i[data-used] { background:rgba(var(--dk-t), .38); }
 .tr-three { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px; }
 .tr-three > .dk-tile { padding-inline:12px; }
 .tr-three > .dk-tile > b { font-size:18px; }
@@ -1705,7 +1808,7 @@ const TRIPS_CSS = `
 }
 /* one height for every day and tab (the limit of the window still counts), so it never jumps */
 .box.wide.trbox { height:100%; }
-@media (min-width:640px) { .box.wide.trbox { max-width:640px; height:min(100%, 760px); } .tr-map { height:340px; } }
+@media (min-width:640px) { .box.wide.trbox { max-width:640px; height:min(100%, 800px); } .tr-map { height:340px; } }
 /* full size: the map takes what the header, the tabs and the first row leave, so there is always a place to scroll the window */
 .tr-map[data-full] { height:clamp(240px, calc(92vh - 300px), 760px); }
 `;
@@ -1759,7 +1862,7 @@ const I18N = {
     return new Promise((res) => {
       if (LANGS[code]) return res(true);
       const s = document.createElement("script");
-      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261226-15`; s.async = true;
+      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261229-23`; s.async = true;
       s.onload = () => res(!!LANGS[code]); s.onerror = () => res(false);
       document.head.appendChild(s);
     });
@@ -1951,12 +2054,12 @@ const OTHER_KEYS = [
   ...["front_left", "front_right"].flatMap((p) => [`number.${p}_seat_heating_level`, `number.${p}_seat_ventilation_level`]),
 ];
 /* ───────────────────────── Vehicle location model ─────────────────────────
- * One model for every surface: the Embedded section, the Expandable row, the Popup Quick Action, the shared window
+ * One model for every surface: the Summary, the Expandable row, the Popup Quick Action, the shared window
  * and the Control Center. It reads one Home Assistant device_tracker, checks the coordinates, resolves the Home
  * Assistant zone and says how old the reading is. It never renders, never polls, never stores and never sends
  * anything. The coordinates stay in the browser: no request, no log line, no file.
  * A missing, unknown or unavailable reading is a normal state, not an error. */
-const LOCATION_MODES = ["embed", "expand", "popup", "hero", "trips"];
+const LOCATION_MODES = ["expand", "popup", "trips"];
 /* One zoom for every surface (the map card's default_zoom and the engine's own zoom). 15 showed about 1.3 km across
  * the 348 px hero, so a street name was unreadable; 16 shows about 650 m and keeps the car in its context. The modal is
  * large enough for 16 as well, so a marker never jumps when the window opens. */
@@ -1964,8 +2067,17 @@ const LOCATION_ZOOM = 16;
 const LOCATION_EARTH_R = 6371000;
 const LOCATION_ZONE_CACHE = new WeakMap();
 
-/* The chosen display mode; Expandable is the default. */
-function locMode(c) { return c && LOCATION_MODES.includes(c.location_mode) ? c.location_mode : "expand"; }
+/* What the card shows; Expandable is the default. Two choices were retired after 2.1.5 and are still read: "embed" is the
+ * Summary, "hero" is Popup with the map button in the vehicle image. */
+function locMode(c) {
+  const mode = c ? c.location_mode : "";
+  return mode === "embed" ? "trips" : mode === "hero" ? "popup" : LOCATION_MODES.includes(mode) ? mode : "expand";
+}
+/* The map button in the vehicle image: a switch of its own, next to any display mode. Hiding the section takes only the
+ * part on the card away; an older "hero" card, where it took the button too, stays as it was. */
+function locHero(c) { return !!c && (c.location_hero === true || (c.location_mode === "hero" && !(c.hidden || []).includes("location"))); }
+/* One rule for the part on the card, the button and the map button: with "hide" on they need a real reading. */
+function locShown(m) { return m.configured && (m.status === "ok" || !m.hide); }
 
 /* A number or null. Zero is a real value: it is never treated as "missing". */
 function locNum(value) {
@@ -2053,10 +2165,93 @@ function locEntityAuto(hass, c) {
   return rows[0].id;
 }
 
+/* What the Location entity field accepts: a device_tracker that can carry a position (the car, a phone, any GPS unit).
+ * Router and Bluetooth trackers only say home or away. A tracker that reports nothing yet is accepted. */
+function locTracker(hass, id) {
+  if (!/^device_tracker\.[a-z0-9_]+$/.test(String(id || ""))) return false;
+  const st = hass && hass.states && hass.states[id];
+  return !/^(router|bluetooth|bluetooth_le)$/.test(String((st && st.attributes && st.attributes.source_type) || ""));
+}
+
+/* A tracker of a phone that a person carries, not of a car: choosing one opens the "in the car" settings. OwnTracks and
+ * GPSLogger also run on units that stay in a car and have no sensor for it, so they are used as they are. */
+function locPhone(hass, id) { return /^(mobile_app|icloud|icloud3)$/.test(String((hass && hass.entities && hass.entities[id] && hass.entities[id].platform) || "")); }
+/* What the lists offer: every device that gives a position now, whatever it is (phone, tablet, GPS unit), and the car's own
+ * tracker also before it gives one. A device without a position is not offered. */
+function locOffered(hass, id) {
+  if (!locTracker(hass, id)) return false;
+  const platform = (hass.entities && hass.entities[id] && hass.entities[id].platform) || "", a = (hass.states && hass.states[id] && hass.states[id].attributes) || {};
+  return platform !== "deepal_companion" && (platform === "deepal" || !!locCoord(a.latitude, a.longitude));
+}
+/* What a phone's sensor can tell about being in a car, by the id the Companion app gives it. That id is the same in
+ * every language and survives renaming; the name and the entity id do not (Android translates them). The entity id is
+ * only used while the ids are not known. */
+const PHONE_CAR_KINDS = [["audio", /_iphone-audio-output$/, /audio_output/], ["auto", /_android_auto$/, /android_auto/],
+  ["bluetooth", /_bluetooth_connection$/, /bluetooth_connection/], ["wifi", /_(connectivity_b?ssid|wifi_b?connection|wifi_bssid)$/, /ssid|wi_?fi_connection/]];
+function phoneCarKind(id, uid) {
+  if (!/^(sensor|binary_sensor)\./.test(id)) return "";
+  const hit = PHONE_CAR_KINDS.find(([, byUid, byId]) => (uid ? byUid.test(uid) : byId.test(id)));
+  return hit ? hit[0] : "";
+}
+/* Values that never mean a car. */
+const PHONE_NOT_CAR = /^(built-in.*|.*(headphones|airpods).*|receiver|speaker|not connected|off|unavailable|unknown|none|<.*>|\d+)$/i;
+/* The usual "in the car" value: only CarPlay and Android Auto have one. */
+function phoneCarDefault(kind) { return kind === "audio" ? "CarPlay" : kind === "auto" ? "on" : ""; }
+function phoneSensors(hass, phone, uids) {
+  const reg = (hass && hass.entities) || {}, device = reg[phone] && reg[phone].device_id;
+  return Object.keys(reg).filter((id) => device && reg[id].device_id === device && !reg[id].disabled_by && phoneCarKind(id, uids && uids[id]));
+}
+/* Choosing a phone fills the rest: its CarPlay or Android Auto sensor. A sensor of this phone chosen before stays; a
+ * sensor that is switched off (no state) is never picked. An empty value gets the usual one again. */
+function phoneCarSetup(hass, phone, c, uids) {
+  const own = phoneSensors(hass, phone, uids).filter((id) => hass.states && hass.states[id]);
+  if (c && own.includes(c.phone_car_sensor)) {
+    const usual = c.phone_car_value ? "" : phoneCarDefault(phoneCarKind(c.phone_car_sensor, uids && uids[c.phone_car_sensor]));
+    return { phone_tracker: phone, ...(usual ? { phone_car_value: usual } : {}) };
+  }
+  const of = (kind) => own.find((id) => phoneCarKind(id, uids && uids[id]) === kind);
+  const sensor = of("audio") || of("auto") || "";
+  return { phone_tracker: phone, phone_car_sensor: sensor, phone_car_value: phoneCarDefault(sensor && phoneCarKind(sensor, uids && uids[sensor])) };
+}
+
+/* The phone in use for this car, or the one just chosen here; "" when another tracker is used here. */
+function phoneInUse(hass, c) {
+  const own = String((c && c.location_entity) || ""), phone = locPhone(hass, own);
+  return phone || !own || ((hass && hass.entities && hass.entities[own]) || {}).platform === "deepal" ? (c && c.phone_tracker) || (phone ? own : "") : "";
+}
+const PHONE_OFF = { phone_tracker: "", phone_car_sensor: "", phone_car_value: "" };
+/* Automatic uses the car and, while it gives no position, the phone chosen under it. Choosing the car's own tracker
+ * means only the car: it switches the phone off, for every profile. Another GPS unit is the choice of this profile only. */
+function phoneOff(hass, c, id) {
+  const car = !!id && ((hass && hass.entities && hass.entities[id]) || {}).platform === "deepal";
+  return car && c && (c.phone_tracker || c.phone_car_sensor || c.phone_car_value) ? { ...PHONE_OFF } : {};
+}
+
 /* The entity in use: the one the user chose, otherwise the discovered one. */
 function locEntity(hass, c) {
   const manual = String((c && c.location_entity) || "").trim();
-  return manual || locEntityAuto(hass, c);
+  const kept = locPhoneEntity(hass, c), phone = !!manual && locPhone(hass, manual);
+  /* The position kept from the phone already copies the car's own tracker, so it also replaces that one. Another tracker
+   * the user chose stays, but never the phone's own: it follows the person around, also while the setup is not complete. */
+  if (kept && (!manual || phone || (hass.entities[manual] || {}).platform === "deepal")) return kept;
+  return phone || !manual ? locEntityAuto(hass, c) : manual;
+}
+
+/* The tracker the integration keeps once the three phone settings are chosen; "" without them. With several cars the
+ * device says whose it is (its identifier holds the vehicle id); when that is not known only a single one is used. */
+function locPhoneEntity(hass, c) {
+  if (!phoneReady(c)) return "";
+  const found = Object.entries((hass && hass.entities) || {})
+    .filter(([id, entry]) => id.startsWith("device_tracker.") && entry && entry.platform === "deepal_companion" && !entry.disabled_by);
+  const vehicle = c.capability && c.capability.vehicle, ids = ([, entry]) => ((hass.devices && hass.devices[entry.device_id]) || {}).identifiers;
+  const own = vehicle && found.every(ids) ? found.filter((row) => ids(row).some((id) => id[0] === "deepal_companion" && id[1] === vehicle)) : found;
+  return own.length === 1 ? own[0][0] : "";
+}
+function phoneReady(c) { return !!(c && c.phone_car_sensor && c.phone_car_value && c.phone_tracker); }
+/* Why a phone gives no position yet: "setup" (a choice is missing), "wait" (no drive yet) or "" (no phone is used). */
+function phoneState(hass, c) {
+  if (phoneReady(c)) return !c.location_entity || locPhone(hass, c.location_entity) || locEntity(hass, c) === locPhoneEntity(hass, c) ? "wait" : "";
+  return phoneInUse(hass, c) ? "setup" : "";
 }
 
 /* Every zone of the home, with its coordinates, radius, name, icon and passive flag. */
@@ -2124,10 +2319,11 @@ function locZoneNamed(zones, value) {
 function locRead(hass, c, last) {
   const mode = locMode(c), hide = !!(c && c.location_hide === true);
   const model = { configured: !!(c && c.location_on), mode, hide, entity: "", status: "off", coord: null, zone: null, home: null, mapped: false,
-    accuracy: null, heading: null, updated: null, observed: null, accuracyUnit: "m", lastKnown: null };
+    accuracy: null, heading: null, updated: null, observed: null, accuracyUnit: "m", lastKnown: null, phone: "" };
   if (!model.configured) return model;
   const entity = locEntity(hass, c);
   model.entity = entity;
+  model.phone = phoneState(hass, c); // only shown while there is no position
   if (!entity) return { ...model, status: "none" };
   /* The home zone is read for every state: a tracker without a fix still gets a real map surface, and the
    * section never shows an empty box where the map should be. */
@@ -2197,22 +2393,26 @@ function locView(m, now) {
     return { text: T("Last known location"), icon: "pin", sub: T("Last reported location"), live: false, zone: false, tone: "" };
   }
   const text = m.status === "missing" ? T("Entity not found") : T("Location not available");
-  return { text, icon: "pin", sub: m.status === "none" ? T("Choose a location entity") : T("Waiting for vehicle GPS data"), live: false, zone: false, tone: "muted" };
+  return { text, icon: "pin", sub: locWhy(m), live: false, zone: false, tone: "muted" };
+}
+/* What to do, or wait for, while the car has no position. */
+function locWhy(m) {
+  if (m.phone === "setup") return T("Finish the phone choice in the settings");
+  if (m.phone === "wait") return T("Appears after the next drive");
+  return m.status === "none" ? T("Choose a location entity") : T("Waiting for vehicle GPS data");
 }
 
 /* A short key for the card's own render signature. Coordinates are hashed: the card never keeps them as text. */
 function locSig(hass, c) {
   if (!c || !c.location_on) return "-";
   const m = locRead(hass, c);
-  return [m.status, m.entity, m.zone ? m.zone.id : "", m.coord ? hash32(`${m.coord.lat},${m.coord.lon}`) : "", m.observed || m.updated || "", m.accuracy === null ? "" : m.accuracy, m.heading === null ? "" : m.heading].join("|");
+  return [m.status, m.phone, m.entity, m.zone ? m.zone.id : "", m.coord ? hash32(`${m.coord.lat},${m.coord.lon}`) : "", m.observed || m.updated || "", m.accuracy === null ? "" : m.accuracy, m.heading === null ? "" : m.heading].join("|");
 }
 
-/* The Quick Action is shown only in Popup mode, and only when it has something to say (or hiding is off). */
+/* The Quick Action follows its own switch in every display mode, and "hide" like everything else. */
 function locAction(hass, c) {
   if (!c || !c.location_on) return false;
-  if (locMode(c) === "trips") return true; // its window has the trips also for a car without a position
-  const m = locRead(hass, c);
-  return m.status === "ok" || c.location_hide !== true;
+  return locShown(locRead(hass, c));
 }
 
 /* The Popup Quick Action follows the same model as the map and the window. It never sends a command. */
@@ -2284,6 +2484,8 @@ const CONFIRM_TEXT = {
   find: ["Locate the vehicle?", "The lights will flash and the horn will sound."],
   refresh: ["Refresh data?", "New data will be requested from the vehicle."],
   limit_resume: ["Charge anyway?", "The charger will start now. The limit stays off until you plug in again."],
+  departure_cancel: ["Cancel the departure?", "The departure will be cancelled."],
+  discard: ["Discard your changes?", "Your changes are not saved."],
 };
 const onlySettings = (o) => { const r = {}; if (o && typeof o === "object" && !Array.isArray(o)) for (const k of SETTING_KEYS) if (Object.prototype.hasOwnProperty.call(o, k)) r[k] = o[k]; return r; }; // safety: only known keys pass from stored data
 const hexc = (h, d) => (/^#[0-9a-f]{6}$/i.test(String(h || "").trim()) ? String(h).trim() : d); // only #rrggbb: colour values end up in a style attribute
@@ -2301,7 +2503,7 @@ const SEC_MAP = {
   "Charging details": { merge: "Charging on the card" }, "Charging effect": { merge: "Charging on the card" },
   "Card": { adv: "App", merge: "App settings" }, "Card page": { adv: "App", merge: "App settings" }, "Sidebar": { adv: "App", merge: "App settings" }, "Data update rate": { adv: "App", merge: "App settings" },
   "Tank": { adv: "Vehicle and sensors", merge: "Vehicle data" }, "Refuelling": { adv: "Vehicle and sensors" }, "Photos (hero & dashboard)": { adv: "Vehicle and sensors", merge: "Vehicle data" }, "Climate on-mode": { adv: "Vehicle and sensors", merge: "Vehicle data" },
-  "New sensors": { adv: "Vehicle and sensors", merge: "Sensors" }, "Entity mapping": { adv: "Vehicle and sensors", merge: "Sensors" },
+  "Entity mapping": { adv: "Vehicle and sensors" },
   "Image size and space": { adv: "Look", merge: "Size and margins" }, "Margins": { adv: "Look", merge: "Size and margins" }, "Airflow colours": { adv: "Look" }, "Level colours": { adv: "Look" }, "Notification colours": { adv: "Look" },
   "Charging reminder": { adv: "Charging records", merge: "Charging records" }, "Charge detection": { adv: "Charging records", merge: "Charging records" }, "Charging curve": { adv: "Charging records", merge: "Charging records" },
 };
@@ -2328,7 +2530,7 @@ ha-icon.i { --mdc-icon-size: var(--is, 20px); width: var(--is, 20px); height: va
 .vstack { display:grid; } .vgrp { grid-area:1 / 1; display:flex; flex-direction:column; justify-content:center; gap:10px; min-width:0; } .vgrp.off { visibility:hidden; pointer-events:none; }
 .vtop { flex:none; margin-bottom:10px; }
 .vgrp.slide { animation: ds-vfade .2s ease-out; } @keyframes ds-vfade { from { opacity:0; } to { opacity:1; } }
-@media (prefers-reduced-motion: reduce) { #vtabs .vpill { transition:none; } .veh .slide { animation:none; } }
+@media (prefers-reduced-motion: reduce) { .veh .slide { animation:none; } }
 .btn { padding:10px 12px; min-height:var(--cp-ctl-h); border-radius:var(--cp-ctl-r); border:1px solid var(--cp-off-line); background: var(--cp-off-bg); cursor:pointer; font-size:13px; font-weight:600; }
 .btn.go { background: rgb(var(--ds-ac)); border-color: transparent; color: rgb(var(--ds-ac-ink)); }
 .btn.stop { background: rgba(var(--ds-bad), .14); border-color: rgba(var(--ds-bad), .35); color: rgb(var(--ds-bad)); }
@@ -2343,10 +2545,10 @@ ha-icon.i { --mdc-icon-size: var(--is, 20px); width: var(--is, 20px); height: va
 /* switches, segments, tabs and press feedback: source/companion-shared.css */
 `;
 /* Shared interface rules from source/companion-shared.css (written by scripts/build-tokens.cjs). */
-const SHARED_CSS = /*ui:begin*/":where(svg.i){width:var(--is,20px);height:var(--is,20px);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}\n:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot){-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:scale .32s var(--cp-spring),background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease,opacity .18s ease,transform .2s ease,filter .18s ease}\n:where(summary,.cp-row){--cp-press:.985}\n:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):not(:disabled,[aria-disabled=true]):active{scale:var(--cp-press);transition:scale 70ms ease-out,background-color .18s ease,border-color .18s ease,color .18s ease}\n.sw,.pcsw>i,.preview-click-toggle input,.design-root label>input.peer+div{--k:var(--cp-sw-k);position:relative!important;display:block!important;box-sizing:border-box!important;flex:none!important;width:var(--cp-sw-w)!important;min-width:var(--cp-sw-w)!important;height:var(--cp-sw-h)!important;min-height:var(--cp-sw-h)!important;margin:0!important;padding:0!important;border:0!important;border-radius:999px!important;background:var(--cp-track)!important;box-shadow:inset 0 0 0 1px var(--cp-off-line)!important;transition:background-color .22s ease,box-shadow .22s ease!important}\n.pcsw{position:relative;display:block;flex:none;width:var(--cp-sw-w);height:var(--cp-sw-h);cursor:pointer}\n.pcsw>i{position:absolute!important;inset:0!important;pointer-events:none}\n.pcsw input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}\n.preview-click-toggle input{-webkit-appearance:none;appearance:none;cursor:pointer}\n.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{content:\"\"!important;display:block!important;position:absolute!important;top:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;left:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;right:auto!important;width:var(--k)!important;height:var(--cp-sw-k)!important;margin:0!important;border:0!important;border-radius:999px!important;background:var(--cp-sw-knob,var(--primary-text-color,#fff))!important;box-shadow:0 1px 3px rgba(0,0,0,.35)!important;transform:translateX(0)!important;transition:transform .38s cubic-bezier(.3,1.3,.5,1),width .16s ease!important}\n.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked{background:var(--cp-sw-on,var(--cp-accent))!important;box-shadow:inset 0 0 0 1px var(--cp-sw-edge,var(--cp-on-edge,transparent))!important}\n:is(.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked)::after{transform:translateX(calc(var(--cp-sw-w) - var(--k) - var(--cp-sw-h) + var(--cp-sw-k)))!important;background:var(--cp-sw-knob-on,var(--cp-ink))!important}\n:is(button,label):active>.sw,:is(button,label):active .sw,.pcsw:active>i,.preview-click-toggle:active input,.design-root label:active>input.peer+div{--k:calc(var(--cp-sw-k) + 5px)}\n.pcsw input:disabled+i,.preview-click-toggle input:disabled,.design-root label>input.peer:disabled+div,[disabled]>.sw{opacity:.45}\n.pcsw input:focus-visible+i,.preview-click-toggle input:focus-visible,.design-root label>input.peer:focus-visible+div,:focus-visible>.sw{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\ninput.sw{-webkit-appearance:none;appearance:none;cursor:pointer}\ninput.sw:active{--k:calc(var(--cp-sw-k) + 5px)}\ninput.sw:disabled{opacity:.45;cursor:default}\ninput.sw:focus-visible{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\n.seg{display:flex;padding:3px;gap:3px;border-radius:14px;background:var(--ds-soft);border:1px solid var(--ds-line)}\n.seg button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 6px;border-radius:11px;border:0;background:transparent;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--ds-fg2);white-space:nowrap}\n.seg button .i{--is:16px}\n.seg.wide{width:100%;box-sizing:border-box}.seg.wide button{flex:1}\n.seg:not(.hp)>button.on,.seg.hp>.vpill,.pc .pill[aria-pressed=true],.design-root button.live-chip[aria-pressed=true]{background:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.seg.hp>button.on,.seg.hp>button.on .i{color:var(--cp-ink)}\n.hp{position:relative}.hp>button{position:relative;z-index:1}.seg.hp>button.on,.tabs.hp>button.on{background:none}.seg.hp>button.bg-emerald-400{background:transparent!important}\n.hp>.vpill{position:absolute;left:0;top:3px;bottom:3px;border-radius:11px;pointer-events:none;transition:transform .32s cubic-bezier(.3,.8,.3,1),width .32s cubic-bezier(.3,.8,.3,1)}\n.tabs.hp>.vpill{top:0;bottom:0;border-radius:999px;border:1px solid transparent;box-sizing:border-box}\n.tabs.hp>button.on{border-color:transparent}\n@media (prefers-reduced-motion:reduce){.hp>.vpill{transition:none}}\n.design-root button.bg-emerald-400,.supplied-costs button.bg-emerald-400{background-color:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.design-root #master-power-icon.bg-emerald-400{background-color:var(--cp-accent)!important;color:var(--cp-ink)!important}\n.design-root button.bg-emerald-400 :is(span,i,svg,ha-icon),.supplied-costs button.bg-emerald-400 :is(span,i,svg,ha-icon){color:inherit!important}\n.tabs:not(.hp)>button.on,.tabs.hp>.vpill,.icons button.on,.tile.on{background:var(--cp-on-bg)!important;border-color:var(--cp-on-line)!important;color:var(--cp-accent-text,var(--cp-accent))}\n.tile .tk,.pc .ptk{flex:none;position:relative;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--cp-off-line);box-sizing:border-box;transition:background-color .2s ease,border-color .2s ease,transform .38s cubic-bezier(.2,.9,.3,1.5)}\n.tile .tk::after,.pc .ptk::after{content:\"\";position:absolute;left:5.5px;top:2.5px;width:4px;height:8px;border:solid var(--cp-ink);border-width:0 2px 2px 0;transform:rotate(45deg);clip-path:inset(0 100% 100% 0);transition:clip-path .28s ease-out}\n.tile.on .tk,.pc .ptile:has(input:checked) .ptk{background:var(--cp-accent);border-color:transparent;transform:scale(1.08)}\n.tile.on .tk::after,.pc .ptile:has(input:checked) .ptk::after{clip-path:inset(0);transition-delay:.06s}\n.tile:active .tk,.pc .ptile:active .ptk{transform:scale(.88)}\n.cp-block{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-block-r);padding:var(--cp-block-p);background:var(--cp-block-bg)}\n.cp-item{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-item-r);padding:var(--cp-item-p);background:var(--cp-off-bg)}\n@media (prefers-reduced-motion:reduce){.tile .tk,.pc .ptk,.tile .tk::after,.pc .ptk::after{transition:none}:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):active{scale:none}.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{transition:none!important}}\n.page-head{display:flex;align-items:center;gap:12px;min-width:0;margin:0 0 12px;padding:0 2px}\n.ph-icon{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;background:var(--cp-accent);color:var(--cp-ink);box-shadow:0 0 10px rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.15)}\n.ph-icon ha-icon{--mdc-icon-size:20px;color:inherit}\n.ph-text{min-width:0}\n.ph-title{margin:0;font-size:16px;font-weight:700;line-height:1.25;letter-spacing:-.01em;color:var(--ds-fg,var(--primary-text-color,inherit));overflow-wrap:anywhere}\n.ph-sub{margin:2px 0 0;font-size:11px;line-height:1.4;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));overflow-wrap:anywhere}\n.cp-empty{box-sizing:border-box;grid-column:1/-1;margin:0;padding:24px 16px;border:1px dashed var(--cp-off-line);border-radius:var(--cp-item-r);text-align:center;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));font-size:13px;line-height:1.6}\n:host{--chart-line-w:2.5px;--chart-grid-dash:3 4;--chart-grid-opacity:.55;--chart-axis-size:10px;--chart-axis-curve:11px;--chart-area:.10;--chart-tip-r:10px;--chart-tip-pad:5px 10px;--chart-tip-size:11.5px;--chart-accent:light-dark(color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) 55%,var(--primary-text-color,currentColor)),rgb(var(--ds-ac,var(--ds-ok,52,211,153))))}"/*ui:end*/;
+const SHARED_CSS = /*ui:begin*/":where(svg.i){width:var(--is,20px);height:var(--is,20px);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}\n:where(button,[role=button],summary,label.ptile,[data-ent],.t2[data-open],.spot){-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease,opacity .18s ease,transform .2s ease,filter .18s ease}\n.sw,.dk-sw,.pcsw>i,.preview-click-toggle input,.design-root label>input.peer+div{position:relative!important;display:block!important;box-sizing:border-box!important;flex:none!important;width:var(--cp-sw-w)!important;min-width:var(--cp-sw-w)!important;height:var(--cp-sw-h)!important;min-height:var(--cp-sw-h)!important;margin:0!important;padding:0!important;border:0!important;border-radius:999px!important;background:var(--cp-track)!important;box-shadow:inset 0 0 0 1px var(--cp-off-line)!important;transition:background-color .22s ease,box-shadow .22s ease!important}\n.pcsw{position:relative;display:block;flex:none;width:var(--cp-sw-w);height:var(--cp-sw-h);cursor:pointer}\n.pcsw>i{position:absolute!important;inset:0!important;pointer-events:none}\n.pcsw input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}\n.preview-click-toggle input{-webkit-appearance:none;appearance:none;cursor:pointer}\n.sw::after,.dk-sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{content:\"\"!important;display:block!important;position:absolute!important;top:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;left:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;right:auto!important;width:var(--cp-sw-k)!important;height:var(--cp-sw-k)!important;margin:0!important;border:0!important;border-radius:999px!important;background:var(--cp-sw-knob,var(--primary-text-color,#fff))!important;box-shadow:0 1px 3px rgba(0,0,0,.35)!important;transform:translateX(0)!important;transition:transform .38s cubic-bezier(.3,1.3,.5,1)!important}\n.on>.sw,.sw.on,.dk-tg>input:checked~.dk-sw,.dk-row[aria-checked=true]>.dk-sw,.ccsw input:checked+.sw,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked{background:var(--cp-sw-on,var(--cp-accent))!important;box-shadow:inset 0 0 0 1px var(--cp-sw-edge,var(--cp-on-edge,transparent))!important}\n:is(.on>.sw,.sw.on,.dk-tg>input:checked~.dk-sw,.dk-row[aria-checked=true]>.dk-sw,.ccsw input:checked+.sw,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked)::after{transform:translateX(calc(var(--cp-sw-w) - var(--cp-sw-h)))!important;background:var(--cp-sw-knob-on,var(--cp-ink))!important}\n.ccsw input:disabled+.sw,.dk-tg>input:disabled~.dk-sw,.pcsw input:disabled+i,.preview-click-toggle input:disabled,.design-root label>input.peer:disabled+div,[disabled]>.sw{opacity:.45}\n.ccsw input:focus-visible+.sw,.dk-tg>input:focus-visible~.dk-sw,.pcsw input:focus-visible+i,.preview-click-toggle input:focus-visible,.design-root label>input.peer:focus-visible+div,:focus-visible>.sw{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\ninput.sw{-webkit-appearance:none;appearance:none;cursor:pointer}\ninput.sw:disabled{opacity:.45;cursor:default}\ninput.sw:focus-visible{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\n.seg{display:flex;padding:3px;gap:3px;border-radius:14px;background:var(--ds-soft);border:1px solid var(--ds-line)}\n.seg button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 6px;border-radius:11px;border:0;background:transparent;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--ds-fg2);white-space:nowrap}\n.seg button .i{--is:16px}\n.seg.wide{width:100%;box-sizing:border-box}.seg.wide button{flex:1}\n:is(.seg,.studio-switch)>button:is(.on,[aria-pressed=true],[aria-selected=true]),.pc .pill[aria-pressed=true],.design-root button.live-chip[aria-pressed=true]{background:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n:is(.seg,.studio-switch)>button:is(.on,[aria-pressed=true],[aria-selected=true]) .i{color:var(--cp-ink)}\n:is(.tabs,.dk-seg,.health-seg,.cc-tabs,.en-cost-tabs)>button:is(.on,[aria-pressed=true],[aria-selected=true]),.icons button.on,.tile.on{background:var(--cp-on-bg)!important;border-color:var(--cp-on-line)!important;color:var(--cp-accent-text,var(--cp-accent))}\n:where(.hp){position:relative}.hp>button{position:relative;z-index:1;transition:color .18s ease}\n.hp>button:is(.on,[aria-pressed=true],[aria-selected=true]){background:none!important;border-color:transparent!important;box-shadow:none!important}.seg.hp>button.bg-emerald-400{background:transparent!important}\n.hp>.vpill{position:absolute;left:0;top:0;box-sizing:border-box;pointer-events:none;background:var(--cp-on-bg);box-shadow:inset 0 0 0 1px var(--cp-on-line);transition:transform .32s cubic-bezier(.3,.8,.3,1),width .32s cubic-bezier(.3,.8,.3,1),height .32s cubic-bezier(.3,.8,.3,1)}\n:is(.seg,.studio-switch)>.vpill{background:var(--cp-accent);box-shadow:none}\n.hp:has(>button:is(.on,[aria-pressed=true],[aria-selected=true]):disabled)>.vpill{opacity:.5}\n@media (prefers-reduced-motion:reduce){.hp>.vpill{transition:none}}\n.design-root button.bg-emerald-400,.supplied-costs button.bg-emerald-400{background-color:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.design-root #master-power-icon.bg-emerald-400{background-color:var(--cp-accent)!important;color:var(--cp-ink)!important}\n.design-root button.bg-emerald-400 :is(span,i,svg,ha-icon),.supplied-costs button.bg-emerald-400 :is(span,i,svg,ha-icon){color:inherit!important}\n.tile .tk,.pc .ptk{flex:none;position:relative;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--cp-off-line);box-sizing:border-box;transition:background-color .2s ease,border-color .2s ease}\n.tile .tk::after,.pc .ptk::after{content:\"\";position:absolute;left:5.5px;top:2.5px;width:4px;height:8px;border:solid var(--cp-ink);border-width:0 2px 2px 0;transform:rotate(45deg);clip-path:inset(0 100% 100% 0);transition:clip-path .28s ease-out}\n.tile.on .tk,.pc .ptile:has(input:checked) .ptk{background:var(--cp-accent);border-color:transparent}\n.tile.on .tk::after,.pc .ptile:has(input:checked) .ptk::after{clip-path:inset(0);transition-delay:.06s}\n.cp-block{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-block-r);padding:var(--cp-block-p);background:var(--cp-block-bg)}\n.cp-item{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-item-r);padding:var(--cp-item-p);background:var(--cp-off-bg)}\n@media (prefers-reduced-motion:reduce){.tile .tk,.pc .ptk,.tile .tk::after,.pc .ptk::after{transition:none}.sw::after,.dk-sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{transition:none!important}}\n.page-head{display:flex;align-items:center;gap:12px;min-width:0;margin:0 0 12px;padding:0 2px}\n.ph-icon{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;background:var(--cp-accent);color:var(--cp-ink);box-shadow:0 0 10px rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.15)}\n.ph-icon ha-icon{--mdc-icon-size:20px;color:inherit}\n.ph-text{min-width:0}\n.ph-title{margin:0;font-size:16px;font-weight:700;line-height:1.25;letter-spacing:-.01em;color:var(--ds-fg,var(--primary-text-color,inherit));overflow-wrap:anywhere}\n.ph-sub{margin:2px 0 0;font-size:11px;line-height:1.4;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));overflow-wrap:anywhere}\n.cp-empty{box-sizing:border-box;grid-column:1/-1;margin:0;padding:24px 16px;border:1px dashed var(--cp-off-line);border-radius:var(--cp-item-r);text-align:center;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));font-size:13px;line-height:1.6}\n:host{--chart-line-w:2.5px;--chart-grid-dash:3 4;--chart-grid-opacity:.55;--chart-axis-size:10px;--chart-axis-curve:11px;--chart-area:.10;--chart-tip-r:10px;--chart-tip-pad:5px 10px;--chart-tip-size:11.5px;--chart-accent:light-dark(color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) 55%,var(--primary-text-color,currentColor)),rgb(var(--ds-ac,var(--ds-ok,52,211,153))))}"/*ui:end*/;
 const VARS = `
   --ds-r: 16px; --ds-tr: 16px; --ctl-r: var(--cp-ctl-r); --ctl-pill: 999px; --ctl-cta: 16px; /*tokens:begin*/--ds-ok: 52,211,153; --ds-warn: 250,204,21; --ds-warnlock: 249,115,22; --ds-bad: 248,113,113; --ds-info: 121,173,255; --ds-ok-sp: 52 211 153; --ds-warn-sp: 250 204 21; --ds-warnlock-sp: 249 115 22; --ds-bad-sp: 248 113 113; --ds-info-sp: 121 173 255; --ds-ac: 52,211,153; --ds-ac-sp: 52 211 153; --ds-ac-ink: 11,21,16; --ds-ac-rot: 0deg; --ds-ac-sat: 1;/*tokens:end*/ --ds-ev: var(--ds-ok); --ds-fu: var(--ds-ok);
-  /*cp:begin*/--cp-ink-keep:100%;--cp-accent-keep:100%;--cp-muted-keep:100%;--cp-track-mix:49%;--cp-edge-keep:100%;--cp-accent:rgb(var(--ds-ac,var(--ds-ok,52,211,153)));--cp-on-bg:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.12);--cp-on-line:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.45);--cp-off-bg:rgba(var(--rgb-primary-text-color,255,255,255),.04);--cp-off-line:var(--divider-color,rgba(127,127,127,.25));--cp-on-edge:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-edge-keep,100%),var(--primary-text-color,currentColor));--cp-accent-text:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-accent-keep,100%),var(--primary-text-color,currentColor));--cp-muted-text:color-mix(in srgb,var(--secondary-text-color,currentColor) var(--cp-muted-keep,100%),var(--primary-text-color,currentColor));--cp-track:color-mix(in srgb,var(--primary-text-color,#fff) var(--cp-track-mix,49%),transparent);--cp-figure:var(--primary-text-color);--cp-ink:rgb(var(--ds-ac-ink,16,21,18));--cp-sw-knob:var(--primary-text-color,#fff);--cp-sw-knob-on:var(--cp-ink);--pc-charge:45,212,170;--pc-climate:96,165,250;--pc-heat:251,146,60;--pc-security:129,161,234;--pc-finance:167,139,250;--pc-service:236,138,96;--pc-neutral:148,163,184;--pc-health:52,211,153;--series-drive:light-dark(#2457c5,#82acff);--series-trip:light-dark(#8a3fb0,#c792ea);--series-parked:light-dark(#768391,#8693a5);--series-fuel:light-dark(#6d3fd1,#b79cff);--series-free:light-dark(#087f5b,#34e5a4);--series-paid:light-dark(#2457c5,#82acff);--series-unpriced:light-dark(#a85a06,#ffcb66);--series-missing:light-dark(#7b848e,#7d8590);--cp-scrim:rgba(0,0,0,.6);--cp-shadow:0 24px 60px rgba(0,0,0,.5);--cp-press:.965;--cp-spring:cubic-bezier(.2,.9,.3,1.25);--cp-sw-w:44px;--cp-sw-h:24px;--cp-sw-k:20px;--cp-block-r:20px;--cp-block-p:16px;--cp-block-bg:var(--ha-card-background,var(--card-background-color,#1c1c1e));--cp-item-r:14px;--cp-item-p:12px;--cp-ctl-h:44px;--cp-ctl-r:12px;--cp-x:32px;--cp-sheet-r:26px;--cp-sheet-p:16px;/*cp:end*/
+  /*cp:begin*/--cp-ink-keep:100%;--cp-accent-keep:100%;--cp-muted-keep:100%;--cp-track-mix:49%;--cp-edge-keep:100%;--cp-accent:rgb(var(--ds-ac,var(--ds-ok,52,211,153)));--cp-on-bg:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.12);--cp-on-line:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.45);--cp-off-bg:rgba(var(--rgb-primary-text-color,255,255,255),.04);--cp-off-line:var(--divider-color,rgba(127,127,127,.25));--cp-on-edge:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-edge-keep,100%),var(--primary-text-color,currentColor));--cp-accent-text:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-accent-keep,100%),var(--primary-text-color,currentColor));--cp-muted-text:color-mix(in srgb,var(--secondary-text-color,currentColor) var(--cp-muted-keep,100%),var(--primary-text-color,currentColor));--cp-track:color-mix(in srgb,var(--primary-text-color,#fff) var(--cp-track-mix,49%),transparent);--cp-figure:var(--primary-text-color);--cp-ink:rgb(var(--ds-ac-ink,16,21,18));--cp-sw-knob:var(--primary-text-color,#fff);--cp-sw-knob-on:var(--cp-ink);--pc-charge:45,212,170;--pc-climate:96,165,250;--pc-heat:251,146,60;--pc-security:129,161,234;--pc-finance:167,139,250;--pc-service:236,138,96;--pc-neutral:148,163,184;--pc-health:52,211,153;--series-drive:light-dark(#2457c5,#82acff);--series-trip:light-dark(#8a3fb0,#c792ea);--series-parked:light-dark(#768391,#8693a5);--series-fuel:light-dark(#6d3fd1,#b79cff);--series-free:light-dark(#087f5b,#34e5a4);--series-paid:light-dark(#2457c5,#82acff);--series-unpriced:light-dark(#a85a06,#ffcb66);--series-missing:light-dark(#7b848e,#7d8590);--cp-scrim:rgba(0,0,0,.6);--cp-shadow:0 24px 60px rgba(0,0,0,.5);--cp-sw-w:44px;--cp-sw-h:24px;--cp-sw-k:20px;--cp-block-r:20px;--cp-block-p:16px;--cp-block-bg:var(--ha-card-background,var(--card-background-color,#1c1c1e));--cp-item-r:14px;--cp-item-p:12px;--cp-ctl-h:44px;--cp-ctl-r:12px;--cp-x:32px;--cp-sheet-r:26px;--cp-sheet-p:16px;/*cp:end*/
   --ds-fg: var(--primary-text-color, #fff); --ds-fg2: color-mix(in srgb, var(--primary-text-color, #fff) 72%, transparent);
   --ds-line: rgba(var(--rgb-primary-text-color, 255,255,255), .12); --ds-soft: rgba(var(--rgb-primary-text-color, 255,255,255), .06);
   --ds-card: var(--ha-card-background, var(--card-background-color, #202226));
@@ -2553,8 +2755,8 @@ ${BASE_CSS}
 .total .split span { display:inline-flex; align-items:center; gap:4px; } .total .split .i { --is: 14px; }
 .total .split .e .i { color: rgb(var(--ds-ev)); } .total .split .f .i { color: rgb(var(--ds-fu)); }
 .rfs { position:relative; flex:none; width:30px; height:30px; padding:0; border-radius:50%; display:grid; place-items:center; cursor:pointer; color: rgba(255,255,255,.8);
-  background: rgba(10,11,15,.45); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border:1px solid rgba(255,255,255,.16); -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring); }
-.rfs[hidden] { display:none; } .rfs .i { --is:20px; } .rfs { --cp-press:.9; } .rfs.ok { color: rgb(var(--ds-ok)); border-color: rgba(var(--ds-ok), .55); } .rfs.bad { color: rgb(var(--ds-bad)); border-color: rgba(var(--ds-bad), .55); } .rfs.success { color: rgb(var(--ds-ok)); } .rfs.error { color: rgb(var(--ds-bad)); }
+  background: rgba(10,11,15,.45); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border:1px solid rgba(255,255,255,.16); -webkit-tap-highlight-color: transparent; }
+.rfs[hidden] { display:none; } .rfs .i { --is:20px; } .rfs.ok { color: rgb(var(--ds-ok)); border-color: rgba(var(--ds-ok), .55); } .rfs.bad { color: rgb(var(--ds-bad)); border-color: rgba(var(--ds-bad), .55); } .rfs.success { color: rgb(var(--ds-ok)); } .rfs.error { color: rgb(var(--ds-bad)); }
 .rfs .bdg { position:absolute; top:-5px; right:-5px; min-width:16px; height:16px; padding:0 4px; box-sizing:border-box; border-radius:8px; background: rgb(var(--ds-bad)); color:#fff; font-size:10px; font-weight:800; font-style:normal; line-height:16px; text-align:center; pointer-events:none; box-shadow:0 0 0 1.5px rgba(10,11,15,.85); }
 .rfs .age { position:absolute; top:-8px; right:-10px; z-index:2; min-width:18px; height:16px; padding:0 5px; box-sizing:border-box; border-radius:8px; font-size:10px; font-weight:800; font-style:normal; line-height:16px; text-align:center; font-variant-numeric:tabular-nums; pointer-events:none; --c: var(--ds-ok); color: rgb(var(--c)); background: linear-gradient(rgba(var(--c), .26), rgba(var(--c), .26)), rgba(10,11,15,.86); box-shadow: 0 0 0 1px rgba(var(--c), .5); } .rfs .age.warn { --c: var(--ds-warn); } .rfs .age.bad { --c: var(--ds-bad); }
 .rfs .ring { position:absolute; inset:-3px; width: calc(100% + 6px); height: calc(100% + 6px); pointer-events:none; overflow:visible; }
@@ -2631,12 +2833,12 @@ ${BASE_CSS}
 /* a long word gets the gap between two buttons and, on a narrow card, a slightly smaller size before it is cut */
 .cell .cap { max-width:calc(100% + 4px); margin-inline:-2px; font-size:clamp(10px, 3.1cqw, 12px); line-height:1.15; text-align:center; color: var(--ds-fg2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .cell .cap.t { color: var(--ds-fg); font-weight:600; font-size:clamp(10.5px, 3.25cqw, 12.5px); }
-.cell .cap.s.wait { white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; text-wrap:balance; } /* the waiting text (Car waking up · 12s) wraps instead of being cut with … */
+.cell .cap.s.wait { font-variant-numeric:tabular-nums; letter-spacing:-.01em; } /* the waiting text (Waking · 12s) keeps to its one line: a second line pushed the whole card down */
 .cell.warn .cap.s, .cell.bad .cap.s { color: rgb(var(--c)); }
 .act { --c: var(--ds-info); position:relative; flex:none; display:grid; place-items:center; width: var(--bs); height: var(--bs); padding:0; cursor:pointer; border-radius:50%;
   border:1px solid var(--ds-line); background: var(--ds-soft); color: var(--ds-fg);
-  -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring), background .25s ease, border-color .25s ease, box-shadow .25s ease; }
-.act .i { width: 46%; height: 46%; stroke-width: 1.65; overflow: visible; color: var(--ds-fg); transition: color .25s ease; } .act .i.w { width: 72%; height: auto; }
+  -webkit-tap-highlight-color: transparent; transition: background .25s ease, border-color .25s ease, box-shadow .25s ease; }
+.act .i { width: 46%; height: 46%; stroke-width: 1.65; overflow: visible; color: var(--ds-fg); transition: color .25s ease; } .act .i.w { width: 72%; height: auto; } .act ha-icon.i { --mdc-icon-size: 100%; } /* Home Assistant draws the glyph in its own size: a zone's icon has to fill the box, or it stands small in the corner */
 .act.ok { --c: var(--ds-ac); } .cell.ok { --c: var(--ds-ac); }
 .act.warn { --c: var(--ds-warn); } .act.bad { --c: var(--ds-bad); }
 .act.warn:not(.on), .act.bad:not(.on) { border-color: rgba(var(--c), .55); } .act.warn:not(.on) .i, .act.bad:not(.on) .i { color: rgb(var(--c)); }
@@ -2644,7 +2846,7 @@ ${BASE_CSS}
 .act.warn[data-id="lock"], .cell.warn:has(> .act[data-id="lock"]) { --c: var(--ds-warnlock); }
 .act.on { background: rgb(var(--c)); border-color: transparent; box-shadow: 0 6px 18px rgba(var(--c), .35); }
 .act.on .i { color:#fff; } .act.on.warn .i { color:#1d1400; }
-.act { --cp-press:.92; } .act:focus-visible { outline: 2px solid rgb(var(--c)); outline-offset: 2px; }
+ .act:focus-visible { outline: 2px solid rgb(var(--c)); outline-offset: 2px; }
 .act[disabled] { opacity:.4; cursor:not-allowed; }
 .act .dot { position:absolute; top:5px; right:5px; width:7px; height:7px; border-radius:50%; background: rgb(var(--c)); }
 .act.on .dot { background:#fff; }
@@ -2680,7 +2882,7 @@ ha-card[data-pfx="neon"] .act .ring { display:none; } ha-card[data-pfx="neon"] .
 @keyframes ds-d3 { 0%,31% { background:rgb(var(--ds-ac)); } 33.3%,100% { background:rgba(255,255,255,.28); } }
 @media (prefers-reduced-motion: reduce) { .status .rf { animation:none; } .status .rf:not(:first-child), .status .rd { display:none; } }
 
-/* Vehicle location: the Ambient Map (Embedded), the Location Strip (Expandable), the Hero Map view and the card's
+/* Vehicle location: the Location Strip (Expandable), the Hero Map view and the card's
  * framing of the shared window (source/companion-location.js). The window carries its own rules with its markup, so
  * the same window renders in the card and in the Control Center from one source; only the card's own surface is here.
  * No colours of its own: every tone is a design token or a Home Assistant theme colour, so light and dark follow. */
@@ -2696,21 +2898,6 @@ ha-card[data-pfx="neon"] .act .ring { display:none; } ha-card[data-pfx="neon"] .
 .loc-tx b { font-size:16px; font-weight:700; line-height:1.2; overflow-wrap:anywhere; }
 .loc-tx small { font-size:11.5px; color:var(--ds-fg2); overflow-wrap:anywhere; }
 .loc-tx small:empty { display:none; }
-
-/* ── Embedded: the Ambient Map ──
- * The native map is the surface; a soft gradient in the card's own colour makes the text readable on light and on dark
- * tiles. It stays at the top and the bottom edges, so most of the preview is undimmed. There is no border, no shadow
- * and no nested card, so the map blends into the vehicle card. */
-.locamb { position:relative; height:140px; overflow:hidden; border-radius:var(--ds-tr); background:var(--ds-soft); isolation:isolate; }
-.locamb > .loc-map { position:absolute; inset:0; height:auto; border-radius:0; }
-.locamb-g { position:absolute; inset:0; pointer-events:none;
-  background:linear-gradient(to bottom, color-mix(in srgb, var(--card-background-color) 46%, transparent) 0%, transparent 22%),
-    linear-gradient(to top, color-mix(in srgb, var(--card-background-color) 92%, transparent) 0%, color-mix(in srgb, var(--card-background-color) 60%, transparent) 24%, transparent 48%); }
-.locamb-b { position:absolute; left:0; right:0; bottom:0; z-index:2; display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; padding:0 12px 12px; border:0; background:none; color:var(--primary-text-color); font:inherit; text-align:start; cursor:pointer; }
-.locamb-b:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:-2px; }
-.locamb-k { flex-basis:100%; font-size:10.5px; font-weight:800; color:var(--ds-fg2); }
-.locamb-c { flex-basis:100%; margin:0; font-size:11px; color:var(--ds-fg2); }
-.locamb-c:empty, .locamb-c[hidden] { display:none; }
 
 /* ── Expandable: the Location Strip ──
  * A compact row on the card's own surface, about 68 px high. The map is created only when the row opens. */
@@ -2784,7 +2971,6 @@ ha-card[data-pfx="neon"] .act .ring { display:none; } ha-card[data-pfx="neon"] .
 @media (prefers-reduced-motion: reduce) { .hmap { transition:none; } .loc-chev { transition:none; } }
 @media (max-width: 380px) {
   .meta .rfs { width:28px; height:28px; }
-  .locamb { height:124px; }
   .loc-map { height:170px; }
   .hmap-info b { font-size:19px; }
 }
@@ -2840,22 +3026,29 @@ ${TRIPS_CSS}
   .dp-more > .dk-chev { width:15px; height:15px; }
   .dpbox .dk-go { padding-inline:8px; font-size:14px; }
 }
-/* Xmas mode (companion-xmas.js): a winter picture that moves and scales with the car, like the lock ring. Its floor circle has its centre at .93945 of its width. */
+/* The Christmas costume (companion-xmas.js): a winter picture that moves and scales with the car, like the lock ring. Its floor circle has its centre at .93945 of its width. */
 .sky[data-p="xmas"] { --sk: 8,18,44; --sw: max(100cqw, var(--ds-cvs, 1.08) * 92.593cqw); --st: calc(var(--cy) + var(--ds-cvs, 1.08) * 12.15cqw - var(--sw) * .93945); background: linear-gradient(rgb(9,20,48) 0 55%, rgb(24,28,48) 100%); }
 .sky > img.xms, .sky > canvas.xml { position:absolute; left: calc(50% - var(--sw) * .5); top: var(--st); width: var(--sw); height: calc(var(--sw) * 1.13864); }
 .sky > img.xms { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 8%, #000 94%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 8%, #000 94%, transparent 100%); }
 .sky > canvas.xml { top: calc(var(--st) + var(--sw) * .45455); height: calc(var(--sw) * .36364); }
 .xmf { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; } .xmn { z-index:1; }
 .xmc { position:absolute; left:13.753%; top:21.163%; width:77.16%; height:50.506%; pointer-events:none; transition: opacity .35s ease; } .xmc.open { opacity:0; } .xmc canvas { position:absolute; inset:0; width:100%; height:100%; }
-.xmb { position:absolute; right:46px; bottom:12px; z-index:9; display:grid; place-items:center; width:26px; height:26px; padding:0; border-radius:50%; border:1px solid rgba(255,255,255,.16); background: rgba(10,11,15,.55); cursor:pointer; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-.xmb::after { content:""; position:absolute; inset:-10px -5px -10px -15px; } /* 44px touch area that stays clear of the Settings gear */
-.xmb svg { width:17px; height:17px; } .xmb .t { fill: rgba(255,255,255,.55); } .xmb .o { fill: rgba(255,255,255,.85); }
-.xmb[aria-pressed="true"] { background: rgba(12,58,36,.85); border-color: rgba(255,206,110,.75); } .xmb[aria-pressed="true"] .t { fill: rgb(64,184,108); } .xmb[aria-pressed="true"] .o { fill: rgb(255,214,110); } .xmb[aria-pressed="true"] .o.r { fill: rgb(255,92,80); }
-.xmb.solo { right:12px; } .xmb.up { bottom:58px; right:12px; } .hero[data-hmap="1"] .xmb { display:none; }
+/* from above: the snowy ground in the place of the parking bay's picture, at the car's scale */
+.xmg { position:absolute; left:0; right:0; top: calc(50% + 50cqw * (var(--ds-hx,0) - var(--ds-fx,0))); height:0; --fw: calc(var(--ds-tvs,.96) * 108.93cqw); }
+.xmg > * { position:absolute; left:50%; width: var(--fw); height: calc(var(--fw) * 1.1371); transform: translate(-50%,-50%); }
+.xmg > img { -webkit-mask-image: linear-gradient(transparent, #000 9%, #000 91%, transparent); mask-image: linear-gradient(transparent, #000 9%, #000 91%, transparent); }
+.sky.snowy { background: linear-gradient(rgb(118,118,158), rgb(92,106,152) 45%, rgb(84,100,146)); } .sky.snowy > svg { display:none; }
+.cos > canvas.xmt { inset:auto; left:28.6667%; top:8%; width:42.6667%; height:85.3333%; }
+/* Costumes (companion-costumes.js): layers in the car's own box, over the car and mirrored with it */
+.cos { position:absolute; inset:0; pointer-events:none; transition: opacity .35s ease; } .cos.open, .cos.wait { opacity:0; }
+.cva .cos > img, .cvt .cos > img { inset:auto; max-width:none; opacity:1; transition:none; } .cos > .gl { mix-blend-mode: screen; }
+.cos > canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+.cos > i { position:absolute; left:0; top:0; aspect-ratio:1.6; border-radius:8%; opacity:0; } .cos > i.dot { aspect-ratio:1; border-radius:50%; }
+.hero[data-style="carview"][data-costume="ghost"] .shade-left { opacity:1; width:52%; background: linear-gradient(90deg, rgba(0,0,0,.74), rgba(0,0,0,.46) 62%, transparent); }
 /* Temperature / battery tiles */
 .stats { display:grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .t2 { position:relative; overflow:hidden; min-height:118px; padding: 10px 14px 12px; border-radius: var(--ds-tr); background: var(--ds-soft); border:1px solid var(--ds-line); text-align:left; color: var(--ds-fg); }
-.t2[data-open] { cursor:pointer; -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring); } .t2[data-open] { --cp-press:.985; }
+.t2[data-open] { cursor:pointer; -webkit-tap-highlight-color: transparent; }
 .t2 .tt { position:relative; z-index:1; font-size: 14.5px; font-weight: 600; letter-spacing:-.01em; }
 .t2 .ts { margin-top: 2px; font-size: 12.5px; color: var(--ds-fg2); line-height:1.35; }
 .t2 .ts b { font-weight:600; color: var(--ds-fg); font-size: 13px; }
@@ -2898,8 +3091,8 @@ ${TRIPS_CSS}
 /* Climate tile: temperature inside, target with ± and an on/off button */
 .t2.temp { display:grid; grid-template-columns: 1fr auto; grid-template-rows: auto 1fr auto; align-items:start; min-height:132px; }
 .t2.temp .tt { grid-column:1; grid-row:1; align-self:start; } /* same title height as the Energy tile (it used to sit 2px lower because of the button) */
-.tpw { --kc: var(--ds-info); grid-column:2; grid-row:1; position:relative; width:40px; height:40px; margin:-6px -8px 0 0; border-radius:50%; border:1px solid var(--ds-line); background: var(--ds-soft); display:grid; place-items:center; padding:0; cursor:pointer; color: var(--ds-fg2); -webkit-tap-highlight-color: transparent; transition: background .25s ease, color .25s ease, scale .32s var(--cp-spring), box-shadow .25s ease; }
-.tpw::before { content:""; position:absolute; inset:-3px; } .tpw .i { --is:18px; } .tpw { --cp-press:.92; } .tpw[disabled] { opacity:.4; cursor:not-allowed; }
+.tpw { --kc: var(--ds-info); grid-column:2; grid-row:1; position:relative; width:40px; height:40px; margin:-6px -8px 0 0; border-radius:50%; border:1px solid var(--ds-line); background: var(--ds-soft); display:grid; place-items:center; padding:0; cursor:pointer; color: var(--ds-fg2); -webkit-tap-highlight-color: transparent; transition: background .25s ease, color .25s ease, box-shadow .25s ease; }
+.tpw::before { content:""; position:absolute; inset:-3px; } .tpw .i { --is:18px; } .tpw[disabled] { opacity:.4; cursor:not-allowed; }
 .tpw.on { background: rgb(var(--kc)); border-color: transparent; color:#fff; box-shadow: 0 4px 14px rgba(var(--kc), .4); }
 .tpw:focus-visible, .cs:focus-visible { outline: 2px solid rgb(var(--ds-info)); outline-offset: 2px; }
 .tpw .ring { position:absolute; inset:-3px; width: calc(100% + 6px); height: calc(100% + 6px); pointer-events:none; overflow:visible; }
@@ -2911,8 +3104,8 @@ ${TRIPS_CSS}
 @container (max-width: 140px) { .t2.temp .ct:has(> .cmf) > .lbl { display:none; } } @container (max-width: 125px) { .t2.temp .tt { font-size:12.5px; } }
 .cstep { grid-column:1 / -1; grid-row:3; display:flex; align-items:center; justify-content:space-between; gap:6px; margin-top:6px; padding:3px; border-radius:999px; background: rgba(0,0,0,.22); border:1px solid var(--ds-line); }
 .cstep.idle .cv b { color: var(--ds-fg2); } ha-card[data-scheme=light] .cstep { background: var(--ds-soft); }
-.cs { position:relative; width:34px; height:34px; flex:none; border-radius:50%; border:0; display:grid; place-items:center; padding:0; cursor:pointer; background: var(--ds-soft); color: var(--ds-fg); -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring), background .2s ease; }
-.cs::before { content:""; position:absolute; inset:-5px; } .cs .i { --is:16px; } .cs { --cp-press:.9; } .cs:active { background: rgba(var(--ds-info), .25); } .cs[disabled] { opacity:.4; }
+.cs { position:relative; width:34px; height:34px; flex:none; border-radius:50%; border:0; display:grid; place-items:center; padding:0; cursor:pointer; background: var(--ds-soft); color: var(--ds-fg); -webkit-tap-highlight-color: transparent; transition: background .2s ease; }
+.cs::before { content:""; position:absolute; inset:-5px; } .cs .i { --is:16px; } .cs:active { background: rgba(var(--ds-info), .25); } .cs[disabled] { opacity:.4; }
 .cv { display:flex; flex-direction:column; align-items:center; line-height:1.1; min-width:0; } .cv small { font-size:11px; color: var(--ds-fg2); } .cv b { font-size:15px; font-weight:600; color: rgb(var(--ds-info)); } ha-card[data-scheme=light] .cstep:not(.idle) .cv b { color: color-mix(in srgb, rgb(var(--ds-info)) 52%, var(--ds-fg)); }
 /* Climate tile, Ring design: the inside temperature on a ring from cool to warm, with the power button in its middle. The text column is in the
    normal flow and the ring stands at the right; cqw is the tile's inner width (99 px on a 296 px card, 155 px at 390 px). */
@@ -2924,7 +3117,7 @@ ${TRIPS_CSS}
 .t2.dial .cmf { margin-top:auto; } .t2.dial .cmf::before { inset:-14px -12px -12px; } .t2.dial .cmf .it { width:22px; height:22px; } .t2.dial .cmf .it + .it { margin-left:-6px; }
 .dl-r { --d:clamp(66px, 63cqw, 88px); position:absolute; z-index:3; pointer-events:none; right:12px; bottom:calc(54px - var(--d) / 2); width:var(--d); height:var(--d); } .dl-r > svg { display:block; width:100%; height:100%; overflow:visible; }
 .t2.dial[data-on="0"] .dk-s.on { opacity:.55; } .dl-r .dk-s.go { opacity:.38; animation:dl-run 1.8s ease-in-out infinite; animation-delay:calc(var(--i) * .14s - 6s); } @keyframes dl-run { 0%,100% { opacity:.25; } 40% { opacity:.95; } }
-.dl-pw { pointer-events:auto; position:absolute; inset:15.5%; display:grid; place-items:center; padding:0; border:0; border-radius:50%; color:var(--ds-fg); background:var(--ds-soft); box-shadow:inset 0 0 0 1px var(--ds-line); cursor:pointer; --cp-press:.94; } .dl-pw .i { --is:26px; }
+.dl-pw { pointer-events:auto; position:absolute; inset:15.5%; display:grid; place-items:center; padding:0; border:0; border-radius:50%; color:var(--ds-fg); background:var(--ds-soft); box-shadow:inset 0 0 0 1px var(--ds-line); cursor:pointer; } .dl-pw .i { --is:26px; }
 .dl-pw.on { color:var(--ds-card); background:rgb(var(--ct)); box-shadow:0 3px 14px rgba(var(--ct), .35); } ha-card[data-scheme=light] .dl-pw.on { color:var(--ds-fg); } .dl-pw[disabled] { opacity:.4; cursor:not-allowed; } .dl-pw:focus-visible { outline:2px solid var(--ds-fg); outline-offset:2px; }
 .dl-pw .ring { position:absolute; inset:-3px; width:calc(100% + 6px); height:calc(100% + 6px); pointer-events:none; overflow:visible; } .dl-pw .ring rect { fill:none; stroke:rgb(var(--ct)); stroke-width:5; stroke-linecap:round; stroke-dasharray:20 80; animation:ds-dash 1.2s linear infinite; } .dl-pw.on .ring rect { stroke:var(--ds-fg); }
 @container (min-width: 190px) { .dl-t > b { font-size:34px; } .dl-go .i { display:none; } .dl-go i { display:inline; } .t2.dial .cmf .it + .it { margin-left:4px; } }
@@ -2949,14 +3142,20 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .knob { --kc: var(--ds-info); --kd: clamp(76px, calc(80cqw - 1.6px), 112px); /* smaller on a narrow tile, so it never covers the temperature */ position:absolute; right:-18px; bottom:-16px; width: var(--kd); height: var(--kd); border-radius:50%; border:0; cursor:pointer; padding:0;
   display:grid; place-items:center; box-sizing:border-box;
   background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.16), rgba(255,255,255,.05) 70%); box-shadow: inset 0 0 0 1px var(--ds-line), 0 10px 24px rgba(0,0,0,.25);
-  -webkit-tap-highlight-color: transparent; transition: background .3s ease, scale .32s var(--cp-spring), box-shadow .3s ease; }
+  -webkit-tap-highlight-color: transparent; transition: background .3s ease, box-shadow .3s ease; }
 .knob .i { --is: 32px; color: var(--ds-fg2); transition: color .3s ease; }
-.knob.on { background: radial-gradient(circle at 35% 30%, rgba(var(--kc), .95), rgba(var(--kc), .7)); box-shadow: 0 10px 28px rgba(var(--kc), .4); } .knob.on .i { color:#fff; }
-.knob { --cp-press:.94; } .knob[disabled] { opacity:.4; }
+/* While the climate runs the button keeps its own material; the light behind its edge (.kg) and the running number are drawn by companion-climate-glow.js. The number stands in the part of the button that the tile shows. */
+.knob.on .i { color:var(--ds-fg); }
+.knob.tg .i { --is: calc(var(--kd) * .16); position:absolute; left:41%; top:72.5%; transform:translate(-50%,-50%); opacity:.8; transition:none; }
+.kg { position:absolute; left:50%; top:50%; width:171.43%; height:171.43%; margin:-85.71% 0 0 -85.71%; pointer-events:none; }
+.kt { position:absolute; left:-9%; right:9%; top:16%; height:48%; overflow:hidden; pointer-events:none; color:var(--ds-fg); font-size:calc(var(--kd) * .3125); font-weight:600; letter-spacing:-.045em; font-variant-numeric:tabular-nums; } .kt.long { font-size:calc(var(--kd) * .25); }
+.kt.run { -webkit-mask-image:linear-gradient(transparent, currentColor 24%, currentColor 76%, transparent); mask-image:linear-gradient(transparent, currentColor 24%, currentColor 76%, transparent); }
+.kt b { position:absolute; inset:0; display:grid; place-items:center; grid-auto-flow:column; justify-content:center; font-weight:inherit; line-height:1; } .kt b i { width:0; font-style:normal; }
+ .knob[disabled] { opacity:.4; }
 /* waiting for the car: the arc turns round the power icon, where the tile edge does not cut it */
 .knob .ring { position:absolute; inset:24%; width:52%; height:52%; pointer-events:none; overflow:visible; }
 .knob .ring rect { fill:none; stroke: rgb(var(--kc)); stroke-width: 6; stroke-linecap: round; stroke-dasharray: 20 80; animation: ds-dash 1.2s linear infinite; }
-.knob.on .ring rect { stroke:#fff; }
+.knob.tg .ring { inset:auto; left:26%; top:57.5%; width:30%; height:30%; } .knob.on .ring rect { stroke:var(--ds-fg); }
 .t2.batt { container-type: inline-size; }
 @container (max-width: 175px) { .gauge { width:116px; height:116px; right:-28px; bottom:-28px; } .gauge .c { font-size:22px; } .gauge .c .gf { font-size:12px; } .gauge .c small { font-size:10px; } .gauge .c .lim { font-size:9.5px; } .gauge .c.hl { padding-bottom:14px; } .t2.batt .ts { max-width: 100%; } .t2.batt .lg { margin-top:6px; } }
 @container (max-width: 125px) { .t2 .lg.hv { gap:3px; } .t2 .lg.hv span { gap:2px; } .t2 .lg.hv .i { --is:12px; } .t2 .lg.hv b { font-size:12.5px; letter-spacing:-.02em; } .t2 .lg.hv small { font-size:10px; } } /* half gauge: both ranges on one line of a narrow tile */
@@ -2975,25 +3174,15 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .dbig { font-size: clamp(18px, 6.6cqw, 44px); font-weight:300; letter-spacing:-.03em; line-height:1; } .dbig small { font-size:.42em; font-weight:400; margin-left:1px; letter-spacing:0; opacity:.85; }
 .dst { display:inline-flex; align-items:center; gap:.9cqw; margin-top:.8cqw; font-size: clamp(9px, 2.4cqw, 14px); font-weight:600; opacity:.85; }
 .dst i { width: clamp(5px, 1.2cqw, 7px); height: clamp(5px, 1.2cqw, 7px); border-radius:50%; background: rgb(var(--ds-bad)); box-shadow:0 0 6px rgb(var(--ds-bad)); } .dst.on i { background: rgb(var(--ds-ok)); box-shadow:0 0 6px rgb(var(--ds-ok)); }
-.dov .dpc { position:absolute; left:10px; bottom:10px; pointer-events:auto; display:inline-flex; align-items:center; gap:6px; width:auto; height:32px; min-height:32px; padding:0 12px 0 10px; border-radius:999px; border:1px solid rgba(255,255,255,.14); font-size:12px; font-weight:600; letter-spacing:.01em; line-height:1; color:#fff; background: rgba(10,11,15,.62); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); --is:15px; --bs:32px; }
-.dov .dpc svg { width:15px !important; height:15px !important; flex:none; }
-.dov .dpc span { white-space:nowrap; }
-.dov .dpw { position:absolute; right:10px; top:10px; --bs:42px; pointer-events:auto; background: rgba(10,11,15,.7); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .dash .air { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; opacity:0; transition: opacity .6s ease; }
 .dash.air .air { opacity:1; }
-.air { --sp: 1; --a0:#eaf6ff; --a1:#b9dcff; --a2:#8ec5ff; }
-.air .st { fill:none; stroke-linecap:round; stroke-dasharray: 62 38; transform-box: fill-box; transform-origin: 50% 0%; animation: ds-flow calc(var(--t, 2.4s) / var(--sp)) linear infinite, ds-sway calc(var(--w, 3.6s) / var(--sp)) ease-in-out infinite; animation-delay: var(--d, 0s), var(--d, 0s); }
-@keyframes ds-sway { 0%,100% { transform: translateX(-2.2px) skewX(-5deg); } 50% { transform: translateX(2.2px) skewX(5deg); } }
-.air .bg { opacity:.85; animation: ds-air 3.2s ease-in-out infinite; animation-delay: var(--d, 0s); mix-blend-mode: screen; }
-@keyframes ds-flow { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
-@keyframes ds-air { 0%,100% { opacity:.62 } 50% { opacity:1 } }
 .dash .spot { z-index:2; }
 .vmiss { padding:18px 12px; text-align:center; font-size:12.5px; color: var(--ds-fg2); }
 .ipane .sbtn { position:absolute; transform: translate(-50%,-50%); width:54px; padding:9px 0 7px; gap:5px; border-radius:18px; background: rgba(14,15,20,.66); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color:#fff; border-color: rgba(255,255,255,.2); }
  .ipane .sbtn .nm { display:none; } .ipane .sbtn .i { --is:28px; }
 .sbtn { --c: var(--ds-info); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; padding:12px 2px 9px; min-width:0; border-radius:20px; cursor:pointer; color: var(--ds-fg2);
-  border:1px solid var(--ds-line); background: var(--ds-soft); -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring), background .2s ease, border-color .2s ease; }
-.sbtn.hot { --c: 251,113,60; } .sbtn.cool { --c: 56,189,248; } .sbtn { --cp-press:.94; }
+  border:1px solid var(--ds-line); background: var(--ds-soft); -webkit-tap-highlight-color: transparent; transition: background .2s ease, border-color .2s ease; }
+.sbtn.hot { --c: 251,113,60; } .sbtn.cool { --c: 56,189,248; }
 .sbtn .i { --is: 30px; } .sbtn .nm { font-size:10.5px; line-height:1.15; text-align:center; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sbtn.lv { border-color: rgba(var(--c), .7); background: rgba(var(--c), .16); color: var(--ds-fg); } .ipane .sbtn.lv { background: rgba(14,15,20,.74); } .sbtn.lv .i { color: rgb(var(--c)); --w: currentColor; }
 .sbtn .lvl { display:flex; gap:3px; height:4px; } .sbtn .lvl i { width:10px; height:4px; border-radius:2px; background: var(--ds-line); } .sbtn .lvl i.f { background: rgb(var(--c)); }
@@ -3019,22 +3208,42 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .ipane img.l { opacity:0; } .ipane img.l.on { opacity:1; }
 .spot { --c: var(--ds-info); position:absolute; transform: translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:3px; padding:6px 8px; min-width:44px;
   border-radius:16px; cursor:pointer; border:1px solid rgba(255,255,255,.16); background: rgba(14,15,20,.62); color:#fff;
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); -webkit-tap-highlight-color: transparent; transition: scale .32s var(--cp-spring), border-color .2s ease; }
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); -webkit-tap-highlight-color: transparent; transition: border-color .2s ease; }
 .spot.lv { border-color: rgba(var(--c), .65); } .spot.hot { --c: 251,113,60; } .spot.cool { --c: 56,189,248; }
-.spot .i { --is: 20px; } .spot.lv .i { color: rgb(var(--c)); } .spot { --cp-press:.93; }
+.spot .i { --is: 20px; } .spot.lv .i { color: rgb(var(--c)); }
 .spot .lvl { display:flex; gap:2px; } .spot .lvl i { width:7px; height:3px; border-radius:2px; background: rgba(255,255,255,.25); } .spot .lvl i.f { background: rgb(var(--c)); }
 .spot .nm { font-size:9.5px; opacity:.75; white-space:nowrap; }
 .vcol { display:flex; flex-direction:column; gap:10px; }
 /* Number picker (adapted from deepal-number-picker) */
-.pk { position:relative; padding: 12px 0 10px; border-radius:18px; background: var(--ds-soft); border:1px solid var(--ds-line); user-select:none; -webkit-user-select:none; --pkbg: var(--ha-card-background, var(--card-background-color, #1c1c1c)); }
-.pqx { display:flex; align-items:center; gap:10px; margin-top:10px; padding:8px 10px; min-height:56px; border:1px solid var(--ds-line); border-radius:var(--ctl-cta, 16px); background:var(--ds-soft); } .pqx[hidden] { display:none; }
-.pqi { flex:none; width:36px; height:36px; border-radius:50%; display:grid; place-items:center; background:rgba(var(--ds-ac),.18); color:rgb(var(--ds-ac)); } .pqi .i { --is:20px; }
-.pqs { flex:1; min-width:0; display:flex; align-items:center; gap:6px; } .pqs > * { min-width:0; }
-.pqs button { flex:1 1 0; min-height:40px; padding:0 6px; border:1px solid var(--ds-line); border-radius:var(--ctl-pill, 999px); background:transparent; color:var(--ds-fg); font:inherit; font-size:13px; white-space:nowrap; cursor:pointer; }
-.pqs .pqc { flex:2 1 0; display:flex; align-items:center; justify-content:center; gap:6px; background:var(--ds-soft); color:var(--ds-fg); } .pqs .pqc i { font-style:normal; color:var(--ds-fg2); }
-.pqs .pqg { flex:1.3 1 0; border:0; background:rgb(var(--ds-ac)); color:rgb(var(--ds-ac-ink)); font-weight:700; } .pqs .pqg.stop { background:rgba(var(--ds-bad),.18); color:rgb(var(--ds-bad)); } .pqs .pqg:disabled { opacity:.55; cursor:default; }
-.pqs .pqm { flex:1 1 auto; text-align:left; font-size:13px; color:var(--ds-fg2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .pqs .pqm b { color:var(--ds-fg); font-variant-numeric:tabular-nums; }
-.pqs .sp { display:inline-block; width:12px; height:12px; margin-right:6px; vertical-align:-1px; border-radius:50%; border:2px solid currentColor; border-top-color:transparent; animation: ds-cpsp .8s linear infinite; } @keyframes ds-cpsp { to { transform:rotate(360deg); } }
+/* Climate: Now (both values, the field with the one point, Start) and Later (Departure, schedules) */
+.cln { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; box-sizing:border-box; min-width:0; padding:12px; border:1px solid var(--ds-line); border-radius:18px; background:var(--ds-soft); user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+.cln-v { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:22px; } .cln-v > :only-child { grid-column:1 / -1; justify-self:center; }
+.cln-n { display:flex; align-items:center; justify-content:space-between; min-width:0; } .cln-n.one { justify-content:center; }
+.cln-n button { flex:none; display:grid; place-items:center; width:44px; height:44px; margin:0; padding:0; border:1px solid var(--ds-line); border-radius:50%; background:var(--ds-soft); color:var(--ds-fg); font:inherit; cursor:pointer; touch-action:manipulation; } .cln-n button:disabled { opacity:.4; cursor:default; }
+.cln-c { min-width:0; margin:0; text-align:center; } .cln-c b { display:block; font-size:clamp(25px, 7.6vw, 33px); font-weight:500; line-height:1.1; letter-spacing:-.02em; color:var(--ds-fg); font-variant-numeric:tabular-nums; } .cln-c b.w { font-size:16px; font-weight:700; letter-spacing:0; }
+.cln-c b.t { color:var(--a2); color:color-mix(in srgb, var(--a2) 75%, var(--ds-fg)); } /* the colour of the air; a little text colour keeps a pale one readable */
+.cln-c small { display:block; margin-top:2px; font-size:12px; line-height:1.25; color:var(--ds-fg2); }
+.cln-d { display:inline-block; width:8px; height:8px; margin-right:7px; vertical-align:1px; border-radius:50%; background:rgb(var(--ds-ok)); }
+.cln-w { display:inline-block; box-sizing:border-box; width:14px; height:14px; margin-right:7px; vertical-align:-2px; border-radius:50%; border:2px solid currentColor; border-top-color:transparent; animation: ds-cpsp .8s linear infinite; } @keyframes ds-cpsp { to { transform:rotate(360deg); } }
+.pk { min-width:0; } .pk[hidden] { display:none; }
+.pk-f { position:relative; height:182px; border-radius:16px; background:var(--ds-soft); cursor:pointer; touch-action:none; } .pk-f::before { content:""; position:absolute; inset:0; border-radius:16px; background:var(--pk-hue); opacity:.2; }
+.pk-a { position:absolute; inset:20px 24px 0; } /* where the point can go: it never leaves the field at the edges */
+.pk-lit { position:absolute; left:-24px; right:-24px; bottom:0; height:var(--py); border-radius:0 0 16px 16px; background:var(--pk-hue); opacity:.62; }
+.pk-m { position:absolute; left:-24px; right:-24px; height:0; border-top:1px solid rgba(var(--rgb-primary-text-color, 255,255,255), .22); padding-left:9px; font-size:12px; font-weight:700; line-height:20px; color:var(--ds-fg); }
+.pk-x { position:absolute; left:var(--px); bottom:0; width:2px; height:var(--py); margin-left:-1px; background:var(--ds-fg); opacity:.55; }
+.pk-d { position:absolute; left:var(--px); bottom:var(--py); box-sizing:border-box; width:34px; height:34px; margin:0 0 -17px -17px; border-radius:50%; border:4px solid #fff; background:var(--a2); box-shadow:0 2px 10px rgba(0,0,0,.5); touch-action:none; }
+.pk.held .pk-d { box-shadow:0 2px 10px rgba(0,0,0,.5), 0 0 0 18px rgba(var(--rgb-primary-text-color, 255,255,255), .2); }
+.pk-g { display:none; position:absolute; left:var(--px); bottom:var(--py); height:calc(var(--pg) - var(--py)); margin-left:-1px; border-left:2px dotted var(--ds-fg); opacity:.7; } .pk.fell .pk-g { display:block; }
+.pk.on .pk-f { touch-action:pan-y; cursor:default; } .pk.on .pk-d { cursor:grab; } .pk.lock .pk-f { opacity:.55; cursor:default; touch-action:pan-y; }
+.pk.flat .pk-f { height:64px; } .pk.flat .pk-a { inset:0 24px; } .pk.flat .pk-m, .pk.flat .pk-x { display:none; } .pk.flat .pk-lit { height:100%; border-radius:16px; }
+.pk-t { position:relative; height:18px; margin:7px 24px 0; font-size:12px; line-height:18px; color:var(--ds-fg2); } .pk-t span { position:absolute; transform:translateX(-50%); }
+.cln-b { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; } .cln-s { margin:0; text-align:center; font-size:12.5px; line-height:1.35; color:var(--ds-fg2); }
+.cln-go { position:relative; overflow:hidden; display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:52px; margin:0; padding:0 18px; border:0; border-radius:var(--ctl-pill, 999px); background:rgb(var(--ds-ac)); color:rgb(var(--ds-ac-ink)); font:inherit; font-size:16px; font-weight:700; cursor:pointer; touch-action:pan-y; }
+.cln-go > * { position:relative; } .cln-go::before { content:""; position:absolute; inset:0; background:rgba(var(--ds-ac-ink),.28); transform:scaleX(0); transform-origin:0 50%; } .cln-go.hold::before { transform:none; transition:transform .7s linear; } /* how long it still has to be held (CLIMATE_HOLD_MS) */
+.cln-go.stop { background:rgba(var(--ds-bad),.18); color:rgb(var(--ds-bad)); } .cln-go:disabled { opacity:.6; cursor:default; }
+.cln :is(button):focus-visible { outline:2px solid var(--cp-accent); outline-offset:2px; }
+.cln-later { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; min-width:0; } .cln-later[hidden], .cln-later > :empty { display:none; }
+.cln-later > div { display:grid; min-width:0; margin:0; } .cln-later .dk-row { height:100%; gap:9px; padding:9px 10px; } .cln-later .dk-row > svg:last-child, .cln-later .dk-row > .dk-chev { display:none; } .cln-later .dk-row b { white-space:nowrap; }
 .cseats { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; padding-top:2px; }
 .cseats .sbtn { background:none; border:0; padding:0; gap:5px; min-width:0; }
 .cseats .sbtn .cc { width:54px; height:54px; border-radius:50%; display:grid; place-items:center; border:1px solid var(--ds-line); background: var(--ds-soft); color: var(--ds-fg2); transition: background .2s, border-color .2s, color .2s; }
@@ -3044,36 +3253,6 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .cseats .sbtn .nm { white-space:normal; line-height:1.15; min-height:2.3em; font-size:10.5px; color: var(--ds-fg2); display:block; text-align:center; overflow:visible; }
 .cseats .sbtn.lv .nm { color: var(--ds-fg); }
 .cseats .sbtn .lvl { height:3px; } .cseats .sbtn .lvl i { height:3px; width:9px; }
-.pk .pbar { display:none; }
-.pk.bar .pw { display:none; } .pk.bar .pbar { display:block; padding: 0 20px; }
-.pbv { display:flex; justify-content:center; align-items:flex-start; height:46px; font-size:38px; font-weight:500; line-height:44px; color: var(--ds-fg); letter-spacing:-.02em; }
-.pbv small { font-size:16px; margin:3px 0 0 3px; letter-spacing:0; }
-.ptr { position:relative; height:30px; margin-top:4px; }
-.ptr input { -webkit-appearance:none; appearance:none; position:absolute; inset:0; width:100%; height:100%; margin:0; background:transparent; cursor:pointer; touch-action:pan-y; }
-.ptr::before { content:""; position:absolute; left:0; right:0; top:12px; height:6px; border-radius:6px; background: linear-gradient(90deg, rgb(var(--ds-info)), rgb(var(--pc-charge)) 45%, rgb(var(--pc-heat)), rgb(var(--ds-bad))); pointer-events:none; }
-.ptr input::-webkit-slider-runnable-track { height:30px; background:transparent; }
-.ptr input::-moz-range-track { height:30px; background:transparent; }
-.ptr input::-webkit-slider-thumb { -webkit-appearance:none; width:26px; height:26px; margin-top:2px; border-radius:50%; background:#fff; border:5px solid rgb(var(--ds-info)); box-sizing:border-box; box-shadow:0 2px 10px rgba(0,0,0,.5); }
-.ptr input::-moz-range-thumb { width:26px; height:26px; border-radius:50%; background:#fff; border:5px solid rgb(var(--ds-info)); box-sizing:border-box; box-shadow:0 2px 10px rgba(0,0,0,.5); }
-.pk.cold .ptr input::-webkit-slider-thumb { border-color: rgb(var(--ds-info)); } .pk.hot .ptr input::-webkit-slider-thumb { border-color: rgb(var(--pc-heat)); }
-.pk.cold .ptr input::-moz-range-thumb { border-color: rgb(var(--ds-info)); } .pk.hot .ptr input::-moz-range-thumb { border-color: rgb(var(--pc-heat)); }
-.ptk { display:flex; justify-content:space-between; margin-top:2px; font-size:11px; color: var(--ds-fg2); }
-.pk .pt { text-align:center; font-size:12px; color: var(--ds-fg2); }
-.pk .pw { position:relative; height:60px; overflow:hidden; }
-.pk .pp { --iw: 92px; display:flex; align-items:center; height:60px; overflow-x:auto; overflow-y:hidden; box-sizing:border-box; padding: 0 calc(50% - var(--iw) / 2);
-  scroll-snap-type:x mandatory; scrollbar-width:none; touch-action:pan-x; -webkit-overflow-scrolling:touch; }
-.pk .pp::-webkit-scrollbar { display:none; }
-.pk .pn { flex:0 0 var(--iw); width:var(--iw); min-width:0; max-width:var(--iw); box-sizing:border-box; text-align:center; scroll-snap-align:center; scroll-snap-stop:always; color: rgba(var(--rgb-primary-text-color, 255,255,255), .3); font-size:21px; font-weight:500; cursor:pointer; user-select:none;
-  transition: color .16s ease; }
-.pk .pn span { display:inline-block; will-change:transform; }
-.pk .pn.near { color: rgba(var(--rgb-primary-text-color, 255,255,255), .6); }
-.pk .pn.act2 { color: var(--ds-fg); font-size:38px; font-weight:500; letter-spacing:-.02em; line-height:44px; white-space:nowrap; display:flex; justify-content:center; align-items:flex-start; overflow:visible; }
-.pk .pn.act2::before, .pk .pn.act2::after { content:"°C"; font-size:16px; line-height:22px; margin-top:3px; letter-spacing:0; }
-.pk .pn.act2::before { visibility:hidden; margin-right:3px; } .pk .pn.act2::after { margin-left:3px; }
-.pk .pc { position:absolute; left:50%; bottom:0; width:28px; height:3px; transform:translateX(-50%); border-radius:3px; background: rgb(var(--ds-info)); pointer-events:none; }
-.pk .pf { position:absolute; top:0; bottom:0; width:56px; z-index:2; pointer-events:none; }
-.pk .pf.l { left:0; background: linear-gradient(to right, var(--pkbg), transparent); } .pk .pf.r { right:0; background: linear-gradient(to left, var(--pkbg), transparent); }
-.pk.cold .pc { background: rgb(var(--ds-info)); } .pk.hot .pc { background: rgb(var(--pc-heat)); }
 .vti { display:block; background:currentColor; -webkit-mask:var(--m) center / contain no-repeat; mask:var(--m) center / contain no-repeat; }
 .vti.iso { width:22px; height:13px; opacity:.85; } .vti.top { width:9px; height:20px; opacity:.85; }
 #vgi { position:relative; }
@@ -3083,7 +3262,6 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .vline b { color: rgb(var(--c)); font-weight:600; }
 
 [data-ent], .t2[data-open] { cursor:pointer; -webkit-tap-highlight-color: transparent; -webkit-touch-callout:none; user-select:none; -webkit-user-select:none; }
-.tile[data-ent], .t2[data-ent], .total[data-ent] { --cp-press:.97; }
 .status[data-ent], .total[data-ent] { cursor:pointer; }
 
 /* Information */
@@ -3116,7 +3294,7 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .tells { position:absolute; right:14px; bottom:14px; z-index:8; display:flex; align-items:center; gap:4px; } .tells[hidden] { display:none; }
 .tell { --c: var(--ds-bad); position:relative; width:36px; height:36px; padding:0; border:0; background:none; display:grid; place-items:center; cursor:pointer;
   color: rgb(var(--c)); filter: drop-shadow(0 0 8px rgba(var(--c), .5)) drop-shadow(0 1px 4px rgba(0,0,0,.75)); -webkit-tap-highlight-color: transparent; }
-.tell .i, .tell .tt { --is: 32px; } .tell.ok { --c: var(--ds-ok); } .tell.warn { --c: var(--ds-warn); } .tell.bad { --c: var(--ds-bad); } .tell.na { --c: 148,163,184; } .tell { --cp-press:.92; }
+.tell .i, .tell .tt { --is: 32px; } .tell.ok { --c: var(--ds-ok); } .tell.warn { --c: var(--ds-warn); } .tell.bad { --c: var(--ds-bad); } .tell.na { --c: 148,163,184; }
 .tell .n { position:absolute; right:-1px; top:-1px; min-width:16px; height:16px; padding:0 4px; box-sizing:border-box; border-radius:8px; display:grid; place-items:center; font-size:10px; font-weight:700; line-height:1; color:#111; background: rgb(var(--c)); filter:none; }
 .tell.more { width:auto; min-width:34px; height:28px; padding:0 9px; border-radius:14px; font-size:13px; font-weight:700; color:#fff; filter:none; background: rgba(15,18,24,.62); border:1px solid rgba(255,255,255,.28); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 /* diagnostics popup */
@@ -3126,7 +3304,7 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .dgbig { flex:none; width:44px; height:44px; border-radius:50%; display:grid; place-items:center; background: rgba(var(--c), .2); color: rgb(var(--c)); } .dgbig .i { --is:24px; }
 .dgcard b { display:block; font-size:17px; font-weight:700; line-height:1.2; } .dgcard small { display:block; margin-top:2px; font-size:12.5px; color: var(--ds-fg2); }
 .dgtog { width:100%; display:flex; align-items:center; gap:8px; margin:12px 0 6px; padding:10px 12px; min-height:44px; border-radius:14px; border:1px solid var(--ds-line); background: var(--ds-soft); color: rgb(var(--ds-ok)); font:inherit; font-size:13px; font-weight:600; cursor:pointer; text-align:left; -webkit-tap-highlight-color: transparent; }
-.dgtog .i { --is:20px; flex:none; } .dgtog span { flex:1; } .dgtog em { font-style:normal; font-weight:600; padding:1px 8px; border-radius:9px; background: rgba(var(--ds-ok), .16); } .dgtog { --cp-press:.985; }
+.dgtog .i { --is:20px; flex:none; } .dgtog span { flex:1; } .dgtog em { font-style:normal; font-weight:600; padding:1px 8px; border-radius:9px; background: rgba(var(--ds-ok), .16); }
 .dgsum { margin:4px 2px 10px; font-size:13px; font-weight:600; color: var(--ds-fg2); } .dgsum.ok { color: rgb(var(--ds-ok)); } .dgsum.bad { color: rgb(var(--ds-bad)); }
 .dgbody { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:0 2px; }
 .dgh { display:flex; align-items:center; gap:7px; margin:12px 2px 6px; font-size:11.5px; font-weight:700; color: var(--ds-fg2); } .dgh em { font-style:normal; font-weight:600; padding:1px 7px; border-radius:9px; background: var(--ds-soft); letter-spacing:0; }
@@ -3135,9 +3313,7 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .dgrow { --c: var(--ds-ok); display:flex; align-items:center; gap:10px; padding:8px 10px; min-height:52px; border-radius:14px; border:1px solid rgba(var(--c), .3); background: rgba(var(--c), .09); color: var(--ds-fg); text-align:left; cursor:pointer; font:inherit; -webkit-tap-highlight-color: transparent; }
 .dgrow .tt, .dgrow .i { --is: 34px; color: rgb(var(--c)); } .dgrow > span { min-width:0; display:flex; flex-direction:column; gap:1px; } .dgrow b { font-size:13px; font-weight:600; line-height:1.2; overflow-wrap:anywhere; }
 .dgrow small { font-size:11.5px; color: rgb(var(--c)); } .dgrow.warn { --c: var(--ds-warn); } .dgrow.bad { --c: var(--ds-bad); } .dgrow.na { --c: 148,163,184; }
-.dgrow.bad, .dgrow.warn { background: rgba(var(--c), .14); border-color: rgba(var(--c), .55); } .dgrow.ok .tt, .dgrow.ok .i { --is: 28px; } .dgrow { --cp-press:.985; }
-.dgnew { display:flex; flex-direction:column; gap:8px; margin:0 0 6px; padding:10px 12px; border-radius:14px; border:1px dashed rgba(var(--ds-info), .6); background: rgba(var(--ds-info), .1); } .dgnew b { display:block; font-size:13px; } .dgnew small { display:block; margin-top:2px; font-size:11.5px; color: var(--ds-fg2); }
-.dgnew .btnrow { margin:0; justify-content:flex-end; } .dgfoot { margin-top:10px; justify-content:center; }
+.dgrow.bad, .dgrow.warn { background: rgba(var(--c), .14); border-color: rgba(var(--c), .55); } .dgrow.ok .tt, .dgrow.ok .i { --is: 28px; }
 .tile.bad .i { color: rgb(var(--ds-bad)); }
 
 /* Diagnostics */
@@ -3200,7 +3376,7 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .companion-credit{font-size:10px;line-height:1.5;color:var(--ds-fg2);opacity:.7;text-align:center;margin:0 12px 10px;pointer-events:none}.foot:hover, .foot:focus-visible { opacity:1; } .foot .i { --is: 14px; } .foot .sets { display:inline-flex; align-items:center; gap:6px; } .foot.nosets { cursor:default; pointer-events:none; } .foot.nosets .sets { display:none; }
 
 /* Sheet */
-.sheet { position:fixed; inset:0; z-index:100000; display:none; align-items:flex-end; justify-content:center; padding:10px; box-sizing:border-box; } /* the blur follows the drawer: it grows while it opens, shrinks as it is dragged down or closed */
+.sheet { position:fixed; inset:0; inset-inline-start:var(--ha-sidebar-width,var(--mdc-drawer-width,0px)); z-index:100000; display:none; align-items:flex-end; justify-content:center; padding:10px; box-sizing:border-box; } /* the blur follows the drawer: it grows while it opens, shrinks as it is dragged down or closed */
 /* fluid performance: while a window is open or the card is off screen, the effects behind freeze */
 ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off *::before, ha-card.off *::after { animation-play-state: paused !important; }
 .sheet.show, .sheet.closing { display:flex; }
@@ -3210,6 +3386,8 @@ ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off
 @media (min-width:640px) { .sheet { align-items:center; } .box { opacity: var(--scrim, 1); } }
 .box { overscroll-behavior: contain; width:100%; max-width:560px; max-height:70%; min-height:min(300px, 100%); box-sizing:border-box; display:flex; flex-direction:column; padding:var(--cp-sheet-p) var(--cp-sheet-p) 12px; border-radius:var(--cp-sheet-r); background: linear-gradient(var(--ha-card-background, var(--card-background-color, #222)), var(--ha-card-background, var(--card-background-color, #222))), var(--primary-background-color, #1c1c1c); /* opaque even when the theme card colour is translucent: the hero never shows through */ border:1px solid var(--ds-line); transform: translate3d(0, var(--dy, 0px), 0); will-change: transform; overflow:hidden; }
 .box.wide { overflow:hidden; } .box.confirm { min-height:0; }
+/* a tablet or a computer: a window is as tall as its content, up to the screen, so it scrolls only when it really does not fit */
+@media (min-width:640px) { .box, .box.dg { max-height:min(calc(100% - 32px), 1040px); } }
 /* The Energy & Costs workspace is the one wide workspace: its two-column composition needs the room. */
 .box.wide.enw { max-width:1040px; }
 .stpanel { display:flex; flex-direction:column; gap:14px; overflow-y:auto; overscroll-behavior:contain; padding:2px 2px 4px; min-height:0; } .stpanel > * { flex:none; } .stpanel[aria-busy] > :is(.stc,.stg,.stread,.stblank,.stnote) { opacity:.45; } @media (prefers-reduced-motion:no-preference) { .stpanel > :is(.stc,.stg,.stblank) { transition:opacity .16s; } }
@@ -3224,6 +3402,10 @@ ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off
 .rgtog { width:100%; display:flex; align-items:center; gap:8px; min-height:44px; padding:10px 12px; border-radius:14px; border:1px solid var(--cp-off-line,var(--ds-line)); background: var(--ds-soft); color: var(--ds-fg); font:inherit; font-size:13px; font-weight:600; cursor:pointer; } .rgtog span { flex:1; text-align:left; } .rgtog .i { --is:20px; flex:none; }
 .rginfo { display:grid; gap:6px; margin:0; padding:12px; border-radius:14px; border:1px solid var(--cp-off-line,var(--ds-line)); background: var(--ds-soft); font-size:12px; color: var(--ds-fg2); } .rginfo b { color: var(--ds-fg); } .rginfo[hidden], .rgtemp[hidden] { display:none; }
 .stnote { margin:0; font-size:11.5px; font-weight:400; line-height:1.45; color:var(--ds-fg2); } .stsvg .ln2 { fill:none; stroke: var(--ds-fg2); stroke-width:var(--chart-line-w,2.5px); stroke-dasharray:5 4; stroke-linecap:round; stroke-linejoin:round; pointer-events:none; } .rgl { display:flex; gap:4px 10px; flex-wrap:wrap; padding:0 6px 4px; font-size:11px; color: var(--ds-fg2); } .rgl span { display:inline-flex; align-items:center; gap:6px; } .rgl i { width:16px; height:0; border-top:3px solid var(--chart-accent, rgb(var(--ds-ac, var(--ds-ok)))); border-radius:2px; } .rgl i.p { border-top:2px dashed var(--ds-fg2); } .stg.rg2, .stg.rg3, .stg.rg4 { grid-template-columns:repeat(var(--n),minmax(0,1fr)); } .stg.rg2 { --n:2; } .stg.rg3 { --n:3; } .stg.rg4 { --n:4; } .stg.rg2 .stk, .stg.rg3 .stk, .stg.rg4 .stk { align-items:center; text-align:center; padding:8px 4px; } .stg.rg2 .stk small, .stg.rg3 .stk i, .stg.rg4 .stk i { flex:none; font-size:10.5px; opacity:.85; } .stg.rg3 .stk small, .stg.rg4 .stk small { max-width:100%; font-size:10px; } @media (max-width:340px) { .stg:not(.rg2):not(.rg3):not(.rg4) { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+.sth .pws { display:grid; gap:2px; text-align:end; } .sth .pws b { font-size:14px; font-weight:700; line-height:1.3; white-space:nowrap; color:var(--ds-fg); } .sth > div > b[data-long] { font-size:clamp(26px,8.6vw,44px); }
+.pwc { padding:6px; } .pwd { display:grid; grid-template-columns:68px minmax(0,1fr) 84px; align-items:center; gap:8px; box-sizing:border-box; width:100%; min-height:40px; margin:0; padding:4px 8px; border:0; border-radius:11px; background:transparent; color:var(--ds-fg2); font:inherit; font-size:12.5px; text-align:start; cursor:pointer; } .pwd[aria-pressed=true] { background:rgba(var(--ds-ac),.13); color:var(--ds-fg); } .pwd:focus-visible { outline:2px solid var(--cp-accent); outline-offset:-2px; } .pwd > span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; } .pwd > b { font-size:12.5px; font-weight:650; text-align:end; white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--ds-fg); } .pwd > b[data-none] { color:var(--ds-fg2); font-weight:400; }
+.pwt { position:relative; height:14px; border-radius:5px; overflow:hidden; background:linear-gradient(90deg,color-mix(in srgb,var(--primary-text-color) 11%,transparent) var(--now,100%),color-mix(in srgb,var(--primary-text-color) 4%,transparent) 0); } .pwt > i { position:absolute; inset-block:0; min-width:3px; border-radius:2px; } .pwt > .on { background:rgb(var(--ds-ac)); } .pwt > .gap { background:repeating-linear-gradient(135deg,var(--ds-fg2) 0 1px,transparent 1px 5px); opacity:.5; }
+.pwx { display:grid; grid-template-columns:repeat(4,1fr); margin:2px 100px 4px 84px; font-size:10.5px; color:var(--ds-fg2); font-variant-numeric:tabular-nums; }
 /* mobile: the confirmation window does not stick to the bottom edge (bottom bar/gestures) – it moves up and the buttons grow */
 @media (max-width:639px) {
   /* mobile: the window is a "bottom sheet" stuck to the bottom edge, edge to edge, with only the top corners rounded; the background reaches the bottom and the content sits above the phone's rounded corners/gesture bar */
@@ -3249,7 +3431,7 @@ ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off
 .tile[data-cl-tile] { cursor:default; } .tile[data-cl-tile="stopped"] { cursor:pointer; } .tile[data-cl-tile="paused"] .i, .tile[data-cl-tile="unavailable"] .i, .tile[data-cl-tile="no_target"] .i { color: rgb(var(--ds-warn)); } .tile[data-cl-tile="failed"] .i { color: rgb(var(--ds-bad)); }
 .cpd { position:absolute; top:-2px; right:-2px; width:9px; height:9px; border-radius:50%; background: rgb(var(--ds-ac)); } .cpd::after { content:""; position:absolute; inset:0; border-radius:50%; background: rgb(var(--ds-ac)); animation: cppulse 1.8s ease-out infinite; }
 @keyframes cppulse { 0% { transform:scale(1); opacity:.7; } 100% { transform:scale(3); opacity:0; } } @media (prefers-reduced-motion: reduce) { .cpd::after { animation:none; } }
-.cpp { min-width:0; padding:2px 0 0; }
+.cpp { min-width:0; padding:2px 0 0; } .box > .cpp { flex:0 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; margin-inline:-2px; padding:2px; } /* a low screen: the plan scrolls under its header, so Save is always within reach */
 .cptz { margin:-4px 0 0; text-align:center; font-size:11.5px; line-height:1.3; color: var(--ds-fg2); }
 .lkask { margin-top:14px; padding:14px; border-radius:var(--cp-item-r); border:1px solid var(--cp-off-line); background: var(--cp-off-bg); animation: lkask .22s ease-out; } .lkask.w { border-color: rgba(var(--ds-warn), .45); background: rgba(var(--ds-warn), .08); } .lkask b { display:block; font-size:15px; color: var(--ds-fg); } .lkask p { margin:4px 0 12px; font-size:13px; color: var(--ds-fg2); }
 .lkbtn { display:flex; gap:10px; } .lkbtn button { flex:1; min-height:48px; border-radius:var(--cp-item-r); border:1px solid var(--cp-off-line); background:transparent; color: var(--ds-fg); font:inherit; font-size:15px; font-weight:600; cursor:pointer; } .lkbtn button.go { color: var(--cp-accent); background: var(--cp-on-bg); border-color: var(--cp-on-line); } .lkask.w .lkbtn button.go { color: rgb(var(--ds-warn)); background: rgba(var(--ds-warn), .16); border-color: rgba(var(--ds-warn), .5); }
@@ -3337,32 +3519,47 @@ ${SHARED_CSS}${CONTROLS_CSS}${KIT_CSS}${POPUP_CSS}${maintenanceCss()}/*lightwind
 
 const SETTINGS_CSS = `
 .hero img[data-n="charging"], .hero img[data-n="charging_unlocked"], .hero img[data-n="complete"] { filter: hue-rotate(var(--ds-ac-rot, 0deg)) saturate(var(--ds-ac-sat, 1)); }
-.csw { display:flex; gap:14px; flex-wrap:wrap; padding:6px 2px 10px; } .csw button { flex:none; width:46px; height:36px; min-width:46px; border-radius:8px; padding:0; border:2px solid var(--ds-line); cursor:pointer; box-shadow: inset 0 0 0 2px rgba(0,0,0,.28); transition: scale .32s var(--cp-spring); } .csw button { --cp-press:.92; } .csw button.on { border-color: rgb(var(--ds-info)); box-shadow: 0 0 0 3px rgba(var(--ds-info), .4), inset 0 0 0 2px rgba(0,0,0,.28); }
+.csw { display:flex; gap:14px; flex-wrap:wrap; padding:6px 2px 10px; } .csw button { flex:none; width:46px; height:36px; min-width:46px; border-radius:8px; padding:0; border:2px solid var(--ds-line); cursor:pointer; box-shadow: inset 0 0 0 2px rgba(0,0,0,.28); } .csw button.on { border-color: rgb(var(--ds-info)); box-shadow: 0 0 0 3px rgba(var(--ds-info), .4), inset 0 0 0 2px rgba(0,0,0,.28); }
 :host { display:block; ${VARS} color: var(--ds-fg); }
 ${BASE_CSS}
 .wrap { display:flex; flex-direction:column; gap:10px; }
 .settings-loading{min-height:210px;padding:14px;border:1px solid var(--ds-line);border-radius:18px}.settings-loading .ldr{padding:18px;gap:10px}.settings-loading>i{display:block;height:10px;margin:12px 0;border-radius:6px;background:var(--ds-soft);animation:none}.settings-loading>i:nth-last-child(2){width:75%}.settings-loading>i:last-child{width:50%}@keyframes settings-pulse{from{opacity:.35}to{opacity:1}}@media(prefers-reduced-motion:reduce){.settings-loading>i{animation:none}}
 .tabbar { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:6px; padding:2px 0 8px; background: var(--ha-card-background, var(--card-background-color, #222)); }
 .tabs { position:relative; flex:1; min-width:0; display:flex; gap:6px; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; cursor:grab; } .tabs::-webkit-scrollbar { display:none; }
-.tn { flex:none; width:32px; height:32px; display:grid; place-items:center; padding:0; border-radius:50%; border:1px solid var(--ds-line); background: var(--ds-soft); color: var(--ds-fg); cursor:pointer; } .tn[hidden] { display:none; } .tn .i { --is:16px; } .tn.l .i { transform: scaleX(-1); }
-.tabs button { flex:none; user-select:none; display:inline-flex; align-items:center; gap:6px; padding:8px 13px 8px 10px; border-radius:999px; border:1px solid var(--ds-line); background:transparent; cursor:pointer; font-size:12.5px; font-weight:600; color: var(--ds-fg2); transition: background .2s, color .2s, border-color .2s, scale .32s var(--cp-spring); }
+.tn::after { content:""; position:absolute; inset:-7px; }
+.tn { position:relative; flex:none; width:32px; height:32px; display:grid; place-items:center; padding:0; border-radius:50%; border:1px solid var(--ds-line); background: var(--ds-soft); color: var(--ds-fg); cursor:pointer; } .tn[hidden] { display:none; } .tn .i { --is:16px; } .tn.l .i { transform: scaleX(-1); }
+.tabs button { flex:none; user-select:none; display:inline-flex; align-items:center; gap:6px; padding:8px 13px 8px 10px; border-radius:999px; border:1px solid var(--ds-line); background:transparent; cursor:pointer; font-size:12.5px; font-weight:600; color: var(--ds-fg2); transition: background .2s, color .2s, border-color .2s; }
 .tabs button .i { --is:16px; }
 .tabs button.on span { color: var(--ds-fg); }
 .hint { margin:0; font-size:12px; color: var(--ds-fg2); line-height:1.4; }
+.hint.bad { color:rgb(var(--ds-warn)); }
 h4 { margin:0 0 2px; font-size:11.5px; font-weight:700; color: var(--ds-fg2); }
-.grp { display:flex; flex-direction:column; gap:10px; box-sizing:border-box; border:1px solid var(--cp-off-line); border-radius:var(--cp-block-r); padding:var(--cp-block-p); background:var(--cp-block-bg); }
+.grp { scroll-margin-top:76px; /* clear of the bar that stays on top */ display:flex; flex-direction:column; gap:10px; box-sizing:border-box; border:1px solid var(--cp-off-line); border-radius:var(--cp-block-r); padding:var(--cp-block-p); background:var(--cp-block-bg); }
 .grp > .gh { display:flex; align-items:center; gap:8px; width:100%; padding:2px 0; margin:0; border:0; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; } .gh h4 { flex:1; margin:0; } .gn { flex:none; font-size:11px; font-weight:700; padding:1px 7px; border-radius:999px; color:var(--ds-fg2); background:var(--ds-soft); font-variant-numeric:tabular-nums; } .gv { flex:none; width:7px; height:7px; margin:0 4px 3px 2px; border-right:2px solid var(--ds-fg2); border-bottom:2px solid var(--ds-fg2); transform:rotate(45deg); transition:transform .15s; } .grp.cl .gv { transform:rotate(-45deg); margin-bottom:0; } .grp > .gb { display:flex; flex-direction:column; gap:10px; min-width:0; } .grp.cl > .gb { display:none; } .gh:focus-visible { outline:2px solid rgb(var(--ds-ac, var(--ds-ok))); outline-offset:3px; border-radius:6px; }
 .adv-cat { margin:10px 4px 0; font-size:11px; font-weight:700; color: rgb(var(--ds-ac, var(--ds-ok))); } .adv-cat:first-child { margin-top:0; } .grp .row, .grp .chk { background: rgba(var(--rgb-primary-text-color, 255,255,255), .05); }
 .grp input[type=text], .grp input[type=number], .grp select, .grp textarea { background: rgba(var(--rgb-primary-text-color, 255,255,255), .06); }
-.orow { display:grid; grid-template-columns:1fr 96px; gap:4px 12px; align-items:start; } .orow input { width:100%; box-sizing:border-box; } .oi summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:8px; font-size:13.5px; min-height:36px; } .oi summary::-webkit-details-marker { display:none; } .oi .qm { flex:none; width:18px; height:18px; border-radius:50%; border:1px solid var(--ds-fg2); color:var(--ds-fg2); font:600 11px/16px sans-serif; text-align:center; font-style:normal; } .oi[open] .qm { background:var(--ds-fg2); color:#1c1c1c; } .oi p { margin:0 0 6px; font-size:11.5px; line-height:1.4; color:var(--ds-fg2); }
+/* Help marks: one place for the "?" of every head. It is centred on the head's row, never on the field below. At the end of a heading it stands at the right edge; before a switch or a value it stands right before that control, whose width sets its place. The touch area is 44 px. */
+.hw { --hm:44px; display:flex; flex-direction:column; min-width:0; } .hh { position:relative; display:flex; align-items:center; min-width:0; } .hh > :is(h5, span) { flex:1; min-width:0; } .hh > .oi { flex:none; }
+.oi summary { list-style:none; cursor:pointer; display:flex; align-items:center; justify-content:center; width:var(--hm); height:var(--hm); } .oi summary::-webkit-details-marker { display:none; } .oi .qm { flex:none; box-sizing:border-box; display:grid; place-items:center; width:20px; height:20px; border-radius:50%; border:1px solid var(--ds-fg2); color:var(--ds-fg2); font:600 11px/1 sans-serif; font-style:normal; } .oi[open] .qm { background:var(--ds-fg2); color:var(--ds-card); }
+.ht { display:none; margin:6px 2px 0; font-size:11.5px; line-height:1.4; color:var(--ds-fg2); } .hh:has(> .oi[open]) + .ht { display:block; }
+.hh:has(> h5) > .oi { margin:-12px 0; } .hh:has(> h5) > .oi > summary { justify-content:flex-end; } .hw > .hh:has(> h5) ~ .field { margin-top:10px; }
+.hh > .row.tg { min-height:44px; padding-top:4px; padding-bottom:4px; } .hh:has(> .oi) > .row.tg > span { padding-right:var(--hm); } .hh > .row.tg ~ .oi { position:absolute; top:0; bottom:0; right:calc(var(--cp-sw-w) + 8px); display:grid; align-content:center; } .hw:has(> .hh > .row.tg) + .hw:has(> .hh > .row.tg) { margin-top:-4px; }
+.orow > .hh { gap:0 4px; min-height:44px; font-size:13.5px; } .orow > .hh > .oi { order:1; } .orow > .hh > :is(input, .stp) { order:2; flex:none; } .orow > .hh > input { width:96px; box-sizing:border-box; }
+.pf { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; } .pf:empty { display:none; } .pf > .field { flex:1 1 220px; min-width:0; } .pf > .field:has([data-set="phone_car_sensor"]) { flex:3 1 170px; } .pf > .field:has([data-set="phone_car_value"]) { flex:2 1 110px; }
+:is(.gb > h5, .gb .hh:has(> h5)) { margin:2px 0 -4px; padding:8px 0 0; border-top:1px solid var(--ds-line); } .gb h5 { margin:0; font-size:12px; font-weight:700; line-height:20px; color:var(--ds-fg); } .opt .od { font-size:11.5px; color:var(--ds-fg2); line-height:1.35; }
 .opt { display:flex; flex-direction:column; gap:7px; } .opt .ol { font-size:13.5px; } .opt .ol small { display:block; margin-top:2px; font-size:11.5px; color: var(--ds-fg2); line-height:1.35; }
-.seg.nlv button { gap:6px; min-width:0; padding:7px 4px; } .ndot { display:inline-block; width:10px; height:10px; border-radius:50%; flex:0 0 auto; box-shadow:0 0 0 1px rgba(255,255,255,.4); }
-.sw-c { display:flex; align-items:center; gap:10px; font-size:13.5px; color: var(--ds-fg); } .sw-c span { flex:1; }
-.sw-c input[type=color] { -webkit-appearance:none; appearance:none; width:30px; height:30px; padding:0; border:2px solid var(--ds-line); border-radius:6px; background:none; cursor:pointer; flex:0 0 40px; order:-1; min-height:30px; max-height:30px; width:40px; height:30px; }
-.sw-c input[type=color]::-webkit-color-swatch-wrapper { padding:0; } .sw-c input[type=color]::-webkit-color-swatch { border:0; border-radius:3px; } .sw-c input[type=color]::-moz-color-swatch { border:0; border-radius:3px; }
-.lvhead, .lvrow { display:grid; grid-template-columns: 1fr 86px 86px; gap:8px; align-items:center; } .lvhead.nofuel, .lvrow.nofuel { grid-template-columns: 1fr 86px; } .grow { min-width:0; flex:1; } .lvhead { font-size:11px; color: var(--ds-fg2); text-align:center; }
-.lvrow input[type=number] { width:100%; text-align:center; } .lvrow .dash { text-align:center; color: var(--ds-fg2); font-style:normal; }
-.lvbar { height:10px; border-radius:999px; box-shadow: inset 0 0 0 1px var(--ds-line); }
+.gi, .ni { flex:none; display:grid; place-items:center; width:20px; color:var(--ds-fg2); } .gi .i, .ni .i { --is:18px; } .gt { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; } .gt h4 { flex:none; color:var(--ds-fg); } .gt small { font-size:11.5px; line-height:1.3; color:var(--ds-fg2); } .grp:has(> .gh .gt) > .gh { gap:12px; min-height:44px; } .grp:has(> .gh .gt).cl { padding-top:calc(var(--cp-block-p) - 6px); padding-bottom:calc(var(--cp-block-p) - 6px); } .grp:has(> .gh .gt) .hint { margin-bottom:2px; }
+.lvg { display:flex; flex-direction:column; } .lvg > * + * { border-top:1px solid var(--ds-line); } .lvhead, .lvrow { display:grid; grid-template-columns:minmax(0,1fr) 72px 72px; gap:8px; align-items:center; } .lvhead.one, .lvrow.one { grid-template-columns:minmax(0,1fr) 76px; } .lvrow { min-height:48px; padding:4px 0; box-sizing:border-box; } .grow { min-width:0; flex:1; }
+.lvhead { padding-bottom:6px; font-size:11px; line-height:1.25; color:var(--ds-fg2); } .lvhead > span + span { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:1px 4px; min-width:0; text-align:center; } .lvhead em { font-style:normal; } .lvhead .i { --is:14px; }
+.sw-c { position:relative; display:grid; grid-template-columns:30px minmax(0,1fr); align-content:center; gap:1px 12px; min-width:0; min-height:40px; font-size:13.5px; line-height:1.3; color:var(--ds-fg); cursor:pointer; } .sw-c span, .sw-c small { grid-column:2; min-width:0; overflow-wrap:anywhere; } .sw-c small { font-size:11.5px; color:var(--ds-fg2); font-variant-numeric:tabular-nums; }
+.sw-c input[type=color] { -webkit-appearance:none; appearance:none; grid-area:1 / 1 / span 2; align-self:center; box-sizing:border-box; width:30px; height:28px; min-height:28px; max-height:28px; padding:0; border:1px solid var(--ds-line); border-radius:8px; background:none; cursor:pointer; } .sw-c input[type=color]::after { content:""; position:absolute; inset:0 auto 0 -7px; width:44px; } .sw-c:not(:has(small)) input[type=color] { grid-row:1; } .sw-c:not(:has(small)) span { align-self:center; }
+.sw-c input[type=color]::-webkit-color-swatch-wrapper { padding:0; } .sw-c input[type=color]::-webkit-color-swatch { border:0; border-radius:7px; } .sw-c input[type=color]::-moz-color-swatch { border:0; border-radius:7px; }
+.lvn { position:relative; display:block; } .lvn input[type=number] { width:100%; height:40px; min-height:40px; box-sizing:border-box; padding:0 6px; border-radius:var(--cp-ctl-r); font-size:13.5px; text-align:center; font-variant-numeric:tabular-nums; -moz-appearance:textfield; appearance:textfield; } .lvn input::-webkit-outer-spin-button, .lvn input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; } .lvn input::placeholder { color:var(--ds-fg); opacity:1; } .lvn:has(b) input[type=number] { padding-right:28px; } .lvn b { position:absolute; right:10px; top:50%; transform:translateY(-50%); font-size:11.5px; font-weight:500; color:var(--ds-fg2); pointer-events:none; } .lvn input[aria-invalid=true] { border-color:rgb(var(--ds-bad)); }
+.lva { min-width:0; font-size:12px; font-style:normal; text-align:center; color:var(--ds-fg2); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; } .lverr { margin:0; font-size:12px; line-height:1.4; padding-left:9px; border-left:2px solid rgb(var(--ds-bad)); color:var(--ds-fg); } .lverr[hidden] { display:none; }
+.lvp { padding:10px var(--cp-item-p); border-radius:var(--cp-item-r); background:var(--ds-soft); } .lvt { display:flex; align-items:center; gap:7px; margin-bottom:8px; font-size:12px; font-weight:600; color:var(--ds-fg); } .lvt .i { --is:15px; flex:none; color:var(--ds-fg2); } .lvt span { flex:1; min-width:0; } .lvt small { flex:none; font-size:11px; font-weight:500; color:var(--ds-fg2); font-variant-numeric:tabular-nums; }
+.lvbar { display:flex; height:9px; overflow:hidden; border-radius:999px; } .lvbar i { flex:none; height:100%; transition:width .2s ease; } .lvax { position:relative; height:21px; font-size:10.5px; line-height:14px; color:var(--ds-fg2); font-variant-numeric:tabular-nums; } .lvax i { position:absolute; top:1px; width:1px; height:5px; margin-left:-.5px; background:var(--ds-fg2); } .lvax span { position:absolute; top:7px; white-space:nowrap; }
+.opt.nrow { flex-flow:row wrap; align-items:center; gap:2px 12px; min-height:52px; padding:4px 0; } .nx { flex:1 1 112px; min-width:0; line-height:1.3; } .nx small { display:block; margin-top:1px; font-size:11.5px; color:var(--ds-fg2); } .nlv { flex:none; display:flex; margin-left:auto; margin-right:-3px; } .nlv button { display:grid; place-items:center; width:40px; height:44px; padding:0; border:0; border-radius:var(--cp-ctl-r); background:none; cursor:pointer; } .nlv button:focus-visible, .sw-c input[type=color]:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:1px; }
+.ndot { display:grid; place-items:center; width:26px; height:26px; border-radius:50%; box-shadow:0 0 0 1px var(--ds-line); transition:box-shadow .15s; } .ndot .i { --is:16px; opacity:0; } .nlv .on .ndot { box-shadow:0 0 0 2px var(--ds-card), 0 0 0 3.5px var(--ds-fg2); } .nlv .on .ndot .i { opacity:1; } @media (prefers-reduced-motion: reduce) { .lvbar i, .ndot { transition:none; } }
 
 .list { display:flex; flex-direction:column; gap:4px; }
 .tgrid { display:grid; grid-template-columns:repeat(var(--c,2), minmax(0,1fr)); gap:8px; }
@@ -3370,7 +3567,8 @@ h4 { margin:0 0 2px; font-size:11.5px; font-weight:700; color: var(--ds-fg2); }
 .mrow { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; } .mrow > .opt { flex:1 1 200px; min-width:0; } .mrow > .opt:nth-child(2) { flex:2 1 260px; } .mrow > .mtile { flex:0 1 190px; min-width:150px; } .mtile .tgrid { grid-template-columns:minmax(0,1fr); } .cvrow > .opt { justify-content:space-between; }
 .cvbox { display:flex; flex-direction:column; gap:8px; min-width:0; padding:12px; border-radius:16px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color, 255,255,255), .04); font-size:12.5px; color: var(--ds-fg2); }
 .swd { display:flex; align-items:center; flex-wrap:wrap; gap:12px; min-height:44px; padding:0 4px; }
-.swd button { flex:none; width:34px; height:34px; padding:0; border-radius:50%; border:0; cursor:pointer; box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); transition: scale .32s var(--cp-spring); } .swd button { --cp-press:.92; }
+.swd button::after { content:""; position:absolute; inset:-5px; }
+.swd button { position:relative; flex:none; width:34px; height:34px; padding:0; border-radius:50%; border:0; cursor:pointer; box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
 .swd button.on { outline:2px solid var(--ds-fg); outline-offset:3px; }
 @media (max-width:420px) { .cvrow { grid-template-columns:minmax(0,1fr); } }
 .tile { display:flex; align-items:center; gap:8px; min-width:0; height:44px; box-sizing:border-box; padding:0 10px; border-radius:13px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color, 255,255,255), .04); color: var(--ds-fg2); font-size:12.5px; font-weight:600; line-height:1.2; text-align:left; cursor:pointer; }
@@ -3383,11 +3581,11 @@ h4 { margin:0 0 2px; font-size:11.5px; font-weight:700; color: var(--ds-fg2); }
 @keyframes fxf { to { stroke-dashoffset:-16; } } @keyframes fxp { 0% { transform:scale(.5); opacity:.6; } 100% { transform:scale(1.8); opacity:0; } } @keyframes fxs { 0% { transform:translateX(-4px) skewX(-18deg); } 100% { transform:translateX(40px) skewX(-18deg); } } @media (prefers-reduced-motion: reduce) { .fxp * { animation:none !important; } }
 .wtiles { display:flex; flex-direction:column; gap:8px; } .wtiles .tile.wide { margin-top:0; }
 .wtiles.two { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } .wtiles.two .tile.wide { height:100%; min-width:0; }
-.orow:has(.stp) { grid-template-columns:minmax(0,1fr) auto; align-items:center; padding:6px 8px 6px 12px; border-radius:13px; background: var(--ds-soft); } .stp { display:flex; align-items:center; gap:2px; padding:3px; border-radius:12px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color, 255,255,255), .05); } .stp .mv { width:34px; height:34px; } .stp input { width:44px !important; height:34px; padding:0; border:0 !important; border-radius:9px; box-shadow:none !important; background:transparent !important; text-align:center; font-weight:700; color: var(--ds-fg); -moz-appearance:textfield; } .stp input::-webkit-outer-spin-button, .stp input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; } .stp b { min-width:22px; margin-left:-4px; font-size:12px; font-weight:600; color: var(--ds-fg2); }
+.orow:has(.stp) { padding:6px 8px 6px 12px; border-radius:13px; background: var(--ds-soft); } .stp { display:flex; align-items:center; gap:2px; padding:3px; border-radius:12px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color, 255,255,255), .05); } .stp .mv { position:relative; width:34px; height:34px; } .stp .mv::after { content:""; position:absolute; inset:-6px; } .stp input { width:44px !important; height:34px; padding:0; border:0 !important; border-radius:9px; box-shadow:none !important; background:transparent !important; text-align:center; font-weight:700; color: var(--ds-fg); -moz-appearance:textfield; } .stp input::-webkit-outer-spin-button, .stp input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; } .stp b { min-width:28px; margin-left:-4px; font-size:12px; font-weight:600; color: var(--ds-fg2); }
 .tgt { display:flex; flex-direction:column; gap:10px; padding:12px; border-radius:16px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color, 255,255,255), .04); } .tgh { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; } .tgt-t { display:flex; flex-direction:column; align-items:flex-start; gap:3px; min-width:0; font-size:13.5px; } .tgt-t small { font-size:12px; color: var(--ds-fg2); } .adv { font-style:normal; font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:999px; color:rgb(var(--ds-warn));background:rgba(var(--ds-warn),.14);border:1px solid rgba(var(--ds-warn),.4); } .tv { flex:none; padding:6px 12px; border-radius:12px; font-size:14px; font-weight:700; color: rgb(var(--ds-ac, var(--ds-ok))); background: rgba(var(--ds-ac, var(--ds-ok)), .14); border:1px solid rgba(var(--ds-ac, var(--ds-ok)), .4); } .rng { width:100%; margin:2px 0; accent-color: rgb(var(--ds-ac, var(--ds-ok))); } .rng.dim { opacity:.45; } .pres { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; } .pre { height:44px; border-radius:13px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color, 255,255,255), .04); color: var(--ds-fg2); font-size:13px; font-weight:600; cursor:pointer; } .pre.on { color: rgb(var(--ds-ac, var(--ds-ok))); background: rgba(var(--ds-ac, var(--ds-ok)), .14); border-color: rgba(var(--ds-ac, var(--ds-ok)), .5); }
 .pos { flex:none; display:grid; place-items:center; min-width:22px; height:22px; padding:0 4px; box-sizing:border-box; border-radius:7px; font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums; color: rgb(var(--ds-ac, var(--ds-ok))); background: rgba(var(--ds-ac, var(--ds-ok)), .14); } .row.off .pos { color: var(--ds-fg2); background: rgba(var(--rgb-primary-text-color, 255,255,255), .06); }
 .pvg { grid-template-columns:var(--fxc, repeat(auto-fit, minmax(130px, 1fr))); } .fx.pv { min-height:0; padding:8px 8px 10px; gap:8px; } .pvp { position:relative; display:block; width:100%; height:74px; border-radius:10px; overflow:hidden; background: linear-gradient(180deg, rgba(var(--rgb-primary-text-color,255,255,255),.07), rgba(var(--rgb-primary-text-color,255,255,255),.02)); color: rgb(var(--ds-ac, var(--ds-ok))); font-style:normal; }
-.pvp:has(.pscene) { height:auto; } .pscene { display:block; width:100%; height:auto; pointer-events:none; }
+.pvp:has(.pscene) { height:auto; } .pscene { display:block; width:100%; height:auto; aspect-ratio:16 / 9; pointer-events:none; } /* the size of the picture, kept free until it arrives */
 .pl { z-index:1; position:absolute; display:flex; flex-direction:column; line-height:1.15; white-space:nowrap; color:#fff; font-weight:700; font-size:8.5px; text-shadow:0 1px 4px rgba(0,0,0,.95); } .pl em { font-style:normal; font-size:11px; font-weight:800; color: rgb(var(--ds-ac, var(--ds-ok))); } .pl small { font-size:7.5px; font-weight:600; opacity:.85; }
 .pl.above { left:73.8%; top:1px; transform:translateX(-50%); align-items:center; } .pl.beside { right:37%; top:39%; transform:translateY(-50%); align-items:flex-end; } .pl.beside::after { content:""; position:absolute; left:calc(100% + 2px); top:50%; width:8px; height:1px; background: rgb(var(--ds-ac, var(--ds-ok))); }
 .pl.icn { left:79%; top:20%; gap:1px; align-items:flex-start; } .pl.icn span { display:flex; align-items:center; gap:2px; } .pl.icn .i { --is:7px; color: rgb(var(--ds-ac, var(--ds-ok))); }
@@ -3416,11 +3614,11 @@ input[type=number] { width:90px; }
 input[type=color] { padding:0; }
 select option { color:#000; }
 .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
-.custom-action-details{margin-top:8px;border:1px solid var(--ds-line);border-radius:12px;padding:10px 12px;background:var(--ds-soft)}.custom-action-details>summary{cursor:pointer;list-style:none;font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px}.custom-action-details>summary::-webkit-details-marker{display:none}.custom-action-details>summary:after{content:"+";font-size:20px;color:rgb(var(--ds-info))}.custom-action-details[open]>summary:after{content:"−"}.custom-action-fields [hidden]{display:none!important}.custom-action-fields input:not([type=checkbox]),.custom-action-fields select{border:1px solid var(--ds-line);border-radius:var(--cp-ctl-r);background:var(--ds-card,var(--card-background-color));color:var(--ds-fg);font:inherit;padding:10px 12px;min-height:44px}.custom-confirm{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;font-size:12px;min-height:40px;cursor:pointer}.custom-action-fields{display:grid;gap:8px;margin-top:8px;min-width:0}.custom-action-fields .field{font-size:11px}.custom-action-fields input,.custom-action-fields select{width:100%;box-sizing:border-box;min-width:0}.row:has(.custom-action-details[open]){align-items:flex-start}.row>.grip{flex:none}.list .row.custom-entity{display:block;padding:12px;border-radius:14px}.custom-entity-header{display:grid;grid-template-columns:18px 24px minmax(0,1fr) repeat(3,30px);gap:8px;align-items:center;min-height:44px}.custom-entity-header>.i{color:var(--ds-fg2);width:24px;height:24px}.custom-entity-header .grip{margin:0;justify-self:center}.custom-entity-title{min-width:0}.custom-entity-title strong{display:block;font-size:13px;font-weight:500;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.custom-entity-title small{display:block;font-size:11px;color:var(--ds-fg2);line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.custom-entity-header .mv{width:30px;height:30px;padding:0;min-width:0}.custom-entity>.custom-action-details{margin:2px 0 0 50px}.custom-action-details{border:0;background:none;padding:0}.custom-action-details>summary{min-height:28px;font-size:11px;font-weight:400;color:var(--ds-fg2);justify-content:flex-start;gap:8px;width:fit-content;max-width:100%;border-radius:6px;outline-offset:3px}.custom-action-details>summary:after{content:'›';font-size:19px;color:var(--ds-fg2);transform:rotate(90deg);line-height:1}.custom-action-details[open]>summary:after{content:'›';transform:rotate(-90deg)}.custom-action-details[open]>.custom-action-fields{border-top:1px solid var(--ds-line);padding-top:12px;margin-top:8px}.custom-action-fields>.field{margin:0}.custom-action-fields>small{grid-column:1/-1;font-size:11px;line-height:1.5;color:var(--ds-fg2)}@container(min-width:560px){.custom-action-fields{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}}@container(max-width:359px){.custom-entity-header{grid-template-columns:14px 22px minmax(0,1fr) repeat(3,28px);gap:4px}.custom-entity-header .mv{width:28px;height:28px}.custom-entity>.custom-action-details{margin-left:44px}}
+.custom-action-details{margin-top:8px;border:1px solid var(--ds-line);border-radius:12px;padding:10px 12px;background:var(--ds-soft)}.custom-action-details>summary{cursor:pointer;list-style:none;font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px}.custom-action-details>summary::-webkit-details-marker{display:none}.custom-action-details>summary:after{content:"+";font-size:20px;color:rgb(var(--ds-info))}.custom-action-details[open]>summary:after{content:"−"}.custom-action-fields [hidden]{display:none!important}.custom-action-fields input:not([type=checkbox]),.custom-action-fields select{border:1px solid var(--ds-line);border-radius:var(--cp-ctl-r);background:var(--ds-card,var(--card-background-color));color:var(--ds-fg);font:inherit;padding:10px 12px;min-height:44px}.custom-confirm{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;font-size:12px;min-height:40px;cursor:pointer}.custom-action-fields{display:grid;gap:8px;margin-top:8px;min-width:0}.custom-action-fields .field{font-size:11px}.custom-action-fields input,.custom-action-fields select{width:100%;box-sizing:border-box;min-width:0}.row:has(.custom-action-details[open]){align-items:flex-start}.row>.grip{flex:none}.list .row.custom-entity{display:block;padding:12px;border-radius:14px}.custom-entity-header{display:grid;grid-template-columns:18px 24px minmax(0,1fr) repeat(3,30px);gap:8px;align-items:center;min-height:44px}.custom-entity-header>.i{color:var(--ds-fg2);width:24px;height:24px}.custom-entity-header .grip{margin:0;justify-self:center}.custom-entity-title{min-width:0}.custom-entity-title strong{display:block;font-size:13px;font-weight:500;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.custom-entity-title small{display:block;font-size:11px;color:var(--ds-fg2);line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.custom-entity-header .mv{position:relative;width:30px;height:30px;padding:0;min-width:0}.custom-entity-header .mv::after{content:"";position:absolute;inset:-8px -5px}.custom-entity>.custom-action-details{margin:2px 0 0 50px}.custom-action-details{border:0;background:none;padding:0}.custom-action-details>summary{min-height:28px;font-size:11px;font-weight:400;color:var(--ds-fg2);justify-content:flex-start;gap:8px;width:fit-content;max-width:100%;border-radius:6px;outline-offset:3px}.custom-action-details>summary:after{content:'›';font-size:19px;color:var(--ds-fg2);transform:rotate(90deg);line-height:1}.custom-action-details[open]>summary:after{content:'›';transform:rotate(-90deg)}.custom-action-details[open]>.custom-action-fields{border-top:1px solid var(--ds-line);padding-top:12px;margin-top:8px}.custom-action-fields>.field{margin:0}.custom-action-fields>small{grid-column:1/-1;font-size:11px;line-height:1.5;color:var(--ds-fg2)}@container(min-width:560px){.custom-action-fields{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}}@container(max-width:359px){.custom-entity-header{grid-template-columns:14px 22px minmax(0,1fr) repeat(3,28px);gap:4px}.custom-entity-header .mv{width:28px;height:28px}.custom-entity-header .mv::after{inset:-9px -3px}.custom-entity>.custom-action-details{margin-left:44px}}
 .ep-list { max-height:244px; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; border:1px solid var(--ds-line); border-radius:var(--cp-ctl-r); background:var(--ds-card,var(--card-background-color)); color:var(--ds-fg); }
 .ep-opt { min-height:48px; box-sizing:border-box; padding:7px 11px; display:flex; flex-direction:column; justify-content:center; gap:2px; cursor:pointer; border-bottom:1px solid var(--ds-line); } .ep-opt:last-child { border-bottom:0; } .ep-opt b { font-size:13.5px; font-weight:500; overflow-wrap:anywhere; } .ep-opt small { font-size:11px; color:var(--ds-fg2); overflow-wrap:anywhere; } .ep-opt:hover, .ep-opt[aria-selected=true] { background:rgba(var(--ds-info),.16); }
 .add { padding:10px; border-radius:14px; border:1px dashed var(--ds-line); display:flex; flex-direction:column; gap:8px; }
-.icons { display:flex; flex-wrap:wrap; gap:4px; } .icons button { width:34px; height:34px; display:grid; place-items:center; border-radius:10px; border:1px solid var(--ds-line); background:transparent; cursor:pointer; color: var(--ds-fg2); padding:0; }
+.icons { display:flex; flex-wrap:wrap; gap:4px; } .icons button { width:44px; height:44px; display:grid; place-items:center; border-radius:10px; border:1px solid var(--ds-line); background:transparent; cursor:pointer; color: var(--ds-fg2); padding:0; }
  .icons .i { --is: 18px; }
 .chk { display:flex; align-items:center; gap:10px; padding:6px 8px; border-radius:11px; background: var(--ds-soft); font-size:12.5px; }
 .chk .th { width:54px; height:34px; border-radius:8px; background:#000 center/cover no-repeat; flex:none; border:1px solid var(--ds-line); }
@@ -3433,43 +3631,12 @@ textarea { width:100%; box-sizing:border-box; min-height:150px; padding:10px; bo
 .ro-note { padding:10px 12px; margin:0 0 10px; border-radius:12px; border:1px solid var(--ds-line); background:var(--ds-soft); color:var(--ds-fg); }
 .wrap.ro .gb { opacity:.6; }
 .hl { border-radius:12px; box-shadow:0 0 0 2px rgb(var(--ds-ac, var(--ds-ok))); background:rgba(var(--ds-ac, var(--ds-ok)),.12); transition:box-shadow .3s, background .3s; }
+.custom-action-details.cosc { margin-top:-6px; } .cosc > summary { font-size:12.5px; line-height:1.4; } .cosc > summary b { color:var(--ds-fg); } .cosc dl { display:flex; flex-direction:column; margin:4px 0 8px; font-size:12.5px; line-height:1.4; } .cosc dl > div { display:flex; justify-content:space-between; gap:12px; padding:5px 0; border-top:1px solid var(--ds-line); color:var(--ds-fg2); } .cosc dl > .on { color:var(--ds-fg); font-weight:600; } .cosc dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; } .cosc small { display:block; font-size:11.5px; color:var(--ds-fg2); line-height:1.4; }
 ${SHARED_CSS}
 `;
 
 
 
-/* ───────────────────────── Discovery of new sensors ─────────────────────────
- * If the integration adds a new warning (e.g. binary_sensor.s05_engine_warning), the card does not know it.
- * Here we search HA for binary_sensors of the same vehicle that look like a warning and are not already in the list. */
-const DISC_CLASSES = new Set(["problem", "safety", "tamper", "battery", "smoke", "gas", "carbon_monoxide"]);
-const DISC_SKIP = new Set(["lock", "door", "window", "plug", "light", "heat", "cold", "connectivity", "battery_charging", "power", "opening", "garage_door", "running", "moving", "presence", "occupancy", "motion", "vibration", "update"]);
-const DISC_NAME = /(warning|alarm|fault|error|alert|failure|malfunction|_low)$/;
-const guessDiagIcon = (s) => {
-  const t = String(s).toLowerCase();
-  const m = [[/airbag/, "airbag"], [/abs/, "abs"], [/fluid/, "fluid"], [/brake/, "brake"], [/tire|tyre|tpms/, "tirealert"], [/steer|eps/, "steering"], [/12_?v|aux/, "battery12"],
-    [/traction|hv_|high_voltage/, "battery"], [/battery|soc/, "battery"], [/oil/, "oil"], [/engine|motor|emission/, "engine"], [/power_limit|derat|limit/, "turtle"], [/power|system|inverter|drive/, "evfault"], [/key|fob/, "key"], [/trunk|tailgate/, "trunk"]];
-  for (const [re, ic] of m) if (re.test(t)) return ic;
-  return "alert";
-};
-const discoverDiag = (hass, c) => {
-  const st = hass?.states; if (!st) return [];
-  const p = effPrefix(hass, c);
-  const known = new Set([...DIAG.map((d) => resolveId(hass, c, d[0])), ...OPEN_ITEMS.map((o) => resolveId(hass, c, o[0])), ...OTHER_KEYS.map((k) => resolveId(hass, c, k)),
-    ...(c.info_custom || []).map((x) => x.entity), ...(c.diag_ignore || [])]);
-  const mine = new Set(), pre = `binary_sensor.${p}_`;
-  for (const id of Object.keys(st)) if (id.startsWith(pre)) mine.add(id);
-  const reg = hass.entities, dev = reg && reg[resolveId(hass, c, "lock.doors")]?.device_id;
-  if (reg && dev) for (const e of Object.values(reg)) if (e.device_id === dev && e.entity_id.startsWith("binary_sensor.") && !e.hidden_by && !e.disabled_by) mine.add(e.entity_id);
-  const out = [];
-  for (const id of mine) {
-    const o = st[id]; if (!o || known.has(id)) continue;
-    const dc = o.attributes?.device_class, name = id.slice(id.indexOf(".") + 1);
-    if (!(DISC_CLASSES.has(dc) || (!DISC_SKIP.has(dc) && DISC_NAME.test(name)))) continue;
-    const fn = String(o.attributes?.friendly_name || name), label = fn.replace(new RegExp(`^${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+`, "i"), "");
-    out.push({ entity: id, label: label.charAt(0).toUpperCase() + label.slice(1), icon: guessDiagIcon(name), on: String(o.state).toLowerCase() === "on" });
-  }
-  return out.sort((a, b) => a.label.localeCompare(b.label));
-};
 /* ───────────────────────── Card ───────────────────────── */
 /* The ring is drawn again whenever the card renders. A negative delay tied to the clock keeps every new ring at the phase the previous one had, so the circle flows instead of restarting. */
 const ringHtml = () => `<svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><rect x="2.5" y="2.5" width="95" height="95" rx="47.5" pathLength="100" style="animation-delay:-${((performance.now() / 1000) % 1.2).toFixed(3)}s"/></svg>`;
@@ -3589,7 +3756,7 @@ const bayPlug = (charger, plug) => {
 /* Feature components that update after each card render. The order is fixed here, not by file order; a module registers its
    component once with registerCardComponent({ id, update(card), mount?(card), destroy?(card) }). update runs after every _render
    call, also when the base render stops early at its signature check; mount runs on connect, destroy (in reverse order) on disconnect. */
-const CARD_COMPONENT_ORDER = ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost", "location", "trips", "departure", "xmas"];
+const CARD_COMPONENT_ORDER = ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost", "location", "trips", "departure", "xmas", "costumes"];
 const CARD_COMPONENTS = new Map();
 function registerCardComponent(component) {
   if (!CARD_COMPONENT_ORDER.includes(component.id)) throw new Error("Unknown card component: " + component.id);
@@ -3604,12 +3771,14 @@ function runCardComponents(card, phase) {
 /* The three ways to show the charge at the charger. Choices saved with earlier names keep working. */
 function chargeStyle(v) { const k = ({ line: "above", text: "above", big: "above", ring: "above", progress: "above", tag: "beside", panel: "split" })[v] || v; return ["above", "beside", "split", "icons"].includes(k) ? k : "split"; }
 /* What the car image says while the cable is in: charging, complete, waiting for the charge plan, or paused. Charging information only, no battery level. */
+/* The time left names the level it runs to whenever that is not 100 %. */
+const leftLine = (left, pct) => (pct < 100 ? T("{0}% in {1}", pct, left) : T("{0} left", left)), leftLabel = (pct) => (pct < 100 ? T("Until {0}%", pct) : T("Remaining"));
 function chargeInfo(d) {
   const info = (tone, head, subs, chip, left, right, rows) => ({ tone, head, sub: subs.filter(Boolean).join(" · "), chip, left, right, rows: (rows || []).filter((r) => r[1]) });
   const plugged = [d.typ, T("Plugged in")];
   if (d.charging) {
     if (!d.cur && !d.rem && !d.typ) return null;
-    return info("ac", d.cur || T("Charging now"), [d.rem ? T("{0} left", d.rem) : "", d.typ], d.typ, d.cur ? [d.cur, T("Current")] : null, d.rem ? [d.rem, T("Remaining")] : null, [["bolt", d.cur], ["timer", d.rem], ["plug", d.typ]]);
+    return info("ac", d.cur || T("Charging now"), [d.rem ? leftLine(d.rem, d.goal) : "", d.typ], d.typ, d.cur ? [d.cur, T("Current")] : null, d.rem ? [d.rem, leftLabel(d.goal)] : null, [["bolt", d.cur], ["timer", d.rem && d.goal < 100 ? leftLine(d.rem, d.goal) : d.rem], ["plug", d.typ]]);
   }
   const state = (tone, word, note) => info(tone, word, [note, note ? "" : d.typ, note ? "" : T("Plugged in")], "", [word, T("Charging")], d.typ ? plugged : null, [[word === T("Complete") ? "check" : "poweroff", word], ["plug", note || plugged.filter(Boolean).join(" · ")]]) /* split: the word stands once, beside the charger */;
   if (d.complete) return state("ok", T("Complete"), d.limit ? T("Charge limit reached") : T("Ready to unplug"));
@@ -3628,7 +3797,7 @@ function chargeBoxHtml(style, i) {
 class DeepalS05Card extends HTMLElement {
   constructor() {
     super();
-    this.attachShadow({ mode: "open" }); I18N.watch(this.shadowRoot);
+    this.attachShadow({ mode: "open" }); I18N.watch(this.shadowRoot); UI.slide(this.shadowRoot);
     /* touch (bound once, the shadowRoot outlives _build): the click that follows pointerup "lands" on the just-opened window and closed it immediately; we swallow it */
     this.shadowRoot.addEventListener("click", (e) => { if (Date.now() < (this._noClickUntil || 0)) { e.stopPropagation(); e.preventDefault(); } }, true);
     this._pending = {}; this._flashes = {}; this._opt = {}; this._last = {};
@@ -3677,7 +3846,7 @@ class DeepalS05Card extends HTMLElement {
     if (!this._skyTick) this._skyTick = setInterval(() => { this._tickAge(); if (this._sigLit && this._sigOld()) { this._sigLit = false; this._force(); } if (this._el && this._c && (["auto", "neon"].includes(this._c.hero_sky) || this._skyP?.startsWith("road-"))) this._skySet(this._el.hero.dataset.style === "carview"); }, 30000); /* the day phase changes even without another update */
     if (window.IntersectionObserver && !this._io) { this._io = new IntersectionObserver(([e]) => { if (this._el && this._el.card) this._el.card.classList.toggle("off", !e.isIntersecting); }); this._io.observe(this); }
     if (this._el) this._scSoon(); /* a card that returns to the page measures its strips again */
-    runCardComponents(this, "mount");
+    this._climateGlow?.back(); runCardComponents(this, "mount");
   }
   /* Order and visibility of the small buttons at the top right (bell, view, refresh) */
   _applyTop() {
@@ -3705,7 +3874,7 @@ class DeepalS05Card extends HTMLElement {
     for (const image of this.shadowRoot.querySelectorAll("img")) { clearTimeout(image._retryTimer); image._retryTimer = null; }
     clearInterval(this._skyTick); this._skyTick = 0; this._notifications?.destroy();
     this._ctGone = true; { const w = this._ctWin; this._ctWin = null; try { w?.close?.(); } catch (_) { /* the card must never be blocked by the window */ } }
-    for (const p of Object.values(this._pending || {})) clearTimeout(p.timer); this._pending = {}; for (const f of Object.values(this._flashes || {})) clearTimeout(f.timer); this._flashes = {}; this.__climate?.destroy(); for (const e of Object.values(this._sigHold || {})) clearTimeout(e.timer); this._sigHold = {};
+    for (const p of Object.values(this._pending || {})) clearTimeout(p.timer); this._pending = {}; for (const f of Object.values(this._flashes || {})) clearTimeout(f.timer); this._flashes = {}; this.__climate?.destroy(); this._climateGlow?.destroy(); for (const e of Object.values(this._sigHold || {})) clearTimeout(e.timer); this._sigHold = {};
     /* timers that concern only the screen (not the saving ones) */
     for (const t of ["_toastTimer", "_confirmTimer", "_optTimer"]) clearTimeout(this[t]);
     this._toastState = null; if (this._confirm) { this._confirm = null; this._tpend = undefined; }
@@ -3851,9 +4020,9 @@ class DeepalS05Card extends HTMLElement {
   _force() { this._sig = null; if (this._hass && this._c) this._render(); }
   _diagAvail() { return DIAG.filter((d) => this._obj(d[0])); }
   _diagItems() {
-    const c = this._c, avail = this._diagAvail(), selIds = Array.isArray(c.diag) ? c.diag : DIAG.map((d) => d[0]);
+    /* every warning the car reports; an older choice of some of them (`diag`) has no effect */
     const mk = (label, icon, ent, on, na, sev) => ({ label, icon, ent, on, na, st: on ? sev : na ? "na" : "ok" });
-    const items = avail.filter((d) => selIds.includes(d[0])).map((d) => mk(d[1], d[2], this._id(d[0]), this._is(d[0], "on"), this._s(d[0]) === null, d[3] === "r" ? "bad" : "warn"));
+    const items = this._diagAvail().map((d) => mk(d[1], d[2], this._id(d[0]), this._is(d[0], "on"), this._s(d[0]) === null, d[3] === "r" ? "bad" : "warn"));
     return items;
   }
   /* "Diagnostics" popup: all sensors, split into problems / unavailable / OK */
@@ -3868,15 +4037,13 @@ class DeepalS05Card extends HTMLElement {
     const okTiles = oth.map(row).join("") + (tyres.length > 1 ? `<button class="dgrow ok" data-ent="${esc(tyres[0].ent)}">${icoBadge("tirealert")}<span><b>${esc(T("Tyres"))}</b><small>${esc(T("{0} OK", tyres.length))}</small></span></button>` : "");
     const open = !!this._dgOk, okSec = ok.length ? `<button class="dgtog ok" data-dg-ok aria-expanded="${open}">${ico(open ? "chevu" : "chevd")}<span>${esc(T("OK"))}</span><em>${ok.length}</em></button>${open ? `<div class="dglist ok">${okTiles}</div>` : ""}` : "";
     const sev = bad.some((x) => x.st === "bad") ? "bad" : bad.length ? "warn" : na.length ? "na" : "ok";
-    const head = bad.length ? T(bad.length === 1 ? "{0} problem" : "{0} problems", bad.length) : na.length ? T("{0} unavailable", na.length) : T("All OK");
+    const prob = bad.filter((x) => x.st === "bad"), caution = bad.filter((x) => x.st !== "bad"); /* a warning is not a problem */
+    const cnt = (n, one, many) => n ? T(n === 1 ? one : many, n) : "";
+    const head = bad.length ? [cnt(prob.length, "{0} problem", "{0} problems"), cnt(caution.length, "{0} warning", "{0} warnings")].filter(Boolean).join(" · ") : na.length ? T("{0} unavailable", na.length) : T("All OK");
     const sub = [T("{0} sensors", it.length), bad.length && na.length ? T("{0} unavailable", na.length) : ""].filter(Boolean).join(" · ");
-    const found = discoverDiag(this._hass, this._c);
-    const nw = found.length ? `<div class="dgnew"><div><b>${esc(T(found.length === 1 ? "{0} new sensor found" : "{0} new sensors found", found.length))}</b><small>${esc(found.map((f) => f.label).join(", "))}</small></div>
-      <div class="btnrow"><button class="btn sm" data-dg-ignore>${esc(T("Ignore"))}</button><button class="btn sm pl" data-dg-add>${ico("plus")} ${esc(T("Add"))}</button></div></div>` : "";
     return `${sheetHd("gauge", T("Diagnostics"))}
       ${it.length ? `<div class="dgcard ${sev}"><span class="dgbig">${ico(bad.length ? "alert" : "check")}</span><div><b>${esc(head)}</b><small>${esc(sub)}</small></div></div>` : ""}
-      <div class="dgbody">${nw}${it.length ? "" : `<p class="hint">${esc(T("There are no diagnostic sensors. Add them from Settings."))}</p>`}${sec("Problems", bad, "bad")}${sec("Unavailable", na, "na")}${okSec}</div>
-      <div class="btnrow dgfoot"><button class="btn sm" data-dg-set>${ico("sliders")} ${esc(T("Sensor settings"))}</button></div>`;
+      <div class="dgbody">${it.length ? "" : `<p class="hint">${esc(T("The car reports no diagnostic sensors."))}</p>`}${sec("Problems", prob, "bad")}${sec("Warnings", caution, "warn")}${sec("Unavailable", na, "na")}${okSec}</div>`;
   }
 
   /* ───── vehicle status ───── */
@@ -3945,6 +4112,11 @@ class DeepalS05Card extends HTMLElement {
     if (m < 60) return T("{0} min ago", m);
     if (m < 1440) return T("{0} h ago", Math.floor(m / 60));
     return T("{0} d ago", Math.floor(m / 1440));
+  }
+  /* The time left of this charge and the level it ends at (UI.chargeEnd). */
+  _chargeLeft(battery, charging, target) {
+    const raw = this._s("sensor.remaining_charge_time_h_mm"), end = UI.chargeEnd(battery, charging, raw, target);
+    return { pct: end.pct, text: this._fmtLeft(end.pct < 100 ? end.minutes : raw) };
   }
   _fmtLeft(raw) { raw = UI.leftHm(raw); const m = raw && /^(\d+):(\d{1,2})/.exec(raw); return m ? T("{0}h {1}m", +m[1], +m[2]) : raw || ""; }
   _chargeCurrent() {
@@ -4057,7 +4229,7 @@ class DeepalS05Card extends HTMLElement {
       honk: { confirm: "honk", icon: "horn", sub: "sound signal", btn: "button.honk_horn", call: ["button", "press", "button.honk_horn"] },
       find: { confirm: "find", icon: "find", sub: "locate", btn: "button.flash_lights_and_honk", call: ["button", "press", "button.flash_lights_and_honk"] },
       refresh: { confirm: "refresh", icon: "refresh", sub: this._age(), btn: "button.refresh_vehicle_data", watch: "sensor.last_updated", timeout: 25000, call: ["button", "press", "button.refresh_vehicle_data"] },
-      /* Read-only: it opens the Map and trips window and never sends a command. Shown in every display mode while the feature is on. */
+      /* Read-only: it opens the Map & Trips window and never sends a command. Shown in every display mode while the feature is on. */
       departure: this._departurePart().button(),
       trips: this._tripsPart().button(),
       location: (() => { const v = locActionView(this._hass, this._c); return { icon: v.icon, sub: v.text, locsheet: true }; })(),
@@ -4081,7 +4253,7 @@ class DeepalS05Card extends HTMLElement {
   }
   /* Which seat and wheel comforts are working right now: one small chip per running function, nothing when all are off (the tile stays as it is). */
   /* Climate presentation: source/companion-climate.js. */
-  _airTone(v) { climateAirTone(this._el && this._el.dash && this._el.dash.querySelector(".air"), this._c, climateCelsius(v, this._hass?.config?.unit_system?.temperature)); }
+  _airTone(v) { climateAirTone([this._el?.dash?.querySelector(".air"), this._el?.pk?.parentNode], this._c, climateCelsius(v, this._hass?.config?.unit_system?.temperature)); this.__climate?.air?.kick(); }
   _seatInd() { return climateSeatIndicator(this._c, (k) => this._level(k)); }
   _tiresSummary() {
     const rs = TIRES.map((t) => this._tire(t)), vals = rs.map((r) => r.bar).filter((x) => x !== null);
@@ -4094,7 +4266,7 @@ class DeepalS05Card extends HTMLElement {
     if (!a || a.disabled || this._pending[id]) return;
     if (a.pcsheet) { this._pcSheet = true; return this._force(); }
     if (a.depsheet) { if (this._isCompanionPreview) return; this._depSheet = true; return this._force(); }
-    if (a.locsheet) return this._locationPart().d.open(); /* Map and trips, at Now */
+    if (a.locsheet) return this._locationPart().d.open(); /* Map & Trips, at Now */
     if (a.tripsheet) { if (this._isCompanionPreview) return; this._tripTab = "trips"; this._tripSheet = true; return this._force(); }
     if (a.open) { this._view = a.open; return this._force(); }
     if (!a.call) { this._flash(id, "error"); this._toast(a.unsupported || "The action is not supported", "error"); return; }
@@ -4205,13 +4377,6 @@ class DeepalS05Card extends HTMLElement {
     this._toastTimer = setTimeout(() => { this._toastState = null; this._force(); }, ms);
     this._force();
   }
-  _diagAct(d) {
-    if (d.dgOk !== undefined) { this._dgOk = !this._dgOk; return this._force(); }
-    if (d.dgSet !== undefined) { this._diagSheet = false; this._openDashboard(); return this._force(); }
-    const found = discoverDiag(this._hass, this._c);
-    if (d.dgIgnore !== undefined) { this._patch({ diag_ignore: [...new Set([...(this._c.diag_ignore || []), ...found.map((f) => f.entity)])] }); }
-    this._force();
-  }
   /* Lock popup: Lock / Unlock switch with the current state highlighted */
   _lockHtml() {
     const p = this._pending.lock, st = this._status(this._vehicle());
@@ -4225,26 +4390,27 @@ class DeepalS05Card extends HTMLElement {
     box.innerHTML = html; box._html = html; box._first = box.firstElementChild;
     return true;
   }
-  /* Confirmation window: the same layout as the Doors window (header, current state, Cancel / Confirm, question) for every command that asks first */
+  /* Confirmation window for every command that asks first: header, the question itself in large, one line about that command
+     only (what will happen, or the present state of the part it changes), Cancel / Confirm. */
+  /* the question names what will happen: the climate button turns it on or off */
+  _askText(key) { return key === "climate" ? (this._climateIsOn() ? "Turn off climate?" : "Turn on climate?") : (CONFIRM_TEXT[key] || ["Continue?"])[0]; }
+  /* The line under the question. A state is shown only where the command changes it; every other command says what it does. */
+  _askSub(key) {
+    if (key === "lock" || key === "unlock") return this._statusMsgs(this._status(this._vehicle()), "roll").map((m) => m.t).join(" · ");
+    const v = key === "windows" ? this._s("cover.windows") : key === "trunk" ? this._s("cover.trunk") : key === "climate" ? (this._climateIsOn() ? "on" : "off") : undefined;
+    return v === undefined ? T(CONFIRM_TEXT[key][1]) : `${T("Now:")} ${T(v ? stateText(v) : "Unavailable")}`;
+  }
   _askHtml(key, o = {}) {
-    const q = (CONFIRM_TEXT[key] || ["Continue?", ""])[0];
-    let icon = o.icon, text = o.text, sub = o.sub, rgb = o.rgb;
-    if (text === undefined) {
-      const open = (e) => { const v = this._s(e); return v === "open" || v === "opening"; };
-      const st = this._status(this._vehicle());
-      if (key === "windows") { const v = this._s("cover.windows"); text = v ? stateText(v) : T("Unavailable"); rgb = open("cover.windows") ? "var(--ds-warn)" : "var(--ds-ac)"; }
-      else if (key === "trunk") { const v = this._s("cover.trunk"); text = v ? stateText(v) : T("Unavailable"); rgb = open("cover.trunk") ? "var(--ds-warn)" : "var(--ds-ac)"; }
-      else if (key === "climate" || key === "climate_temp") { text = this._climateIsOn() ? T("On") : T("Off"); rgb = "var(--ds-ac)"; }
-      else { text = st.text; rgb = "var(--ds-ac)"; }
-      sub = this._statusMsgs(st, "roll").map((m) => m.t).join(" · ");
-    }
-    icon = icon || CONF_ICO[key] || "check";
+    const q = this._askText(key);
+    const icon = o.icon || CONF_ICO[key] || "check", rgb = o.rgb || "var(--ds-ac)";
     if (o.expired) return `${sheetHd(icon, T(CONF_HEAD[key] || "Confirm"))}<div class="lkb w"><div class="lkt">${esc(T("Confirmation expired"))}</div><div class="lks">${esc(T("Nothing was sent. Open it again to confirm."))}</div></div>
       <div class="lksw"><button data-close data-safe>${ico("close")}<span>${esc(T("Close"))}</span></button></div>`;
     const no = o.no || "data-close", yes = o.yes || 'data-sheet="yes"';
-    return `${sheetHd(icon, T(CONF_HEAD[key] || "Confirm"))}<div class="lkb ${String(rgb).includes("warn") ? "w" : String(rgb).includes("bad") ? "b" : ""}"><div class="lkt">${esc(text)}</div><div class="lks">${esc(sub || "")}</div></div>
-      <p class="lkh q" id="askq">${esc(T(q))}</p>
-      <div class="lksw"><button ${no} data-safe>${ico("close")}<span>${esc(T("Cancel"))}</span></button><button ${yes} class="go">${ico(CONF_ICO[key] || "check")}<span>${esc(T("Confirm"))}</span></button></div>`;
+    const named = !!CONFIRM_TEXT[key]; /* the user's own button has no question of its own: its name and action are the large text */
+    const text = named ? T(q) : o.text, sub = named ? (o.text === undefined ? this._askSub(key) : [o.text, o.sub].filter(Boolean).join(" · ")) : o.sub;
+    return `${sheetHd(icon, T(o.head || CONF_HEAD[key] || "Confirm"))}<div class="lkb ${String(rgb).includes("warn") ? "w" : String(rgb).includes("bad") ? "b" : ""}"><div class="lkt">${esc(text)}</div><div class="lks"${named ? ' id="askq"' : ""}>${esc(sub || "")}</div></div>
+      ${named ? "" : `<p class="lkh q" id="askq">${esc(T(q))}</p>`}
+      <div class="lksw"><button ${no} data-safe>${ico("close")}<span>${esc(T(o.noText || "Cancel"))}</span></button><button ${yes} class="go">${ico(CONF_ICO[key] || "check")}<span>${esc(T(o.yesText || "Confirm"))}</span></button></div>`;
   }
   /* Charging controls: owned by CompanionCharging (source/companion-charging-controls.js). The card keeps which sheet is
      open (_planSheet), the confirm sheet for Charge anyway (_clAsk) and these adapters for the render, the design module and tests. */
@@ -4297,12 +4463,21 @@ class DeepalS05Card extends HTMLElement {
     for (const k of SHEETS) this[k] = typeof this[k] === "boolean" ? false : null;
     this._lockAsk = null; this._lockLate = false; this._enEl?.energyCleanup?.(); this._enEl = null; this._nfEl = null; this._nfAct?.destroy(); this._nfAct = null; this._pcEl = null;
     if (this._pcAct) { this._pcAct.destroy(); this._pcAct = null; this._pcFetch(true); }
-    this._chargingPart?.closePlan(); this._statsPart?.close(); this._force();
+    this._chargingPart?.closePlan(); this._statsPart?.close(); this._powerPart?.close(); this._force();
   }
   _popupBox() { return !this._el ? null : this._topSheet() ? this._el.box : this._view ? this._el.vbox : null; }
+  /* What closing this window would lose: a changed charge plan, a changed departure or a number that was not set. */
+  _unsaved(top) {
+    if (top === "_planSheet") return this._chargingPart?.planUnsaved() ? { icon: "plan", head: "Charge plan", text: T("Charge plan") } : null;
+    if (top === "_depSheet") return this._departure?.unsaved() ? { icon: "timer", head: "Departure", text: T("Departure") } : null;
+    if (top !== "_numSheet" || this._numSheet.draft === undefined) return null;
+    const m = this._numModel(); return !m.off && m.draft !== m.cur ? { icon: "sliders", head: "Choose value", text: m.withUnit(m.draft) } : null;
+  }
   /* Close the topmost window only: a question gives way to the window that asked it, a sheet to the view under it. */
-  _closeTop() {
-    const top = this._topSheet();
+  _closeTop(sure = false) {
+    const top = this._topSheet(), lost = sure ? null : this._unsaved(top);
+    /* no time limit on this question: nothing is sent whatever the answer, and an old one still means the same */
+    if (lost) { this._confirm = { key: "discard", leave: true, show: { ...lost, sub: T("Your changes are not saved."), rgb: "var(--ds-warn)", noText: "No", yesText: "Yes" } }; return this._force(); }
     if (top === "_confirm" && SHEETS.some((k) => k !== "_confirm" && this[k])) { this._dropConfirm(); return this._force(); }
     if (top === "_tripOne" && this._tripSheet) { this._tripOne = null; return this._force(); } /* one trip goes back to the list it came from */
     if (top === "_depSheet" && this._planSheet) { this._depSheet = false; return this._force(); } /* back to the charge plan it was opened from */
@@ -4354,7 +4529,7 @@ class DeepalS05Card extends HTMLElement {
     if (now === null) stack.length = 0; else if (at >= 0) stack.length = at + 1;
     if (now && at < 0) {
       const a = this.shadowRoot.activeElement;
-      stack.push({ key: now, sel: a ? (a.dataset.id ? `[data-id="${a.dataset.id}"]` : a.dataset.more !== undefined ? "[data-more]" : a.id ? `#${a.id}` : a.getAttribute("class") ? `.${(c => typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(c) : c)(a.getAttribute("class").split(" ")[0])}` : null) : null });
+      stack.push({ key: now, sel: a ? (a.parentElement?.id === "itrack" ? `#itrack > :nth-child(${[...a.parentElement.children].indexOf(a) + 1})` : a.dataset.id ? `[data-id="${a.dataset.id}"]` : a.dataset.more !== undefined ? "[data-more]" : a.id ? `#${a.id}` : a.getAttribute("class") ? `.${(c => typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(c) : c)(a.getAttribute("class").split(" ")[0])}` : null) : null });
       requestAnimationFrame(() => { const b = this._popupBox(); if (!b || this._focusAt !== now) return; const t = b.querySelector("[data-safe]") || b.querySelector(".go") || b.querySelector(".x") || b.querySelector("button"); if (t) t.focus({ preventScroll: true }); });
     } else if (back?.sel) {
       requestAnimationFrame(() => { if (this._focusAt !== now) return; let t = null; try { t = (now ? this._popupBox() : this.shadowRoot).querySelector(back.sel); } catch (_) {} if (t && !t.disabled) t.focus({ preventScroll: true }); });
@@ -4383,7 +4558,7 @@ class DeepalS05Card extends HTMLElement {
     const card = this, UI = window.__DEEPAL_COMPANION_UI;
     this._ctWin = { loading: true }; this._ctGone = false;
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-control-center.js?v=${CARD_VERSION}&rev=20261226-15`);
+      const mod = await import(`${SCRIPT_BASE}companion-control-center.js?v=${CARD_VERSION}&rev=20261229-23`);
       const host = {
         get _hass() { return card._hass; }, get config() { return card._c || {}; }, get selected() { return card._companion || {}; }, vehicles: [], queue: Promise.resolve(),
         t: (en, ...a) => UI.t(en, ...a), request: (op, data) => card._hass.companionRequest(op, data || {}),
@@ -4404,7 +4579,7 @@ class DeepalS05Card extends HTMLElement {
     if (h && h.user && h.user.is_admin === false) return fail("Notifications are only available to administrators.");
     try {
       const request = (op, data) => h.companionRequest(op, data);
-      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261226-15`), request("notifications_history", { limit: 10 })]);
+      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261229-23`), request("notifications_history", { limit: 10 })]);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._nfAct = mod.mountActivity(host, request, { loaderHtml, loaderCss:LOADER_CSS, format:haFmt, t: T, kit: KIT, compact: true, unread: this._nfOpenUnread || 0, vehicle: String(this._c?.name || "Deepal S05"),
@@ -4421,12 +4596,12 @@ class DeepalS05Card extends HTMLElement {
     this._ask({ id: "charger_limit", key: "limit_resume", limit: true });
   }
   /* The shared cabin steps and press-and-hold (precondition-controls.js), for windows of the card that need them. */
-  _climateControls() { return import(`${SCRIPT_BASE}precondition-controls.js?v=${CARD_VERSION}&rev=20261226-15`); }
+  _climateControls() { return import(`${SCRIPT_BASE}precondition-controls.js?v=${CARD_VERSION}&rev=20261229-23`); }
   async _loadPrecondition(d) {
     const gone = () => this._pcEl !== d, h = this._hass;
     if (!h || !h.companionRequest) { d.innerHTML = `<p class="hint">${esc(T("Preconditioning needs the Deepal Companion integration."))}</p>`; return; }
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261226-15`);
+      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261229-23`);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._pcAct = mod.mountPrecondition(host, { request: (op, data) => h.companionRequest(op, data), t: T, loaderHtml, loaderCss: LOADER_CSS, mode: "quick", onMore: (section) => this._openPreconditionSettings(section),
@@ -4464,13 +4639,13 @@ class DeepalS05Card extends HTMLElement {
       }
     } catch (err) { delete this._opt[key]; this._failToast(err); }
   }
-  /* Target temperature, its draft and the wheel: CompanionClimate (source/companion-climate.js); thin adapters keep the old names. */
+  /* Target temperature, its draft and the field: CompanionClimate (source/companion-climate.js); thin adapters keep the old names. */
   get _climate() { return this.__climate || (this.__climate = new CompanionClimate(this._climateDeps())); }
   _climateDeps() {
     return { hass: () => this._hass, obj: (k) => this._obj(k), entityId: (k) => this._id(k), isOn: () => this._climateIsOn(), el: () => this._el,
       connected: () => this.isConnected, preview: () => ({ companion: !!this._isCompanionPreview, mode: this._previewMode }), force: () => this._force(),
       toast: (m, t) => this._toast(m, t), failToast: (e) => this._failToast(e), askTemp: (v) => this._askTemp(v), needConfirm: () => this._needTempConfirm(),
-      airTone: (v) => this._airTone(v) };
+      airTone: (v) => this._airTone(v), airSeen: () => this._vsheetOpen() && this._view === "climate", config: () => this._c, ask: (question) => this._ask(question), power: () => this._onAction("climate"), pending: () => !!this._pending.climate };
   }
   get _tpend() { return this._climate.tpend; }
   set _tpend(v) { this._climate.tpend = v; }
@@ -4493,9 +4668,6 @@ class DeepalS05Card extends HTMLElement {
     return base ? (c.image_path ? base + file : assetUrl(base + file)) : null;
   }
   _layerBase() { return `${SCRIPT_BASE}images/`; }
-
-  /* Air from the vents: bundles of thin curves that fan out, with fading transparency (image coordinates 510×285) */
-  // air colour by target temperature: < air_t1 blue, up to air_t2 yellow, above orange
 
   /* Layers are not all loaded together: the src is set only when a layer is needed for the first time (e.g. "open door"). DOM writes happen only if something changed. */
   _lazyOn(im, on) {
@@ -4575,10 +4747,11 @@ class DeepalS05Card extends HTMLElement {
     const L = (dir, name, fn, op, clip, cls) => { out.push([name, dir, fn, op, clip, cls]); };
     const M = (sd) => hero ? this._ms(sd) : sd; /* only the hero can be mirrored */
     const dk = (p, sd) => `binary_sensor.${p}_${sd}_door`;
-    const door = (p, sd) => { const d = () => this._is(dk(p, M(sd)), "on"), pc = () => this._winPct(p, M(sd));
+    const under = (part) => hero && !!this._costumes?.hides(part); /* the ghost's sheet still lies over it: drawn closed until it is lifted */
+    const door = (p, sd) => { const d = () => this._is(dk(p, M(sd)), "on") && !(sd === "left" && under("side")), pc = () => this._winPct(p, M(sd));
       /* Glass in the lower part, red in the opening at the top; the share comes from the window opening sensor */
       for (const [o, suf] of [[false, ""], [true, "_door_open"]]) { L("common", `window_${p}_${sd}_closed${suf}`, () => this._winFrac(p, M(sd)) < 1 && d() === o, null, () => this._winClip(p, sd, o, "glass", M(sd))); L("common", `window_${p}_${sd}_alert${suf}`, () => pc() > 0 && d() === o, null, () => this._winClip(p, sd, o, "open", M(sd))); } L(color, `door_${p}_${sd}_open`, d); L(color, `door_${p}_${sd}_closed`, () => !d()); };
-    const trunk = () => this._is("binary_sensor.trunk", "on"), hood = () => this._is("binary_sensor.hood", "on");
+    const trunk = () => this._is("binary_sensor.trunk", "on") && !under("rear"), hood = () => this._is("binary_sensor.hood", "on") && !under("front");
     door("rear", "right"); door("front", "right"); L(color, "trunk_closed", () => !trunk());
     L(color, "base", () => true); if (wheels) L("common", "wheels_" + wheels, () => true);
     L(color, "trunk_open", trunk); L(color, "hood_open", hood); L(color, "hood_closed", () => !hood());
@@ -4684,16 +4857,17 @@ class DeepalS05Card extends HTMLElement {
   /* Top view (vista_planta): layers 750×750 in the order of the dec_deepal repo. All layers that are painted (and the open doors/bonnet/tailgate/windows) are in the car's colour; only the lights are shared. */
   _topLayers(color) {
     const out = [], L = (dir, name, fn, clip) => { out.push([name, dir, fn, null, clip]); };
-    const hood = () => this._is("binary_sensor.hood", "on"), trunk = () => this._is("binary_sensor.trunk", "on");
+    const under = () => !!this._costumes?.top && this._costumes.hides("top"); /* the ghost's sheet still lies over the car: all is drawn closed until it is up */
+    const hood = () => this._is("binary_sensor.hood", "on") && !under(), trunk = () => this._is("binary_sensor.trunk", "on") && !under();
     L(color, "base", () => true);
     L(color, "hood_closed", () => !hood()); L(color, "hood_open", hood);
     L(color, "trunk_closed", () => !trunk()); L(color, "trunk_open", trunk);
     for (const p of ["front", "rear"]) for (const sd of ["left", "right"]) {
-      const d = () => this._is(`binary_sensor.${p}_${sd}_door`, "on");
+      const d = () => this._is(`binary_sensor.${p}_${sd}_door`, "on") && !under();
       L(color, `door_${p}_${sd}_closed`, () => !d()); L(color, `door_${p}_${sd}_open`, d);
     }
     for (const p of ["front", "rear"]) for (const sd of ["left", "right"]) {
-      const d = () => this._is(`binary_sensor.${p}_${sd}_door`, "on"), w = () => this._winPct(p, sd) > 0;
+      const d = () => this._is(`binary_sensor.${p}_${sd}_door`, "on"), w = () => this._winPct(p, sd) > 0 && !under();
       L(color, `window_${p}_${sd}_open`, () => w() && !d(), () => vehicleWinTopClip(p, sd, this._winPct(p, sd) / 100)); /* cut to how far the glass is down; with the red of the open window and the door frame in the car's colour */
     }
     L("common", "low_beam_on", () => this._is("binary_sensor.low_beam", "on") || this._is("binary_sensor.high_beam", "on")); /* the high beam alone also lights the road, like the 3/4 view */
@@ -4747,6 +4921,7 @@ class DeepalS05Card extends HTMLElement {
     const art = (f) => esc(layerAsset(`${this._layerBase()}top/scene/${f}`));
     this._el.bayover.innerHTML = ph === "bay-chg" ? bayPlug(art("charger.png"), art("plug.png")) : "";
     this._skyP = ph; el.dataset.p = ph; el.innerHTML = !ph ? "" : ph.startsWith("bay") ? bayScene(art("bay.jpg")) : ph.startsWith("road-") ? roadSvg(ph) : ph.startsWith("neon-") ? this._neonImg(ph) : ph === "xmas" ? this._xmasPart().sky() : this._skyImg(ph); this._el.hero.dataset.sky = ph;
+    this._costumes?.scene();
   }
   /* "Car View" style hero: 3/4 render with live doors/bonnet/tailgate/windows/lights; when the charger is connected
      (or the car is charging) it switches to the charging scene (the car plugged into a wall charger, images/charge) with its own charging effects. */
@@ -4899,7 +5074,7 @@ class DeepalS05Card extends HTMLElement {
 
   _build() {
     const c = this._c;
-    this._climate.resetWheel(); this._isoKey = null; this._cvKey = null; this._cvImgs = null; this._cvtKey = null; this._cvtImgs = null; this._cvbRoot = null; // the hero DOM is rebuilt: the Car View layers must be loaded again
+    this._climate.resetField(); this._isoKey = null; this._cvKey = null; this._cvImgs = null; this._cvtKey = null; this._cvtImgs = null; this._cvbRoot = null; // the hero DOM is rebuilt: the Car View layers must be loaded again
     const lazyPhotos = c.hero_style === "carview"; /* in Car View the hero photos are not loaded */
     const imgs = Object.keys(HERO_FILES).map((k) => `<img data-k="${k}" data-i="0" data-src="${esc(this._heroSrc(k, 0))}"${lazyPhotos ? "" : ` src="${esc(this._heroSrc(k, 0))}"`} alt="" decoding="async">`).join("");
     this.shadowRoot.innerHTML = `
@@ -4923,7 +5098,7 @@ class DeepalS05Card extends HTMLElement {
           <div class="bayover" id="bayover"></div>
           <div class="hmap" id="hmap" hidden>
             <div class="hmap-map" data-loc-map></div><div class="hmap-veil" aria-hidden="true"></div>
-            <div class="hmap-info"><span class="hmap-k" data-loc-kicker>${esc(T("Map and trips"))}</span><b data-loc-name></b><small data-loc-sub></small><small class="hmap-m" data-loc-meta></small></div>
+            <div class="hmap-info"><span class="hmap-k" data-loc-kicker>${esc(T("Map & Trips"))}</span><b data-loc-name></b><small data-loc-sub></small><small class="hmap-m" data-loc-meta></small></div>
             <button class="hmap-open" data-loc-open type="button" aria-label="${esc(T("Open map"))}" title="${esc(T("Open map"))}">${ico("expand")}</button>
           </div>
           <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -4936,7 +5111,7 @@ class DeepalS05Card extends HTMLElement {
         <button class="foot" id="foot" aria-label="Open Companion settings"><span class="sets">${ico("sliders")}</span></button>
         <div class="sheet" id="vsheet"><div class="box wide" id="vbox" role="dialog" aria-modal="true" aria-labelledby="vtitle">
           <h3 id="vtitle" class="sr">Vehicle</h3>
-          <div class="vtop"><div class="seg" id="vtabs"><button data-vv="iso">${ico("carside")}<span class="tx">${esc(T("Car View"))}</span></button><button data-vv="climate">${ico("fan")}<span class="tx">${esc(T("Climate"))}</span></button><button data-vv="seats">${ico("seat")}<span class="tx">${esc(T("Seats"))}</span></button></div><button class="x" data-vclose aria-label="Close">${ico("close")}</button></div>
+          <div class="vtop"><div class="seg" id="vtabs"><button data-vv="iso" aria-label="${esc(T("Car View"))}">${ico("carside")}<span class="tx">${esc(T("Car View"))}</span></button><button data-vv="climate" aria-label="${esc(T("Climate"))}">${ico("fan")}<span class="tx">${esc(T("Climate"))}</span></button><button data-vv="seats" aria-label="${esc(T("Seats"))}">${ico("seat")}<span class="tx">${esc(T("Seats"))}</span></button></div><button class="x" data-vclose aria-label="Close">${ico("close")}</button></div>
           <div class="veh" id="veh"><div class="vstack">
             <div class="vgrp" id="vgi"><div class="vcol" id="viso"></div>
             <div class="vmiss" id="vmiss" hidden>${T("Vehicle images not found. Copy the {0} folder next to the card file (Settings → Images).", "<b>images</b>")}</div>
@@ -4952,8 +5127,8 @@ class DeepalS05Card extends HTMLElement {
     sr.getElementById("toast").addEventListener("click", () => { clearTimeout(this._toastTimer); this._toastState = null; this._force(); });
     this._skyP = undefined;
     this._el = { card: sr.querySelector("ha-card"), hero: g("hero"), sky: g("sky"), bayover: g("bayover"), cv: g("cv"), cvi: g("cvi"), cvt: g("cvt"), vtg: g("vtg"), cva: g("cva"), cvb: g("cvb"), sweep: sr.querySelector(".sweep"), imgs: [...sr.querySelectorAll(".stage img")], plate: g("plate"),
-      toast: g("toast"), hmap: g("hmap"), locbtn: g("locbtn"), nm: g("nm"), status: g("status"), tells: g("tells"), rfs: g("rfs"), nfbell: g("nfbell"), dgb: g("dgb"), total: g("total"), stats: g("stats"), veh: g("veh"), vtabs: g("vtabs"), vgi: g("vgi"), vgc: g("vgc"), vgs: g("vgs"), viso: g("viso"), vclim: g("vclim"), dov: g("dov"), vseats: g("vseats"), pk: g("pk"), pkp: g("pkp"), pkv: g("pkv"), pkr: g("pkr"), pktk: g("pktk"), vmiss: g("vmiss"), vextra: g("vextra"),
-      vsheet: g("vsheet"), vtctl: g("vtctl"), dash: g("dash"), info: g("info"), diag: g("diag"), charge: g("charge"), chgbox: g("chgbox"), actions: g("actions"), foot: g("foot"), sheet: g("sheet"), box: g("box") };
+      toast: g("toast"), hmap: g("hmap"), locbtn: g("locbtn"), nm: g("nm"), status: g("status"), tells: g("tells"), rfs: g("rfs"), nfbell: g("nfbell"), dgb: g("dgb"), total: g("total"), stats: g("stats"), veh: g("veh"), vtabs: g("vtabs"), vgi: g("vgi"), vgc: g("vgc"), vgs: g("vgs"), viso: g("viso"), vclim: g("vclim"), dov: g("dov"), vseats: g("vseats"), pk: g("pk"), vmiss: g("vmiss"), vextra: g("vextra"),
+      vsheet: g("vsheet"), dash: g("dash"), info: g("info"), diag: g("diag"), charge: g("charge"), chgbox: g("chgbox"), actions: g("actions"), foot: g("foot"), sheet: g("sheet"), box: g("box") };
     /* These parts are redrawn on every render. Writing the same markup again only restarts animations and forces layout, so an identical write is skipped. */
     { const d = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
       for (const n of [this._el.actions, this._el.info, this._el.status, this._el.total, this._el.vtg]) if (n) Object.defineProperty(n, "innerHTML", { configurable: true, get() { return d.get.call(this); }, set(v) { if (this._h === v) return; this._h = v; d.set.call(this, v); } }); }
@@ -4978,10 +5153,10 @@ class DeepalS05Card extends HTMLElement {
     this._el.veh.addEventListener("error", (e) => { if (e.target?.dataset?.l === "base") this._el.vmiss.hidden = false; }, true);
     this._el.veh.addEventListener("load", (e) => { if (e.target?.dataset?.l === "base") this._el.vmiss.hidden = true; }, true);
     this._el.vbox = g("vbox");
-    this._el.vbox.addEventListener("click", (e) => { if (e.target.closest("[data-vclose]")) { this._view = null; this._force(); } else if (e.target.closest("[data-precondition]")) { e.stopPropagation(); this._pcSheet = true; this._force(); } else { const q = e.target.closest("[data-pq-t],[data-pq-d],[data-pq-go],[data-pq-back]"); if (q) return this._climate.quickTap(q); } });
+    this._el.vbox.addEventListener("click", (e) => { if (e.target.closest("[data-vclose]")) { this._view = null; this._force(); } else if (e.target.closest("[data-precondition]")) { e.stopPropagation(); this._pcSheet = true; this._force(); } else { const q = e.target.closest("[data-pq-s],[data-pq-go]"); if (q) return this._climate.quickTap(q, e); } });
     this._swipe(this._el.vbox, this._el.vsheet); this._swipe(this._el.box, this._el.sheet);
     UI.noChain(this._el.vsheet); UI.noChain(this._el.sheet);
-    this._climate.wheelInit(); this._bindPress();
+    this._climate.fieldInit(); this._bindPress();
     this._el.rfs.addEventListener("click", () => this._onAction("refresh"));
     /* With the Hero Map open, choosing a vehicle view leaves the map, so the change is never hidden behind it. */
     this._el.vtg.addEventListener("click", (e) => { e.stopPropagation(); this._heroMap = false; this._toggleView(); });
@@ -5020,17 +5195,17 @@ class DeepalS05Card extends HTMLElement {
       const pl = e.target.closest("[data-plan-sw],[data-plan-save]"); if (pl) return this._planAct(pl);
       const lk = e.target.closest("[data-lk]");
       if (lk) return this._lockPick(lk.dataset.lk);
-      const dg = e.target.closest("[data-dg-set],[data-dg-add],[data-dg-ignore],[data-dg-ok]");
-      if (dg) return this._diagAct(dg.dataset);
+      if (e.target.closest("[data-dg-ok]")) { this._dgOk = !this._dgOk; return this._force(); }
       if (e.target.closest("[data-pcmore]")) return this._openPreconditionSettings();
-      if (this._stats().click(e)) return;
+      if (this._stSheet === "__power" ? this._power().click(e) : this._stats().click(e)) return;
       if (this._numClick(e)) return;
       const t = e.target.closest("[data-sheet],[data-close]");
       if (!t) return;
       if (t.dataset.sheet === "yes") {
         const cf = this._confirm, a = this._actions().find((x) => x.id === cf?.id);
         if (!cf || cf.expired) return;
-        this._closeTop(); if (cf && cf.limit) return this._clResume(); if (cf && cf.temp !== undefined) return this._applyTemp(cf.temp);
+        if (cf.leave) { this._dropConfirm(); return this._closeTop(true); }
+        this._closeTop(); if (cf.run) return cf.run(); if (cf && cf.limit) return this._clResume(); if (cf && cf.temp !== undefined) return this._applyTemp(cf.temp);
         if(cf?.customAction){
           const tg=cf.customAction.entity||cf.customAction.target?.entity_id||cf.entity,eo=tg&&this._eobj(tg);
           if(tg&&(!eo||eo.state==="unavailable"))return this._toast(T("Unavailable"),"error"); /* re-checked at the moment of execution */
@@ -5088,17 +5263,23 @@ class DeepalS05Card extends HTMLElement {
     for (const n of [this, card]) if (n) { n.style.setProperty("--ds-ac", dark ? ac[2] : ac[3]); n.style.setProperty("--ds-ac-sp", (dark ? ac[2] : ac[3]).replaceAll(",", " ")); n.style.setProperty("--cost-ac", (dark ? ac[2] : ac[3]).replaceAll(",", " ")); n.style.setProperty("--ds-ac-ink", dark ? ac[4] : ac[5]); n.style.setProperty("--ds-ac-rot", ac[6] + "deg"); n.style.setProperty("--ds-ac-sat", String(ac[7] ?? 1)); switchTones(n, ac[0], dark); }
     if (c) lsWrite("dc_accent", ac[0]);
   }
+  /* The page under the reader keeps its height while the card writes itself (UI.holdHeight); _render lets go. */
+  _holdHeight(late) { if (!this._tall && this._el) this._tall = { free: UI.holdHeight(this), late }; }
   /* Base render, then the registered feature components (see CARD_COMPONENT_ORDER). */
-  _render() { this._renderBase(); runCardComponents(this, "update"); }
+  _render() {
+    try { this._renderBase(); runCardComponents(this, "update"); }
+    finally { const tall = this._tall; this._tall = null; if (tall) tall.late ? setTimeout(tall.free, 1000) : tall.free(); } /* late: after a full build the charging curve comes a moment later */
+  }
   _renderBase() {
     if (!this._hass || !this._c) return;
     this._syncLang();
     if (!I18N.ready) return;
-    if (!this._built) this._build();
+    if (!this._built) { this._holdHeight(true); this._build(); }
     this._applyAccent(this._c);
     this._resolvePending(); this._helloWatch();
     const sig = this._signature();
     if (sig === this._sig) return;
+    this._holdHeight();
     this._sig = sig;
     const el = this._el, c = this._c, v = this._vehicle();
 
@@ -5166,7 +5347,7 @@ class DeepalS05Card extends HTMLElement {
       const ring = pend ? '<svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><rect x="2.5" y="2.5" width="95" height="95" rx="47.5" pathLength="100"/></svg>' : "";
       const label = `${a.label}: ${off ? "" : a.sub || ""}`;
       const pp = this._pending[a.id], age = pp ? Math.round((Date.now() - pp.t) / 1000) : 0;
-      const sub = off ? "" : pend ? (pp.sent ? T("Confirming…") : age < 3 ? T("Sending…") : T("Car waking up") + " · " + age + "s") : f ? (f.type === "success" ? "Done" : "Failed") : cap(a.sub || "");
+      const sub = off ? "" : pend ? (pp.sent ? T("Confirming…") : age < 3 ? T("Sending…") : T("Waking") + " · " + age + "s") : f ? (f.type === "success" ? "Done" : "Failed") : cap(a.sub || "");
       return `<div class="cell ${tone}"><button class="act ${tone} ${a.on && !off ? "on" : ""} ${state}" data-id="${a.id}" ${a.disabled || off ? "disabled" : ""} title="${esc(label)}" aria-label="${esc(label)}">${ico(icon)}${dot}${ring}</button>${showT ? `<span class="cap t">${esc(a.label)}</span>` : ""}${showS && sub ? `<span class="cap s${pend ? " wait" : ""}">${esc(sub)}</span>` : ""}</div>`;
     };
     clearTimeout(this._pendTick); if (Object.keys(this._pending).length) this._pendTick = setTimeout(() => { if (this.isConnected) this._force(); }, 1000); /* the waiting text counts the seconds */
@@ -5176,7 +5357,7 @@ class DeepalS05Card extends HTMLElement {
     if (lay === "split") {
       const np = Math.max(1, Math.min(5, Math.round(Number(c.button_primary)) || 4)), prim = vis.slice(0, np), more = vis.slice(np);
       const keep = c.buttons_more === "show", open = keep || this._moreOpen;
-      const alert = !off && more.some((id) => { const t = (acts.find((x) => x.id === id) || {}).tone; return t === "warn" || t === "bad"; });
+      const alert = !off && more.some((id) => { const a = acts.find((x) => x.id === id) || {}, t = a.disabled ? "" : a.tone; /* a button the car does not offer is grey, not an alert */ return t === "warn" || t === "bad"; });
       el.actions.className = `actions split sz-${c.button_size} ${open ? "moreopen" : ""} ${off ? "offline" : ""}`;
       el.actions.style.setProperty("--np", String(prim.length));
       el.actions.innerHTML = `<div class="prow">${prim.map(cellOf).join("")}</div>` +
@@ -5288,7 +5469,7 @@ class DeepalS05Card extends HTMLElement {
     const cl = (x) => (x === null ? 0 : Math.min(100, Math.max(0, x)));
     const climOn = this._climateIsOn(), tgt = (() => { const t = this._tgt(); const n = t ? parseFloat(t.state) : NaN; return Number.isFinite(n) ? n : null; })(), pendC = !!this._pending.climate, climOk = this._s("climate.cabin_climate") !== null;
     const tgtShown = this._tpend ?? tgt;
-    const leftTxt = this._fmtLeft(this._s("sensor.remaining_charge_time_h_mm"));
+    const toEnd = this._chargeLeft(bat, v.charging, c.charge_target), leftTxt = toEnd.text && leftLine(toEnd.text, toEnd.pct);
     { const t = new Date(this._s("sensor.last_updated")).getTime(); /* one shared set of values for the Minimal / Ultra layouts (companion-design.js) */
       this._dv = { unit: this._unit("sensor.remaining_range") || "km", bat, range, fuel, fu, total, evRgb, fuRgb, fuelPct: fuelPct === null ? null : cl(fuelPct), charging: !!v.charging, left: leftTxt, st, off: this._offline(), cloudOn: this._is("binary_sensor.cloud_connection", "on"), age: this._age(), ageMin: Number.isFinite(t) ? Math.round((Date.now() - t) / 60000) : null }; }
     /* Energy tile: markup, gauges, charge-limit tick and charging roll in source/companion-energy-tile.js; the card passes its values in. */
@@ -5298,6 +5479,7 @@ class DeepalS05Card extends HTMLElement {
       fuelLow: fuelPct === null || fuelPct < Number(c.fuel_t2), rangeUnit: this._unit("sensor.remaining_range"), fuelUnit: this._unit("sensor.fuel_range") });
     /* The three Climate designs share the tile's tap and hold and the one power button (_onAction). */
     const climTile = `data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="${esc(T("Climate"))}"`;
+    const tgtText = tgt === null ? "" : esc(this._fmtNum(tgtShown, 1));
     const climPower = `data-id="climate" ${climOk && !off ? "" : "disabled"} aria-label="${esc(climOn ? T("Climate off") : T("Climate on"))}">${ico("power")}${pendC ? ringHtml() : ""}</button>`;
     /* Ring design: the inside temperature on the cool-to-warm scale of the windows; while the climate is on, the way to the target runs and the target has a mark */
     const climRing = () => {
@@ -5308,9 +5490,9 @@ class DeepalS05Card extends HTMLElement {
     const statsMarkup = `
       ${c.climate_ui === "circle" ? `<div class="t2 tempc" ${climTile}>
         <div class="tt">${esc(T("Temperature"))}</div>
-        <div class="ts">${esc(T("Inside"))}<br><b>${temp === null ? "--" : this._fmtNum(temp, 0) + esc(this._unit("sensor.inside_temperature") || "°C")}</b>${tgt === null || !climOn ? "" : `<br><span class="sub">${esc(T("Target"))} ${this._fmtNum(tgt, 1)}°</span>`}</div>
+        <div class="ts">${esc(T("Inside"))}<br><b>${temp === null ? "--" : this._fmtNum(temp, 0) + esc(this._unit("sensor.inside_temperature") || "°C")}</b></div>
         ${this._seatInd()}
-        <button class="knob ${climOn ? "on" : ""} ${pendC ? "pending" : ""}" ${climPower}</div>` : c.climate_ui === "dial" ? `<div class="t2 dial" data-on="${climOn ? 1 : 0}" ${climTile}>
+        <button class="knob ${climOn ? `on${tgt === null ? "" : " tg"}` : ""} ${pendC ? "pending" : ""}" ${climPower.replace("</button>", () => climOn && tgt !== null ? `<span class="kt${tgtText.length > 2 ? " long" : ""}" aria-hidden="true"><b>${tgtText}<i>°</i></b></span></button>` : "</button>")}</div>` : c.climate_ui === "dial" ? `<div class="t2 dial" data-on="${climOn ? 1 : 0}" ${climTile}>
         <div class="tt">${esc(T("Climate"))}</div>
         <div class="dl-t"><small>${esc(T("Inside"))}</small><b>${temp === null ? "--" : this._fmtNum(temp, 0) + "°"}</b>${climOn && tgt !== null ? `<span class="dl-go"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg><i>${esc(T("Target"))}</i><span>${this._fmtNum(tgt, 1)}°</span></span>` : ""}</div>
         ${this._seatInd()}
@@ -5323,6 +5505,8 @@ class DeepalS05Card extends HTMLElement {
       ${energyTile}`;
 
     energyTilePaint(el.stats, statsMarkup, v.charging || (c.climate_ui === "dial" && climOn)); /* a running part of either tile keeps its place in the wave */
+    { const heat = this._unit("sensor.inside_temperature"), cel = (x) => (x === null ? null : climateCelsius(x, heat)); /* the light behind the round climate button and its running number: source/companion-climate-glow.js */
+      if (c.climate_ui === "circle" || this._climateGlow) (this._climateGlow || (this._climateGlow = new CompanionClimateGlow())).sync(el.stats.querySelector(".knob"), { on: climOn, now: cel(temp), goal: tgt === null ? null : cel(tgtShown), inside: temp, text: tgt === null ? null : this._fmtNum(tgtShown, 1) }); }
     this._renderVehicle(v);
     this._watchChanges(v);
 
@@ -5356,32 +5540,38 @@ class DeepalS05Card extends HTMLElement {
     el.diag.innerHTML = ""; el.diag.toggleAttribute("data-empty-diag", true);
 
     /* charging */
-    const showCharge = v.charging || v.plugged, cst = chargeStyle(c.charge_style);
-    el.chgbox.className = "chgbox " + cst;
-    el.charge.hidden = !showCharge || hidSec.has("charge");
-    el.chgbox.hidden = !showCharge;
+    /* Both sensors silent is a lost signal, not the end of the charge: what is shown stays as it is for a minute, like the curve.
+       A sensor that says "off" is an answer, and the block leaves at once. */
+    const showCharge = v.charging || v.plugged, cst = chargeStyle(c.charge_style), silent = ["binary_sensor.charging", "binary_sensor.charger_plugged"].every((id) => this._s(id) === null);
+    if (!silent) this._chargeSeen = showCharge ? Date.now() : 0;
+    const stay = silent && this._chargeSeen && el.charge.childElementCount ? 60000 - (Date.now() - this._chargeSeen) : 0, held = stay > 0;
+    clearTimeout(this._chargeHold); if (held) this._chargeHold = setTimeout(() => { if (this.isConnected) this._force(); }, stay + 50);
+    el.charge.hidden = !(showCharge || held) || hidSec.has("charge");
+    if (!showCharge && !held) el.chgbox.hidden = true;
     if (showCharge) {
       const left = this._s("sensor.remaining_charge_time_h_mm"), type = this._s("sensor.charging_type");
       const curRaw = this._chargeCurrent(), pre = (curRaw.match(/^(AC|DC)\s/) || [])[1] || "";
-      const cur = curRaw ? curRaw.replace(/^(AC|DC)\s+/, "") : "", rem = left && v.charging ? this._fmtLeft(left) : "", typ = type || pre || "";
+      const cur = curRaw ? curRaw.replace(/^(AC|DC)\s+/, "") : "", typ = type || pre || "", goal = this._clDemo() && !Number(c.charge_target) ? 80 : c.charge_target;
+      const toEnd = this._chargeLeft(v.battery, v.charging, goal), rem = left && v.charging ? toEnd.text : "";
       const known = [cur, rem, typ].filter(Boolean);
-      const tgChg = UI.chargeTarget(v.battery, v.charging, left, this._clDemo() && !Number(c.charge_target) ? 80 : c.charge_target);
+      const tgChg = UI.chargeTarget(v.battery, v.charging, left, goal);
       const stat = (value, label) => `<div class="cg-stat"><b>${esc(value)}</b><span>${esc(label)}</span></div>`;
       const tgText = tgChg ? (tgChg.reached ? T("Reached") : `${tgChg.goal}%` + (tgChg.eta ? ` · ≈${UI.clock(tgChg.eta, this._hass)}` : "")) : "";
       /* header: what the car is doing and the cost of this charge (filled by the live cost module); below: the figures */
-      el.charge.innerHTML = `<div class="cg-head"><span class="cg-state">${ico("bolt")}<b>${esc(T(v.charging?"Charging now":"Charger connected"))}</b>${typ ? `<i>${esc(typ)}</i>` : ""}</span><span class="cg-cost" data-cg-cost></span></div><div class="cg-stats">${stat(cur||"—", T("Current"))}${stat(rem||"—", T("Remaining"))}${tgChg ? stat(tgText, T("Target")) : ""}</div>${this._clRow(tgChg)}`;
+      UI.patch(el.charge, `<div class="cg-head"><span class="cg-state">${ico("bolt")}<b>${esc(T(v.charging?"Charging now":"Charger connected"))}</b>${typ ? `<i>${esc(typ)}</i>` : ""}</span><span class="cg-cost" data-cg-cost data-own aria-live="polite"></span></div><div class="cg-stats">${stat(cur||"—", T("Current"))}${stat(rem||"—", rem ? leftLabel(toEnd.pct) : T("Remaining"))}${tgChg ? stat(tgText, T("Target")) : ""}</div>${this._clRow(tgChg)}`);
       const limit = this._clCurrent(), stopped = !!limit && limit.mode === "live" && limit.phase === "stopped";
       const start = this._planHas() && this._planOn() ? this._planTime("charge_schedule_start") : "", clock = (t) => t ? this._charging().planClock(t) : "";
-      const info = chargeInfo({ charging: v.charging, cur, rem, typ, complete: stopped || (v.battery !== null && Number(v.battery) >= 100), limit: stopped, plan: start ? { start: clock(start), end: clock(this._planTime("charge_schedule_end")), full: this._planFull() } : null });
+      const info = chargeInfo({ charging: v.charging, cur, rem, goal: toEnd.pct, typ, complete: stopped || (v.battery !== null && Number(v.battery) >= 100), limit: stopped, plan: start ? { start: clock(start), end: clock(this._planTime("charge_schedule_end")), full: this._planFull() } : null });
       el.chgbox.hidden = !info;
-      if (info) { el.chgbox.className = `chgbox ${cst} t-${info.tone}`; el.chgbox.innerHTML = chargeBoxHtml(cst, info); }
+      const look = `chgbox ${cst}${info ? ` t-${info.tone}` : ""}`; if (el.chgbox.className !== look) el.chgbox.className = look;
+      if (info) UI.patch(el.chgbox, chargeBoxHtml(cst, info));
     }
 
     /* sheets */
     if (this._confirm) {
       el.box.className = "box confirm lk";
       const custom=this._confirm.customAction,target=custom?.entity||custom?.target?.entity_id||this._confirm.entity,entity=target&&this._eobj(target);
-      this._boxHtml(this._askHtml(this._confirm.key,this._confirm.expired?{expired:true,text:""}:custom?{text:entity?.attributes?.friendly_name||target,sub:T(CUSTOM_TAPS.find(([code])=>code===customTapCode(custom))?.[1]||"Confirm")+" · "+(entity?stateText(entity.state):T("Unavailable")),rgb:"var(--ds-warn)",...(!entity||entity.state==="unavailable"?{yes:'data-sheet="yes" disabled'}:{})}:this._confirm.limit?{text:T("Stopped at {0}%",(this._clInfo&&this._clInfo.target)||80),sub:T("The limit is holding the charger."),rgb:"var(--ds-warn)"}:{}));
+      this._boxHtml(this._askHtml(this._confirm.key,this._confirm.expired?{expired:true,text:""}:this._confirm.show?this._confirm.show:custom?{text:entity?.attributes?.friendly_name||target,sub:T(CUSTOM_TAPS.find(([code])=>code===customTapCode(custom))?.[1]||"Confirm")+" · "+(entity?stateText(entity.state):T("Unavailable")),rgb:"var(--ds-warn)",...(!entity||entity.state==="unavailable"?{yes:'data-sheet="yes" disabled'}:{})}:this._confirm.limit?{text:T("Stopped at {0}%",(this._clInfo&&this._clInfo.target)||80),sub:T("The limit is holding the charger."),rgb:"var(--ds-warn)"}:{}));
       el.sheet.classList.add("show");
     } else if (this._diagSheet) {
       el.box.className = "box wide dg";
@@ -5441,6 +5631,7 @@ class DeepalS05Card extends HTMLElement {
       el.sheet.classList.add("show");
     } else if (this._stSheet) {
       if (this._stSheet === "__maintenance") { el.box.className = "box wide ms-sheet"; maintenanceSheetPaint(el.box, this._maintenance(), { fmtNum: (n, d) => this._fmtNum(n, d), fmtLong: (iso) => haDateOnly(iso, this._hass, true), U: this._units(), admin: !!(this._rawHass || this._hass)?.user?.is_admin }, (html) => this._boxHtml(html)); }
+      else if (this._stSheet === "__power") this._power().render(el.box, this._id("sensor.power_status"));
       else this._stats().render(el.box, this._stSheet); /* sensor statistics: same popup style as the other sheets */
       el.sheet.classList.add("show");
     } else {
@@ -5450,7 +5641,7 @@ class DeepalS05Card extends HTMLElement {
     el.box.setAttribute("role", upper === "_confirm" ? "alertdialog" : "dialog");
     if (upper === "_confirm" && !this._confirm.expired) el.box.setAttribute("aria-describedby", "askq"); else el.box.removeAttribute("aria-describedby");
     el.vbox.inert = !!upper; /* only the top window takes focus and keys */
-    el.box.setAttribute("aria-label", this._numSheet ? T("Choose value") : this._stSheet ? T("Statistics") : this._confirm ? (CONFIRM_TEXT[this._confirm.key] || ["Confirm"])[0] : this._diagSheet ? "Diagnostics" : this._lockSheet ? "Doors" : this._enSheet ? "Energy" : this._nfSheet ? "Notifications" : this._depSheet ? T("Departure") : this._planSheet ? "Charge plan" : this._tripOne ? T("Trip") : this._tripSheet ? T("Map and trips") : "Deepal Companion");
+    el.box.setAttribute("aria-label", this._confirm ? (CONFIRM_TEXT[this._confirm.key] ? T(this._askText(this._confirm.key)) : T("Confirm")) : this._numSheet ? T("Choose value") : this._stSheet === "__power" ? T("Power") : this._stSheet ? T("Statistics") : this._diagSheet ? "Diagnostics" : this._lockSheet ? "Doors" : this._enSheet ? "Energy" : this._nfSheet ? "Notifications" : this._depSheet ? T("Departure") : this._planSheet ? "Charge plan" : this._tripOne ? T("Trip") : this._tripSheet ? T("Map & Trips") : "Deepal Companion");
     this._focusSync();
   }
 
@@ -5495,6 +5686,12 @@ class DeepalS05Card extends HTMLElement {
     return this._statsPart = new CompanionStats({ hass: () => this._hass, rawHass: () => this._rawHass, config: () => this._c, entity: (id) => this._eobj(id),
       entityId: (key) => this._id(key), fmtNum: (v, d) => this._fmtNum(v, d), batteryKwh: () => this._battKwh(), more: (id) => { this._closeSheet(); return this._act({ action: "more-info" }, id); } });
   }
+  /* Power window: owned by CompanionPower (source/companion-power.js). It is a sheet of its own kind of _stSheet ("__power"). */
+  _power() {
+    if (Object.hasOwn(this, "_powerPart") && this._powerPart) return this._powerPart;
+    return this._powerPart = new CompanionPower({ hass: () => this._hass, rawHass: () => this._rawHass, entity: (id) => this._eobj(id), more: (id) => { this._closeSheet(); return this._act({ action: "more-info" }, id); } });
+  }
+  _powerTile(t) { return t.classList.contains("tile") && !!t.dataset.ent && t.dataset.ent === this._id("sensor.power_status"); }
   _statable(id) { return statsAvailable(id, id && this._eobj(id)); }
   /* Charging Costs, Charge Assignment Prompt and Refuelling strip: each owns its state in its own module (companion-charge-cost.js,
      companion-charge-prompt.js, companion-refuel.js); the card passes only these explicit dependencies. Backend prompts stay in the bridge (_compChargePrompt, _compRefuelPrompt). */
@@ -5542,13 +5739,14 @@ class DeepalS05Card extends HTMLElement {
     if (t.classList.contains("total") && !t.dataset.tap && !this._cfgOf(t, "tap")) { this._noClickUntil = Date.now() + 500; this._stSheet = "__range"; return this._force(); } /* the big range number opens its own window */
     const pick = !!custom && !custom.tap_action && NUMBER_ID.test(custom.entity); /* number chips choose a value unless another action was saved */
     if (!pick && !t.dataset.tap && !custom?.tap_action && t.classList.contains("tile") && this._statable(t.dataset.ent)) { this._noClickUntil = Date.now() + 500; this._stSheet = t.dataset.ent; return this._force(); }
+    if (!custom && !t.dataset.tap && this._powerTile(t)) { this._noClickUntil = Date.now() + 500; this._stSheet = "__power"; return this._force(); }
     this._act(this._cfgOf(t, "tap") || custom?.tap_action || { action: pick ? "choose-value" : "more-info" }, t.dataset.ent);
   }
   _hold(t) {
     if((this._c.info_custom||[]).some(x=>x.entity===t.dataset.ent))return this._act({action:"more-info"},t.dataset.ent);
     const a = this._cfgOf(t, "hold");
     if (a) return this._act(a, t.dataset.ent);
-    if (t.classList.contains("tile") && this._statable(t.dataset.ent)) return this._act({ action: "more-info" }, t.dataset.ent); /* long press keeps the Home Assistant details window */
+    if (this._powerTile(t) || (t.classList.contains("tile") && this._statable(t.dataset.ent))) return this._act({ action: "more-info" }, t.dataset.ent); /* long press keeps the Home Assistant details window */
     this._tap(t);
   }
   _act(cfg, ent) {
@@ -5582,7 +5780,8 @@ class DeepalS05Card extends HTMLElement {
     const s = this._numSheet, m = this._numModel(), item = (this._c.info_custom || []).find((x) => x.entity === s.id);
     const title = item?.label || m.o?.attributes?.friendly_name || s.id, dis = m.off ? " disabled" : "", ranged = Number.isFinite(m.min) && Number.isFinite(m.max);
     const key = [s.id, title, m.o?.state, m.min, m.max, m.step, m.unit, m.list.join(","), T("Set")].join("|");
-    if (box.querySelector("[data-num-root]")?.dataset.numRoot === key) return; /* an unchanged picker is not redrawn under the finger */
+    if (this._numShown === s && box.querySelector("[data-num-root]")?.dataset.numRoot === key) return; /* an unchanged picker is not redrawn under the finger; a new opening always is, without the value left from the last time */
+    this._numShown = s;
     box.className = "box confirm lk";
     const body = m.list.length
       ? `<div class="nvgrid">${m.list.map((v) => `<button type="button" data-num-v="${v}" class="${v === m.cur ? "on" : ""}" aria-pressed="${v === m.cur}"${dis}>${esc(m.fmt(v))}</button>`).join("")}</div>`
@@ -5618,7 +5817,7 @@ class DeepalS05Card extends HTMLElement {
       if (next) { img.dataset.i = String(n); img.src = next; } else img.style.visibility = "hidden";
     });
   }
-  /* temperature wheel and quick preconditioning: CompanionClimate (source/companion-climate.js) */
+  /* climate window: CompanionClimate (source/companion-climate.js) */
   _pqSync(root) { this._climate.quickSync(root); }
   /* state of the heating/ventilation buttons (and of the layers when we show the seats) */
   _seatSync(root, layers) {
@@ -5637,7 +5836,7 @@ class DeepalS05Card extends HTMLElement {
     const el = this._el, c = this._c, view = this._view === "seats" || this._view === "climate" ? this._view : "iso";
     el.vsheet.classList.toggle("show", this._vsheetOpen());
     this.shadowRoot.getElementById("vtitle").textContent = view === "iso" ? T("Car View") : view === "climate" ? T("Climate") : T("Seats & steering wheel");
-    if (!this._vsheetOpen()) { this._climate.pkIdx = -1; this._lastV = undefined; return; }
+    if (!this._vsheetOpen()) { this._lastV = undefined; return; }
     el.vtabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.vv === view));
     el.vgi.classList.toggle("off", view !== "iso"); el.vgc.classList.toggle("off", view !== "climate"); el.vgs.classList.toggle("off", view !== "seats");
     /* transition effect: only the tab selection slides; the content changes plainly (soft fade) */
@@ -5649,7 +5848,6 @@ class DeepalS05Card extends HTMLElement {
       }
       this._lastV = view;
     }
-    if (view !== "climate") this._climate.pkIdx = -1;
     if (view === "iso") {
       this._isoRender(v);
     } else if (view === "seats") {
@@ -5661,16 +5859,15 @@ class DeepalS05Card extends HTMLElement {
       if (im.dataset.key !== k) { im.dataset.key = k; im.dataset.i = "0"; im.style.visibility = ""; im.src = this._heroSrc(k, 0); }
       el.dash.classList.toggle("air", on);
       const fan = parseFloat(this._s("sensor.climate_fan_level"));
-      this._airTone(this._tpend ?? parseFloat((this._tgt() || {}).state));
+      this._airTone(this._climate.shown());
       el.dash.querySelector(".air").style.setProperty("--sp", String(Number.isFinite(fan) ? Math.min(1.9, Math.max(0.7, 0.65 + fan * 0.16)) : 1));
-      const inside = this._n("sensor.inside_temperature"), fanTxt = this._s("sensor.climate_fan_level"), pend = !!this._pending.climate;
+      this._climate.airSync(on);
+      const inside = this._n("sensor.inside_temperature"), fanTxt = this._s("sensor.climate_fan_level");
       el.dov.innerHTML = `<div class="dscr"><div class="dbig">${inside === null ? "--" : this._fmtNum(inside, 1)}<small>${esc(this._unit("sensor.inside_temperature") || "°C")}</small></div>
-        <div class="dst ${on ? "on" : ""}"><i></i>${esc(T(on ? "On" : "Off"))}</div></div>
-        <button class="act dpw ${on ? "on" : ""} ${pend ? "pending" : ""}" data-id="climate" aria-label="${esc(on ? T("Climate off") : T("Climate on"))}">${ico("power")}${pend ? ringHtml() : ""}</button>${this._hass && this._hass.companionRequest ? `<button class="act dpc" data-precondition aria-label="${esc(T("Preconditioning"))}">${ico("precond")}<span>${esc(T("Preconditioning"))}</span></button>` : ""}`;
-      el.vtctl.innerHTML = "";
+        <div class="dst ${on ? "on" : ""}"><i></i>${esc(T(on ? "On" : "Off"))}</div></div>`;
       const no = this._tgt();
       el.pk.hidden = !no;
-      if (no) this._climate.wheelSync(no);
+      if (no) this._climate.fieldSync(no);
     }
   }
 }
@@ -5692,7 +5889,7 @@ function loadEnergy() {
     const bad = () => { _enP = null; res(false); };
     if (Eg() && Eg().init) return ok();
     const sc = document.createElement("script");
-    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261226-15`; sc.async = true; sc.onload = ok; sc.onerror = bad;
+    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261229-23`; sc.async = true; sc.onload = ok; sc.onerror = bad;
     document.head.appendChild(sc);
   }));
 }
@@ -5700,26 +5897,44 @@ function loadEnergy() {
 /* Settings window (DeepalS05Settings, SETTINGS_TAG) and the card editor. Moved verbatim from card.js; the build
  * inserts this file where the classes stood, before the bridge modules that extend them. Configuration, defaults, keys
  * and persistence stay with their owners in card.js and the bridge. */
+/* The three colour sections: the shared palette, the limits that must stay in rising order, and the notifications that pick a palette colour. */
+const COLOUR_LEVELS = [["red", "Red"], ["orange", "Orange"], ["yellow", "Yellow"], ["green", "Green"]];
+const COLOUR_LIMITS = { air: ["air_t1", "air_t2"], bat: ["bat_t1", "bat_t2", "bat_t3"], fuel: ["fuel_t1", "fuel_t2", "fuel_t3"] };
+const COLOUR_NOTES = [["notify_alert_level", "Left open or unlocked", "unlock"], ["notify_ok_level", "Closed and locked", "lock"], ["notify_climate_level", "Climate", "fan"], ["notify_charge_level", "Charging", "bolt"]];
+const COLOUR_KEYS = new Set(["air_c1", "air_c2", "air_c3", ...COLOUR_LEVELS.map((x) => "lvl_" + x[0]), ...Object.values(COLOUR_LIMITS).flat(), ...COLOUR_NOTES.map((x) => x[0])]);
+/* The header of every section: [icon, what it is for (shown instead of the count), the same without a fuel tank]. A new section gets its icon here. */
+const TIRE_RANGE = [0.5, 6]; /* bar: what a limit of your own may be */
+const SEC_HEAD = {
+  "Card design": ["sliders"], "Sections": ["rows"], "On the image": ["image"], "Top-right buttons": ["corner"], "Control buttons": ["power"], "Button style": ["switch"], "Info": ["info"], "Map & Trips": ["pin"],
+  "Style": ["palette"], "Car image and Car View": ["car"], "Messages": ["chat"],
+  "Climate": ["thermo"], "Button behaviour": ["timer"],
+  "Charging on the card": ["plug"], "Energy tile": ["bolt"],
+  "Vehicle setup": ["carside"], "Tyres": ["tyregauge"],
+  "Card": ["sliders"], "App settings": ["sliders"], "Vehicle data": ["gauge"], "Refuelling": ["fuel"], "Entity mapping": ["pulse"], "Size and margins": ["expand"], "Charging records": ["plan"],
+  "Airflow colours": ["fan", "Climate temperature ranges"], "Level colours": ["battery", "Battery and fuel thresholds", "Battery thresholds"], "Notification colours": ["chat", "Live notification appearance"],
+};
 class DeepalS05Settings extends HTMLElement {
   connectedCallback() { I18N.watch(this.shadowRoot); }
-  disconnectedCallback() { this._tro?.disconnect(); this._tro = null; clearTimeout(this._hlTimer); }
+  disconnectedCallback() { this._tro?.disconnect(); this._tro = null; clearTimeout(this._hlTimer); this._revealEnd?.(); }
   constructor() {
     super();
-    this.attachShadow({ mode: "open" }); I18N.watch(this.shadowRoot);
-    this.mode = "card"; this.tab = "layout"; this._form = { entity: "", label: "", icon: "info", mkey: "", ment: "", mdi: "", tap: "", target: "", path: "", values: "", confirm:false }; this._disc = null;
+    this.attachShadow({ mode: "open" }); I18N.watch(this.shadowRoot); UI.slide(this.shadowRoot);
+    this.mode = "card"; this.tab = "layout"; this._form = { entity: "", label: "", icon: "info", mkey: "", ment: "", mdi: "", tap: "", target: "", path: "", values: "", confirm:false };
     this._sig = null; this._note = "";
   }
   set hass(h) { this._hass = h; }
   set cfg(c) {
     const s = JSON.stringify(c);
     if (s === this._sig) return;
-    this._sig = s; this._cfg = c; this._render();
+    const old = this._cfg; this._sig = s; this._cfg = c;
+    if (this._coloursOnly(old, c)) this._syncColours(); else this._render();
   }
   get cfg() { return this._cfg; }
   /* readOnly: a user who cannot change the shared card profile (the backend allows config_patch to administrators only) sees the settings but never sends a change. */
   _emit(p) {
     if (this.readOnly) return;
     if ("buttons" in p !== "buttons_hidden" in p) p = { buttons: [...this._cfg.buttons], buttons_hidden: [...this._cfg.buttons_hidden], ...p }; /* saved together: the list says which buttons it knows (OPTIONAL_BUTTONS) */
+    if (this._cfg?.location_mode === "hero" && ("location_mode" in p || "location_hero" in p)) p = { location_mode: "popup", ...p, location_hero: "location_hero" in p ? !locHero(this._cfg) : locHero(this._cfg) }; /* the retired Hero map becomes its two parts */
     this.onPatch && this.onPatch(p); }
   _setTab(t) { this._tabRequest=(this._tabRequest||0)+1;this._tabLoading=false;this.tab=t;this.onTab&&this.onTab(t);this._render(); }
   async _navigateTab(t){
@@ -5740,6 +5955,7 @@ class DeepalS05Settings extends HTMLElement {
     return out;
   }
   _keepScroll(draw, loading) {
+    if (this._revealed && !loading) { const target = this._revealed; this._savedTops = null; draw(); this.reveal(target); return; } /* late data redrew the page on the way to a setting: go on to it */
     const saved = this._savedTops && this._savedTops.length ? this._savedTops : this._scrollers().map((el) => [el, el.scrollTop]);
     this._savedTops = loading ? saved : null;
     draw();
@@ -5774,7 +5990,7 @@ class DeepalS05Settings extends HTMLElement {
     }).join("")}${sec && !items.includes("hero") ? statusTile() : ""}</div>`;
   }
   _sel(name, val, opts) { return `<select data-set="${name}">${opts.map(([v, l]) => `<option value="${v}" ${String(v) === String(val) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`; }
-  _num(name, val, step = "0.1") { const fallback=DEFAULTS[name],fuel=name==='fuel_max',k=fuel?this._carUnits().k:1,hint=fuel?Math.round(940*k):fallback??0;if(k!==1&&Number(val)>0)val=Math.round(Number(val)*k);return `<input type="number" step="${step}" data-set="${name}" data-num data-default="${esc(fallback??0)}" placeholder="${esc(hint)}" value="${val===fallback?"":esc(val)}">`; }
+  _num(name, val, step = "0.1", attrs = "") { const fallback=DEFAULTS[name],fuel=name==='fuel_max',k=fuel?this._carUnits().k:1,hint=fuel?Math.round(940*k):fallback??0;if(k!==1&&Number(val)>0)val=Math.round(Number(val)*k);return `<input type="number" step="${step}" data-set="${name}" data-num data-default="${esc(fallback??0)}" placeholder="${esc(hint)}" value="${val===fallback?"":esc(val)}"${COLOUR_KEYS.has(name) ? "" : this._range(name)}${attrs}>`; }
   /* the full-tank range is kept in km and typed in the unit of the petrol-range sensor */
   _carUnits() { return haUnits(this._hass, this._hass?.states?.[resolveId(this._hass, this._cfg || {}, "sensor.total_odometer")]?.attributes?.unit_of_measurement); }
   _iconPick() {
@@ -5807,12 +6023,6 @@ class DeepalS05Settings extends HTMLElement {
       ${this._tapFields()}
       <button class="btn sm" data-add="${kind}">${ico("plus")} Add</button></div>`;
   }
-  _discHtml(c) {
-    const ign = (c.diag_ignore || []).length, list = this._disc;
-    const rows = list ? (list.length ? `<div class="list">${list.map((f) => `<div class="row">${icoBadge(f.icon)}<span>${esc(f.label)}<small>${esc(f.entity)}</small></span></div>`).join("")}</div>
-` : `<p class="hint">✓ ${esc(T("No new sensors found."))}</p>`) : "";
-    return `<div id="sensors-disc"><div class="btnrow"><button class="btn sm" data-discover>${ico("refresh")} ${esc(T("Search for new sensors"))}</button>${ign ? `<button class="btn sm" data-dreset>${esc(T("Show the ones I ignored again"))} (${ign})</button>` : ""}</div>${rows}</div>`;
-  }
   _customRows(arr, kind) {
     return arr.length?'<div class="list">'+arr.map((x,i)=>`<div class="row custom-entity" data-dk="${kind}"><div class="custom-entity-header"><i class="grip" aria-hidden="true" title="${T('Drag to reorder')}"></i>${ico(x.icon||'info')}<div class="custom-entity-title"><strong>${esc(x.label||x.entity)}</strong><small>${esc(x.entity)}</small></div><button class="mv" data-mv="${kind}|${i}|-1" ${i===0?'disabled':''} aria-label="Up">${ico('up')}</button><button class="mv" data-mv="${kind}|${i}|1" ${i===arr.length-1?'disabled':''} aria-label="Down">${ico('down')}</button><button class="mv" data-del="${kind}|${i}" aria-label="Delete">${ico('trash')}</button></div>${this._tapFields(kind,i,x)}</div>`).join('')+'</div>':'';
   }
@@ -5842,22 +6052,102 @@ class DeepalS05Settings extends HTMLElement {
       ${this._orderList(TOP_BTN_IDS, c.top_buttons, c.top_buttons_hidden, (i) => TOP_BTN_LABELS[i], "top")}
       <h4>Control buttons</h4>
       <p class="hint">Order and visibility of the control buttons.</p>
-      ${this._orderList(BUTTON_IDS, c.buttons, c.buttons_hidden, (i) => BUTTON_LABELS[i], "btn", c.location_on ? [] : ["location"], "Enable Map and trips")}
+      ${this._orderList(BUTTON_IDS, c.buttons, c.buttons_hidden, (i) => BUTTON_LABELS[i], "btn", c.location_on ? [] : ["location"], "Enable Map & Trips")}
       <h4>Button style</h4>
       <label class="field inline">Layout ${this._sel("button_layout", c.button_layout, [["split", "Main buttons + “More”"], ["image", "Main buttons + “More” on the image"], ["imageall", "All buttons in “More” on the image"], ["swipe", "Swipe pages"], ["grid", "Rows (5 per row)"]])}</label>
       <label class="field inline">Labels ${this._sel("button_labels", c.button_labels, [["none", "No labels"], ["status", "Status only"], ["title", "Title only"], ["both", "Title + status (2 lines)"]])}</label>
       ${c.button_layout === "image" || c.button_layout === "swipe" ? this._opt(c.button_layout === "swipe" ? "Buttons per page" : "Main buttons", this._seg("button_primary", String(c.button_primary || 4), [["3", "3"], ["4", "4"], ["5", "5"]]), c.button_layout === "swipe" ? "Swipe left for the next buttons." : "The first buttons in the list go in the main row, the rest under “More”.") : ""}${c.button_layout === "split" || !c.button_layout ? `${this._opt("Main buttons", this._seg("button_primary", String(c.button_primary || 4), [["3", "3"], ["4", "4"], ["5", "5"]]), "The first buttons in the list go in the main row, the rest under “More”.")}${this._opt("The rest", this._seg("buttons_more", c.buttons_more || "collapse", [["collapse", "Hidden"], ["show", "Always visible"]]))}` : ""}
       ${this._opt("Size", this._seg("button_size", c.button_size, [["s", "Small"], ["m", "Medium"], ["l", "Large"]]))}
       ${this._infoHtml(c)}
-      <h4>Map and trips</h4>
-      <p class="hint">${esc(T("Native Home Assistant map — no API key or subscription needed."))}</p>
-      ${this._tg("location_on", !!c.location_on, esc(T("Enable Map and trips")), esc(T("Off: nothing is added to the card. Map and trips in Sections only shows or hides its place on the card; it never turns the feature on.")))}
-      ${c.location_on && (c.hidden || []).includes("location") ? `<p class="hint">${esc(T("Map and trips is hidden in Sections above. The feature stays on, also in the Control Center."))}</p>` : ""}
-      ${c.location_on ? `<label class="field">${esc(T("Location entity"))}<input type="text" ${ENTITY_FIELD_ATTRS} data-set="location_entity" data-text value="${esc(c.location_entity || "")}" placeholder="${esc(locEntity(this._hass, c) || T("Automatic"))}"></label>
-      <p class="hint">${esc(T("Empty = automatic discovery of the vehicle's own tracker. A tracker that is unknown or unavailable today can still be chosen."))}</p>
-      ${this._opt(T("Display mode"), this._seg("location_mode", locMode(c), [["embed", T("Embedded")], ["expand", T("Expandable")], ["popup", T("Popup")], ["hero", T("Hero map")], ["trips", T("Summary")]]), T("Embedded: a compact ambient map. Expandable: a compact location strip. Popup: a Quick Action that opens the window. Hero map: a button in the vehicle image switches it between the vehicle and the map.") + " " + T("Summary: where the car is, since when, and the trips of the day, also for a car without a position."))}
-      ${locMode(c) === "trips" ? "" : this._tg("location_hide", c.location_hide === true, esc(T("Hide when the location is unavailable")), esc(T("On: no empty place and no map. Off: a short note stays.")))}
-      ${locMode(c) === "popup" ? `<p class="hint">${esc(T("The Map and trips button follows Control buttons above."))}</p>` : ""}` : ""}`;
+      <h4>Map & Trips</h4>
+      ${this._help(this._tg("location_on", !!c.location_on, esc(T("Enable Map & Trips"))), T("Enables Map & Trips. The Sections settings only control its visibility on the card.") + " " + T("Uses Home Assistant's own map: no API key or subscription needed."))}
+      ${c.location_on && (c.hidden || []).includes("location") ? `<p class="hint">${esc(T("Map & Trips is hidden in Sections above. The feature stays on, also in the Control Center."))}</p>` : ""}
+      ${c.location_on ? `${this._trackerHtml(c)}${(c.location_entity && !locTracker(this._hass, c.location_entity)) ? `<p class="hint bad" role="alert">${esc(T("Only a GPS tracker (device_tracker) can be used here."))}</p>` : ""}
+      ${this._phonePositionHtml(c)}
+      <h5>${esc(T("Display"))}</h5>
+      <div class="opt"><div class="ol">${esc(T("Display mode"))}</div>${this._seg("location_mode", locMode(c), [["expand", T("Expandable")], ["popup", T("Popup")], ["trips", T("Summary")]])}<small class="od">${esc(T({ expand: "Compact location strip with expandable details.", popup: "Opens Map & Trips in a separate window, from its button in Control buttons.", trips: "Location, parked duration and daily trips." }[locMode(c)]))}</small></div>
+      ${this._help(this._tg("location_hero", locHero(c), esc(T("Map button on vehicle image"))), T("Switches the picture between the car and the map, with any display mode."))}
+      ${this._help(this._tg("location_hide", c.location_hide === true, esc(T("Hide unavailable location"))), T("On: without a position, the display on the card and both map buttons are hidden. Off: they stay, and the Summary still shows the trips."))}
+` : ""}`;
+  }
+  /* The trackers by name, the car's own first. The position kept from the phone is not a choice: it is used by itself. */
+  _trackerHtml(c) {
+    const hass = this._hass, reg = hass?.entities || {};
+    const chosen = (c.location_entity && phoneInUse(hass, c)) || c.location_entity || ""; // one phone for the car, shown in every profile
+    const name = (id) => hass?.states?.[id]?.attributes?.friendly_name || id;
+    const other = (id) => (reg[id]?.platform === "deepal" ? 0 : 1);
+    const ids = Object.keys(hass?.states || {}).filter((id) => locOffered(hass, id))
+      .sort((a, b) => other(a) - other(b) || name(a).localeCompare(name(b)));
+    if (chosen && !ids.includes(chosen)) ids.push(chosen);
+    const auto = locEntityAuto(hass, c);
+    const field = `<label class="field" data-ha-name>${esc(T("Vehicle location"))}<select data-set="location_entity" data-text><option value="">${esc(T("Automatic"))}${auto ? " · " + esc(name(auto)) : ""}</option>${ids.map((id) => `<option value="${esc(id)}" ${id === chosen ? "selected" : ""}>${esc(name(id))}</option>`).join("")}</select></label>`;
+    return this._help(`<h5>${esc(T("Location source"))}</h5>`, T("Automatic uses the vehicle's position first, and the configured phone as a fallback while the vehicle gives none."), field);
+  }
+  /* The phone that gives the car's position (phone_position.py): with Automatic it is chosen here, otherwise in Location
+   * entity. Only its own sensors that can tell it is in the car are offered. The car's own tracker, or another GPS
+   * unit, needs no phone and shows nothing here. data-ha-name: names from Home
+   * Assistant and finished sentences, which the word-by-word translation must leave alone. */
+  _phonePositionHtml(c) {
+    const hass = this._hass, phone = phoneInUse(hass, c);
+    const automatic = !c.location_entity, named = (id) => hass?.states?.[id]?.attributes?.friendly_name || id;
+    const phones = automatic ? [...new Set([phone, ...Object.keys(hass?.states || {}).filter((id) => locOffered(hass, id) && locPhone(hass, id))].filter(Boolean))]
+      .sort((a, b) => named(a).localeCompare(named(b))) : [];
+    const head = phone || phones.length ? this._help(`<h5>${esc(T(automatic ? "Phone fallback" : "Phone position"))}</h5>`, (automatic ? T("Used while the vehicle location is unavailable.") + " " : "") + T("The device gives the position while its sensor shows the connected state. The last parked location is kept.")) : "";
+    const device = phones.length ? `<label class="field" data-ha-name>${esc(T("Device"))}<select data-set="phone_tracker" data-text><option value="">${esc(T("No device"))}</option>${phones.map((id) => `<option value="${esc(id)}" ${id === phone ? "selected" : ""}>${esc(named(id))}</option>`).join("")}</select></label>` : "";
+    if (!phone) return head + device;
+    const sensor = c.phone_car_sensor || "";
+    this._loadPhoneIds(phone);
+    const found = phoneSensors(hass, phone, this._phoneIds?.uids);
+    const own = named(phone) + " ", short = (name) => (name.startsWith(own) && name.slice(own.length).trim()) || name;/* the phone is named right above */
+    const sensors = [...new Set([sensor, ...found].filter(Boolean))].map((id) => [id, short(named(id))]);
+    const select = (key, label, rows, none) => `<label class="field" data-ha-name>${esc(label)}<select data-set="${key}" data-text>${none ? `<option value="">${esc(none)}</option>` : ""}${rows.map(([v, l]) => `<option value="${esc(v)}" ${v === c[key] ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
+    const state = phoneState(hass, c), hint = (text) => `<p class="hint" data-ha-name>${esc(text)}</p>`;
+    return `${head}
+      <div class="pf">${device}${sensors.length ? select("phone_car_sensor", T("In-car detection sensor"), sensors, sensor ? "" : "—") : ""}${sensor ? select("phone_car_value", T("Connected state"), this._phoneValues(sensor).map((v) => [v, v === "on" ? T("On") : v]), c.phone_car_value ? "" : "—") : ""}</div>
+      ${!sensors.length ? hint(T("Switch on a sensor in the phone's app: Audio Output (iPhone), Android Auto or Bluetooth (Android).")) : state === "setup" ? hint(T("Finish the phone choice in the settings")) : state === "wait" && locRead(hass, c).status !== "ok" ? hint(T("Ready. The car appears on the map after the next drive.")) : ""}`;
+  }
+  /* Data that arrives late redraws the page, but not under an open list: the choice made in it would be lost. */
+  _renderLate() {
+    const menu = [...this.shadowRoot.querySelectorAll("deepal-companion-choice")].map((list) => list.menu).find((m) => m?.matches(":popover-open"));
+    const typed = this.shadowRoot.activeElement, busy = menu || (/^(SELECT|INPUT|TEXTAREA)$/.test(typed?.tagName) ? typed : null);
+    if (!busy) return this._render();
+    if (this._lateFor === busy) return;
+    this._lateFor = busy;
+    const kind = menu ? "toggle" : "blur", ended = (event) => {
+      if (menu && event.newState !== "closed") return; // the message of its own opening can still be on its way
+      busy.removeEventListener(kind, ended);
+      setTimeout(() => { if (this._lateFor === busy) this._lateFor = null; if (busy.isConnected && this.isConnected) this._renderLate(); });
+    };
+    busy.addEventListener(kind, ended);
+  }
+  /* The registry's own id of each sensor of this phone, asked once. It stays in this page only. */
+  _loadPhoneIds(phone) {
+    const hass = this._hass, reg = hass?.entities || {}, device = reg[phone]?.device_id;
+    if (!device || typeof hass.callWS !== "function") return Promise.resolve();
+    if (this._phoneIds?.device === device) return this._phoneIds.done;
+    const asked = this._phoneIds = { device, uids: {} };
+    const ids = Object.keys(reg).filter((id) => reg[id].device_id === device && /^(sensor|binary_sensor)\./.test(id));
+    asked.done = Promise.resolve(hass.callWS({ type: "config/entity_registry/get_entries", entity_ids: ids })).then((entries) => {
+      asked.uids = Object.fromEntries(Object.entries(entries || {}).filter(([, e]) => e?.unique_id).map(([id, e]) => [id, e.unique_id]));
+      if (this._phoneIds === asked && Object.keys(asked.uids).length) this._renderLate();
+    }).catch(() => {}); // without the registry the entity ids are read instead
+    return asked.done;
+  }
+  /* The values that can mean "in the car": the usual one, then what the sensor reports now and reported before. */
+  _phoneValues(id) {
+    const hass = this._hass;
+    if (this._reported?.id !== id && typeof hass?.callWS === "function") {
+      const asked = this._reported = { id, values: [] };
+      Promise.resolve(hass.callWS({ type: "history/history_during_period", start_time: new Date(Date.now() - 7 * 86400000).toISOString(),
+        entity_ids: [id], minimal_response: true, no_attributes: true, significant_changes_only: false })).then((result) => {
+        asked.values = ((result && result[id]) || []).map((row) => row.s).reverse();
+        if (this._reported === asked && asked.values.length) this._renderLate();
+      }).catch(() => {}); // without history the usual value and the current one are offered
+    }
+    const now = hass?.states?.[id]?.state, past = this._reported?.id === id ? this._reported.values : [];
+    const listed = Object.entries(hass?.states?.[id]?.attributes || {}).filter(([k, v]) => k !== "paired_devices" && Array.isArray(v)).flatMap(([, v]) => v); // e.g. connected Bluetooth devices
+    const can = [phoneCarDefault(phoneCarKind(id, this._phoneIds?.uids[id])), ...String(now || "").split(", "), ...listed, ...past].filter((v) => typeof v === "string" && v && !PHONE_NOT_CAR.test(v));
+    return [...new Set([this.cfg?.phone_car_value, ...can].filter(Boolean))].slice(0, 12);
   }
   _tiles(items) { return `<div class="tgrid">${items.map(([attr, k, l, on, ic]) => `<button class="tile ${on ? "on" : ""}" ${attr}="${esc(k)}" aria-pressed="${!!on}">${ic || ""}<span>${l}</span><i class="tk"></i></button>`).join("")}</div>`; }
   _tileWide(attr, k, l, sub, on, ic) { return `<button class="tile wide ${on ? "on" : ""}" ${attr}="${esc(k)}" aria-pressed="${!!on}">${ic || ""}<span><b>${l}</b><small>${sub}</small></span><i class="tk"></i></button>`; }
@@ -5905,8 +6195,10 @@ class DeepalS05Settings extends HTMLElement {
       ["dial", "Temperature ring", `<span class="pt en cl"><em class="et">Climate</em>${temp(true)}<span class="pr"><svg viewBox="0 0 240 240">${KIT.segments({ n: 40, bar: [12, 24], to: now, at: KIT.heat, mark: goal, run: { from: now, to: goal, at: KIT.heat } })}</svg><span class="cp on">${power}</span></span></span>`]
     ];
   }
-  _stp(name, val, step, unit) { const fb = DEFAULTS[name], cur = val == null ? fb : val; return `<div class="stp"><button class="mv" data-stp="${name}|-${step}" aria-label="−">${ico("minus")}</button><input type="number" step="${step}" data-set="${name}" data-num data-default="${esc(fb ?? 0)}" value="${esc(cur)}" aria-label="${esc(name)}"><b>${unit}</b><button class="mv" data-stp="${name}|${step}" aria-label="+">${ico("plus")}</button></div>`; }
-  _fitTiles() { /* phones (narrow settings): everything in one column. Wider: as many tiles as fit (max 5), never leaving a single tile alone on the last row; lists use two columns */
+  /* A number with − and +. `label` is the name of the row: the field and its two buttons are announced with it. */
+  _stp(name, val, step, unit, label) { const fb = DEFAULTS[name], cur = val == null ? fb : val, l = T(label); return `<div class="stp"><button class="mv" data-stp="${name}|-${step}" aria-label="${esc(T("Decrease {0}", l))}">${ico("minus")}</button><input type="number" step="${step}" data-set="${name}" data-num data-default="${esc(fb ?? 0)}" value="${esc(cur)}"${this._range(name)} aria-label="${esc(l)}"><b>${unit}</b><button class="mv" data-stp="${name}|${step}" aria-label="${esc(T("Increase {0}", l))}">${ico("plus")}</button></div>`; }
+  _range(name) { const r = NUM_RANGE[name]; return r ? ` min="${r[0]}" max="${r[1]}"` : ""; }
+  _fitTiles() { this._fitAxis(); /* phones (narrow settings): everything in one column. Wider: as many tiles as fit (max 5), never leaving a single tile alone on the last row; lists use two columns */
     const NARROW = 480, sr = this.shadowRoot;
     sr.querySelectorAll(".tgrid").forEach((g) => { const n = g.children.length, w = g.clientWidth; if (!w) return; if (w < NARROW) { g.style.setProperty("--c", 1); return; } const cmax = Math.max(2, Math.min(5, Math.floor((w + 8) / 108))); let c = cmax; for (let k = cmax; k >= 2; k--) if (n % k !== 1) { c = k; break; } g.style.setProperty("--c", Math.min(c, n)); });
     sr.querySelectorAll(".list.cols").forEach((g) => { if (g.clientWidth) g.style.setProperty("--lc", g.clientWidth < NARROW ? 1 : 2); });
@@ -5917,23 +6209,14 @@ class DeepalS05Settings extends HTMLElement {
     const conf = [["lock", "Lock"], ["unlock", "Unlock"], ["windows", "Open windows"], ["trunk", "Open trunk"], ["climate", "Climate"], ["flash", "Lights"], ["honk", "Horn"], ["find", "Locate"], ["refresh", "Refresh data"]];
     return `<h4>Climate</h4>
       ${this._opt("Climate tile", this._pick("climate_ui", c.climate_ui === "circle" || c.climate_ui === "dial" ? c.climate_ui : "steps", this._climatePreviews()), "Target with − / +: shows and adjusts the target temperature. Large circle: the classic tile with a big on/off button. Temperature ring: the inside temperature on a ring from cool to warm, with the on/off button in the middle.")}
-      ${this._opt("Temperature selector", this._seg("target_style", c.target_style === "bar" ? "bar" : "wheel", [["wheel", "Wheel"], ["bar", "Bar"]]), "How to set the temperature on the Climate page: a wheel or a slider.")}
       <h4>Climate on-mode</h4>
       <label class="field">Climate on-mode<input type="text" data-set="climate_on_mode" data-text value="${esc(c.climate_on_mode || "")}" placeholder="auto"></label>
       <h4>Waiting effect</h4>
-      ${this._opt("While a button waits for the car", this._pick("pending_fx", ["arc", "pulse", "neon"].includes(c.pending_fx) ? c.pending_fx : "arc", [["arc", "Spinning arc", '<span class="pfxd arc"></span>'], ["pulse", "Soft pulse", '<span class="pfxd pulse"></span>'], ["neon", "Neon ring", '<span class="pfxd neon"></span>']]), "Shown around a control button until the car confirms, with Sending…, Car waking up or Confirming… below.")}
+      ${this._opt("While a button waits for the car", this._pick("pending_fx", ["arc", "pulse", "neon"].includes(c.pending_fx) ? c.pending_fx : "arc", [["arc", "Spinning arc", '<span class="pfxd arc"></span>'], ["pulse", "Soft pulse", '<span class="pfxd pulse"></span>'], ["neon", "Neon ring", '<span class="pfxd neon"></span>']]), "Shown around a control button until the car confirms, with Sending…, Waking or Confirming… below.")}
       <h4>Ask for confirmation</h4>
       ${this._tiles(conf.map(([k, l]) => ["data-conf", k, l, c.confirm.includes(k), ico("shield")]))}
-      ${this._tileWide("data-tgl", "confirm_temp", "Confirm temperature change while the climate is off", "Changing the temperature turns the climate on; this prevents doing it by accident.", c.confirm_temp !== false, ico("thermo"))}
+      ${this._tileWide("data-tgl", "confirm_temp", "Confirm temperature change while the climate is off", "The − and + of the Climate tile turn the climate on; this asks first.", c.confirm_temp !== false, ico("thermo"))}
 `;
-  }
-  _tabDiag(c) {
-    const selIds = Array.isArray(c.diag) ? c.diag : DIAG.map((d) => d[0]);
-    const has = (k) => this._hass?.states?.[resolveId(this._hass, c, k)];
-    const dRows = this._tiles(DIAG.filter((d) => has(d[0])).map((d) => ["data-diag", d[0], esc(d[1]), selIds.includes(d[0]), icoBadge(d[2])]));
-    return `<h4>Diagnostics</h4>
-      ${dRows}
-      <div class="btnrow"><button class="btn sm" data-dall="0">None</button><button class="btn sm" data-dall="1">All</button></div>`;
   }
   _cardPageSection() {
     const on = this._cardPageSidebar === true, admin = !!this._hass?.user?.is_admin;
@@ -6035,7 +6318,7 @@ class DeepalS05Settings extends HTMLElement {
       ${(() => { const e = effPrefix(this._hass, c); return e !== c.prefix ? `<p class="hint">${T("Prefix {0} not found; using {1} automatically. Edit the field to save it.", `<code>${esc(c.prefix)}</code>`, `<code>${esc(e)}</code>`)}</p>` : ""; })()}
       ${this._opt("Vehicle type", this._seg("powertrain", c.powertrain || "auto", [["auto", "Automatic"], ["phev", "Plug-in hybrid"], ["ev", "Electric"]]), "“Automatic” detects the type from the fuel sensors.")}
       ${this._opt("Drivetrain", this._seg("drive", c.drive || "2wd", [["2wd", "Two-wheel drive"], ["awd", "Four-wheel drive (AWD)"]]), "Used by the maintenance schedule: the front gear oil of an AWD electric car.")}
-      ${this._orow("Battery capacity (kWh)", `<input type="number" step="0.1" data-set="battery_kwh" data-num value="${Number(c.battery_kwh) > 0 ? esc(c.battery_kwh) : ""}" placeholder="${autoKwh(this._hass, c)}">`, T("Automatic: 18.4 kWh (plug-in hybrid) or 68.8 kWh (electric). Enter a value only to change it."))}
+      ${this._orow("Battery capacity (kWh)", `<input type="number" step="0.1" data-set="battery_kwh" data-num min="0" max="500" value="${Number(c.battery_kwh) > 0 ? esc(c.battery_kwh) : ""}" placeholder="${autoKwh(this._hass, c)}">`, T("Automatic: 18.4 kWh (plug-in hybrid) or 68.8 kWh (electric). Enter a value only to change it."))}
       <div class="cvrow"><div class="cvbox"><span>Car colour</span><div class="swd" role="radiogroup" title="${esc(T("Used by the Car View image (vehicle popup and, if you choose it, the hero)."))}">${CAR_COLORS.map(([k, n, hex]) => `<button data-sset="car_color|${k}" class="${k === cc ? "on" : ""}" style="background:${hex}" title="${esc(T(n))}" aria-label="${esc(T(n))}"></button>`).join("")}</div></div>
         <label class="cvbox"><span>Wheels (Car View)</span>${this._sel("iso_wheels", ["cover", "open", "pro"].includes(c.iso_wheels) ? c.iso_wheels : "cover", [["cover", "20″ with covers"], ["open", "20″ without covers"], ["pro", "18″ Pro"]])}</label></div>
       ${this._tabTank(c)}
@@ -6043,11 +6326,7 @@ class DeepalS05Settings extends HTMLElement {
       <p class="hint">${T("Photos load from the {0} folder next to the card. Set another folder or file per photo and check that it exists.", "<code>images/car/</code>")}</p>
       <label class="field">Hero photos folder (empty = automatic)<input type="text" data-set="image_path" data-text value="${esc(c.image_path || "")}" placeholder="${esc(SCRIPT_BASE)}images/car/"></label>
       <div class="list">${Object.keys(ALL_FILES).map((k) => `<div class="chk"><span class="th" data-probe-hero="${k}"></span><div class="grow"><div>${esc(HERO_LABELS[k])}</div><input type="text" data-img="${k}" value="${esc(c.images[k] || "")}" placeholder="${esc(ALL_FILES[k])}"></div><span class="st" data-st-hero="${k}">…</span></div>`).join("")}</div>
-      ${this._tabDiag(c)}
       ${this._tabTires(c)}
-      <h4>New sensors</h4>
-      <p class="hint">${T("When the integration adds new warnings, the card can find them and add them to diagnostics.")}</p>
-      ${this._discHtml(c)}
       <h4>${esc(I18N.t("Entity mapping", []))}</h4>
       ${missing.length ? `<p class="hint">${esc(I18N.t("Some sensors were not found. Choose them below if your car has them.", []))}</p>` : ents.length ? "" : `<p class="hint">${esc(I18N.t("All sensors found automatically.", []))}</p>`}
       ${ents.length ? `<p class="hint">${esc(I18N.t("Your saved choices. Remove one to go back to automatic.", []))}</p><div class="list">${ents.map(([k, v]) => `<div class="row"><span data-ha-name>${esc(this._entityRoleName(k,c))}<small>${esc(v)}</small>${stale(v) ? `<small data-ent-stale>${esc(I18N.t("Saved entity not found. The automatic one is used instead.", []))}</small>` : ""}</span><button class="mv" data-delent="${esc(k)}" aria-label="${esc(I18N.t("Remove {0} override", [this._entityRoleName(k,c)]))}">${ico("trash")}</button></div>`).join("")}</div>` : ""}
@@ -6088,6 +6367,8 @@ class DeepalS05Settings extends HTMLElement {
       <h4>Car View</h4>
       ${this._opt("View (Car View)", this._seg("hero_view", c.hero_view === "top" ? "top" : "iso", [["iso", "3/4"], ["top", "Top"]]), "The view the card opens with. The top-right button switches it on that device only. While charging, the 3/4 view shows the cable.")}
       ${this._opt("Background (Car View)", this._sel("hero_sky", ["auto", "neon", "neon-day", "neon-afternoon", "neon-night", "morning", "afternoon", "evening", "night"].includes(c.hero_sky) ? c.hero_sky : "off", [["off", "Black"], ["auto", "Automatic (time of day)"], ["neon", "Neon city (automatic)"], ["neon-day", "Neon city · Day"], ["neon-afternoon", "Neon city · Afternoon"], ["neon-night", "Neon city · Night"], ["morning", "Morning"], ["afternoon", "Afternoon"], ["evening", "Evening"], ["night", "Night"]]), "Black: plain dark background. Automatic: sun and hills by day, moon and stars by night (from sun.sun or the device clock). Neon city: a coastal city photo with a neon glow under the car; automatic follows the sun, or pin Day, Afternoon or Night.")}
+      ${this._opt("Costume (Car View)", this._sel("car_costume", costumeChoice(c.car_costume), [["auto", "Automatic (by the calendar)"], ["none", "No costume"], ...COSTUMES]), "A holiday or seasonal look for the car. It shows from the side and from above, not while charging. It stays on while a door, a window, the hood or the trunk is open, and the Ghost's sheet lifts off it.")}
+      ${this._costumeCalendar(c)}
       ${this._opt("Car side (3/4 view)", this._seg("car_side", ["driver", "passenger"].includes(c.car_side) ? c.car_side : "auto", [["auto", "Auto"], ["driver", "Driver"], ["passenger", "Passenger"]]), "Which side of the car the 3/4 view shows. Auto: the passenger side while only passenger-side doors or windows are open. Driver / Passenger: always that side; the doors, windows and signals follow it.")}
       <h4>Margins</h4>
       <div class="cvrow">
@@ -6116,9 +6397,23 @@ class DeepalS05Settings extends HTMLElement {
   }
   /* drawing helpers */
   _seg(name, val, opts) { return `<div class="seg wide">${opts.map(([v, l]) => `<button data-sset="${name}|${v}" class="${String(v) === String(val) ? "on" : ""}">${esc(l)}</button>`).join("")}</div>`; }
-  _orow(label, ctrl, sub) { return `<div class="orow"><details class="oi"><summary><span>${label}</span>${sub ? `<i class="qm" aria-label="More information">?</i>` : ""}</summary>${sub ? `<p>${sub}</p>` : ""}</details>${ctrl}</div>`; }
+  /* The one "?" of the settings. The head (.hh) holds what the help belongs to and the "?", the text opens under it and
+   * is never part of the control. Every place and size is in styles/settings.css, the same for each kind of head. */
+  _headHelp(head, text, plain) { return `<div class="hh">${head}${text ? `<details class="oi"><summary aria-label="${esc(T("More information"))}"><i class="qm" aria-hidden="true">?</i></summary></details>` : ""}</div>${text ? `<p class="ht"${plain ? "" : " data-ha-name"}>${text}</p>` : ""}`; }
+  _help(head, text, body = "") { return `<div class="hw">${this._headHelp(head, esc(text))}${body}</div>`; }
+  _orow(label, ctrl, sub) { return `<div class="orow hw">${this._headHelp(`<span>${label}</span>${ctrl}`, sub, true)}</div>`; }
   _opt(label, ctrl, sub) { return `<div class="opt"><div class="ol">${label}${sub ? `<small>${sub}</small>` : ""}</div>${ctrl}</div>`; }
   _tg(key, on, label, sub) { return `<button class="row tg ${on ? "on" : ""}" data-tgl="${key}"><span>${label}${sub ? `<small>${sub}</small>` : ""}</span><i class="sw ${on ? "on" : ""}"></i></button>`; }
+  /* What Automatic wears today and every period with its real dates, from the calendar in companion-costumes.js */
+  _costumeCalendar(c) {
+    if (costumeChoice(c.car_costume) !== "auto") return "";
+    const hass = this._hass, day = haDayIso(Date.now(), hass), country = costumeCountry(hass), list = costumeCalendar(day, country), name = (id) => T(COSTUMES.find((x) => x[0] === id)[1]);
+    const date = (iso, year) => esc(haDateLabel(iso, hass, { year })), now = list.find((p) => p.from <= day), next = list.find((p) => p.from > day);
+    let place = country; try { place = new Intl.DisplayNames([hass?.locale?.language || "en"], { type: "region" }).of(country) || country; } catch (_) {}
+    return `<details class="custom-action-details cosc" data-action-editor="car_costume"${this._customActionsOpen?.has("car_costume") ? " open" : ""}><summary><span>${now ? T("Now: {0}, until {1}", `<b>${esc(name(now.id))}</b>`, date(now.to)) : T("Now: no costume. Next: {0}, from {1}", `<b>${esc(name(next.id))}</b>`, date(next.from))}</span></summary>
+      <dl>${list.map((p) => `<div${p === now ? ' class="on"' : ""}><dt>${esc(name(p.id))}</dt><dd>${date(p.from)} – ${date(p.to, true)}</dd></div>`).join("")}</dl>
+      <small>${country ? T("Dates for {0}, the country set in Home Assistant.", esc(place)) : T("Home Assistant has no country set, so the dates follow Western Easter.")} ${costumeOrthodox(country) ? T("Easter is the Orthodox one and is worked out every year.") : T("Easter is the Western one and is worked out every year.")} ${T("On all other days the car wears no costume. Tron is worn only when you choose it.")}</small></details>`;
+  }
   _tabGeneral(c) {
     return `<h4>Card</h4>
       <label class="field">Card name<input type="text" data-set="name" data-text placeholder="Deepal S05" value="${esc(c.name)}"></label>
@@ -6139,53 +6434,168 @@ class DeepalS05Settings extends HTMLElement {
         ${this._tileWide("data-tgl", "charge_cost_selector", "Cost selector while charging (curve off)", "When the curve is hidden, a small location picker appears while charging. Tap the cost in the charging block to change it later.", c.charge_cost_selector !== false, ico("pin"))}
       </div>
       <h4>Charging reminder</h4>
-      ${this._orow("Ask for a profile after charging at least (%)", this._stp("charge_prompt_min_gain", c.charge_prompt_min_gain, 1, "%"), "After a charge of at least this many percent, you are asked which charging profile to use. Default 3; 0 = every charge.")}
-      ${this._orow("Recent charges checked for the reminder", this._stp("charge_prompt_recent", c.charge_prompt_recent, 1, ""), "How many recent charges the reminder checks, so missed ones are still offered. 1–20, default 10.")}
+      ${this._orow("Ask for a profile after charging at least (%)", this._stp("charge_prompt_min_gain", c.charge_prompt_min_gain, 1, "%", "Ask for a profile after charging at least (%)"), "After a charge of at least this many percent, you are asked which charging profile to use. Default 3; 0 = every charge.")}
+      ${this._orow("Recent charges checked for the reminder", this._stp("charge_prompt_recent", c.charge_prompt_recent, 1, "", "Recent charges checked for the reminder"), "How many recent charges the reminder checks, so missed ones are still offered. 1–20, default 10.")}
       <h4>Charge detection</h4>
-      ${this._orow("Ignore one-off battery jumps above (%)", this._stp("charge_spike_jump", c.charge_spike_jump, 1, "%"), "A single reading this many percent above the rest is ignored until the next one confirms it. 5–50, default 20.")}
+      ${this._orow("Ignore one-off battery jumps above (%)", this._stp("charge_spike_jump", c.charge_spike_jump, 1, "%", "Ignore one-off battery jumps above (%)"), "A single reading this many percent above the rest is ignored until the next one confirms it. 5–50, default 20.")}
       ${hasFuel(this._hass, c) ? `<h4>Refuelling</h4>
       <div class="wtiles">${this._tileWide("data-tgl", "refuel_detection", "Refuelling detection", "Spots petrol fill-ups and asks for the litres and cost on the card. Turning it off keeps saved refuellings.", c.refuel_detection !== false, ico("fuel"))}</div>
       ${this._opt("Measure refuelling with", `<div class="wtiles two">${this._tileWide("data-sset", "refuel_source|volume", "Fuel volume (default)", "Litres straight from the fuel volume sensor.", c.refuel_source !== "level", ico("fuel"))}${this._tileWide("data-sset", "refuel_source|level", "Fuel level", "Litres calculated from the fuel level (%) and tank size.", c.refuel_source === "level", ico("fuel"))}</div>`, "No fuel volume sensor? Choose Fuel level. Saved refuellings stay when you switch.")}
       ${c.refuel_source === "volume" ? this._refuelSourceNote(c) : ""}
-      ${c.refuel_source === "level" ? this._orow("Fuel tank capacity (L)", this._stp("fuel_tank_l", c.fuel_tank_l, 1, "L"), "Used only with Fuel level. 20–120 L, default 51.") : ""}` : ""}
+      ${c.refuel_source === "level" ? this._orow("Fuel tank capacity (L)", this._stp("fuel_tank_l", c.fuel_tank_l, 1, "L", "Fuel tank capacity (L)"), "Used only with Fuel level. 20–120 L, default 51.") : ""}` : ""}
       <h4>Charging curve</h4>
-      ${this._orow("A pause longer than this starts a new charge (min)", this._stp("charge_curve_gap", c.charge_curve_gap, 1, "min"), "In the live curve, a pause shorter than this keeps one charge; a longer pause starts a new one. 1–120, default 15.")}
-      ${this._orow("Refresh the charging curve every (min)", this._stp("charge_curve_refresh", c.charge_curve_refresh, 1, "min"), "While charging, the curve moves to the current time this often, even without new car data. 1–60, default 5.")}
+      ${this._orow("A pause longer than this starts a new charge (min)", this._stp("charge_curve_gap", c.charge_curve_gap, 1, "min", "A pause longer than this starts a new charge (min)"), "In the live curve, a pause shorter than this keeps one charge; a longer pause starts a new one. 1–120, default 15.")}
+      ${this._orow("Refresh the charging curve every (min)", this._stp("charge_curve_refresh", c.charge_curve_refresh, 1, "min", "Refresh the charging curve every (min)"), "While charging, the curve moves to the current time this often, even without new car data. 1–60, default 5.")}
       <div class="wtiles">${this._tileWide("data-tgl", "charge_curve_missing", "Highlight missing data", "Shows gaps between readings as a lighter line with a tooltip. Off: one plain line.", c.charge_curve_missing !== false, ico("pulse"))}</div>`;
   }
   _tabColours(c) {
-
-    const hc = (k) => hexc(c[k], DEFAULTS[k]);
-    const LV = ["red", "orange", "yellow", "green"], nl = (k, l) => this._opt(l, `<div class="seg wide nlv">${LV.map((v) => `<button data-sset="${k}|${v}" class="${(LV.includes(c[k]) ? c[k] : DEFAULTS[k]) === v ? "on" : ""}"><i class="ndot" style="background:${esc(hc("lvl_" + v))}"></i>${esc(v[0].toUpperCase() + v.slice(1))}</button>`).join("")}</div>`);
-    const sw = (k, l) => `<label class="sw-c"><input type="color" data-set="${k}" data-text value="${esc(hc(k))}"><span>${l}</span></label>`;
-    const a = Number(c.air_t1) || 22, b = Number(c.air_t2) || 24, lo = 16, hi = 30, pc = (v) => Math.min(100, Math.max(0, ((v - lo) / (hi - lo)) * 100));
-    const lv = (t1, t2, t3, top = "lvl_green") => { const a = Number(t1) || 0, b = Number(t2) || 0, d = Number(t3) || 0; return `background:linear-gradient(90deg, ${hc("lvl_red")} 0 ${a}%, ${hc("lvl_orange")} ${a}% ${b}%, ${hc("lvl_yellow")} ${b}% ${d}%, ${hc(top)} ${d}% 100%)`; };
-    const rowL = (k, l, bk, fk) => `<div class="lvrow${fu ? "" : " nofuel"}">${sw(k, l)}${bk ? this._num(bk, c[bk], "1") : `<i class="dash">—</i>`}${fu ? (fk ? this._num(fk, c[fk], "1") : `<i class="dash">—</i>`) : ""}</div>`;
-    const fu = hasFuel(this._hass,c);
+    const hc = (k) => hexc(c[k], DEFAULTS[k]), fu = hasFuel(this._hass, c), err = (g) => `<p class="lverr" id="lverr-${g}" data-limit-error="${g}" data-ha-name role="alert" hidden></p>`;
+    /* `data-now` and `data-prev` parts are filled by _paintColours(), which reads the fields themselves: a change shows at once, before it is saved */
+    const sw = (k, l, sub = "") => `<label class="sw-c"><input type="color" data-set="${k}" data-text value="${esc(hc(k))}"><span>${l}</span>${sub}</label>`;
+    const num = (g, k, l, step, unit) => `<span class="lvn">${this._num(k, c[k], step, ` data-limit="${g}" inputmode="decimal" aria-label="${esc(l)}" aria-describedby="lverr-${g}"`)}${unit ? `<b aria-hidden="true">${unit}</b>` : ""}</span>`;
+    const prev = (g, icon, title) => `<div class="lvp" data-prev="${g}"><div class="lvt">${ico(icon)}<span>${title}</span><small data-ha-name></small></div><div class="lvbar" role="img"></div><div class="lvax" data-ha-name aria-hidden="true"></div></div>`;
+    const air = (k, l, t) => `<div class="lvrow one">${sw(k, l, `<small data-now="${k}" data-ha-name></small>`)}${t ? num("air", t, `${T("Upper limit")}: ${T(l)} (°C)`, "0.5", "°C") : `<i class="lva">Automatic</i>`}</div>`;
+    const lvl = (k, l, i) => `<div class="lvrow${fu ? "" : " one"}">${sw(k, l)}${[["bat", "Battery (%)"], ...(fu ? [["fuel", "Fuel (%)"]] : [])].map(([g, name]) => i == null ? `<i class="lva" data-now="${g}" data-ha-name></i>` : num(g, COLOUR_LIMITS[g][i], `${T(name)}: ${T(l)}`, "1")).join("")}</div>`;
+    const note = ([k, l, icon]) => `<div class="opt nrow"><i class="ni">${ico(icon)}</i><div class="nx"><div class="ol">${l}</div><small data-now="${k}" data-ha-name></small></div><div class="nlv" role="group" aria-label="${esc(l)}">${COLOUR_LEVELS.map(([v, name]) => `<button type="button" data-sset="${k}|${v}" title="${name}" aria-label="${name}"><i class="ndot">${ico("check")}</i></button>`).join("")}</div></div>`;
     return `<h4>Airflow colours</h4>
       <p class="hint">The airflow on the Climate tab is coloured by the target temperature. Set the limits and colours.</p>
-      <div class="lvhead"><span></span><span>Up to (°C)</span><span></span></div>
-      <div class="lvrow">${sw("air_c1", "Cool")}${this._num("air_t1", c.air_t1, "0.5")}<i class="dash"></i></div>
-      <div class="lvrow">${sw("air_c2", "Mild")}${this._num("air_t2", c.air_t2, "0.5")}<i class="dash"></i></div>
-      <div class="lvrow">${sw("air_c3", "Warm")}<i class="dash">—</i><i class="dash"></i></div>
-      <div class="lvbar" style="background:linear-gradient(90deg, ${hc("air_c1")} 0 ${pc(a)}%, ${hc("air_c2")} ${pc(a)}% ${pc(b)}%, ${hc("air_c3")} ${pc(b)}% 100%)"></div>
+      <div class="lvg" data-colours><div class="lvhead one"><span>Temperature range</span><span>Upper limit</span></div>
+      ${air("air_c1", "Cool", "air_t1")}${air("air_c2", "Mild", "air_t2")}${air("air_c3", "Warm")}</div>
+      ${err("air")}
+      ${prev("air", "thermo", "Temperature preview")}
       <h4>Level colours</h4>
       <p class="hint">${fu ? "The battery and fuel bars change colour with the level. Set the thresholds and colours." : "The battery bar changes colour with the level. Set the thresholds and colours."}</p>
-      <div class="lvhead${fu ? "" : " nofuel"}"><span></span><span>Battery (%)</span>${fu ? "<span>Fuel (%)</span>" : ""}</div>
-      ${rowL("lvl_red", "Red", "bat_t1", "fuel_t1")}${rowL("lvl_orange", "Orange", "bat_t2", "fuel_t2")}${rowL("lvl_yellow", "Yellow", "bat_t3", "fuel_t3")}${rowL("lvl_green", "Green", null, null)}
-      <div class="lvbar" style="${lv(c.bat_t1, c.bat_t2, c.bat_t3)}"></div>
-      ${fu ? `<div class="lvbar" style="${lv(c.fuel_t1, c.fuel_t2, c.fuel_t3)}"></div>` : ""}
+      <div class="lvg"><div class="lvhead${fu ? "" : " one"}"><span data-ha-name>${esc(T("Upper limit"))} (%)</span><span>${ico("battery")}<em>Battery</em></span>${fu ? `<span>${ico("fuel")}<em>Fuel</em></span>` : ""}</div>
+      ${COLOUR_LEVELS.map(([v, name], i) => lvl("lvl_" + v, name, i < 3 ? i : null)).join("")}</div>
+      ${err("bat")}${fu ? err("fuel") : ""}
+      ${prev("bat", "battery", "Battery")}${fu ? prev("fuel", "fuel", "Fuel") : ""}
       <h4>Notification colours</h4>
       <p class="hint">Choose which of the colours above each live notification on your phone uses.</p>
-      ${nl("notify_alert_level", "Left open or unlocked")}${nl("notify_ok_level", "Closed and locked")}${nl("notify_climate_level", "Climate")}${nl("notify_charge_level", "Charging")}`;
+      <div class="lvg">${COLOUR_NOTES.map(note).join("")}</div>`;
+  }
+  /* The limits of one group as typed (an empty field is its default) and as saved. `error` says why the typed ones cannot be saved. */
+  _limits(group) {
+    const c = this._cfg, sr = this.shadowRoot, range = NUM_RANGE[COLOUR_LIMITS[group][0]], bad = new Set(); let error = "";
+    const saved = COLOUR_LIMITS[group].map((k) => Number(c[k] ?? DEFAULTS[k]) || (group === "air" ? DEFAULTS[k] : 0)); /* read as the card reads them (climateAirTone, level bars) */
+    const typed = COLOUR_LIMITS[group].map((k) => {
+      const el = sr.querySelector(`input[data-set="${k}"]`); if (!el) return Number(c[k] ?? DEFAULTS[k]);
+      if (el.validity?.badInput) { error ||= T("Enter a number"); bad.add(k); return NaN; }
+      const v = el.value.trim() === "" ? Number(DEFAULTS[k]) : Number(el.value);
+      if (range && !(v >= range[0] && v <= range[1])) { error ||= T("Enter a value from {0} to {1}", this._fmt(range[0]), this._fmt(range[1])); bad.add(k); }
+      return v;
+    });
+    if (!error) typed.forEach((v, i) => { if (i && v < typed[i - 1]) { error = T("Each limit must be at least as high as the one above it"); bad.add(COLOUR_LIMITS[group][i - 1]).add(COLOUR_LIMITS[group][i]); } });
+    return { keys: COLOUR_LIMITS[group], saved, typed, error, bad };
+  }
+  _fmt(v) { return haNumber(this._hass, v, 1); }
+  /* A limit was entered: the group is saved together, and only while its limits are in order. Otherwise nothing is sent and the reason is shown. */
+  _commitLimit(el) {
+    const group = el.dataset.limit, { keys, typed, error } = this._limits(group), c = this._cfg, patch = {};
+    (this._limitErr ||= {})[group] = !!error;
+    if (error) return this._paintColours();
+    keys.forEach((k, i) => { if (k === el.dataset.set || typed[i] !== Number(c[k] ?? DEFAULTS[k])) patch[k] = typed[i]; const f = this.shadowRoot.querySelector(`input[data-set="${k}"]`); if (f) delete f.dataset.dirty; });
+    this._paintColours(); this._emit(patch);
+  }
+  /* The temperatures the car's climate accepts, in °C like the limits */
+  _airRange() {
+    const h = this._hass, a = h?.states?.[resolveId(h, this._cfg, "climate.cabin_climate")]?.attributes || {}, u = h?.config?.unit_system?.temperature, conv = (v) => v == null ? undefined : climateCelsius(Number(v), u);
+    const r = climateRange({ min: conv(a.min_temp), max: conv(a.max_temp) }); return r[1] > r[0] ? r : climateRange();
+  }
+  /* A change of colours only: the fields and the previews follow in place, so the field in use keeps its focus and an open section stays as it is. */
+  _coloursOnly(old, now) {
+    if (!old || !now || this.tab !== "advanced" || this._tabLoading || !this.shadowRoot.querySelector("[data-colours]")) return false;
+    for (const k of new Set([...Object.keys(old), ...Object.keys(now)])) if (!COLOUR_KEYS.has(k) && JSON.stringify(old[k]) !== JSON.stringify(now[k])) return false;
+    return true;
+  }
+  _syncColours() {
+    const c = this._cfg;
+    this.shadowRoot.querySelectorAll("input[data-set]").forEach((el) => {
+      const k = el.dataset.set; if (!COLOUR_KEYS.has(k)) return;
+      if (el.type === "color") { const v = hexc(c[k], DEFAULTS[k]); if (el.value !== v) el.value = v; return; }
+      const v = Number(c[k] ?? DEFAULTS[k]); if (el.dataset.dirty === undefined && (el.value === "" ? Number(DEFAULTS[k]) : Number(el.value)) !== v) el.value = v === DEFAULTS[k] ? "" : String(v);
+    });
+    this._paintColours();
+  }
+  _paintColours() {
+    const sr = this.shadowRoot, c = this._cfg; if (!c || !sr.querySelector("[data-colours]")) return;
+    const hex = (k) => sr.querySelector(`input[data-set="${k}"]`)?.value || hexc(c[k], DEFAULTS[k]), put = (k, text) => { const el = sr.querySelector(`[data-now="${k}"]`); if (el && el.textContent !== text) el.textContent = text; };
+    const [lo, hi] = this._airRange(), deg = (v) => `${this._fmt(v)} °C`, pct = (v) => `${this._fmt(v)}%`;
+    for (const group of Object.keys(COLOUR_LIMITS)) {
+      const box = sr.querySelector(`[data-prev="${group}"]`); if (!box) continue;
+      const air = group === "air", { keys, saved, typed, error, bad } = this._limits(group), show = !!error && (!!this._limitErr?.[group] || !keys.some((k) => sr.querySelector(`input[data-set="${k}"]`)?.dataset.dirty !== undefined));
+      const msg = sr.querySelector(`[data-limit-error="${group}"]`), text = show ? `${this._limitErr?.[group] ? `${T("Not saved")}. ` : ""}${error}.` : "";
+      if (msg.textContent !== text) msg.textContent = text; msg.hidden = !show;
+      keys.forEach((k) => { const el = sr.querySelector(`input[data-set="${k}"]`); if (!el) return; if (show && bad.has(k)) el.setAttribute("aria-invalid", "true"); else el.removeAttribute("aria-invalid"); });
+      /* limits that cannot be saved never shape the preview: it keeps showing what the card uses */
+      const lim = error ? saved : typed.map((v, i) => v || (air ? DEFAULTS[keys[i]] : 0)), fmt = air ? deg : pct, min = air ? lo : 0, max = air ? hi : 100;
+      const names = air ? ["Cool", "Mild", "Warm"] : COLOUR_LEVELS.map((x) => x[1]), cols = air ? ["air_c1", "air_c2", "air_c3"] : COLOUR_LEVELS.map((x) => "lvl_" + x[0]);
+      const last = lim.length, range = (i) => !i ? T("Below {0}", fmt(lim[0])) : i < last ? T("{0} to {1}", fmt(lim[i - 1]), fmt(lim[i])) : air ? T("Above {0}", fmt(lim[last - 1])) : `≥ ${fmt(lim[last - 1])}`;
+      if (air) cols.forEach((k, i) => put(k, range(i))); else put(group, range(last));
+      const at = (v) => Math.min(100, Math.max(0, ((v - min) / (max - min)) * 100)), edge = [0]; lim.forEach((v) => edge.push(Math.max(edge[edge.length - 1], at(v)))); edge.push(100);
+      const marks = [...new Set(lim)].filter((v) => v > min && v < max), bar = box.querySelector(".lvbar");
+      bar.innerHTML = cols.map((k, i) => `<i style="width:${(edge[i + 1] - edge[i]).toFixed(2)}%;background:${esc(hex(k))}"></i>`).join("");
+      bar.setAttribute("aria-label", names.map((n, i) => `${T(n)}: ${range(i)}`).join(", "));
+      box.querySelector(".lvt small").textContent = `${this._fmt(min)}–${fmt(max)}`;
+      box.querySelector(".lvax").innerHTML = marks.map((v) => `<i style="left:${at(v).toFixed(2)}%"></i>`).join("") + [min, ...marks, max].map((v) => `<span data-at="${at(v).toFixed(2)}">${esc(this._fmt(v))}${air ? "°" : "%"}</span>`).join("");
+    }
+    for (const [key] of COLOUR_NOTES) {
+      const now = COLOUR_LEVELS.some(([v]) => v === c[key]) ? c[key] : DEFAULTS[key];
+      sr.querySelectorAll(`[data-sset^="${key}|"]`).forEach((b) => {
+        const v = b.dataset.sset.split("|")[1], on = v === now, dot = b.querySelector(".ndot"), rgb = UI.hex2rgb(hex("lvl_" + v), "0,0,0").split(",").map((x) => { const s = x / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+        b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); dot.style.background = hex("lvl_" + v);
+        dot.style.color = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] > 0.179 ? "#000" : "#fff"; /* the check mark takes the ink with the higher contrast on the chosen colour */
+      });
+      put(key, T(COLOUR_LEVELS.find(([v]) => v === now)[1]));
+    }
+    this._fitAxis();
+  }
+  /* The values under a preview sit at their own place and move apart only where they would touch. */
+  _fitAxis() {
+    this.shadowRoot.querySelectorAll(".lvax").forEach((ax) => {
+      const w = ax.clientWidth, el = [...ax.querySelectorAll("span")]; if (!w || !el.length) return;
+      const size = el.map((x) => x.offsetWidth), gap = 5, x = el.map((e, i) => Math.min(w - size[i], Math.max(0, (Number(e.dataset.at) / 100) * w - size[i] / 2)));
+      for (let i = 1; i < x.length; i++) x[i] = Math.max(x[i], x[i - 1] + size[i - 1] + gap);
+      for (let i = x.length - 1; i >= 0; i--) x[i] = Math.min(x[i], (i === x.length - 1 ? w : x[i + 1] - gap) - size[i]);
+      el.forEach((e, i) => { e.style.left = `${Math.max(0, x[i]).toFixed(1)}px`; });
+    });
+  }
+  /* A number typed outside its limits, or two tyre limits in the wrong order, is not saved: the reason stands under the field. */
+  _checkNumber(el) {
+    const sr = this.shadowRoot, tire = el.dataset.conv !== undefined, els = tire ? [...sr.querySelectorAll("input[data-conv]")] : [el], bad = new Set();
+    let error = "";
+    for (const x of els) {
+      const typed = x.value.trim() !== "", v = Number(x.value);
+      if (x.validity?.badInput) error ||= T("Enter a number");
+      else if (typed && ((x.min !== "" && v < Number(x.min)) || (x.max !== "" && v > Number(x.max)))) error ||= T("Enter a value from {0} to {1}", haNumber(this._hass, Number(x.min), 2), haNumber(this._hass, Number(x.max), 2));
+      else continue;
+      bad.add(x);
+    }
+    if (!error && tire && this._typedTire(els[0]) >= this._typedTire(els[1])) { error = T("The minimum must be lower than the maximum"); els.forEach((x) => bad.add(x)); }
+    const box = el.closest(".grid2") || el.closest(".orow,.field"), id = "numerr-" + (tire ? "tire" : el.dataset.set);
+    let msg = sr.getElementById(id);
+    if (error && !msg) { msg = document.createElement("p"); msg.id = id; msg.className = "lverr"; msg.setAttribute("role", "alert"); msg.setAttribute("data-ha-name", ""); box.after(msg); }
+    if (msg) { if (error) msg.textContent = `${T("Not saved")}. ${error}.`; else msg.remove(); }
+    for (const x of els) { if (bad.has(x)) { x.setAttribute("aria-invalid", "true"); x.setAttribute("aria-describedby", id); } else { x.removeAttribute("aria-invalid"); x.removeAttribute("aria-describedby"); } }
+    return !error;
+  }
+  _typedTire(el) { return el.value.trim() === "" ? Number(el.dataset.default) : Number(el.value); }
+  /* Both limits are read together, so the one that waited for the other is saved with it. A field that was not touched keeps its stored value. */
+  _tirePatch(el) {
+    const c = this._cfg, u = c.tire_unit, patch = {};
+    for (const x of this.shadowRoot.querySelectorAll("input[data-conv]")) {
+      if (x !== el && x.value === x.defaultValue) continue;
+      const v = x.value.trim() === "" ? DEFAULTS[x.dataset.set] : Number(x.value);
+      patch[x.dataset.set] = x.value.trim() === "" ? v : Number((u === "kPa" ? v / 100 : u === "psi" ? v / 14.5038 : v).toFixed(3));
+    }
+    return patch;
   }
   _tabTires(c) {
-    const u = ["kPa", "psi"].includes(c.tire_unit) ? c.tire_unit : "bar", k = u === "kPa" ? 100 : u === "psi" ? 14.5038 : 1, dp = u === "kPa" ? 0 : u === "psi" ? 1 : 2, shown = (b) => Number((Number(b) * k).toFixed(dp));
+    const u = ["kPa", "psi"].includes(c.tire_unit) ? c.tire_unit : "bar", k = u === "kPa" ? 100 : u === "psi" ? 14.5038 : 1, dp = u === "kPa" ? 0 : u === "psi" ? 1 : 2, shown = (b) => Number((Number(b) * k).toFixed(dp)), range = ` min="${shown(TIRE_RANGE[0])}" max="${shown(TIRE_RANGE[1])}"`;
     const chk = c.tire_check || "vehicle";
     return `<h4>Tyres</h4>
       ${this._opt("Unit", this._seg("tire_unit", u, [["bar", "bar"], ["kPa", "kPa"], ["psi", "psi"]]))}
       ${this._opt("Pressure check", this._seg("tire_check", chk, [["vehicle", "From the vehicle"], ["limits", "My own limits"], ["both", "Both"]]), "“From the vehicle”: the status comes from the tyre alerts the car itself sends.")}
-      ${chk === "vehicle" ? "" : `<div class="grid2"><label class="field">${T("Minimum")} (${u})<input type="number" step="${dp ? 1 / 10 ** dp : 1}" data-set="tire_min" data-num data-conv data-default="${shown(DEFAULTS.tire_min)}" placeholder="${shown(DEFAULTS.tire_min)}" value="${c.tire_min===DEFAULTS.tire_min?"":shown(c.tire_min)}"></label><label class="field">${T("Maximum")} (${u})<input type="number" step="${dp ? 1 / 10 ** dp : 1}" data-set="tire_max" data-num data-conv data-default="${shown(DEFAULTS.tire_max)}" placeholder="${shown(DEFAULTS.tire_max)}" value="${c.tire_max===DEFAULTS.tire_max?"":shown(c.tire_max)}"></label></div>
+      ${chk === "vehicle" ? "" : `<div class="grid2"><label class="field">${T("Minimum")} (${u})<input type="number" step="${dp ? 1 / 10 ** dp : 1}" data-set="tire_min" data-num data-conv${range} data-default="${shown(DEFAULTS.tire_min)}" placeholder="${shown(DEFAULTS.tire_min)}" value="${c.tire_min===DEFAULTS.tire_min?"":shown(c.tire_min)}"></label><label class="field">${T("Maximum")} (${u})<input type="number" step="${dp ? 1 / 10 ** dp : 1}" data-set="tire_max" data-num data-conv${range} data-default="${shown(DEFAULTS.tire_max)}" placeholder="${shown(DEFAULTS.tire_max)}" value="${c.tire_max===DEFAULTS.tire_max?"":shown(c.tire_max)}"></label></div>
       <p class="hint">Outside the limits the pressure is shown as “low” or “high”.</p>`}`;
   }
   _exportObj() {
@@ -6201,12 +6611,14 @@ class DeepalS05Settings extends HTMLElement {
     const parts = html.split("<h4>"), norm = new Map(Object.keys(SEC_MAP).flatMap((k) => [[k, k], [T(k), k]]));
     return { head: parts[0], secs: parts.slice(1).map((x) => { const cut = x.indexOf("</h4>"), title = x.slice(0, cut), plain = title.replace(/<[^>]*>/g, "").trim(); return { title, key: norm.get(plain) || plain, html: x.slice(cut + 5) }; }) };
   }
+  /* a section joined to another one keeps its own name as a sub-heading, unless its first words already say it */
+  _joined(x) { return (x.html.replace(/<[^>]*>/g, "").trim().startsWith(x.title.trim()) ? "" : `<h5 data-joined>${x.title}</h5>`) + x.html; }
   _arrange(tab, html) { /* one tab: sections that belong to Advanced are removed, sections with the same `merge` title are joined */
     const { head, secs } = this._secSplit(html), out = [], at = new Map();
     for (const x of secs) {
       const m = SEC_MAP[x.key] || {};
       if (m.adv) continue;
-      if (m.merge) { if (at.has(m.merge)) { at.get(m.merge).html += x.html; continue; } const e = { title: T(m.merge), html: x.html }; at.set(m.merge, e); out.push(e); continue; }
+      if (m.merge) { if (at.has(m.merge)) { at.get(m.merge).html += this._joined(x); continue; } const e = { title: T(m.merge), html: x.html }; at.set(m.merge, e); out.push(e); continue; }
       out.push(x);
     }
     return head + out.map((x) => `<h4>${x.title}</h4>${x.html}`).join("");
@@ -6219,7 +6631,7 @@ class DeepalS05Settings extends HTMLElement {
     const out = [], at = new Map();
     for (const x of all) {
       const m = SEC_MAP[x.key];
-      if (m.merge) { if (at.has(m.merge)) { at.get(m.merge).html += x.html; continue; } const e = { cat: m.adv, title: T(m.merge), html: x.html }; at.set(m.merge, e); out.push(e); continue; }
+      if (m.merge) { if (at.has(m.merge)) { at.get(m.merge).html += this._joined(x); continue; } const e = { cat: m.adv, title: T(m.merge), html: x.html }; at.set(m.merge, e); out.push(e); continue; }
       out.push({ cat: m.adv, title: x.title, html: x.html });
     }
     return out.map((x) => `<h4 data-cat="${esc(x.cat)}">${x.title}</h4>${x.html}`).join("");
@@ -6233,7 +6645,7 @@ class DeepalS05Settings extends HTMLElement {
     const saved = I18N.tdict, plain = (h) => String(h || "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim(), out = [], at = new Map();
     const text = (el, drop) => { if (!el) return ""; const k = el.cloneNode(true); k.querySelectorAll(drop || "small,i,input,select,textarea,svg,ha-icon,style").forEach((x) => x.remove()); return k.textContent.replace(/\s+/g, " ").trim(); };
     /* A setting stays findable while the feature that owns it is switched off: the editor hides the options of an
-       off feature, so the list is read three times (as configured, every switch on, every switch off) and merged. */
+       off feature, so the list is read as configured, with every switch on and with every switch off, and merged. */
     const flip = (on) => { const v = { ...c }; for (const k of Object.keys(DEFAULTS)) if (typeof DEFAULTS[k] === "boolean") v[k] = on; return on ? { ...v, refuel_source: "level", tire_check: "both" } : v; }; /* a choice that adds options of its own (fuel level, own tyre limits) */
     const tabs = [["layout", "Layout"], ["look", "Appearance"], ["controls", "Controls"], ["charge", "Charging"], ["vehicle", "Vehicle"], ["advanced", "Advanced"]];
     /* the setting keys one piece of markup writes: switches, choices, numbers, steppers, and the lists that hold an order and a hidden set */
@@ -6241,7 +6653,7 @@ class DeepalS05Settings extends HTMLElement {
     const keysOf = (html) => {
       const out = new Set();
       for (const m of html.matchAll(/\sdata-(?:set|sset|tgl|stp)="([^"|]+)/g)) out.add(m[1]);
-      for (const [attr, key] of [["hs", "hero_show"], ["conf", "confirm"], ["info", "info"], ["dreset", "diag_ignore"], ["dall", "diag_ignore"], ["diag", "diag"], ["img", "images"], ["addent", "entities"]]) if (html.includes(` data-${attr}`)) out.add(key);
+      for (const [attr, key] of [["hs", "hero_show"], ["conf", "confirm"], ["info", "info"], ["img", "images"], ["addent", "entities"]]) if (html.includes(` data-${attr}`)) out.add(key);
       for (const m of html.matchAll(/\sdata-(?:dk|vis|mv|add)="([^"|]+)/g)) listKeys(m[1]).forEach((k) => out.add(k));
       return [...out];
     };
@@ -6259,17 +6671,19 @@ class DeepalS05Settings extends HTMLElement {
             const head = { ...base, label: section, note: "", keys: [], head: true };
             put(head);
             const tpl = document.createElement("template"); tpl.innerHTML = rest;
-            const rows = [...tpl.content.querySelectorAll(".opt,.orow,.row.tg,button.tile,label.field,.lvrow,label.sw-c,.row[data-dk],.row.status-tile")], taken = new Set();
+            const rows = [...tpl.content.querySelectorAll(".opt,.orow,.row.tg,button.tile,label.field,.lvrow,label.sw-c,.row[data-dk],.row.status-tile,h5[data-joined]")], taken = new Set();
             for (const el of rows) {
               if (rows.some((o) => o !== el && o.contains(el))) continue;
               let label, note = "";
               if (el.matches(".opt")) { label = text(el.querySelector(".ol")); note = text(el.querySelector(".ol small"), "i,svg,style"); }
-              else if (el.matches(".orow")) { label = text(el.querySelector("summary span")); note = text(el.querySelector("details p"), "svg,style"); }
+              else if (el.matches(".orow")) { label = text(el.querySelector(".hh > span")); note = text(el.querySelector(".ht"), "svg,style"); }
               else if (el.matches("button.tile")) { label = text(el.querySelector("b") || el.querySelector("span")); note = text(el.querySelector("small"), "svg,style"); }
               else if (el.matches(".row.tg")) { label = text(el.querySelector("span")); note = text(el.querySelector("span small"), "i,svg,style"); }
               else if (el.matches(".lvrow,label.sw-c")) { label = text(el.querySelector(".sw-c span") || el.querySelector("span")); }
               else if (el.matches(".row[data-dk],.row.status-tile")) { label = text(el.querySelector(":scope > span")); }
+              else if (el.matches("h5")) { label = text(el); note = el.nextElementSibling?.matches("p.hint") ? text(el.nextElementSibling, "i,svg,style") : ""; }
               else { label = text(el); }
+              if (!note) note = text(el.closest(".hw")?.querySelector(".ht") || el.querySelector(".od"), "svg,style"); /* the text behind the "?" */
               if (!label || label.length > 120) continue;
               const keys = keysOf(el.outerHTML); keys.forEach((k) => taken.add(k));
               put({ ...base, label, note, keys, head: false });
@@ -6284,6 +6698,7 @@ class DeepalS05Settings extends HTMLElement {
   }
   /* Opens the tab and section of a setting found by the search, scrolls to it and marks it for a moment. */
   reveal(target) {
+    this._revealEnd?.();
     const sr = this.shadowRoot, fold = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
     if (target.tab && target.tab !== this.tab) this._setTab(target.tab);
     const ids = [`${target.tab}:${target.section}`, `${target.tab}:${T(target.section)}`];
@@ -6297,15 +6712,21 @@ class DeepalS05Settings extends HTMLElement {
     }
     if (!row && !target.head) {
       const want = fold(T(target.label)), en = fold(target.label);
-      row = [...grp.querySelectorAll(".opt,.orow,.field,.row.tg,button.tile,.lvrow,.sw-c,.row[data-dk]")].find((el) => { const v = fold(el.textContent); return v.startsWith(want) || v.startsWith(en); }) || null;
+      row = [...grp.querySelectorAll(".opt,.orow,.field,.row.tg,button.tile,.lvrow,.sw-c,.row[data-dk],h5[data-joined]")].find((el) => { const v = fold(el.textContent); return v.startsWith(want) || v.startsWith(en); }) || null;
     }
     /* an option hidden because its feature is off: mark the switch that turns the feature on */
     if (!row && !target.head) row = grp.querySelector(".row.tg");
     const mark = row || grp;
+    /* the first setting of a section: the whole section comes into view from its heading, not only that row */
+    const top = !row || row === grp.querySelector(".opt,.orow,.field,.row.tg,button.tile,.lvrow,.sw-c");
     const calm = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    mark.scrollIntoView({ block: row ? "center" : "start", behavior: calm ? "auto" : "smooth" });
+    (top ? grp : mark).scrollIntoView({ block: top ? "start" : "center", behavior: calm ? "auto" : "smooth" });
     sr.querySelectorAll(".hl").forEach((x) => x.classList.remove("hl"));
     mark.classList.add("hl"); clearTimeout(this._hlTimer); this._hlTimer = setTimeout(() => mark.classList.remove("hl"), 2400);
+    /* until the mark goes, a redraw returns here; the reader's own touch, wheel or key ends that at once */
+    const own = new AbortController(), end = this._revealEnd = () => { own.abort(); clearTimeout(timer); this._revealed = this._revealEnd = null; }, timer = setTimeout(end, 2400);
+    this._revealed = target;
+    for (const kind of ["pointerdown", "touchstart", "wheel", "keydown"]) window.addEventListener(kind, end, { capture: true, passive: true, signal: own.signal });
     return true;
   }
 
@@ -6320,20 +6741,21 @@ class DeepalS05Settings extends HTMLElement {
     const secStore = lsRead(SEC_KEY) || {}, allOpen = secStore === "all" || secStore.all === true, parts = body.split(/<h4(?: data-cat="[^"]*")?>/), cats = [...body.matchAll(/<h4(?: data-cat="([^"]*)")?>/g)].map((m) => m[1] || "");
     let lastCat = "";
     const grouped = parts[0] + parts.slice(1).map((x, i) => {
-      const cut = x.indexOf("</h4>"), title = x.slice(0, cut), rest = x.slice(cut + 5), id = `${this.tab}:${title.replace(/<[^>]*>/g, "").trim()}`;
-      const n = (rest.match(/\sdata-(?:set|tgl|conf|vis|hs|info|dall|update-rate|addent|discover|card-page-sidebar|card-page-view|card-page-design)(?:="|\s|>)/g) || []).length + new Set((rest.match(/\sdata-sset="[^"|]+/g) || [])).size;
+      const cut = x.indexOf("</h4>"), title = x.slice(0, cut), rest = x.slice(cut + 5), plain = title.replace(/<[^>]*>/g, "").trim(), id = `${this.tab}:${plain}`;
+      const n = (rest.match(/\sdata-(?:set|tgl|conf|vis|hs|info|update-rate|addent|discover|card-page-sidebar|card-page-view|card-page-design)(?:="|\s|>)/g) || []).length + new Set((rest.match(/\sdata-sset="[^"|]+/g) || [])).size;
       const open = allOpen || (id in secStore ? secStore[id] === true : false);
-      const catHead = cats[i] && cats[i] !== lastCat ? (lastCat = cats[i], T(cats[i]) === title.replace(/<[^>]*>/g, "").trim() ? "" : `<div class="adv-cat">${esc(T(cats[i]))}</div>`) : "";
-      return `${catHead}<section class="grp${open ? "" : " cl"}" data-sec="${esc(id)}"><button type="button" class="gh" aria-expanded="${open}"><h4>${title}</h4>${n > 1 ? `<span class="gn">${n}</span>` : ""}<i class="gv" aria-hidden="true"></i></button><div class="gb">${rest}</div></section>`;
+      const catHead = cats[i] && cats[i] !== lastCat ? (lastCat = cats[i], T(cats[i]) === plain ? "" : `<div class="adv-cat">${esc(T(cats[i]))}</div>`) : "";
+      const hd = SEC_HEAD[Object.keys(SEC_HEAD).find((k) => k === plain || T(k) === plain)] || [], sub = hd[2] && !hasFuel(this._hass, c) ? hd[2] : hd[1];
+      return `${catHead}<section class="grp${open ? "" : " cl"}" data-sec="${esc(id)}"><button type="button" class="gh" aria-expanded="${open}"><i class="gi">${ico(hd[0])}</i><span class="gt"><h4>${title}</h4>${sub ? `<small>${sub}</small>` : ""}</span>${!sub && n > 1 ? `<span class="gn">${n}</span>` : ""}<i class="gv" aria-hidden="true"></i></button><div class="gb">${rest}</div></section>`;
     }).join("");
-    const snap = UI.pillSnap(this.shadowRoot), flips = UI.flipSnap(this.shadowRoot);
+    const flips = UI.flipSnap(this.shadowRoot);
     this._keepScroll(() => {
       this.shadowRoot.innerHTML = `<style>${SETTINGS_CSS}</style><div class="wrap${this.readOnly ? " ro" : ""}">${this._tabs()}${this.readOnly ? `<p class="hint ro-note" role="note">${esc(T("Only an administrator can change the card settings. You can look at them here."))}</p>` : ""}${grouped}</div>`;
       const flip = UI.flipPrime(this.shadowRoot, flips);
-      this._bind(); this._wireTabs(); UI.pillApply(this.shadowRoot, snap);
+      this._bind(); this._wireTabs();
       if (this.readOnly) this.shadowRoot.querySelectorAll(".gb input,.gb select,.gb textarea,.gb button").forEach((el) => { el.disabled = true; }); /* the section headers, tabs and the collapse choice stay personal and usable */
       this.shadowRoot.querySelectorAll(".grp > .gh").forEach((h) => h.addEventListener("click", () => { const g = h.parentElement, open = g.classList.toggle("cl") === false, st = lsRead(SEC_KEY), m = st && typeof st === "object" ? { ...st } : {}; delete m.all; this.shadowRoot.querySelectorAll(".grp[data-sec]").forEach((x) => { m[x.dataset.sec] = !x.classList.contains("cl"); }); h.setAttribute("aria-expanded", String(open)); lsWrite(SEC_KEY, m); this._fitTiles?.(); }));
-      this._tro?.disconnect(); const wr = this.shadowRoot.querySelector(".wrap"); this._fitTiles();
+      this._tro?.disconnect(); const wr = this.shadowRoot.querySelector(".wrap"); this._limitErr = null; this._paintColours(); this._fitTiles();
       if (wr && typeof ResizeObserver === "function") { let lw = wr.clientWidth; this._tro = new ResizeObserver(() => { if (wr.clientWidth !== lw) { lw = wr.clientWidth; this._fitTiles(); } }); this._tro.observe(wr); }
       UI.flipRun(flip);
     });
@@ -6414,15 +6836,7 @@ class DeepalS05Settings extends HTMLElement {
       if (d.tgl) return this._emit({ [d.tgl]: c[d.tgl] === false });
       if (d.hs) { const x = new Set(c.hero_show || []); x.has(d.hs) ? x.delete(d.hs) : x.add(d.hs); return this._emit({ hero_show: HERO_SHOW_OPTS.map((o) => o[0]).filter((k) => x.has(k)) }); }
       if (d.conf) { const s = new Set(c.confirm); s.has(d.conf) ? s.delete(d.conf) : s.add(d.conf); return this._emit({ confirm: [...s] }); }
-      if (d.diag) {
-        const cur = new Set(Array.isArray(c.diag) ? c.diag : DIAG.map((x) => x[0]));
-        cur.has(d.diag) ? cur.delete(d.diag) : cur.add(d.diag);
-        return this._emit({ diag: [...cur] });
-      }
       if (d.info) { const s = new Set(c.info); s.has(d.info) ? s.delete(d.info) : s.add(d.info); return this._emit({ info: INFO_IDS.filter((i) => s.has(i)) }); }
-      if (d.discover !== undefined) { this._disc = discoverDiag(this._hass, this._cfg); return this._render(); }
-      if (d.dreset !== undefined) { this._disc = null; return this._emit({ diag_ignore: [] }); }
-      if (d.dall !== undefined) return this._emit({ diag: d.dall === "1" ? DIAG.map((x) => x[0]) : [] });
       if (d.icon) { this._form.icon = d.icon; return this._render(); }
       if (d.add !== undefined) {
         const f = this._form, ent = f.entity.trim();
@@ -6448,17 +6862,33 @@ class DeepalS05Settings extends HTMLElement {
       if(d.f){this._form[d.f]=t.type==='checkbox'?t.checked:t.value;if(d.f==='tap'){this._syncTapFields(t.closest('.custom-action-fields'),t.value);t.closest('details').querySelector('summary').textContent=T('Tap action')+' · '+T(CUSTOM_TAPS.find(([value])=>value===t.value)[1]);}if(d.f==='entity')this._syncAddTap(t);return;}
       if(d.customAction){const [kind,index]=d.customAction.split('|'),items=[...c[kind]],item=items[Number(index)],group=t.closest('.custom-action-fields'),value=key=>{const input=group.querySelector('[data-action-field="'+key+'"]');return input.type==='checkbox'?input.checked:input.value;};this._syncTapFields(group,value('tap'));if(['navigate','url'].includes(value('tap'))&&!value('path').trim())return;try{if(!CUSTOM_TAPS.some(([code])=>code===value('tap')))return;items[Number(index)]={...item,tap_action:customTapConfig(value('tap'),item.entity,value('target'),value('path'),value('confirm'),value('values'))};return this._emit({[kind]:items});}catch(error){this._note=tError(error.message);return this._render();}}
       if (d.set === "_mkey") return;
+      if (d.limit) return this._commitLimit(t);
       if (d.set) {
+        if (d.num !== undefined && !this._checkNumber(t)) return;
         let v = t.value;
-        if (d.num !== undefined) { v = parseFloat(v); if (!Number.isFinite(v)) { v = Number(t.dataset.default??DEFAULTS[d.set]??0); } } if (d.set === "battery_kwh" && !(v >= 0 && v <= 500)) return; if (d.set === "fuel_max" && v > 0) v = Math.round(v / this._carUnits().k); if (NUM_RANGE[d.set]) v = Math.min(NUM_RANGE[d.set][1], Math.max(NUM_RANGE[d.set][0], v));
-        if (d.conv !== undefined) { const u = c.tire_unit; v = Number((u === "kPa" ? v / 100 : u === "psi" ? v / 14.5038 : v).toFixed(3)); }
+        if (d.num !== undefined) { v = parseFloat(v); if (!Number.isFinite(v)) { v = Number(t.dataset.default??DEFAULTS[d.set]??0); } } if (d.set === "fuel_max" && v > 0) v = Math.round(v / this._carUnits().k);
+        if (d.conv !== undefined) return this._emit(this._tirePatch(t));
         if (d.text !== undefined) { v = v.trim(); if (["image_path", "climate_on_mode", "image_aspect"].includes(d.set) && !v) v = null; if (d.set === "prefix" && !v) return; }
+        if (d.set === "location_entity" || d.set === "phone_tracker") {
+          const own = d.set === "location_entity" ? { location_entity: v } : {};
+          if (!locPhone(this._hass, v)) return this._emit({ ...own, ...(d.set === "phone_tracker" ? PHONE_OFF : phoneOff(this._hass, c, v)) });
+          return this._loadPhoneIds(v).then(() => this._emit({ ...own, ...phoneCarSetup(this._hass, v, this.cfg, this._phoneIds?.uids) }));
+        }
+        if (d.set === "phone_car_sensor" || d.set === "phone_car_value") {
+          const phone = phoneInUse(this._hass, c);
+          if (!v) return;
+          return this._emit(d.set === "phone_car_sensor" ? { phone_car_sensor: v, phone_car_value: phoneCarDefault(phoneCarKind(v, this._phoneIds?.uids[v])), phone_tracker: phone } : { phone_car_value: v, phone_tracker: phone });
+        }
         return this._emit({ [d.set]: v });
       }
       if (d.img) { const m = { ...c.images }; t.value.trim() ? (m[d.img] = t.value.trim()) : delete m[d.img]; return this._emit({ images: m }); }
     });
+    /* a limit at its default shows it as a hint; in use it becomes a real value, so the arrow keys start from it and not from 0 */
+    sr.addEventListener("focusin", (e) => { const t = e.target; if (t.dataset?.limit && t.value === "" && t.dataset.dirty === undefined) t.value = DEFAULTS[t.dataset.set]; });
+    sr.addEventListener("focusout", (e) => { const t = e.target; if (t.dataset?.limit && t.dataset.dirty === undefined && t.value !== "" && Number(t.value) === DEFAULTS[t.dataset.set]) t.value = ""; });
     sr.addEventListener("input", (e) => {
       const t = e.target;
+      if (COLOUR_KEYS.has(t.dataset.set)) { if (t.dataset.limit) t.dataset.dirty = ""; this._paintColours(); }
       if (t.dataset.f) this._form[t.dataset.f] = t.type==='checkbox'?t.checked:t.value;
       if (t.dataset.f === "entity") this._syncAddTap(t);
       if (t.dataset.entityPick === "mapping") { this._form.ment = t.value; this._paintMapping(); }
@@ -6470,7 +6900,7 @@ class DeepalS05Settings extends HTMLElement {
 /* ───────────────────────── HA editor ───────────────────────── */
 class DeepalS05CardEditor extends HTMLElement {
   connectedCallback() { I18N.watch(this.shadowRoot); }
-  constructor() { super(); this.attachShadow({ mode: "open" }); I18N.watch(this.shadowRoot); this._tab = "layout"; }
+  constructor() { super(); this.attachShadow({ mode: "open" }); I18N.watch(this.shadowRoot); UI.slide(this.shadowRoot); this._tab = "layout"; }
   setConfig(config) { this._config = { ...config }; this._draw(); }
   set hass(h) { this._hass = h; if (this._s) this._s.hass = h; }
   _commit() {
@@ -6893,7 +7323,7 @@ DeepalS05CardEditor.prototype._draw = function() {
   if(this._s)this._s.style.pointerEvents=this._editorLoaded?"":"none";
 };
 
-const companionSettingsAppCss=':host{container-type:inline-size}.tabbar{position:static}.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow:visible;cursor:default;gap:6px}@container(max-width:639px){.tabs{grid-template-columns:repeat(3,minmax(0,1fr))}}@container(max-width:499px){.tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}@container(max-width:299px){.tabs{grid-template-columns:1fr}}.tabs .vpill,.tn{display:none!important}.tabs button{min-width:0;white-space:normal;min-height:46px;justify-content:flex-start;border-radius:10px;padding:9px 10px;text-align:left;font-size:12px}.tabs button .i{flex:none}.tabs.hp>button.on{background:var(--cp-on-bg);border-color:var(--cp-on-line);color:var(--cp-accent)}input:not([type=checkbox]):not([type=color]),select{height:44px;min-height:44px;max-height:44px;box-sizing:border-box}input:not([type=checkbox]):not([type=color]),select{font-size:14px}.opt{flex-wrap:wrap;gap:10px}.opt .ol{min-width:0}.seg{flex-wrap:wrap}.sw-c{min-height:44px}.sw-c input[type=color]{min-height:30px;max-height:30px;width:40px;height:30px;border-radius:6px}.lvhead,.lvrow{grid-template-columns:minmax(0,1fr) 90px 90px;gap:8px}.row{box-sizing:border-box}.row:has(>span>small){padding-top:4px;padding-bottom:4px}.swb{padding-top:0;padding-bottom:0}.row.tgnum{padding-top:0;padding-bottom:0}.seg{min-height:44px;box-sizing:border-box}.btn.sm{min-height:var(--cp-ctl-h)}.field.inline{flex-direction:column;align-items:stretch;gap:4px}@media(max-width:420px){.tabs{grid-template-columns:minmax(0,1fr)}.lvhead,.lvrow{grid-template-columns:minmax(0,1fr) 62px 62px}.lvrow input[type=number]{padding:8px 4px}.sw-c{gap:8px;font-size:12px}.sw-c input[type=color]{flex-basis:34px;width:34px}}';
+const companionSettingsAppCss=':host{container-type:inline-size}.tabbar{position:static}.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow:visible;cursor:default;gap:6px}@container(max-width:639px){.tabs{grid-template-columns:repeat(3,minmax(0,1fr))}}@container(max-width:499px){.tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}@container(max-width:299px){.tabs{grid-template-columns:1fr}}.tn{display:none!important}.tabs button{min-width:0;white-space:normal;min-height:46px;justify-content:flex-start;border-radius:10px;padding:9px 10px;text-align:left;font-size:12px}.tabs button .i{flex:none}input:not([type=checkbox]):not([type=color]),select{height:44px;min-height:44px;max-height:44px;box-sizing:border-box}input:not([type=checkbox]):not([type=color]),select{font-size:14px}.opt{flex-wrap:wrap;gap:10px}.opt .ol{min-width:0}.seg{flex-wrap:wrap}.row{box-sizing:border-box}.row:has(>span>small){padding-top:4px;padding-bottom:4px}.swb{padding-top:0;padding-bottom:0}.row.tgnum{padding-top:0;padding-bottom:0}.seg{min-height:44px;box-sizing:border-box}.btn.sm{min-height:var(--cp-ctl-h)}.field.inline{flex-direction:column;align-items:stretch;gap:4px}@media(max-width:420px){.tabs{grid-template-columns:minmax(0,1fr)}}';
 /* Entity fields: a built-in search list under the field. A native <datalist> offers nothing usable on iPhone, and Home
  * Assistant's own picker is not always loaded where the card runs. The typed text stays a normal field value. */
 const ENTITY_FIELD_ATTRS='data-entity-pick role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"';
@@ -6910,7 +7340,7 @@ function entityMatches(hass,query,domain,rule){
   const words=String(query||"").toLowerCase().split(/\s+/).filter(Boolean),out=[];
   for(const [id,state] of Object.entries(hass?.states||{})){
     if(domain&&!id.startsWith(domain+"."))continue;
-    if(rule&&!rule.keep(state))continue;
+    if(rule&&!rule.keep(state,id))continue;
     const name=String(state?.attributes?.friendly_name||hass.entities?.[id]?.name||""),text=(id+" "+name).toLowerCase();
     if(words.every(word=>text.includes(word)))out.push([id,name]);
   }
@@ -6927,7 +7357,7 @@ function bindEntityPickers(widget){
   };
   const open=input=>{
     if(field!==input)close();
-    const value=input.value.trim(),key=input.dataset.entityPick==="mapping"?String(widget._form.mkey||""):"";
+    const value=input.value.trim(),pick=input.dataset.entityPick,key=pick==="mapping"?String(widget._form.mkey||""):"";
     const rows=widget._hass?.states?.[value]?[]:entityMatches(widget._hass,value,key.split(".")[0],key?mappingRule(widget._hass,widget._cfg,key):null);
     if(!rows.length)return close();
     if(!list){list=document.createElement("div");list.className="ep-list";list.id="entity-pick-list";list.setAttribute("role","listbox");list.setAttribute("data-ha-name","");(input.closest("label")||input).after(list);}
@@ -6976,7 +7406,7 @@ const settingsLayout=DeepalS05Settings.prototype._tabLayout;
 DeepalS05Settings.prototype._tabLayout=function(config){
   if(this.mode==="app")return settingsLayout.call(this,config);
   const lang=this._hass?.locale?.language||"en";
-  return '<h4>'+ico('sliders')+esc(T("Card design"))+'</h4>'+this._opt(T("Design"),this._sel("companion_design",config.companion_design||"",[["",T("Use profile design")],["mobile",T("Mobile")],["tablet",T("Tablet")],["energy",T("Energy")],["minimal",T("Minimal")],["ultra",T("Ultra minimal")]]))+this._opt(T("Maximum width (px)"),this._num("companion_width",config.companion_width||0,"1"),T("0 = automatic; otherwise 280–1600 px."))+settingsLayout.call(this,config);
+  return '<h4>'+esc(T("Card design"))+'</h4>'+this._opt(T("Design"),this._sel("companion_design",config.companion_design||"",[["",T("Use profile design")],["mobile",T("Mobile")],["tablet",T("Tablet")],["energy",T("Energy")],["minimal",T("Minimal")],["ultra",T("Ultra minimal")]]))+this._opt(T("Maximum width (px)"),this._num("companion_width",config.companion_width||0,"1"),T("0 = automatic; otherwise 280–1600 px."))+settingsLayout.call(this,config);
 };
 DeepalS05Settings.prototype._bind=function(){
   settingsBind.call(this);
@@ -7065,6 +7495,8 @@ function watchConnection(getHass, onResume, onDead) {
   attach(); const poll = setInterval(attach, 30000);
   return () => { clearTimeout(timer); clearInterval(poll); document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("online", onOnline); window.removeEventListener("pageshow", onShow); conn?.removeEventListener?.("ready", onReady); conn = null; };
 }
+/* What a preview shows, with the keys in one order: the server returns the same settings in its own order. */
+const previewKey = (value) => JSON.stringify(value, (key, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v));
 /* The application mounts the complete existing settings UI directly, without a card/modal. */
 /* SETTINGS-APPLY CONTRACT (one model for every surface; it changes only WHEN something is stored, never WHAT).
  *  1. Preferences and switches (card toggles, Settings, Preconditioning, Notifications) apply immediately: the change shows
@@ -7081,6 +7513,9 @@ window.__DEEPAL_COMPANION_UI = {
   watchConnection,
   /* the sliding pill of a .seg group (the same code as the card's Car view choices) */
   pill: (box, prev, now) => UI.pill(box, prev, now),
+  /* once per style root: every choice bar in it gets the sliding highlight, now and later (ui/ui-tools.js) */
+  slide: (root) => UI.slide(root),
+  get sharedCss() { return SHARED_CSS; }, /* companion-shared.css, for a root without the panel stylesheet */
   /* snapshot before a group is redrawn, apply after: the same pair the card's Settings use (keyed by the first button's data-sset or data-k) */
   pillSnap: (root) => UI.pillSnap(root),
   pillApply: (root, snap) => UI.pillApply(root, snap),
@@ -7088,7 +7523,7 @@ window.__DEEPAL_COMPANION_UI = {
   /* the shared popup lifecycle (ui/ui-tools.js): the same spring, backdrop, drag and question dialog as the card's sheets */
   popupCss: POPUP_CSS,
   controlsCss: CONTROLS_CSS, /* one button and one tab switch for every workspace */
-  /* days, distances and the month calendar of Map and trips, for the Car logs */
+  /* days, distances and the month calendar of Map & Trips, for the Car logs */
   get days() { return { css: TRIPS_CSS, text: tripText, calendar: tripCalendar, shift: tripShift, month: tripMonth, between: tripDays }; }, /* read on first use: companion-trips.js comes later in the bundle */
   ico, /* the card's own drawings by name, as markup */
   kit: KIT, /* rings, day dial, rows, choice bar, tiles and the picture slot (ui/design-kit.js); its stylesheet is kit.css */
@@ -7128,7 +7563,7 @@ window.__DEEPAL_COMPANION_UI = {
   credit: CARD_CREDIT,
   normalize: config => mergeConfig(config, {}),
   resolveId,
-  /* Map and trips: one model and one window for every surface (the card, the Appearance Studio preview and the
+  /* Map & Trips: one model and one window for every surface (the card, the Appearance Studio preview and the
      Control Center). The card bundle owns the code; a page outside the card reads it here instead of keeping a second
      copy of the zones, the mode or the map adapter. */
   location: {
@@ -7140,7 +7575,7 @@ window.__DEEPAL_COMPANION_UI = {
     action: (hass, config) => locAction(hass, config),
     actionView: (hass, config) => locActionView(hass, config),
     ago: (ms) => locAgo(ms),
-    /* The Map and trips window in a host outside the card that has its own title and close button. */
+    /* The Map & Trips window in a host outside the card that has its own title and close button. */
     mount: (host, options) => (host ? tripsMount(host, options) : null),
   },
   /* The card's own list of states that mean "no value"; the Control Center reads the same list. */
@@ -7183,6 +7618,7 @@ window.__DEEPAL_COMPANION_UI = {
       let picker=select._compPicker;
       if(!picker){
         picker=document.createElement('deepal-companion-choice');picker.dataset.companionChoice='';select._compPicker=picker;
+        if(select.closest('[data-ha-name]')){picker.names=true;picker.button.dataset.haName='';picker.menu.dataset.haName='';} /* names from Home Assistant: never translated, also inside the list */
         picker.style.cssText='display:block;min-width:0;width:100%;';select.after(picker);select.hidden=true;
         picker.syncAppearance=()=>{if(!select.isConnected)return;const appearance=getComputedStyle(select);for(const [key,value]of Object.entries({'padding':appearance.padding,'border':appearance.border,'radius':appearance.borderRadius,'background':appearance.backgroundColor,'color':appearance.color,'font':appearance.font}))picker.style.setProperty('--choice-'+key,value);picker.style.marginTop=appearance.marginTop;};
         requestAnimationFrame(()=>picker.syncAppearance());
@@ -7193,7 +7629,7 @@ window.__DEEPAL_COMPANION_UI = {
       }
       picker.syncAppearance();
       picker.hass=hass;picker.required=true;picker.disabled=select.disabled;
-      picker.selector={select:{options:[...select.options].map(option=>({value:option.value,label:T(option.textContent)})),mode:'dropdown'}};
+      picker.selector={select:{options:[...select.options].map(option=>({value:option.value,label:picker.names?option.textContent:T(option.textContent)})),mode:'dropdown'}};
       picker.value=select.value;
       const expected=select.value;
       Promise.resolve(picker.updateComplete).then(()=>{if(select.isConnected&&select.value===expected)picker.value=expected;});
@@ -7320,9 +7756,13 @@ window.__DEEPAL_COMPANION_UI = {
   },
   updatePreview(card,config) {
     if(!card)return;
+    const yaml={...config,type:"custom:"+TAG,...card._companion},next=mergeConfig(yaml,{}),shown=previewKey(next);
+    /* One choice arrives up to three times (at once, with the answer, after the last save): a card that already shows it is not built again. */
+    if(card._built&&card._previewShown===shown){card._yaml=yaml;card._c=next;return;}
+    card._previewShown=shown;
     if(card._c?.hero_view!==config.hero_view)card._hview=null;
-    card._yaml={...config,type:"custom:"+TAG,...card._companion};card._local={};
-    card._c=mergeConfig(card._yaml,{});card._built=false;card._sig=null;
+    card._yaml=yaml;card._local={};
+    card._c=next;card._built=false;card._sig=null;
     if(card._previewSourceHass)this.applyPreview(card,card._previewSourceHass,card._previewMode);else card._force();
   },
   context(hass, owner, config, existing=null) {
@@ -7408,7 +7848,7 @@ ha-card[data-companion-design=energy]>.charge{order:5!important}
 ha-card[data-companion-design=energy]>.foot{order:7!important}
 .companion-cost-launch{display:flex;align-items:center;gap:12px;align-self:stretch;min-width:0;margin:0;padding:14px;border:1px solid var(--ds-line);border-radius:var(--ds-tr,22px);background:var(--ds-soft);color:var(--ds-fg);font:inherit;text-align:left;cursor:pointer}
 .companion-cost-launch .cost-icon{display:grid;place-items:center;flex:0 0 36px;height:36px;border-radius:11px;background:rgba(var(--ds-ac),.12);color:rgb(var(--ds-ac));font-size:23px;font-weight:600}.companion-cost-launch .cost-label{min-width:0;flex:1}.companion-cost-launch b{display:block;font-size:14px;font-weight:600}.companion-cost-launch small{display:block;margin-top:3px;color:var(--ds-fg2);font-size:11px}.companion-cost-launch>.i{--is:18px;color:var(--ds-fg2)}
-.charge-assignment-prompt{padding:14px;border:1px solid rgba(var(--ds-ac),.3);border-radius:var(--ds-tr,22px);background:rgba(var(--ds-ac),.06)}.charge-prompt-title{display:flex;align-items:center;gap:8px;font-size:13px}.charge-prompt-title .i{--is:20px;color:rgb(var(--ds-ac))}.charge-prompt-title>span{margin-left:auto;color:rgb(var(--ds-ac));font-weight:600}.charge-assignment-prompt p{font-size:12px;color:var(--ds-fg2);margin:8px 0 12px;line-height:1.5}.charge-prompt-profile{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:stretch}.charge-prompt-profile select{min-width:0;width:100%;padding:10px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft);color:var(--ds-fg)}.charge-assignment-prompt button{min-height:38px;padding:8px 10px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft);color:var(--ds-fg);font:inherit;font-size:12px;cursor:pointer}.charge-assignment-prompt button:disabled{opacity:.4}.charge-prompt-actions{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px}.charge-prompt-actions button{background:transparent;color:var(--ds-fg2)}.charge-prompt-profile>button{color:rgb(var(--ds-ac));border-color:rgba(var(--ds-ac),.3)}.charge-cost-live{box-sizing:border-box;min-width:0;display:flex;align-items:center;gap:10px;padding:6px 10px;border:1px solid rgba(var(--ds-ac),.3);border-radius:14px;background:rgba(var(--ds-ac),.06);grid-column:1/-1}.charging-curve-block .charge-cost-live{margin-top:8px;padding:8px 0 0;border:0;border-top:1px solid var(--ds-line);border-radius:0;background:none}.charge-cost-live>.i{--is:20px;flex:none;color:rgb(var(--ds-ac))}.cc-main{display:flex;align-items:baseline;gap:8px;min-width:0;flex:1 1 auto}.cc-amount{font-size:16px;font-weight:700;color:var(--ds-fg);white-space:nowrap}.cc-sub{font-size:12px;color:var(--ds-fg2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.charge-cost-live.pick .cc-main{flex:none}.charge-cost-live.pick .cc-sub{display:none}.charge-cost-live select{box-sizing:border-box;min-width:0;min-height:44px;padding:12px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft);color:var(--ds-fg);font:inherit;font-size:14px}.charge-cost-live deepal-companion-choice{flex:1 1 140px;min-width:0}.charge-cost-live button{box-sizing:border-box;min-height:44px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft);color:var(--ds-fg);font:inherit;cursor:pointer}.charge-cost-live .cc-icon{flex:none;width:44px;min-width:44px;padding:0;display:grid;place-items:center}.charge-cost-live .cc-icon .i{--is:20px}.charge-cost-live.tap{padding:0}.charging-curve-block .charge-cost-live.tap{padding:0}.charge-cost-live button.cc-row{position:relative;flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:10px;min-height:36px;padding:6px 10px;border:0;border-radius:14px;background:none;text-align:start;-webkit-tap-highlight-color:transparent}.charging-curve-block .charge-cost-live button.cc-row{padding:6px 0;border-radius:8px}.charge-cost-live button.cc-row::after{content:"";position:absolute;inset:-8px 0 0}.charge-cost-live button.cc-row:hover{background:rgba(var(--ds-ac),.06)}.charge-cost-live button.cc-row:active{background:rgba(var(--ds-ac),.14)}.charge-cost-live button.cc-row:focus-visible{outline:2px solid rgb(var(--ds-ac));outline-offset:1px}.cc-row>.i{--is:20px;flex:none;color:var(--ds-fg2)}.cc-row>.i:first-child{color:rgb(var(--ds-ac))}.charge-cost-live button:disabled{opacity:.4;cursor:default}.charge-cost-live [data-cc=save]{color:rgb(var(--ds-ac));border-color:rgba(var(--ds-ac),.3)}ha-card[data-companion-design=energy]>.charge-cost-live{order:6!important}.cg-cost{display:flex;min-width:0}.cg-chip{box-sizing:border-box;display:inline-flex;align-items:center;gap:8px;min-height:44px;max-width:100%;padding:0 12px;border:1px solid rgba(var(--ds-ac),.3);border-radius:12px;background:rgba(var(--ds-ac),.08);color:var(--ds-fg);font:inherit;font-size:14px}button.cg-chip{cursor:pointer}.cg-chip .i{--is:18px;color:rgb(var(--ds-ac));flex:none}.cg-chip b{font-weight:700;white-space:nowrap}.cg-chip small{font-size:12px;color:var(--ds-fg2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}@keyframes cc-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes cc-out{from{opacity:1;max-height:90px;transform:none}to{opacity:0;max-height:0;padding-top:0;padding-bottom:0;margin-top:0;border-width:0;transform:translateY(-6px)}}.charge-cost-live{animation:cc-in .24s ease-out}.charge-cost-live.leaving{overflow:hidden;pointer-events:none;animation:cc-out .3s ease-in forwards}@media (prefers-reduced-motion:reduce){.charge-cost-live,.charge-cost-live.leaving{animation-duration:.01s}}
+.charge-assignment-prompt{padding:14px;border:1px solid rgba(var(--ds-ac),.3);border-radius:var(--ds-tr,22px);background:rgba(var(--ds-ac),.06)}.charge-prompt-title{display:flex;align-items:center;gap:8px;font-size:13px}.charge-prompt-title .i{--is:20px;color:rgb(var(--ds-ac))}.charge-prompt-title>span{margin-left:auto;color:rgb(var(--ds-ac));font-weight:600}.charge-assignment-prompt p{font-size:12px;color:var(--ds-fg2);margin:8px 0 12px;line-height:1.5}.charge-prompt-profile{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:stretch}.charge-prompt-profile select{min-width:0;width:100%;padding:10px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft);color:var(--ds-fg)}.charge-assignment-prompt button{min-height:38px;padding:8px 10px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft);color:var(--ds-fg);font:inherit;font-size:12px;cursor:pointer}.charge-assignment-prompt button:disabled{opacity:.4}.charge-prompt-actions{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px}.charge-prompt-actions button{background:transparent;color:var(--ds-fg2)}.charge-prompt-profile>button{color:rgb(var(--ds-ac));border-color:rgba(var(--ds-ac),.3)}.charge-cost-live{box-sizing:border-box;min-width:0;display:flex;align-items:center;gap:10px;padding:6px 10px;border:1px solid rgba(var(--ds-ac),.3);border-radius:14px;background:rgba(var(--ds-ac),.06);grid-column:1/-1}.charging-curve-block .charge-cost-live{margin-top:8px;padding:8px 0 0;border:0;border-top:1px solid var(--ds-line);border-radius:0;background:none}.charge-cost-live>.i{--is:20px;flex:none;color:rgb(var(--ds-ac))}.cc-main{display:flex;align-items:baseline;gap:8px;min-width:0;flex:1 1 auto}.cc-amount{font-size:16px;font-weight:700;color:var(--ds-fg);white-space:nowrap}.cc-sub{font-size:12px;color:var(--ds-fg2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.charge-cost-live.pick .cc-main{flex:none}.charge-cost-live.pick .cc-sub{display:none}.charge-cost-live select{box-sizing:border-box;min-width:0;min-height:44px;padding:12px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft);color:var(--ds-fg);font:inherit;font-size:14px}.charge-cost-live deepal-companion-choice{flex:1 1 140px;min-width:0}.charge-cost-live button{box-sizing:border-box;min-height:44px;border:1px solid var(--ds-line);border-radius:10px;background:var(--ds-soft);color:var(--ds-fg);font:inherit;cursor:pointer}.charge-cost-live .cc-icon{flex:none;width:44px;min-width:44px;padding:0;display:grid;place-items:center}.charge-cost-live .cc-icon .i{--is:20px}.charge-cost-live.tap{padding:0}.charging-curve-block .charge-cost-live.tap{padding:0}.charge-cost-live button.cc-row{position:relative;flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:10px;min-height:36px;padding:6px 10px;border:0;border-radius:14px;background:none;text-align:start;-webkit-tap-highlight-color:transparent}.charging-curve-block .charge-cost-live button.cc-row{padding:6px 0;border-radius:8px}.charge-cost-live button.cc-row::after{content:"";position:absolute;inset:-8px 0 0}.charge-cost-live button.cc-row:hover{background:rgba(var(--ds-ac),.06)}.charge-cost-live button.cc-row:active{background:rgba(var(--ds-ac),.14)}.charge-cost-live button.cc-row:focus-visible{outline:2px solid rgb(var(--ds-ac));outline-offset:1px}.cc-row>.i{--is:20px;flex:none;color:var(--ds-fg2)}.cc-row>.i:first-child{color:rgb(var(--ds-ac))}.charge-cost-live button:disabled{opacity:.4;cursor:default}.charge-cost-live [data-cc=save]{color:rgb(var(--ds-ac));border-color:rgba(var(--ds-ac),.3)}ha-card[data-companion-design=energy]>.charge-cost-live{order:6!important}.cg-cost{display:flex;min-width:0}.cg-chip{box-sizing:border-box;display:inline-flex;align-items:center;gap:8px;min-height:44px;max-width:100%;padding:0 12px;border:1px solid rgba(var(--ds-ac),.3);border-radius:12px;background:rgba(var(--ds-ac),.08);color:var(--ds-fg);font:inherit;font-size:14px}button.cg-chip{cursor:pointer}.cg-chip .i{--is:18px;color:rgb(var(--ds-ac));flex:none}.cg-chip b{font-weight:700;white-space:nowrap}.cg-chip small{font-size:12px;color:var(--ds-fg2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}@keyframes cc-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}.charge-cost-live{animation:cc-in .24s ease-out}.charge-cost-live.leaving{pointer-events:none}@media (prefers-reduced-motion:reduce){.charge-cost-live{animation-duration:.01s}}
 ha-card[data-companion-design=ultra]>.hero,ha-card[data-companion-design=ultra]>.actions,ha-card[data-companion-design=ultra]>.stats,ha-card[data-companion-design=ultra]>.info,ha-card[data-companion-design=ultra]>.diag,ha-card[data-companion-design=ultra]>.companion-cost-launch,ha-card[data-companion-design=minimal]>.hero,ha-card[data-companion-design=minimal]>.actions,ha-card[data-companion-design=minimal]>.stats,ha-card[data-companion-design=minimal]>.info,ha-card[data-companion-design=minimal]>.diag,ha-card[data-companion-design=minimal]>.companion-cost-launch{display:none!important}
 ha-card[data-companion-design=energy]>.hero{width:100%;aspect-ratio:3/2!important;max-height:340px}
 ha-card[data-companion-design=energy] .hbox{top:0;bottom:0}
@@ -7535,7 +7975,7 @@ const dzMarkup=(card,kind,d)=>{
     /* the chips are the Info section's tiles: the ones chosen in Settings → Layout → Info, in that order, with the same tap and hold actions */
     const chips=dzInfo(card).slice(0,4).map(x=>x.plan?'<div class="dz-chip" data-plan role="button" tabindex="0" style="position:relative" title="'+esc(x.label)+'" aria-label="'+esc(x.label+": "+x.val)+'">'+ico(x.icon)+'<span class="k">'+esc(x.label)+'</span><b>'+esc(x.val)+'</b>'+(x.on?'<i class="cpd" style="top:8px;right:10px"></i>':"")+'</div>':'<div class="dz-chip" data-ent="'+esc(x.ent)+'"'+(x.tap?' data-tap="'+esc(JSON.stringify(x.tap))+'"':"")+(x.hold?' data-hold="'+esc(JSON.stringify(x.hold))+'"':"")+' role="button" tabindex="0" title="'+esc(x.label)+'" aria-label="'+esc(x.label+": "+x.val)+'">'+ico(x.icon)+'<span class="k">'+esc(x.label)+'</span><b>'+esc(x.val)+'</b></div>').join("");
     const gear=c.show_customize===false||card._hass?.user?.is_admin===false?"":'<button class="dz-gear" data-dz-gear aria-label="'+esc(T("Open Companion settings"))+'">'+ico("sliders")+'</button>';
-    const right=d.charging&&d.left?'<span class="sp" style="color:rgb(var(--ds-ac))">'+ico("bolt")+esc(T("{0} left",d.left))+'</span>':'<span class="sp"></span>';
+    const right=d.charging&&d.left?'<span class="sp" style="color:rgb(var(--ds-ac))">'+ico("bolt")+esc(d.left)+'</span>':'<span class="sp"></span>';
     const lockTap=card._s("lock.doors")!==null?' data-dz-lock role="button" tabindex="0"':"";
     return '<div class="mh"><span class="n">'+esc(card._el.nm?.textContent||c.name||"Deepal S05")+'</span><span class="dz-lock" style="--st-c:'+st.rgb+'"'+lockTap+'>'+ico(st.icon)+'<span>'+esc(T(st.text))+'</span></span></div>'
       +'<div class="mb"><div class="dz-range"><div class="big">'+num(d.total)+'<small>'+esc(d.unit)+'</small></div><div class="cap">'+esc(T(d.fu?"total range":"range"))+'</div>'+rbar+'</div><div class="dz-rings"'+tap+'>'+rings+'</div></div>'
@@ -7546,7 +7986,7 @@ const dzMarkup=(card,kind,d)=>{
     const lockTap=card._s("lock.doors")!==null?' data-dz-lock role="button" tabindex="0" aria-label="'+esc(T(st.text))+'"':' aria-label="'+esc(T(st.text))+'"';
     const m=(pct,rgb,icon,label,cls)=>'<span class="u-m '+cls+'" style="--rg:'+rgb+'"'+tap+' title="'+esc(label)+'">'+ico(icon)+(pct===null||pct===undefined?"--":Math.round(pct)+"%")+'</span>';
     const items=(d.charging?[]:dzInfo(card).slice(0,2)).map(x=>'<span class="u-i" '+(x.plan?'data-plan':'data-ent="'+esc(x.ent)+'"')+(x.tap?' data-tap="'+esc(JSON.stringify(x.tap))+'"':"")+(x.hold?' data-hold="'+esc(JSON.stringify(x.hold))+'"':"")+' role="button" tabindex="0" title="'+esc(x.label)+'" aria-label="'+esc(x.label+": "+x.val)+'">'+esc(x.val)+'</span>').join("");
-    const chg=d.charging?'<span class="u-chg">'+ico("bolt")+(d.left?esc(T("{0} left",d.left)):esc(T("Charging now")))+'</span>':"";
+    const chg=d.charging?'<span class="u-chg">'+ico("bolt")+(d.left?esc(d.left):esc(T("Charging now")))+'</span>':"";
     return '<span class="u-dot" style="--st-c:'+st.rgb+(stale?";opacity:.45":"")+'"></span><span class="n">'+esc(card._el.nm?.textContent||c.name||"Deepal S05")+'</span><span class="u-lock" style="--st-c:'+st.rgb+'"'+lockTap+'>'+ico(st.icon)+'</span><span class="sep s1"></span>'
       +'<span class="big">'+num(d.total)+'<small>'+esc(d.unit)+'</small></span><span class="sep"></span>'
       +m(d.bat,d.evRgb,"bolt",T("Battery"),d.charging?"chg":"")+(d.fu?m(d.fuelPct,d.fuRgb,"fuel",T("Fuel"),""):"")
@@ -7624,7 +8064,8 @@ function lockSheetMarkup({ state, pending, statusText, statusSub, ask: question,
 /* Statistics sheet for one card: chart of a sensor from the Home Assistant long-term statistics (raw history when a sensor has none), and the range window.
    One instance per card. It owns the open panel, the chosen period, the request cache (5 minutes, at most 24 entries) and the chart readout.
    The card passes its dependencies in (deps) and keeps only which sheet is open (_stSheet); stale answers are dropped when the panel has changed. */
-function statsAvailable(id, o) { return !!o && /^sensor\./.test(id) && o.state !== "" && Number.isFinite(Number(o.state)) && !!o.attributes?.unit_of_measurement; }
+/* A sensor with a unit has this window also while it has no reading (unknown, unavailable): its history is still there. */
+function statsAvailable(id, o) { return !!o && /^sensor\./.test(id) && (BAD.includes(o.state) || (o.state !== "" && Number.isFinite(Number(o.state)))) && !!o.attributes?.unit_of_measurement; }
 class CompanionStats {
   constructor(deps) { this.deps = deps; this.id = null; this.el = null; this.range = undefined; this.seen = undefined; this.cache = null; this.data = null; this.y = null; this.rgInfo = false; this.rgTemp = false; }
   /* Called by the card render while this sheet is open: build the panel once per sensor, refresh it in place on a new reading. */
@@ -7702,7 +8143,7 @@ class CompanionStats {
     const range = this.range, f = haFmt(this.deps.rawHass() || this.deps.hass()), day = 86400000, now = Date.now();
     const dec = Number.isInteger(Number(o?.state)) ? 0 : 1, nf = (n, x = dec) => n == null || !Number.isFinite(n) ? "—" : this.deps.fmtNum(n, x);
     const ms = new Date(); ms.setDate(1); ms.setHours(0, 0, 0, 0);
-    const at = o?.last_changed ? new Date(o.last_changed).getTime() : NaN, when = !Number.isFinite(at) ? "" : at >= f.dayStart(now) ? T("Today") + ", " + f.hm(at) : at >= f.dayStart(now, -1) ? T("Yesterday") + ", " + f.hm(at) : f.wdh(at);
+    const at = o?.last_changed ? new Date(o.last_changed).getTime() : NaN, when = !Number.isFinite(at) || BAD.includes(o.state) ? "" : at >= f.dayStart(now) ? T("Today") + ", " + f.hm(at) : at >= f.dayStart(now, -1) ? T("Yesterday") + ", " + f.hm(at) : f.wdh(at);
     const head = this.head(o?.state, unit, when ? `<span class="sr">${esc(T("Updated"))} </span>${esc(when)}` : "");
     try {
       const period = range === "365" ? "month" : range === "7" && kind !== "dist" ? "hour" : "day";
@@ -7834,7 +8275,7 @@ class CompanionStats {
         <p class="stread" aria-live="polite">${chartTapHint()}</p>`}
         <div class="stg rg${kv.length}">${kv.join("")}</div>${bars}
         <div class="rginfo"${per == null ? ' data-keep="1"' : this.rgInfo ? "" : " hidden"}><span>${esc(note)}</span>${tips.map(([l, tp]) => `<span><b>${esc(U.t(l))}</b> · ${esc(U.t(tp))}</span>`).join("")}</div>`);
-      d.closest?.(".box")?.querySelector("[data-rginfo]")?.setAttribute("aria-pressed", String(!!this.rgInfo));
+      const ib = d.closest?.(".box")?.querySelector("[data-rginfo]"); if (ib) { ib.hidden = per == null; ib.setAttribute("aria-pressed", String(!!this.rgInfo)); } /* without a figure the explanation is always open: no button that does nothing */
     } catch (e) { this.fail(d, e, ""); }
   }
   chart(kind, bars, pts, range, unit, f, extra) {
@@ -7873,6 +8314,73 @@ class CompanionStats {
   }
 }
 
+/* Power window: whether the car is on, since when, and the times it was on during the last seven days. One instance per card; it owns the open
+   panel, the chosen day and the last answer of the recorder. Home Assistant writes "unknown" or "unavailable" when it restarts or loses the
+   sensor. A short one between two equal states is not a change of the car, so it is left out; a longer one is drawn as missing, never guessed. */
+const POWER_GAP = 10 * 60000, POWER_DAYS = 7;
+/* rows of the recorder -> [{ s, from, to }], each a stretch of one state; s is null where nothing is known */
+function powerSpans(rows, now) {
+  const at = (r) => (typeof (r.lc ?? r.lu) === "number" ? (r.lc ?? r.lu) * 1000 : Date.parse(r.last_changed ?? r.last_updated)), out = [];
+  const list = (rows || []).map((r) => ({ t: at(r), v: r.s ?? r.state })).filter((r) => Number.isFinite(r.t) && r.v !== undefined).sort((a, b) => a.t - b.t);
+  list.forEach((r, i) => {
+    const s = BAD.includes(r.v) ? null : r.v, to = i + 1 < list.length ? list[i + 1].t : now, last = out.at(-1), prev = out.at(-2);
+    if (last && last.s === s) { last.to = to; return; }
+    if (last && last.s === null && prev && prev.s === s && last.to - last.from <= POWER_GAP) { out.pop(); prev.to = to; return; }
+    out.push({ s, from: r.t, to });
+  });
+  return out;
+}
+class CompanionPower {
+  constructor(deps) { this.deps = deps; this.el = null; this.day = null; this.spans = null; this.seen = undefined; }
+  render(box, id) {
+    this.id = id;
+    if (!this.el || !box.contains(this.el)) {
+      box.className = "box wide nfp stp-sheet";
+      box.innerHTML = sheetHd("engine", T("Power"));
+      box.querySelector(".hd [data-close]")?.insertAdjacentHTML("beforebegin", `<button class="x" data-pwmore aria-label="${esc(T("More details"))}" title="${esc(T("More details"))}">${ico("info")}</button>`);
+      const d = document.createElement("div"); d.className = "stpanel pw"; d.innerHTML = loaderHtml("engine");
+      box.appendChild(d); this.el = d; this.day = null; this.seen = this.deps.entity(id)?.state; this.load(d);
+    } else if (this.seen !== this.deps.entity(id)?.state) { this.seen = this.deps.entity(id)?.state; this.load(this.el); }
+  }
+  close() { this.el = null; }
+  click(e) {
+    if (e.target.closest("[data-pwmore]")) { this.deps.more(this.id); return true; }
+    const b = e.target.closest("[data-pwday]"); if (!b || !this.el) return false;
+    this.day = Number(b.dataset.pwday); this.paint(); this.el.querySelector(`[data-pwday="${this.day}"]`)?.focus({ preventScroll: true }); return true;
+  }
+  async load(d) {
+    const now = Date.now(), h = this.deps.rawHass() || this.deps.hass(), f = haFmt(h);
+    try {
+      const r = await h.callWS({ type: "history/history_during_period", start_time: new Date(f.dayStart(now, 1 - POWER_DAYS)).toISOString(), end_time: new Date(now).toISOString(), entity_ids: [this.id], include_start_time_state: true, significant_changes_only: false, minimal_response: true, no_attributes: true });
+      if (this.el !== d) return;
+      this.spans = powerSpans(r && r[this.id], now); this.paint();
+    } catch (_) { if (this.el === d) d.innerHTML = `<div class="stblank"><b>${esc(T("Could not load the history."))}</b></div>`; }
+  }
+  time(ms) { const m = Math.round(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24); return m < 1 ? T("< 1 min") : d ? T("{0} d", d) + " " + T("{0} h", h % 24) : h ? T("{0} h {1} min", h, m % 60) : T("{0} min", m); }
+  paint() {
+    const now = Date.now(), f = haFmt(this.deps.rawHass() || this.deps.hass()), spans = this.spans || [], state = this.deps.entity(this.id)?.state, last = spans.at(-1), known = !BAD.includes(state) && state !== undefined;
+    const first = f.dayStart(now, 1 - POWER_DAYS), since = known && last && last.s === state ? last.from : NaN, older = since <= first;
+    const name = (i) => (i === 0 ? T("Today") : i === 1 ? T("Yesterday") : f.weekdayShort(f.dayStart(now, -i)));
+    const when = !Number.isFinite(since) ? "" : older ? T("for more than {0} days", POWER_DAYS - 1) : T("for {0}", this.time(now - since)), at = !Number.isFinite(since) || older ? "" : (since >= f.dayStart(now, -1) ? name(since >= f.dayStart(now) ? 0 : 1) + ", " + f.hm(since) : f.wdh(since));
+    if (!spans.length) { this.el.innerHTML = `<div class="sth"><div${known ? "" : " data-none"}><b${known && T(stateText(state)).length > 5 ? " data-long" : ""}>${esc(known ? T(stateText(state)) : "—")}</b></div><small class="pws"><b></b></small></div><div class="stblank"><b>${esc(T("No readings yet"))}</b></div>`; return; }
+    if (spans[0].from > first) spans.unshift({ s: null, from: first, to: spans[0].from }); /* older than what the recorder still holds: missing, not off */
+    const days = Array.from({ length: POWER_DAYS }, (_, i) => {
+      const a = f.dayStart(now, -i), z = f.dayStart(now, 1 - i), cut = (s) => ({ s: s.s, from: Math.max(s.from, a), to: Math.min(s.to, z), open: s === last }), part = spans.filter((s) => s.to > a && s.from < z).map(cut), on = part.filter((s) => s.s === "on");
+      return { i, a, z, on, gaps: part.filter((s) => s.s === null && s.to - s.from > POWER_GAP), sum: on.reduce((x, s) => x + s.to - s.from, 0) };
+    });
+    if (this.day === null) this.day = (days.find((x) => x.on.length) || days[0]).i; /* opens on the newest day with something to show */
+    const pos = (x, t) => ((t - x.a) / (x.z - x.a) * 100).toFixed(2), bar = (x, s, c) => `<i class="${c}" style="left:${pos(x, s.from)}%;width:${(pos(x, s.to) - pos(x, s.from)).toFixed(2)}%"></i>`;
+    const row = (x) => `<button type="button" class="pwd" data-pwday="${x.i}" aria-pressed="${x.i === this.day}" aria-label="${esc(name(x.i) + ": " + (x.on.length ? this.time(x.sum) : T("Not on")))}"><span>${esc(name(x.i))}</span><span class="pwt"${x.i ? "" : ` style="--now:${pos(x, now)}%"`}>${x.gaps.map((s) => bar(x, s, "gap")).join("")}${x.on.map((s) => bar(x, s, "on")).join("")}</span><b${x.on.length ? "" : " data-none"}>${x.on.length ? esc(this.time(x.sum)) : "—"}</b></button>`;
+    const sel = days[this.day], hours = [0, 6, 12, 18].map((h) => KIT.hour(f.hm(sel.a + h * 36e5)));
+    const title = this.day < 2 ? name(this.day) + ", " + f.dm(sel.a) : f.wdm(sel.a), n = sel.on.length;
+    const list = n ? `<div class="dk-list">${[...sel.on].reverse().map((s) => KIT.row({ title: `${f.hm(s.from)} – ${s.open ? T("now") : f.hm(s.to)}`, end: `<span class="dk-v" data-strong>${esc(this.time(s.to - s.from))}</span>` })).join("")}</div>` : KIT.note(sel.gaps.length ? T("Some readings are missing on this day.") : T("The car was not on this day."));
+    this.el.innerHTML = `<div class="sth"><div${known ? "" : " data-none"}><b${known && T(stateText(state)).length > 5 ? " data-long" : ""}>${esc(known ? T(stateText(state)) : "—")}</b></div><small class="pws"><b>${esc(when)}</b>${esc(at)}</small></div>
+      <div class="stc pwc">${days.map(row).join("")}<div class="pwx" aria-hidden="true">${hours.map((h) => `<span>${esc(h)}</span>`).join("")}</div></div>
+      <div class="dk">${KIT.label(title, n ? `<span>${esc(T(n === 1 ? "on {0} time" : "on {0} times", n))} · ${esc(this.time(sel.sum))}</span>` : "")}${list}</div>
+      <p class="hint stnote">${esc(T("Brief interruptions, such as a Home Assistant restart, are left out."))}</p>`;
+  }
+}
+
 /* The one charge-plan window policy of the card UI (the backend has the same rule and is authoritative). */
 const PLAN_MIN_MINUTES = 30, PLAN_MAX_MINUTES = 1435;
 /* Charging controls for one card: the charge plan (Deepal schedule switch with start/end time and Until full) and the
@@ -7884,6 +8392,8 @@ class CompanionCharging {
   constructor(deps) { this.deps = deps; this.planEl = null; this.draft = null; this.seen = null; this.busy = false; this.clInfo = undefined; this.clAt = undefined; this.clBusy = false; }
   /* The plan sheet opened in this box: paint it (the draft starts from the car's values). */
   showPlan(d) { this.planEl = d; this.access = undefined; this.planAccessFetch(); this.planRead(); this.planPaint(); }
+  /* The person changed something that is not saved. Compared with what the car said last, not with now: a car that went away changes nothing here. */
+  planUnsaved() { const q = this.draft, car = this.seen?.car; return !!q && !!car && !this.busy && !this.planReadOnly() && (q.on !== car.on || q.start !== car.start || !!q.full !== !!car.full || (!q.full && q.end !== car.end)); }
   closePlan() { this.planEl = null; this.draft = null; this.seen = null; }
   /* Ask the backend to read the car's plan list now, so a change made in the Deepal app or in the car shows within seconds instead of
      with the next update (up to 5 minutes). It sends no command and does not wake the car; the new values arrive as entity states. */
@@ -8287,7 +8797,7 @@ function energyTileMarkup(m) {
   const erLabel = energyUi !== "rings" ? "" : [charging ? T("Charging now") : "", `${T("Battery")} ${num(bat)}%, ${shown(range)} ${m.rangeUnit || "km"}`, fu ? `${T("Petrol")} ${num(fuelPct === null ? null : cl(fuelPct))}%, ${shown(fuel)} ${m.fuelUnit || "km"}` : ""].filter(Boolean).join(" · ");
   /* the Energy tile rolls through its lines while charging: Charging now · time left · charging target (when set) */
   const rollTarget = tgState ? (tgState.reached ? T("Target reached") : tgState.goal >= 100 ? (tgState.eta ? T("Full at {0}", UI.clock(tgState.eta, m.hass)) : T("Target") + " 100%") : (tgState.eta ? T("{0}% at ~{1}", tgState.goal, UI.clock(tgState.eta, m.hass)) : T("Target") + " " + tgState.goal + "%")) : null;
-  const rollLines = [T("Charging now")].concat(rollOn !== false && leftTxt ? [T("{0} left", leftTxt)] : [], rollOn !== false && rollTarget ? [rollTarget] : []);
+  const rollLines = [T("Charging now")].concat(rollOn !== false && leftTxt ? [leftTxt] : [], rollOn !== false && rollTarget ? [rollTarget] : []);
   const rollMarkup = (lines) => lines.length < 2 ? `<b>${esc(lines[0])}</b>` : lines.length === 2 ? `<span class="cw" style="--d:0s"><b class="cf cf1">${esc(lines[0])}</b><b class="cf cf2">${esc(lines[1])}</b></span>` : `<span class="cw3"><span class="rl3">${[...lines, lines[0]].map((x) => `<b>${esc(x)}</b>`).join("")}</span></span>`;
   const chgRoll = charging ? rollMarkup(rollLines) : "";
   return `<div class="t2w"><div class="t2 batt"${["gauge", "liquid", "rings"].includes(energyUi) ? ` data-eui="${energyUi}"` : ""}${erLabel ? ` aria-label="${esc(erLabel)}"` : ""} data-ent="${esc(batteryId)}"${energySheet !== false ? ` data-energy="1" data-hold="${esc(JSON.stringify({ action: "more-info", entity: batteryId }))}"` : ""} role="button" tabindex="0">
@@ -8621,7 +9131,7 @@ function companionCurveUpdate(){
   if(this._chargingCurve){this._chargingCurve.update();return;}
   if(!this._curveLoad){
     const token={};this._curveLoad=token;
-    import('/deepal_companion/frontend/charging-curve.js?v=2.1.5&rev=20261226-15').then(module=>{
+    import('/deepal_companion/frontend/charging-curve.js?v=2.2.0&rev=20261229-23').then(module=>{
       if(this._curveLoad!==token||!this.isConnected)return;
       this._curveLoad=null;this._chargingCurve=module.mountCurve(this);this._chargingCurve.update();
     }).catch(()=>{if(this._curveLoad===token){this._curveLoad=null;this._toast('Charging curve could not be loaded.','error');}});
@@ -8642,7 +9152,7 @@ registerCardComponent({id:"charge-cost",
   update(card){try{card._chargeCostPart().update();}catch(error){console.error('Deepal Companion charge cost',error);}},
   destroy:card=>card._chargeCost?.destroy()});
 CompanionChargeCost.prototype.destroy=function(){
-  const state=this.state;if(state){state.dead=true;clearTimeout(state.timer);clearTimeout(state.leaveTimer);}
+  const state=this.state;if(state){state.dead=true;clearTimeout(state.timer);}
   const chip=this.d.el()?.charge?.querySelector('[data-cg-cost]');if(chip)chip.innerHTML='';
   this.state=null;this.seen=0;
   this.d.el()?.card?.querySelector('.charge-cost-live')?.remove();
@@ -8707,10 +9217,9 @@ CompanionChargeCost.prototype.chip=function(info){
       state.editing=!state.editing;state.choice='';this.paint(state,this.demo());
     });
   }
-  if(!info){slot.innerHTML='';return;}
+  if(!info){UI.patch(slot,'');return;}
   const tag=info.admin?'button':'span',attrs=info.admin?' type="button" data-cc-chip aria-label="'+esc(T('Change'))+'" title="'+esc(T('Change'))+'"':'';
-  slot.setAttribute('aria-live','polite');
-  slot.innerHTML='<'+tag+' class="cg-chip"'+attrs+'>'+ico('plug')+'<b data-cc-chip-amount>'+esc(info.amount)+'</b>'+(info.name?'<small>'+esc(info.name)+'</small>':'')+(info.admin?ico('mdi:pencil-outline'):'')+'</'+tag+'>';
+  UI.patch(slot,'<'+tag+' class="cg-chip"'+attrs+'>'+ico('plug')+'<b data-cc-chip-amount>'+esc(info.amount)+'</b>'+(info.name?'<small>'+esc(info.name)+'</small>':'')+(info.admin?ico('mdi:pencil-outline'):'')+'</'+tag+'>');
 };
 CompanionChargeCost.prototype.paint=function(state,demo){
   const card=this.d.el()?.card;if(!card||state.dead)return;
@@ -8742,12 +9251,11 @@ CompanionChargeCost.prototype.paint=function(state,demo){
   const showPicker=admin&&(!slot||!assigned||state.editing);
   if(!showStrip){
     if(node&&!node.classList.contains('leaving')){
-      node.classList.add('leaving');clearTimeout(state.leaveTimer);
-      state.leaveTimer=setTimeout(()=>{if(node.classList.contains('leaving'))node.remove();},320);
+      node.classList.add('leaving');UI.glide(node);
     }
     return;
   }
-  if(node?.classList.contains('leaving')){node.classList.remove('leaving');clearTimeout(state.leaveTimer);}
+  if(node?.classList.contains('leaving')){node.classList.remove('leaving');UI.glideStop(node);}
   const profiles=demo?CC_DEMO_PROFILES:(state.profiles||state.locations);
   const options=profiles.map(item=>({id:item.id,label:(item.name||item.id)+(item.free?' · '+T('Free'):item.price!=null?' · '+price(item.price)+' '+sign+'/kWh':'')}));
   const currentId=assigned&&profile.id!=='manual'?profile.id:'';
@@ -8771,7 +9279,7 @@ CompanionChargeCost.prototype.paint=function(state,demo){
     else if(node.parentNode!==card)(card.querySelector(':scope > .foot'))?card.querySelector(':scope > .foot').before(node):card.append(node);
     node.style.order=String(Math.max(0,this.d.config().order.indexOf('charge')));
   }
-  if(node.dataset.structure!==structure){
+  if(node.dataset.structure!==structure){const redraw=()=>{
     node.dataset.structure=structure;
     const keep=state.choice||'';
     node.classList.toggle('pick',showPicker);
@@ -8786,7 +9294,7 @@ CompanionChargeCost.prototype.paint=function(state,demo){
       const select=node.querySelector('select');select.value=keep&&[...select.options].some(item=>item.value===keep)?keep:currentId;state.choice=select.value;
       this.syncSave(node);window.__DEEPAL_COMPANION_UI?.enhanceChoices(node,this.d.hass());
     }
-  }
+  };if(node.dataset.structure)UI.glide(node,redraw);else redraw();}
   /* text-only updates keep focus and avoid redrawing the block */
   const amountNode=node.querySelector('[data-cc-amount]'),subNode=node.querySelector('[data-cc-sub]');
   if(amountNode.textContent!==amount)amountNode.textContent=amount;
@@ -8938,12 +9446,31 @@ function infoTilesPatch(host, track, prev, tiles) {
    side that has more, and if an item ends exactly at the edge every item gets a few more pixels, so the next one always shows.
    Called after every render and on resize and scroll (the card's _scUpd). The first call binds the listeners of this strip once; the
    card's destroy disconnects the observer. */
+/* Where the user left the strip, per car and view, while the page is open. A dashboard may take the card off the page and put it back, or make
+   a new one in its place (a return from the background does both), and a new strip starts from its first item. */
+const INFO_AT = new Map();
+const infoKey = (card) => (card._companion && !card._previewSourceHass ? JSON.stringify([card._companion.vehicle_id, card._companion.view_id]) : "");
+function infoNote(host, track, card) {
+  if (host._back) return; /* not put back yet: this is the start of a new strip, not a choice */
+  const left = track.scrollLeft, max = track.scrollWidth - track.clientWidth; if (!track.clientWidth) return;
+  if (host._at && host._at.end && host._at.max !== max) return; /* an item changed its width and the browser moved the strip: not the user */
+  host._at = { left, max, end: max > 2 && left >= max - 2 }; const key = infoKey(card); if (key) INFO_AT.set(key, host._at);
+}
+/* After a return the strip goes back to its place; a strip that stands at its end stays there when an item gets wider. */
+function infoPlace(host, track, card) {
+  const max = track.scrollWidth - track.clientWidth, spot = host._back || host._at; if (!spot || max <= 2) return;
+  const left = host._back ? (spot.end ? max : Math.min(spot.left, max)) : spot.end && spot.max !== max ? max : null;
+  host._back = null; if (left === null) return;
+  if (Math.abs(track.scrollLeft - left) > 1) track.scrollLeft = left;
+  host._at = null; infoNote(host, track, card);
+}
 function infoTilesLayout(host, card) {
   const track = host && host.querySelector(".itrack"); if (!track) return;
   if (!host._ib) infoTilesBind(host, track, card);
   if (!host._ibw && card.isConnected) infoTilesWatch(host, card);
   const avail = track.clientWidth; if (!track.children.length || !avail) return;
-  if (host._mqDirty) { host._mqDirty = false; infoPeek(track, avail); infoMarqueeUpdate(host, track); } /* the names are measured at their final width */
+  if (host._mqDirty) { host._mqDirty = false; const at = track.scrollLeft; infoPeek(track, avail); if (track.scrollLeft !== at) track.scrollLeft = at; /* measuring makes the strip narrower for a moment */ infoMarqueeUpdate(host, track); } /* the names are measured at their final width */
+  infoPlace(host, track, card);
   const max = track.scrollWidth - avail, more = max > 2;
   track.toggleAttribute("data-scroll", more);
   track.toggleAttribute("data-l", more && track.scrollLeft > 2);
@@ -8959,13 +9486,26 @@ function infoPeek(track, avail) {
 }
 /* What infoTilesDestroy releases (resize and reduced motion): set up again by the first layout after the card returns to the page. */
 function infoTilesWatch(host, card) {
-  host._ibw = true;
+  host._ibw = true; host._back = host._at || INFO_AT.get(infoKey(card)) || null;
   if (typeof ResizeObserver === "function") { host._scRO = new ResizeObserver((list) => { const w = Math.round(list[list.length - 1].contentRect.width); if (w !== host._mqW) { host._mqW = w; host._mqDirty = true; } card._scSoon(); }); host._scRO.observe(host); }
   if (window.matchMedia) { host._mqMedia = matchMedia("(prefers-reduced-motion: reduce)"); host._mqOnMedia = () => { host._mqDirty = true; card._scSoon(); }; host._mqMedia.addEventListener("change", host._mqOnMedia); }
 }
 function infoTilesBind(host, track, card) {
   host._ib = true;
-  track.addEventListener("scroll", () => card._scSoon(), { passive: true });
+  /* An item was opened: the strip stays where the user left it. The browser may send it back to the start while the window opens or closes
+     (seen on an iPhone); that one jump is undone. Any other movement, or the user's next touch, wheel or key on the strip, ends this. */
+  let keep = 0;
+  const release = () => { keep = 0; }, hold = () => { keep = track.scrollLeft; };
+  track.addEventListener("scroll", () => {
+    if (keep > 24) { const at = track.scrollLeft; if (at <= 2) track.scrollLeft = keep; else if (Math.abs(at - keep) > 24) release(); }
+    if (host._ibw) infoNote(host, track, card);
+    card._scSoon();
+  }, { passive: true });
+  for (const by of ["pointerdown", "wheel", "keydown"]) track.addEventListener(by, () => { host._back = null; }, { passive: true }); /* the user moves it: nothing to put back */
+  track.addEventListener("pointerdown", release); track.addEventListener("wheel", release, { passive: true });
+  track.addEventListener("pointerup", () => { if (!drag || !drag.moved) hold(); });
+  track.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") hold(); else release(); });
+  track.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible")) release(); });
   const smooth = () => (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
   const to = (left) => track.scrollTo({ left: Math.max(0, Math.min(left, track.scrollWidth - track.clientWidth)), behavior: smooth() });
   /* mouse drag: touch and trackpad scroll natively. A drag never counts as a tap: the click that follows it is swallowed. */
@@ -9141,75 +9681,152 @@ function maintenanceSheetPaint(box, ms, deps, write) {
   write(`${sheetHd("wrench", T("Maintenance"), "")}<div class="msbody dk">${body}</div>`);
 }
 
+/* Air from the dashboard vents: the one drawing of moving air. Soft wisps leave a vent, widen, slow down, curl and fade; no
+   wisp is drawn twice the same way. It draws on one canvas over the dashboard photo (points of that photo, 510 x 285) and reads
+   two style values of the canvas while it runs: --a2 (colour) and --sp (speed, from the fan level). A new reading therefore
+   changes the running air and never starts it again. It sends nothing and holds no state of the car. */
+const AIR_W = 510, AIR_H = 285, AIR_TURN = Math.PI * 2, AIR_FRAME = 1000 / 30, AIR_FADE = 700, AIR_PALE = 226, AIR_TINT = [112, 172]; /* whiteness (0 to 255) away from the vents; at a vent and near it */
+/* where the air leaves (x, y, half width), the point it bends at, where it ends, how wide it gets, wisps, strength; the left vent is behind the steering wheel */
+const AIR_STREAMS = [
+  { from: [78, 122, 17], bend: [36, 140], to: [16, 236], wide: 30, n: 26, a: .8, wheel: true },
+  { from: [240, 172, 15], bend: [226, 204], to: [168, 266], wide: 48, n: 34, a: 1 },
+  { from: [274, 172, 15], bend: [288, 204], to: [346, 266], wide: 48, n: 34, a: 1 },
+  { from: [436, 124, 27], bend: [440, 160], to: [420, 246], wide: 40, n: 32, a: .85 },
+];
+const AIR_WHEEL = [115, 137, 71, 65]; /* the steering wheel in the photo: centre and radii */
+const airHash = (n) => { const s = Math.sin(n * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); };
+/* a wisp is a soft spot broken up by smooth noise that is stretched along the flow, so it looks like thin air and not like a ball */
+let airSprites = null;
+function airWisps() {
+  if (airSprites) return airSprites;
+  const S = 96, cell = (x, y, k) => airHash(x * 17.3 + y * 311.7 + k * 74.7), ease = (f) => f * f * (3 - 2 * f);
+  const noise = (x, y, k) => { const i = Math.floor(x), j = Math.floor(y), u = ease(x - i), v = ease(y - j), a = cell(i, j, k), b = cell(i + 1, j, k), c = cell(i, j + 1, k), d = cell(i + 1, j + 1, k); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; };
+  return (airSprites = [0, 1, 2, 3, 4, 5].map((k) => {
+    const c = document.createElement("canvas"); c.width = c.height = S;
+    const g = c.getContext("2d"), im = g.createImageData(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const X = x / S * 2 - 1, Y = y / S * 2 - 1, edge = Math.max(0, 1 - X * X - Y * Y), w = noise(x / 30, y / 30, k + 40) * 1.6;
+      const n = noise(x / 34 + w, y / 17 + w * 1.4, k) * .74 + noise(x / 18 + w, y / 8 + w * 2, k + 9) * .26, i = (y * S + x) * 4;
+      im.data[i] = im.data[i + 1] = im.data[i + 2] = 255; im.data[i + 3] = 255 * edge * edge * Math.min(1, Math.max(0, (n - .08) * .95));
+    }
+    g.putImageData(im, 0, 0); return c;
+  }));
+}
+class CompanionAirflow {
+  /* seen(): whether the canvas can be seen now. Outside it nothing is drawn and no frame is asked for. */
+  constructor(canvas, seen) {
+    this.cv = canvas; this.seen = seen; this.on = false; this.raf = 0; this.last = 0; this.until = 0; this.t = 40; this.rgb = null;
+    this.onVis = () => { if (!document.hidden) this.kick(); };
+    document.addEventListener("visibilitychange", this.onVis);
+  }
+  still() { return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches; }
+  /* called with every render of the window: only a change of on/off does something, a running flow goes on */
+  set(on) {
+    if (this.on && !on) this.until = performance.now() + AIR_FADE; /* the picture fades out (CSS) while it still moves */
+    this.on = on; this.kick();
+  }
+  live() { return this.cv.isConnected && !document.hidden && this.seen() && (this.on || performance.now() < this.until); }
+  kick() { if (!this.raf && this.live()) this.raf = requestAnimationFrame((ms) => this.frame(ms)); }
+  stop() { cancelAnimationFrame(this.raf); this.raf = 0; this.last = 0; }
+  destroy() { this.stop(); document.removeEventListener("visibilitychange", this.onVis); }
+  frame(ms) {
+    this.raf = 0;
+    if (!this.live()) { this.last = 0; return; }
+    const still = this.still();
+    if (still || ms - this.last >= AIR_FRAME - 4) {
+      const dt = this.last ? Math.min(.1, (ms - this.last) / 1000) : 0; this.last = ms;
+      if (!still) this.t += dt * (Number(this.cv.style.getPropertyValue("--sp")) || 1);
+      this.tint(still ? 1 : 1 - Math.exp(-dt * 5)); this.paint(this.t);
+      if (still) { this.last = 0; return; } /* reduced motion: one still picture, drawn again with the next render */
+    }
+    this.kick();
+  }
+  /* the colour glides to the wanted one */
+  tint(k) {
+    const want = (this.cv.style.getPropertyValue("--a2").match(/\d+/g) || [142, 197, 255]).map(Number);
+    this.rgb = this.rgb ? this.rgb.map((x, i) => x + (want[i] - x) * k) : want;
+  }
+  paint(t) {
+    const cv = this.cv, w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return;
+    const q = Math.min(1.5, window.devicePixelRatio || 1, 900 / w), cw = Math.round(w * q), ch = Math.round(h * q);
+    if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+    const x = cv.getContext("2d"), k = Math.max(cw / AIR_W, ch / AIR_H), ox = (cw - AIR_W * k) / 2, oy = (ch - AIR_H * k) / 2, art = airWisps(); /* placed like the photo: object-fit cover */
+    x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = "source-over"; x.globalAlpha = 1; x.clearRect(0, 0, cw, ch);
+    AIR_STREAMS.forEach((s, j) => {
+      this.stream(x, s, j, t, k, ox, oy, art);
+      if (s.wheel) { /* the wheel stands in front of this air */
+        x.setTransform(k, 0, 0, k * AIR_WHEEL[3] / AIR_WHEEL[2], ox + AIR_WHEEL[0] * k, oy + AIR_WHEEL[1] * k); x.globalCompositeOperation = "destination-out"; x.globalAlpha = 1;
+        const g = x.createRadialGradient(0, 0, AIR_WHEEL[2] * .95, 0, 0, AIR_WHEEL[2] * 1.03); g.addColorStop(0, "rgba(0,0,0,1)"); g.addColorStop(1, "rgba(0,0,0,0)");
+        x.fillStyle = g; x.beginPath(); x.arc(0, 0, AIR_WHEEL[2] * 1.03, 0, AIR_TURN); x.fill(); x.globalCompositeOperation = "source-over";
+      }
+    });
+    /* air is nearly white: the colour is a tint, full where the air leaves a vent and gone where it spreads */
+    x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = "source-in";
+    /* white(n): the colour with as much white as its weakest part needs to reach n. So a strong yellow or orange gets more white
+       than a pale blue, and every colour of the settings looks like tinted air, not like dust or smoke */
+    const low = Math.min(...this.rgb), white = (n) => { const m = Math.max(0, (n - low) / (256 - low)); return this.rgb.map((c) => Math.round(c + (255 - c) * m)).join(","); };
+    const [near, tint] = AIR_TINT.map(white);
+    x.fillStyle = `rgb(${white(AIR_PALE)})`; x.fillRect(0, 0, cw, ch); x.globalCompositeOperation = "source-atop";
+    for (const { from: [vx, vy], wide } of AIR_STREAMS) {
+      const X = ox + vx * k, Y = oy + vy * k, R = (wide + 80) * k, g = x.createRadialGradient(X, Y, 0, X, Y, R);
+      g.addColorStop(0, `rgba(${near},1)`); g.addColorStop(.32, `rgba(${tint},.95)`); g.addColorStop(1, `rgba(${tint},0)`);
+      x.fillStyle = g; x.fillRect(X - R, Y - R, R * 2, R * 2);
+    }
+    x.globalCompositeOperation = "source-over";
+  }
+  stream(x, s, j, t, k, ox, oy, art) {
+    const [x0, y0, w0] = s.from, [bx, by] = s.bend, [x1, y1] = s.to;
+    const gust = .8 + .2 * Math.sin(t * .7 + j * 2.1) * Math.sin(t * .43 + j), lean = Math.sin(t * .37 + j * 1.7) * 5 + Math.sin(t * .83 + j * 2.9) * 3;
+    for (let i = 0; i < s.n; i++) {
+      const id = i + j * 100, life = t * (.3 + airHash(id) * .16) + airHash(id + 7.3), turn = Math.floor(life), a = life - turn, r = airHash(id * 3.1 + turn * 5.77), r2 = airHash(id * 1.7 + turn * 9.13);
+      const p = 1 - Math.pow(1 - a, 1.55), e = 1 - p, u = (r * 2 - 1), far = .75 + r2 * .35; /* fast at the vent, slower as it spreads */
+      const P = p * far, E = 1 - P, cx = E * E * x0 + 2 * E * P * bx + P * P * x1, cy = E * E * y0 + 2 * E * P * by + P * P * y1;
+      let dx = 2 * E * (bx - x0) + 2 * P * (x1 - bx), dy = 2 * E * (by - y0) + 2 * P * (y1 - by); const d = Math.hypot(dx, dy) || 1; dx /= d; dy /= d;
+      /* curl: neighbours share the slow part, so the stream bends as one, and the small part grows with the distance */
+      const wave = p * (lean + 7 * Math.sin(p * 4 - t * 1.5 + u * 1.3 + j) + 2.5 * Math.sin(p * 9 - t * 2.3 + u * 3 + j * 2)), side = u * (w0 + (s.wide - w0) * p);
+      const spin = Math.max(0, 1 - p * 1.1), X = cx + side * (Math.abs(dy) * (1 - p) + p) + wave * dy, Y = cy - wave * dx * .6 + side * -dx * p * .5;
+      const len = 16 + 46 * p, thick = 6 + 27 * p * (.7 + r2 * .6), slope = p * .16 * Math.cos(p * 4 - t * 1.5 + u * 1.3 + j) + u * .22 * p, ang = Math.atan2(dy, dx) - slope - u * .12 * spin;
+      x.globalAlpha = Math.min(1, a * 9) * Math.pow(e, .9) * s.a * gust * (.66 + r2 * .3); if (x.globalAlpha < .004) continue;
+      const c = Math.cos(ang) * k, q = Math.sin(ang) * k; x.setTransform(c, q, -q, c, ox + X * k, oy + Y * k);
+      x.drawImage(art[(id + turn) % art.length], -len, -thick, len * 2, thick * 2);
+    }
+  }
+}
+
 /* Climate. Stateless presentation (airflow graphic and its colour, the climate sheet frame, the interior seat layer, the
-   seat/steering-wheel indicator) plus CompanionClimate: one instance per card owning the target-temperature draft, the
-   temperature wheel (state, listeners, animation frame, timers) and the quick-preconditioning line and its request state.
+   seat/steering-wheel indicator) plus CompanionClimate: one instance per card owning the target-temperature draft, the field
+   with the one point for temperature and minutes (state, listeners, timers) and the timed start and its request state.
    The card keeps the shared infrastructure: the confirm sheet (_askTemp/_needTempConfirm), the pending-command machinery
    (_pending, power button), _climateIsOn, seats (_opt/_spot) and sheet routing; it passes them in as explicit callbacks.
-   Vehicle commands are sent only from a user action (wheel settle, step, Start/Stop): never on construction, render or reconnect. */
-/* the airflow graphic is the same for every card: built once */
-let CLIMATE_AIR_SVG = null;
-function climateAirSvgBuild() {
-  // middle vents: fan; side vents (dashboard slits): thin "natural" flow lines
-  const R = [
-    [[244, 170, 236, 195, 190, 218, 160, 233], [236, 172, 232, 200, 222, 232, 205, 250]],
-    [[270, 170, 284, 198, 320, 216, 350, 233], [262, 172, 268, 205, 285, 235, 300, 250]],
-  ];
-  const f = (n) => n.toFixed(1), P = (p) => `M${f(p[0])} ${f(p[1])}C${f(p[2])} ${f(p[3])} ${f(p[4])} ${f(p[5])} ${f(p[6])} ${f(p[7])}`;
-  const grad = (id, x0, y0, x1, y1) => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${f(x0)}" y1="${f(y0)}" x2="${f(x1)}" y2="${f(y1)}"><stop offset="0" style="stop-color:var(--a0)" stop-opacity=".95"/><stop offset=".55" style="stop-color:var(--a1)" stop-opacity=".6"/><stop offset="1" style="stop-color:var(--a2)" stop-opacity="0"/></linearGradient>`;
-  let defs = '<filter id="airb" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="2.2"/></filter><filter id="airb2" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation=".6"/></filter><filter id="airb3" x="-20%" y="-10%" width="140%" height="120%"><feGaussianBlur stdDeviation=".45"/></filter>', body = "";
-  R.forEach(([A, B], r) => {
-    const N = 9, x0 = (A[0] + B[0]) / 2, y0 = (A[1] + B[1]) / 2, x1 = (A[6] + B[6]) / 2, y1 = (A[7] + B[7]) / 2;
-    defs += grad("ag" + r, x0, y0, x1, y1);
-    const Br = `L${f(B[6])} ${f(B[7])}C${f(B[4])} ${f(B[5])} ${f(B[2])} ${f(B[3])} ${f(B[0])} ${f(B[1])}Z`;
-    body += `<path class="bg" d="${P(A)}${Br}" fill="url(#ag${r})" filter="url(#airb)" style="--d:${(-r * 0.7).toFixed(1)}s"/>`;
-    let st = "";
-    for (let k = 0; k < N; k++) {
-      const t = k / (N - 1), s = A.map((v, i) => v * (1 - t) + B[i] * t);
-      const edge = k === 0 || k === N - 1, w = edge ? 1 : 1.4 + ((k * 7 + r) % 3) * 0.5;
-      const dl = -(((k * 0.53 + r * 0.9) % 2.4)).toFixed(2), tt = (2.0 + ((k * 5 + r * 3) % 7) * 0.22).toFixed(2);
-      st += `<path class="st" d="${P(s)}" pathLength="100" stroke="url(#ag${r})" stroke-width="${w}" style="--w:${(3.4 + ((k * 3 + r) % 5) * 0.4).toFixed(2)}s;--d:${dl}s;--t:${tt}s"/>`;
-    }
-    body += `<g filter="url(#airb2)">${st}</g>`;
-  });
-  // side slits: right x 438–464 (left is a mirror), flow toward the passengers
-  // right slit: soft flow toward the passengers
-  const W = [[0, 78, -6, -16, -22], [4, 92, 5, -10, -26], [8, 70, -4, -18, -16], [12, 100, 6, -6, -24], [16, 84, -5, -14, -28], [20, 96, 4, -9, -20], [24, 74, -3, -17, -23], [27, 88, 5, -8, -30]];
-  const wisp = (p, k, side, w, da) => `<path class="st" d="${P(p)}" pathLength="100" stroke="url(#as${side})" stroke-width="${w}" stroke-dasharray="${da}" style="--w:${(3.2 + ((k * 3 + side) % 5) * 0.45).toFixed(2)}s;--d:${-(((k * 0.61 + side * 0.9) % 2.4)).toFixed(2)}s;--t:${(2.8 + ((k * 5 + side * 3) % 7) * 0.28).toFixed(2)}s"/>`;
-  defs += grad("as0", 451, 123, 430, 215) + grad("as1", 80, 122, 12, 200);
-  let st = "";
-  W.forEach(([dx, L, a, b, c], k) => { const x = 438 + dx; st += wisp([x, 123, x + a, 123 + L * 0.3, x + b, 123 + L * 0.65, x + c, 123 + L], k, 0, (0.7 + (k % 3) * 0.2).toFixed(2), k % 2 ? "78 22" : "64 36"); });
-  body += `<path class="bg" d="M438 123C436 150 424 175 412 200L440 200C450 175 464 150 465 123Z" fill="url(#as0)" filter="url(#airb)" style="opacity:.4"/><g filter="url(#airb3)">${st}</g>`;
-  // left slit: the air comes out BEHIND the steering wheel (the wheel's interior is hidden with a mask) and flows outward/downward
-  defs += '<mask id="wmask" maskUnits="userSpaceOnUse" x="0" y="0" width="510" height="285"><rect width="510" height="285" fill="#fff"/><ellipse cx="115" cy="137" rx="69" ry="63" fill="#000" filter="url(#airb3)"/></mask>';
-  st = "";
-  for (let k = 0; k < 9; k++) {
-    const sx = 70 + k * 4, ex = 6 + ((k * 7) % 5) * 7, ey = 160 + ((k * 11) % 6) * 9, ph = (k % 3) * 4;
-    st += wisp([sx, 121 + (k % 2), sx - 28, 123 + ph, ex + 24, ey - 48 - ph, ex, ey], k, 1, (0.7 + (k % 3) * 0.2).toFixed(2), k % 2 ? "78 22" : "62 38");
-  }
-  body += `<g mask="url(#wmask)"><path class="bg" d="M72 120C40 122 20 140 4 170L4 205C30 190 44 160 82 126Z" fill="url(#as1)" filter="url(#airb)" style="opacity:.45"/><g filter="url(#airb3)">${st}</g></g>`;
-  return `<svg class="air" viewBox="0 0 510 285" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>${defs}</defs>${body}</svg>`;
-}
-function climateAirSvg() { return CLIMATE_AIR_SVG || (CLIMATE_AIR_SVG = climateAirSvgBuild()); }
+   Vehicle commands are sent only from a user action (Start/Stop, a new target while it runs, the tile's step): never on construction, render or reconnect. */
 /* the colour limits are degrees C; a Fahrenheit home shows and sends degrees F */
 function climateCelsius(v, unit) { return /F/i.test(unit || "") ? (v - 32) / 1.8 : v; }
-// air colour by target temperature: < air_t1 blue, up to air_t2 yellow, above orange
-function climateAirTone(svg, cfg, v) {
-  if (!svg || !Number.isFinite(v)) return;
-  const t1 = Number(cfg.air_t1) || 22, t2 = Number(cfg.air_t2) || 24;
-  const hex2rgb = UI.hex2rgb;
-  const base = v < t1 ? cfg.air_c1 : v <= t2 ? cfg.air_c2 : cfg.air_c3, rgb = hex2rgb(base, v < t1 ? "142,197,255" : v <= t2 ? "255,204,61" : "255,122,46").split(",").map(Number);
-  const mix = (w) => `rgb(${rgb.map((x) => Math.round(x + (255 - x) * w)).join(",")})`, c = [mix(0.82), mix(0.4), mix(0)];
-  c.forEach((x, i) => svg.style.setProperty("--a" + i, x));
+/* the temperatures the car's climate accepts; 16 to 32 only for what the entity does not say */
+function climateRange(a) { return [Number(a?.min ?? 16), Number(a?.max ?? 32)]; }
+/* Air colour by target temperature. It glides through the three colours of the settings: at air_t1 it is half cool and half
+   mild, at air_t2 half mild and half warm; fully cool or warm AIR_GLIDE degrees C beyond the limit. */
+const AIR_GLIDE = 4;
+function climateAirColour(cfg, v) {
+  const t1 = Number(cfg.air_t1) || 22, t2 = Math.max(t1, Number(cfg.air_t2) || 24), mid = (t1 + t2) / 2;
+  const at = v < t1 ? Math.max(0, .5 - (t1 - v) / AIR_GLIDE / 2) : v > t2 ? Math.min(2, 1.5 + (v - t2) / AIR_GLIDE / 2) : t2 > t1 ? 1 + (v - mid) / (t2 - t1) : 1;
+  const rgb = [[cfg.air_c1, "142,197,255"], [cfg.air_c2, "255,204,61"], [cfg.air_c3, "255,122,46"]].map(([c, d]) => UI.hex2rgb(c, d).split(",").map(Number));
+  const i = at < 1 ? 0 : 1, blend = rgb[i].map((x, k) => x + (rgb[i + 1][k] - x) * (at - i)), vivid = (c) => Math.max(...c) - Math.min(...c);
+  /* opposite colours, such as blue and yellow, meet in a dull olive: what they lose in strength is made up with white */
+  const white = .2 * Math.max(0, 1 - vivid(blend) / (vivid(rgb[i]) + (vivid(rgb[i + 1]) - vivid(rgb[i])) * (at - i) || 1));
+  return `rgb(${blend.map((x) => Math.round(x + (255 - x) * white)).join(",")})`;
+}
+/* nodes: the air and the Now part, whose point and temperature have the same colour (--a2) */
+function climateAirTone(nodes, cfg, v) {
+  if (!Number.isFinite(v)) return;
+  const value = climateAirColour(cfg, v);
+  for (const n of nodes) if (n && n.style.getPropertyValue("--a2") !== value) n.style.setProperty("--a2", value);
 }
 function climateSheetMarkup(c) {
-  return `<div class="dash" id="dash"><img class="b" alt="">${climateAirSvg()}<div class="dov" id="dov"></div></div>
-    <div id="vtctl"></div>
-    <div class="pk ${c.target_style === "bar" ? "bar" : ""}" id="pk"><div class="pt">Target</div>
-      <div class="pbar"><div class="pbv"><span id="pkv">--</span><small id="pku">°C</small></div><div class="ptr"><input type="range" id="pkr" min="0" max="0" step="1" aria-label="Target"></div><div class="ptk" id="pktk"></div></div>
-      <div class="pw"><div class="pp" id="pkp"></div><div class="pf l"></div><div class="pf r"></div><div class="pc"></div></div></div>
-    <div class="pqx" id="pqx" hidden><span class="pqi" aria-hidden="true">${ico("precond")}</span><div class="pqs" data-pq-body></div></div>
-    <div data-dep-entry></div>`;
+  return `<div class="dash" id="dash"><img class="b" alt=""><canvas class="air" aria-hidden="true"></canvas><div class="dov" id="dov"></div></div>
+    <section class="cln" id="pqx"><div class="cln-v" data-pq-head></div>
+    <div class="pk" id="pk" aria-hidden="true"><div class="pk-f"><div class="pk-a"><i class="pk-lit"></i><div data-pk-min></div><i class="pk-g"></i><i class="pk-x"></i><i class="pk-d"></i></div></div><div class="pk-t" data-pk-deg></div></div>
+    <div class="cln-b" data-pq-body></div></section>
+    <section class="cln-later" data-pq-later hidden aria-label="${esc(T("Later"))}"><div data-dep-entry></div><div data-pq-plan></div></section>`;
 }
 function climateSeatsMarkup(layerBase) {
   const B = `${layerBase}interior/`;
@@ -9243,24 +9860,39 @@ function climateServiceCall(o, cfg, turnOn) {
 }
 
 /* deps: hass(), obj(key), entityId(key), isOn(), el(), connected(), preview() -> { companion, mode }, force(),
-   toast(msg, type), failToast(err), askTemp(v), needConfirm(), airTone(v). No other access to the card. */
+   toast(msg, type), failToast(err), askTemp(v), needConfirm(), airTone(v), airSeen(), config(), ask(question), power() = the climate button of the
+   card with its own question and pending ring, pending(). No other access to the card. */
+/* A timed start (precondition_start) takes 18 to 32 °C in half degrees and 1 to 15 whole minutes. */
+const CLIMATE_TIMED = [18, 32], CLIMATE_MAX_MIN = 15, CLIMATE_HOLD_MS = 700;
+const CLIMATE_REFUSED = {
+  battery_low: "Battery is at or below the protection level.", start_in_progress: "A start is already in progress.", stop_in_progress: "A stop is in progress.",
+  already_on: "Climate is already on, so nothing was changed.", already_active: "A preconditioning session is already running.",
+};
 class CompanionClimate {
   constructor(deps) {
     this.d = deps; this.gen = 0;
     this.tpend = undefined; this.tTimer = 0; this.tTimer2 = 0;
-    this.pk = null; this.pkKey = null; this.pkIdx = -1; this.pkItems = null; this.pkRaf = 0; this.pkT = 0; this.pkUT = 0; this.pkPT = 0; this.pkUser = false; this.pkProg = false;
-    this.pqT = null; this.pqD = null; this.pqBusy = false; this.pqTk = null; this.pqPoll = null; this.pqPollN = 0;
+    this.pk = null; this.pkKey = null; this.pick = null; this.drag = null; this.hold = 0; this.spent = false; this.face = null; this.phase = ""; this.ran = null; this.plain = 0;
+    this.pqBusy = ""; this.pqSent = 0; this.pqTk = null; this.pqPoll = null; this.pqPollN = 0;
     this.pcInfo = null; this.pcBusy = false; this.pcAt = 0; this.pcRem = null;
   }
-  /* timers, the interval and the animation frame end with the card; drafts (pqT/pqD) are kept for reconnect. Safe to repeat. */
+  /* timers, the interval and the animation frame end with the card; the choice (pick) is kept for reconnect. Safe to repeat. */
   destroy() {
     this.gen++;
+    this.air?.destroy(); this.air = null;
     clearInterval(this.pqTk); this.pqTk = null; clearTimeout(this.pqPoll); this.pqPoll = null;
-    for (const t of ["pkT", "pkUT", "pkPT", "tTimer", "tTimer2"]) clearTimeout(this[t]);
-    if (this.pkRaf) { cancelAnimationFrame(this.pkRaf); this.pkRaf = 0; }
+    for (const t of ["tTimer", "tTimer2", "plain"]) clearTimeout(this[t]);
+    this.plain = 0;
+    this.drag = null; this.letGo();
   }
-  /* the hero DOM was rebuilt: the wheel must be filled again */
-  resetWheel() { this.pkKey = null; this.pkIdx = -1; }
+  /* the air over the dashboard photo (source/companion-airflow.js); a new canvas gets a new flow, the same one goes on */
+  airSync(on) {
+    const cv = this.d.el().dash.querySelector(".air");
+    if (this.air?.cv !== cv) { this.air?.destroy(); this.air = new CompanionAirflow(cv, () => this.d.airSeen()); }
+    this.air.set(on);
+  }
+  /* the hero DOM was rebuilt: the field must be filled again */
+  resetField() { this.pkKey = null; this.drag = null; this.letGo(); }
   /* Target temperature: directly from the climate entity (no helper) */
   target() {
     const a = this.d.obj("climate.cabin_climate")?.attributes;
@@ -9273,6 +9905,34 @@ class CompanionClimate {
     const on = !this.d.isOn() && (this.d.obj("climate.cabin_climate")?.attributes?.hvac_modes || []).includes("heat_cool");
     return this.d.hass().callService("climate", "set_temperature", { entity_id: this.d.entityId("climate.cabin_climate"), temperature: v, ...(on ? { hvac_mode: "heat_cool" } : {}) });
   }
+  /* The choice for the next start: { t, m, u } = target, minutes, unit. It is made here and stays until it is changed here: neither a
+     reading nor the car's last target moves it. It outlives the window and the page (this device, this car), except in previews. */
+  chosen() {
+    if (!this.pick) { const p = this.d.preview().companion ? null : lsRead(this.pickKey()); this.pick = p && p.u === this.unit() ? p : {}; }
+    return this.pick;
+  }
+  pickKey() { return `deepal-s05-climate:${this.d.config().prefix}`; }
+  unit() { return this.d.hass()?.config?.unit_system?.temperature || "°C"; }
+  keep(p) { this.pick = { ...this.chosen(), ...p, u: this.unit() }; if (!this.drag && !this.d.preview().companion) lsWrite(this.pickKey(), this.pick); }
+  minutes() { return Math.min(CLIMATE_MAX_MIN, Math.max(1, Math.round(Number(this.chosen().m) || Number(this.pcInfo?.minutes) || 10))); }
+  /* the temperature the window shows: the target while the climate runs, else the choice */
+  shown() {
+    const car = parseFloat(this.target()?.state);
+    if (this.running() || this.startBusy()) return this.tpend ?? car;
+    const t = Number(this.chosen().t), [min, max] = climateRange(this.target()?.attributes);
+    return this.chosen().t != null && Number.isFinite(t) ? Math.min(max, Math.max(min, t)) : car;
+  }
+  /* A start with a known end. Not without Companion's backend, and not when the user chose a "Climate on-mode" of their own:
+     a timed start always uses the automatic mode, and the user's setting wins. */
+  timed() { const mode = this.d.config().climate_on_mode; return !!this.d.hass()?.companionRequest && (!mode || mode === "heat_cool"); }
+  /* The degrees C of a timed start at this target, or null where only the plain command can do it (a target outside 18 to 32 °C). */
+  timedAt(v) {
+    const t = Math.round(climateCelsius(Number(v), this.d.hass()?.config?.unit_system?.temperature) * 2) / 2;
+    return this.timed() && t >= CLIMATE_TIMED[0] && t <= CLIMATE_TIMED[1] ? t : null;
+  }
+  frozen() { const pv = this.d.preview(); return !!pv.companion && pv.mode !== "live"; } /* previews never send a timed start */
+  running() { return this.d.isOn() || !!this.pcInfo?.running; }
+  /* A target sent at once: a new temperature while the climate runs, or the − and + of the tile. */
   async applyTemp(v) {
     this.tpend = v; clearTimeout(this.tTimer2);
     this.tTimer2 = setTimeout(() => { this.tpend = undefined; this.d.force(); }, 6000);
@@ -9297,148 +9957,328 @@ class CompanionClimate {
     this.d.force();
   }
 
-  /* ── temperature wheel ── */
-  wheelInit() {
-    const el = this.d.el(), p = el.pkp, IW = 92, r = el.pkr;
-    const user = () => { this.pkUser = true; clearTimeout(this.pkUT); this.pkUT = setTimeout(() => { this.pkUser = false; }, 2500); };
-    r.addEventListener("input", () => {
-      if (!this.pk) return;
-      const i = Number(r.value); user(); this.pkIdx = i; this.wheelPaint(i);
-      clearTimeout(this.pkT); this.pkT = setTimeout(() => this.wheelSettle(i), 350);
+  /* ── the field: one point, right = warmer, up = more minutes. While the climate is off it only chooses. While it runs the point
+     falls with the time that is left and moves sideways only; the new target is sent once, when the finger leaves. The buttons
+     above it change both values step by step, also for a keyboard and a screen reader, so the field itself is hidden from those. ── */
+  fieldInit() {
+    const el = this.d.el(), f = el.pk.querySelector(".pk-f"), area = f.querySelector(".pk-a"), q = el.vclim.querySelector("#pqx");
+    const at = (e) => { const r = area.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (r.bottom - e.clientY) / r.height, r }; };
+    const move = (e) => {
+      const g = this.drag, p = at(e), n = this.pk.vals.length - 1;
+      const t = this.pk.vals[Math.min(n, Math.max(0, Math.round((p.x + g.dx) * n)))], m = Math.min(CLIMATE_MAX_MIN, Math.max(1, Math.round((p.y + g.dy) * CLIMATE_MAX_MIN)));
+      if (g.run) { if (t !== this.shown()) { g.t = t; this.tpend = t; } } else this.keep(this.timedAt(t) === null ? { t } : { t, m });
+      this.d.airTone(this.shown()); this.quickSync(el.vclim);
+    };
+    const end = (e, drop) => {
+      const g = this.drag; if (!g || e.pointerId !== g.id) return;
+      this.drag = null; el.pk.classList.remove("held");
+      if (!g.run) return this.keep({});
+      if (g.t === undefined) { this.tpend = undefined; return; }
+      if (drop || !this.running() || g.t === g.was) { this.tpend = undefined; this.d.airTone(this.shown()); return this.quickSync(el.vclim); }
+      this.keep({ t: g.t }); return this.applyTemp(g.t);
+    };
+    f.addEventListener("pointerdown", (e) => {
+      if (this.drag || e.button > 0 || !this.pk || (this.phase !== "off" && this.phase !== "on")) return;
+      const p = at(e), run = this.phase === "on", dot = f.querySelector(".pk-d").getBoundingClientRect(), dx = dot.left + dot.width / 2 - e.clientX, dy = dot.top + dot.height / 2 - e.clientY;
+      const near = Math.hypot(dx, dy) <= 44; if (run && !near) return; /* a running climate changes only by the point itself, never by a touch beside it */
+      e.stopPropagation(); /* the window does not take this for a pull to close */
+      this.drag = { id: e.pointerId, run, dx: near ? dx / p.r.width : 0, dy: near ? -dy / p.r.height : 0, was: this.shown() };
+      if (run) clearTimeout(this.tTimer2);
+      try { f.setPointerCapture(e.pointerId); } catch (_) {}
+      el.pk.classList.add("held"); if (!near) move(e);
     });
-    const idx = () => (this.pk ? Math.max(0, Math.min(this.pk.vals.length - 1, Math.round(p.scrollLeft / IW))) : 0);
-    p.addEventListener("scroll", () => {
-      if (!this.pk) return;
-      this.wheelFrame();
-      const i = idx();
-      if (i !== this.pkIdx) { this.pkIdx = i; this.wheelPaint(i); }
-      if (this.pkProg) return;
-      clearTimeout(this.pkT);
-      this.pkT = setTimeout(() => this.wheelSettle(i), 220);
-    }, { passive: true });
-    ["pointerdown", "touchstart", "wheel"].forEach((ev) => p.addEventListener(ev, user, { passive: true }));
-    p.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); p.scrollBy({ left: Math.sign(e.deltaY) * IW, behavior: "smooth" }); } }, { passive: false });
-    UI.drag(p, { th: 4, start: (e) => { p.style.scrollSnapType = "none"; p.setPointerCapture(e.pointerId); }, end: () => { p.style.scrollSnapType = ""; p.scrollTo({ left: idx() * IW, behavior: "smooth" }); } });
-    p.addEventListener("click", (e) => {
-      const n = e.target.closest(".pn"); if (!n) return;
-      user(); this.pkProg = false; p.scrollTo({ left: Number(n.dataset.i) * IW, behavior: "smooth" });
+    f.addEventListener("pointermove", (e) => { if (this.drag && e.pointerId === this.drag.id) move(e); });
+    f.addEventListener("pointerup", (e) => end(e, false)); f.addEventListener("pointercancel", (e) => end(e, true)); f.addEventListener("lostpointercapture", (e) => end(e, true));
+    f.addEventListener("touchmove", (e) => { if (this.drag && e.cancelable) e.preventDefault(); }, { passive: false });
+    /* Hold to start: a scroll, a short tap or a finger that leaves the button starts nothing */
+    q.addEventListener("pointerdown", (e) => {
+      this.spent = false; const go = e.target.closest("[data-pq-go]"); this.face = go ? go.classList.contains("stop") : null;
+      const b = e.target.closest("[data-pq-hold]"); if (!b || b.disabled || e.button > 0) return;
+      this.letGo(); b.classList.add("hold");
+      this.hold = { b, id: e.pointerId, x: e.clientX, y: e.clientY, timer: setTimeout(() => { this.letGo(); if (b.isConnected && this.phase === "off") { this.spent = true; this.begin(); } }, CLIMATE_HOLD_MS) };
     });
+    const leave = (e) => { if (this.hold && e.pointerId === this.hold.id) this.letGo(); };
+    q.addEventListener("pointermove", (e) => { if (this.hold && e.pointerId === this.hold.id && Math.hypot(e.clientX - this.hold.x, e.clientY - this.hold.y) > 12) this.letGo(); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach((ev) => q.addEventListener(ev, leave));
+    q.addEventListener("contextmenu", (e) => { if (e.target.closest("[data-pq-hold],.pk-f")) e.preventDefault(); });
   }
-  wheelFrame() {
-    if (this.pkRaf || !this.pkItems) return;
-    this.pkRaf = requestAnimationFrame(() => {
-      this.pkRaf = 0;
-      const p = this.d.el().pkp, x = p.scrollLeft / 92;
-      this.pkItems.forEach((n0, k) => {
-        const n = n0.firstChild, f = k - x, a = Math.abs(f); if (a > 3.2) { n.style.transform = "none"; n.style.opacity = "0"; return; } /* the transform goes on the inner span: the snap points (.pn) stay still */
-        n.style.transform = `perspective(260px) rotateY(${(-f * 36).toFixed(1)}deg) scale(${Math.max(0.62, 1 - a * 0.14).toFixed(3)})`;
-        n.style.opacity = String(Math.max(0, 1 - Math.max(0, a - 1.2) * 0.5).toFixed(2));
-      });
-    });
-  }
-  wheelSetup(o) {
-    const el = this.d.el(), a = o.attributes || {}, min = Number(a.min ?? 16), max = Number(a.max ?? 32), step = Number(a.step || 0.5), key = `${min}|${max}|${step}|${haNumberLocale(this.d.hass())}`; /* a changed number format writes the wheel again */
+  letGo() { const h = this.hold; if (!h) return; this.hold = 0; clearTimeout(h.timer); h.b.classList.remove("hold"); }
+  fieldSetup(o) {
+    const el = this.d.el(), a = o.attributes || {}, [min, max] = climateRange(a), step = Number(a.step || 0.5), cfg = this.d.config(), h = this.d.hass();
+    const key = [min, max, step, this.unit(), haNumberLocale(h), cfg.air_t1, cfg.air_t2, cfg.air_c1, cfg.air_c2, cfg.air_c3].join("|"); /* a changed number format or airflow colour draws it again */
     if (this.pkKey === key) return;
-    el.pk.querySelector("#pku").textContent = this.d.hass()?.config?.unit_system?.temperature || "°C";
     const dec = (String(step).split(".")[1] || "").length, vals = [];
     for (let x = min; x <= max + step / 100; x += step) vals.push(Number(x.toFixed(dec)));
-    this.pk = { vals, dec }; this.pkKey = key; this.pkIdx = -1;
-    el.pkp.innerHTML = vals.map((x, i) => `<div class="pn" data-i="${i}"><span>${esc(haNumber(this.d.hass(), x, dec, dec))}</span></div>`).join("");
-    this.pkItems = [...el.pkp.children]; this.wheelFrame();
-    el.pkr.max = String(vals.length - 1);
-    const ticks = [0, 0.25, 0.5, 0.75, 1].map((q) => vals[Math.round(q * (vals.length - 1))]);
-    el.pktk.innerHTML = ticks.map((x) => `<span>${Math.round(x)}°</span>`).join("");
+    this.pk = { vals, dec, min, max }; this.pkKey = key;
+    const at = (x) => ((x - min) / (max - min || 1)) * 100, stops = Array.from({ length: 9 }, (_, i) => climateAirColour(cfg, climateCelsius(min + ((max - min) * i) / 8, this.unit())));
+    el.pk.style.setProperty("--pk-hue", `linear-gradient(90deg, ${stops.join(", ")})`);
+    el.pk.querySelector("[data-pk-deg]").innerHTML = [...new Set([0, 0.25, 0.5, 0.75, 1].map((k) => Math.round(min + (max - min) * k)))].map((x) => `<span style="left:${Math.min(100, at(x)).toFixed(2)}%">${esc(haNumber(h, x, 0, 0))}°</span>`).join("");
+    el.pk.querySelector("[data-pk-min]").innerHTML = [5, 10, 15].map((m) => `<span class="pk-m" style="bottom:${((m / CLIMATE_MAX_MIN) * 100).toFixed(2)}%">${esc(haNumber(h, m, 0, 0))}′</span>`).join("");
   }
-  wheelPaint(i) {
-    const el = this.d.el(), { vals, dec } = this.pk;
-    this.pkItems.forEach((n, k) => { n.classList.toggle("act2", k === i); n.classList.toggle("near", Math.abs(k - i) === 1); });
-    this.d.airTone(vals[i]);
-    el.pkv.textContent = haNumber(this.d.hass(), vals[i], dec, dec); el.pkr.value = String(i);
-    el.pkr.style.setProperty("--pf", `${(i / Math.max(1, vals.length - 1)) * 100}%`);
-    const at = climateCelsius(vals[i], this.d.hass()?.config?.unit_system?.temperature);
-    el.pk.classList.toggle("cold", at <= 20); el.pk.classList.toggle("hot", at >= 26);
-  }
-  wheelScroll(i, smooth) {
-    this.pkProg = true; this.d.el().pkp.scrollTo({ left: i * 92, behavior: smooth ? "smooth" : "auto" });
-    clearTimeout(this.pkPT); this.pkPT = setTimeout(() => { this.pkProg = false; }, smooth ? 450 : 150);
-  }
-  wheelSettle(i) {
-    this.pkUser = false;
-    const o = this.target(); if (!o || !this.pk) return;
-    const v = this.pk.vals[i], cur = parseFloat(o.state);
-    if (Number.isFinite(cur) && Math.abs(cur - v) < 0.001) return;
-    if (this.d.needConfirm()) { this.tpend = v; return this.d.askTemp(v); }
-    return this.applyTemp(v);
-  }
-  /* climate view render: fill the wheel and follow the entity unless the user is turning it */
-  wheelSync(o) {
-    this.wheelSetup(o);
-    const val = this.tpend ?? parseFloat(o.state);
-    if (Number.isFinite(val) && !this.pkUser && this.pk) {
-      let best = 0, bd = Infinity; this.pk.vals.forEach((x, i) => { const dd = Math.abs(x - val); if (dd < bd) { bd = dd; best = i; } });
-      if (best !== this.pkIdx) { this.pkIdx = best; this.wheelPaint(best); this.wheelScroll(best, false); }
-    }
+  /* climate view render: fill the field; where the point stands is written by quickSync */
+  fieldSync(o) { this.fieldSetup(o); this.quickSync(this.d.el().vclim); }
+  /* One step of a value. While the climate runs the last step is sent once, after a moment without another one. */
+  nudge(what, dir) {
+    if (!this.pk || (this.phase !== "off" && this.phase !== "on")) return;
+    if (what === "m") { if (this.phase === "off") this.keep({ m: Math.min(CLIMATE_MAX_MIN, Math.max(1, this.minutes() + dir)) }); return this.quickSync(this.d.el().vclim); }
+    const { vals } = this.pk, cur = this.shown(); let i = 0; vals.forEach((x, k) => { if (Math.abs(x - cur) < Math.abs(vals[i] - cur)) i = k; });
+    const t = vals[Math.min(vals.length - 1, Math.max(0, i + dir))]; if (t === cur) return;
+    if (this.phase === "off") this.keep({ t });
+    else { this.tpend = t; clearTimeout(this.tTimer2); clearTimeout(this.tTimer); this.tTimer = setTimeout(() => { if (!this.running()) { this.tpend = undefined; return this.d.force(); } this.keep({ t }); this.applyTemp(t); }, 800); }
+    this.d.airTone(t); this.quickSync(this.d.el().vclim);
   }
 
-  /* ── preconditioning state (card button) and the quick line in the climate view ──
+  /* ── preconditioning state (card button) and the Now and Later parts of the climate view ──
      Light polling (60 s; 15 s while a Companion session is active; 5 s while running or starting); never in previews, while hidden or detached. */
   fetch(force) {
     const h = this.d.hass();
     if (!h || !h.companionRequest || this.d.preview().companion || this.pcBusy || document.hidden || !this.d.connected()) return;
     const every = this.pcInfo && (this.pcInfo.running || this.pcInfo.starting) ? 5000 : this.pcInfo && this.pcInfo.active ? 15000 : 60000;
     if (!force && Date.now() - (this.pcAt || 0) < every) return;
-    this.pcBusy = true; this.pcAt = Date.now();
+    this.pcBusy = true; const asked = this.pcAt = Date.now();
     const gen = this.gen;
     h.companionRequest("precondition_get").then((r) => {
       if (gen !== this.gen) { this.pcAt = 0; return; } /* the card was detached meanwhile: drop the late answer, ask again on the next render */
       const st = r.state || {}, cfg = r.config || {};
-      const info = { active: st.owner === "companion" && !!st.session_start && !!(r.climate && r.climate.on), scheduled: !!cfg.scheduling_enabled && (cfg.schedules || []).some((x) => x.enabled), running: st.status === "ACTIVE" || !!(r.climate && r.climate.on), starting: ["START_REQUESTED", "STARTING", "VERIFYING_START", "RETRYING_START"].includes(st.status), stopping: !!st.status && st.status !== "IDLE" && st.status !== "ACTIVE" && /STOP/.test(st.status), hasEnd: st.owner === "companion" && !!st.session_start && r.estimated_remaining != null };
+      const info = { active: st.owner === "companion" && !!st.session_start && !!(r.climate && r.climate.on), scheduled: !!cfg.scheduling_enabled && (cfg.schedules || []).some((x) => x.enabled), running: st.status === "ACTIVE" || !!(r.climate && r.climate.on), starting: ["START_REQUESTED", "STARTING", "VERIFYING_START", "RETRYING_START"].includes(st.status), stopping: !!st.status && st.status !== "IDLE" && st.status !== "ACTIVE" && /STOP/.test(st.status), hasEnd: st.owner === "companion" && !!st.session_start && r.estimated_remaining != null,
+        minutes: cfg.default_duration, plans: (cfg.schedules || []).length, plansOn: !!cfg.scheduling_enabled, next: Math.min(...(r.upcoming || []).map((x) => x.next_start).filter(Boolean)) || null };
+      if (!Number.isFinite(info.next)) info.next = null;
       this.pcRem = { rem: r.estimated_remaining, at: Date.now() };
       const el = this.d.el(), changed = JSON.stringify(info) !== JSON.stringify(this.pcInfo || {}); if (!changed && el && el.vclim) this.quickSync(el.vclim);
-      this.pcInfo = info; if (changed) this.d.force();
+      this.pcInfo = info; this.settled(asked, info, st); if (changed) this.d.force();
     }).catch(() => {}).finally(() => { this.pcBusy = false; });
   }
-  /* quick-line taps: temperature, duration, back, Start/Stop */
-  quickTap(q) {
-    if (q.dataset.pqT) this.pqT = Number(q.dataset.pqT);
-    else if (q.dataset.pqD) this.pqD = Number(q.dataset.pqD);
-    else if (q.hasAttribute("data-pq-back")) { if (this.pqD) this.pqD = null; else this.pqT = null; }
-    else return this.quickGo();
-    this.quickSync(this.d.el().vclim);
+  /* The start sent from here has an answer from the car: the wheel follows the car again, and a failure is told once. */
+  settled(asked, info, st) {
+    if (!this.pqSent || asked < this.pqSent || this.pqBusy || info.starting) return;
+    if (!info.running && st.status === "IDLE" && Date.now() - this.pqSent < 8000) return; /* a reading from before the start: wait for the next one */
+    this.pqSent = 0; clearTimeout(this.tTimer2); this.tTimer2 = setTimeout(() => { this.tpend = undefined; this.d.force(); }, 6000);
+    if (!info.running && ["FAILED", "UNKNOWN"].includes(st.status)) { this.tpend = undefined; this.d.toast(tError(st.last_error) || T("Not confirmed by the vehicle"), "error"); }
   }
-  /* One-line quick preconditioning: temperature (Cool / Comfort / Warm), duration, Start (Stop while a Companion session runs) */
-  quickSync(root) {
-    const q = root.querySelector("#pqx"); if (!q) return;
-    const h = this.d.hass(), ok = !!(h && h.companionRequest); q.hidden = !ok; if (!ok) return;
-    const t = this.pqT, d = this.pqD, info = this.pcInfo || {}, busy = !!this.pqBusy || !!info.starting, run = !!info.running && !busy;
-    const left = run && info.hasEnd && this.pcRem && this.pcRem.rem != null ? Math.max(0, this.pcRem.rem - (Date.now() - this.pcRem.at) / 1000) : null;
-    const mmss = left == null ? "" : String(Math.floor(left / 60)).padStart(2, "0") + ":" + String(Math.floor(left % 60)).padStart(2, "0");
-    const nm = { 18: "Cool", 21: "Comfort", 24: "Warm" }, name = t ? T(nm[t] || "") + " " + t + "°" : "";
-    let html;
-    if (busy) html = `<span class="pqm"><span class="sp"></span>${esc(T("Starting"))}…</span>`;
-    else if (info.stopping) html = `<span class="pqm"><span class="sp"></span>${esc(T("Stopping"))}…</span>`;
-    else if (!run && this.d.isOn()) html = `<span class="pqm">${esc(T("Running"))}</span>`; /* climate is on but not started by Companion: nothing to stop here */
-    else if (run) html = `<span class="pqm">${esc(T("Running"))}${mmss ? " · <b>" + mmss + "</b>" : ""}</span><button type="button" class="pqg stop" data-pq-go aria-label="${esc(T("Stop preconditioning"))}">${esc(T("Stop"))}</button>`;
-    else if (!t) html = [18, 21, 24].map((v) => `<button type="button" data-pq-t="${v}" aria-label="${esc(T("Preconditioning"))}: ${esc(T(nm[v]))} ${v}°">${esc(T(nm[v]))} ${v}°</button>`).join("");
-    else if (!d) html = `<button type="button" class="pqc" data-pq-back aria-label="${esc(T("Change"))}">${esc(name)} <i>✕</i></button>` + [5, 10, 15].map((v) => `<button type="button" data-pq-d="${v}">${v} ${esc(T("min"))}</button>`).join("");
-    else html = `<button type="button" class="pqc" data-pq-back aria-label="${esc(T("Change"))}">${esc(name)} · ${d} ${esc(T("min"))} <i>✕</i></button><button type="button" class="pqg" data-pq-go aria-label="${esc(T("Start preconditioning"))}">${esc(T("Start"))}</button>`;
-    const body = q.querySelector("[data-pq-body]");
-    if (body && body.dataset.h !== html) { body.dataset.h = html; body.innerHTML = html; }
-    if ((run && left != null) || busy) { if (!this.pqTk) this.pqTk = setInterval(() => { const e = this.d.el(); if (!e || !e.vclim || !this.d.connected()) { clearInterval(this.pqTk); this.pqTk = null; return; } this.quickSync(e.vclim); }, 1000); }
-    else if (this.pqTk) { clearInterval(this.pqTk); this.pqTk = null; }
+  /* Taps of the Now part: a step, Start or Stop. A short tap on Hold to start only says how; from a keyboard or a screen reader,
+     where nothing can be held, it asks first. */
+  quickTap(q, e) {
+    if (this.spent) { this.spent = false; return; } /* the finger that held Start leaves it: the button may be Stop by now */
+    const face = this.face; this.face = null;
+    if (q.dataset.pqS) return this.nudge(q.dataset.pqS[0], q.dataset.pqS[1] === "+" ? 1 : -1);
+    if (e && e.detail > 0 && typeof face === "boolean" && face !== q.classList.contains("stop")) return; /* it turned from Start into Stop (or back) under the finger: that tap was not meant for it */
+    if (!q.hasAttribute("data-pq-hold")) return this.press();
+    if (this.phase !== "off") return;
+    return e && e.detail === 0 ? this.askStart() : this.d.toast(T("Hold to start"), "info");
   }
-  async quickGo() {
-    const h = this.d.hass(); if (this.pqBusy || !h || !h.companionRequest) return;
-    const stop = !!(this.pcInfo && this.pcInfo.running), pv = this.d.preview();
-    if (pv.companion && pv.mode !== "live") return; /* previews never send commands */
-    this.pqBusy = true; this.quickSync(this.d.el().vclim);
-    try {
-      await h.companionRequest(stop ? "precondition_stop" : "precondition_start", stop ? {} : { temperature: this.pqT ?? 21, duration: this.pqD ?? 10 }); if (!stop) { this.pqT = null; this.pqD = null; }
-      this.d.toast(T(stop ? "Stop preconditioning" : "Start preconditioning"), "ok");
-    } catch (e) { this.d.toast(tError(e && e.message) || T("Not confirmed by the vehicle"), "error"); }
-    this.pqBusy = false; this.pqPollN = 0;
+  press() {
+    if (this.pqBusy) return;
+    if (this.frozen()) return this.d.power();
+    const info = this.pcInfo || {};
+    if (info.starting || info.hasEnd || (info.running && !this.d.isOn())) return this.send("precondition_stop", {});
+    if (this.d.isOn()) return this.d.power(); /* started in the car or the Deepal app: the card's own button */
+    return this.d.config().confirm.includes("climate") ? this.askStart() : this.begin();
+  }
+  /* The one question before a start, with both values. With the confirmation off the button is held instead: one guard, never two. */
+  askStart() {
+    if (this.startBusy()) return this.startAgain();
+    const v = this.shown(), m = this.minutes(), timed = this.timedAt(v) !== null, deg = haNumber(this.d.hass(), v, 0, 1);
+    return this.d.ask({ id: "climate", key: "climate", show: { text: timed ? T("{0}° for {1} min", deg, m) : `${deg}°` }, run: () => this.begin(v, m) });
+  }
+  /* The start itself: exactly one command with everything in it. */
+  begin(v = this.shown(), m = this.minutes()) {
+    if (this.frozen()) return this.d.power();
+    if (this.running()) return;
+    if (this.startBusy()) return this.startAgain();
+    this.keep({ t: v, m });
+    if (this.timedAt(v) !== null) return this.start(v, m);
+    /* no timed start possible: the target that also turns the climate on; nothing more is sent until the car is on or had its time */
+    this.plain = setTimeout(() => { this.plain = 0; this.d.force(); }, 20000);
+    return this.applyTemp(v).then(() => { if (this.tpend === undefined) { clearTimeout(this.plain); this.plain = 0; this.d.force(); } });
+  }
+  /* From the start until the car is on, a second one would only be refused. */
+  startBusy() { return !this.running() && (this.pqBusy === "start" || !!this.pqSent || !!this.plain || !!this.pcInfo?.starting); }
+  startAgain() { this.d.toast(T(CLIMATE_REFUSED.start_in_progress), "info"); this.d.force(); }
+  start(v, m) {
+    if (this.pqBusy) return;
+    this.tpend = v; this.ran = m; clearTimeout(this.tTimer2); this.tTimer2 = setTimeout(() => { this.tpend = undefined; this.pqSent = 0; this.d.force(); }, 180000);
+    return this.send("precondition_start", { temperature: this.timedAt(v), duration: m });
+  }
+  /* One tap, one request. What the car really did is read afterwards, never sent again. */
+  async send(op, data) {
+    const h = this.d.hass(), start = op === "precondition_start"; if (this.pqBusy || !h?.companionRequest) return;
+    this.pqBusy = start ? "start" : "stop"; if (!start) { this.pqSent = 0; this.tpend = undefined; } this.d.force();
+    let bad = "";
+    try { const r = await h.companionRequest(op, data); if (r?.accepted === false) bad = T(CLIMATE_REFUSED[r.reason] || "This is not possible right now."); }
+    catch (e) { bad = tError(e?.message) || T("Not confirmed by the vehicle"); }
+    this.pqBusy = ""; this.pqSent = start && !bad ? Date.now() : 0;
+    if (bad) { if (start) this.tpend = undefined; this.d.toast(bad, "error"); }
+    if (!this.d.connected()) return;
+    this.d.force(); this.pqPollN = 0;
     const poll = () => { this.pqPoll = null; if (!this.d.connected() || this.pqPollN++ > 12) return; this.pcAt = 0; this.fetch(true); const e = this.d.el(); if (e && e.vclim) this.quickSync(e.vclim); this.pqPoll = setTimeout(poll, 2500); };
     clearTimeout(this.pqPoll); poll();
+  }
+  /* Now: both values with their steps, the field, and Start or Stop. Later: Departure and the schedules. Only what changed is
+     written, in place, so a press or a drag is never lost to a new reading. */
+  quickSync(root) {
+    const q = root.querySelector("#pqx"), el = this.d.el(); if (!q) return;
+    const h = this.d.hass(), info = this.pcInfo || {}, pend = this.d.pending(), on = this.running();
+    const starting = this.pqBusy === "start" || (!!info.starting && !this.pqBusy) || ((!!this.pqSent || !!this.plain) && !on) || (pend && !on), stopping = this.pqBusy === "stop" || (!!info.stopping && !starting) || (pend && on), run = on && !starting && !stopping;
+    const left = run && info.hasEnd && this.pcRem?.rem != null ? Math.max(0, this.pcRem.rem - (Date.now() - this.pcRem.at) / 1000) : null;
+    const known = !!this.d.obj("climate.cabin_climate") && this.d.obj("climate.cabin_climate").state !== "unavailable", o = this.target();
+    this.phase = !known ? "none" : starting ? "starting" : stopping ? "stopping" : run ? "on" : "off";
+    if (!on && !starting) this.ran = null; if (on && this.plain) { clearTimeout(this.plain); this.plain = 0; }
+    const v = this.shown(), m = this.minutes(), timed = this.timedAt(v) !== null, lock = this.phase !== "off" && this.phase !== "on", dec = this.pk?.dec ?? 1;
+    const step = (k, label, end) => `<button type="button" data-pq-s="${k}" aria-label="${esc(T(label))}"${lock || end ? " disabled" : ""}>${k[1] === "+" ? KIT.sign("plus") : KIT.sign("minus")}</button>`;
+    const deg = Number.isFinite(v) ? haNumber(h, v, Number.isInteger(v) ? 0 : dec, dec) : "--";
+    let head = o ? `<div class="cln-n" role="group" aria-label="${esc(T("Temperature"))}">${step("t-", "Lower temperature", this.pk && v <= this.pk.min)}<p class="cln-c" aria-live="polite"><b class="t">${esc(deg)}°</b><small>${esc(T("Temperature"))}</small></p>${step("t+", "Higher temperature", this.pk && v >= this.pk.max)}</div>` : "";
+    if (run) head += left == null ? `<div class="cln-n one"><p class="cln-c"><b class="w"><i class="cln-d"></i>${esc(T("Running"))}</b></p></div>`
+      : `<div class="cln-n one"><p class="cln-c" role="timer"><b>${String(Math.floor(left / 60)).padStart(2, "0")}:${String(Math.floor(left % 60)).padStart(2, "0")}</b><small>${esc(T("Remaining"))}</small></p></div>`;
+    else if (timed) head += `<div class="cln-n" role="group" aria-label="${esc(T("Duration"))}">${step("m-", "Fewer minutes", m <= 1)}<p class="cln-c" aria-live="polite"><b>${esc(haNumber(h, m, 0, 0))}</b><small>${esc(T("minutes"))}</small></p>${step("m+", "More minutes", m >= CLIMATE_MAX_MIN)}</div>`;
+    this.write(q.querySelector("[data-pq-head]"), head);
+    /* the point */
+    const high = run ? (left == null ? null : left / 60) : timed ? m : null, cls = { flat: high == null, on: run, lock }, x = this.pk && Number.isFinite(v) ? Math.min(1, Math.max(0, (v - this.pk.min) / (this.pk.max - this.pk.min || 1))) : 0;
+    for (const [k, val] of Object.entries(cls)) if (el.pk.classList.contains(k) !== val) el.pk.classList.toggle(k, val);
+    const ghost = run && left != null && this.ran && this.ran * 60 > left + 20 ? this.ran : null;
+    for (const [k, val] of [["--px", (x * 100).toFixed(2) + "%"], ["--py", high == null ? "50%" : (Math.min(1, high / CLIMATE_MAX_MIN) * 100).toFixed(2) + "%"], ["--pg", ghost ? ((ghost / CLIMATE_MAX_MIN) * 100).toFixed(2) + "%" : "-1"]]) if (el.pk.style.getPropertyValue(k) !== val) el.pk.style.setProperty(k, val);
+    if (el.pk.classList.contains("fell") !== !!ghost) el.pk.classList.toggle("fell", !!ghost);
+    /* Start or Stop */
+    const wait = '<span class="cln-w" aria-hidden="true"></span>', stop = run || (starting && !!info.starting && !this.pqBusy), ask = this.frozen() || this.d.config().confirm.includes("climate");
+    const face = stop ? KIT.sign("stop") + `<span>${esc(T("Stop"))}</span>` : starting ? wait + `<span>${esc(T("Starting"))}…</span>` : stopping ? wait + `<span>${esc(T("Stopping"))}…</span>` : KIT.sign("play") + `<span>${esc(T(ask ? "Start" : "Hold to start"))}</span>`;
+    const state = starting && stop ? `<p class="cln-s">${wait}${esc(T("Starting"))}…</p>` : this.phase === "off" && o && !timed ? `<p class="cln-s">${esc(T("The car decides when it turns off"))}</p>` : "";
+    this.write(q.querySelector("[data-pq-body]"), `${state}<button type="button" class="cln-go${stop || stopping ? " stop" : ""}" data-pq-go${this.phase === "off" && !ask ? " data-pq-hold" : ""}${!known || (!stop && lock) ? " disabled" : ""}>${face}</button>`);
+    if (this.hold && !(this.hold.b.isConnected && this.phase === "off")) this.letGo();
+    const later = root.querySelector("[data-pq-later]"), plan = later.querySelector("[data-pq-plan]");
+    if (later.hidden !== !h?.companionRequest) later.hidden = !h?.companionRequest;
+    const when = !this.pcInfo ? "" : !info.plans ? T("No schedules yet.") : !info.plansOn ? T("Scheduled preconditioning is off.") : info.next ? haFmt(h).dt(info.next * 1000) : T("No upcoming run.");
+    this.write(plan, KIT.list([KIT.row({ icon: ico("cal"), tone: "info", title: T("Schedules"), sub: when, tag: "button", end: KIT.chev(), attrs: { "data-precondition": true, id: "pqplan" } })]));
+    if (left != null || starting || stopping) { if (!this.pqTk) this.pqTk = setInterval(() => { const e = this.d.el(); if (!e || !e.vclim || !this.d.connected()) { clearInterval(this.pqTk); this.pqTk = null; return; } this.fetch(); this.quickSync(e.vclim); }, 1000); }
+    else if (this.pqTk) { clearInterval(this.pqTk); this.pqTk = null; }
+  }
+  write(box, html) { if (box._html === html) return; box._html = html; UI.patch(box, html); }
+}
+
+/* The light behind the round climate button of the Temperature tile (climate_ui "circle"), and the target temperature in it.
+   While the climate runs, a thin light stands behind the edge of the button: a short arc while the inside temperature is far
+   from the target, a closed ring when it is there. At a start seen by this card the light wakes and the number runs from the
+   inside temperature to the target; a new target rolls in from the old one. In between nothing is drawn: only a slow turn of
+   the finished picture goes on, which the browser does by itself.
+   The tile's markup is written again with every reading, so the canvas and the state live here and move to the new button.
+   It sends nothing. Degrees are C for the distance; the shown numbers are the card's own. */
+const GLOW_SIZE = 192, GLOW_MID = 96, GLOW_R = 55.4; /* the picture's own points: the button is 112 of them wide, the rest is light around it */
+const GLOW_WAKE = 1900, GLOW_REST = 2100, GLOW_OUT = 450; /* ms: start and running number; coming to rest on the target; switching off */
+const GLOW_AT = -Math.PI * .75, GLOW_FAR = 10; /* where the light stands: top left, the part of the button the tile never cuts; degrees that count as far */
+const GLOW_STEP = .41; /* height of one number in the roll, as a part of the button (the same as .kt in card-tile-details.css) */
+class CompanionClimateGlow {
+  constructor() { this.on = null; this.cv = null; this.raf = 0; this.width = 0; this.seen = true; this.roll = null; this.reset(); }
+  reset() { this.cur = this.goal = this.want = null; this.known = false; this.warm = false; this.start = this.rest = -Infinity; this.near = false; this.end = 0; this.last = 0; this.roll = null; this.text = null; }
+  still() { return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches; }
+  /* called after every render with the button now in the page (null: another design).
+     s: on, now and goal in degrees C (null when unknown), inside: the inside temperature as shown, text: the target as shown */
+  sync(knob, s) {
+    if (!knob) { this.destroy(); this.args = null; return; }
+    this.args = [knob, s]; this.knob = knob; this.num = knob.querySelector(".kt"); this.icon = knob.querySelector(":scope > svg.i");
+    const T = performance.now(), woke = s.on && this.on === false, quiet = this.still() || document.hidden;
+    if (s.on) {
+      if (this.on !== true) { this.reset(); this.start = woke && !quiet ? T : -Infinity; this.cur = s.now; }
+      this.target(s, woke, quiet, T);
+    } else if (this.on && !quiet && this.cv) this.end = T;
+    else if (!this.end) this.drop();
+    this.on = !!s.on;
+    if (this.on) this.end = 0;
+    if (!this.on && !this.end) return;
+    this.canvas(); if (this.cv.parentNode !== knob) knob.prepend(this.cv); if (this.on && !this.end) this.number(T);
+    /* the canvas keeps its picture when it moves to the new button: it is drawn again only when something is different */
+    const key = [this.warm, this.known, this.near, this.goal, this.want, knob.closest("ha-card")?.dataset.scheme].join();
+    if (key !== this.key || this.moving(T)) { this.key = key; this.light(T); this.kick(); }
+  }
+  target(s, woke, quiet, T) {
+    if (s.goal === null) { this.goal = this.want = this.cur = this.text = this.roll = null; this.known = this.near = false; return; } /* the light alone, without a number */
+    const first = this.goal === null;
+    /* the side is kept near the target, so that half a degree past it does not turn cooling into heating */
+    if (s.now !== null) { const gap = s.goal - s.now; if (Math.abs(gap) >= 2 || (first && gap)) this.warm = gap > 0; }
+    else if (first) this.warm = s.goal >= 24;
+    if (this.text !== null ? this.text !== s.text : woke && s.now !== null) this.run(this.text === null ? s.inside : parseFloat(String(this.text).replace(",", ".")), s.text, woke, quiet, T);
+    this.text = s.text; this.goal = s.goal; this.known = s.now !== null; this.want = s.now;
+    if (this.want === null || this.cur === null || quiet) this.cur = this.want;
+    const gap = this.known ? Math.abs(s.now - s.goal) : Infinity;
+    if (gap <= .5 && !this.near) { this.near = true; this.rest = first || quiet ? -Infinity : null; } /* null: as soon as the light has closed */
+    else if (gap > 1) this.near = false;
+  }
+  /* the numbers between, whole degrees, and the target as the card writes it */
+  run(from, text, woke, quiet, T) {
+    const to = parseFloat(String(text).replace(",", ".")), a = Math.round(from), up = to > a, list = [];
+    this.roll = null; if (quiet || !Number.isFinite(a) || !Number.isFinite(to) || a === to) return;
+    for (let x = a; up ? x < to : x > to; x += up ? 1 : -1) list.push(String(x));
+    list.push(text); this.roll = { list: list.slice(-60), up, at: T, ms: woke ? GLOW_WAKE : 900 };
+  }
+  canvas() {
+    if (this.cv) return;
+    const cv = this.cv = document.createElement("canvas"); cv.className = "kg"; cv.setAttribute("aria-hidden", "true");
+    if (typeof ResizeObserver === "function") { this.ro = new ResizeObserver((l) => { const w = l[l.length - 1].contentRect.width; if (w && w !== this.width) { this.width = w; this.light(performance.now()); } }); this.ro.observe(cv); }
+    if (typeof IntersectionObserver === "function") { this.io = new IntersectionObserver((l) => { this.seen = l[l.length - 1].isIntersecting; this.turn(); this.kick(); }); this.io.observe(cv); }
+    this.onVis = () => { this.turn(); this.kick(); }; document.addEventListener("visibilitychange", this.onVis);
+    if (typeof cv.animate === "function") { this.spin = cv.animate([{ transform: "rotate(-7deg)" }, { transform: "rotate(7deg)" }], { duration: 9000, iterations: Infinity, direction: "alternate", easing: "ease-in-out" }); this.turn(); }
+  }
+  turn() { if (this.spin) { if (this.seen && !document.hidden && !this.still()) this.spin.play(); else this.spin.pause(); } }
+  drop() {
+    cancelAnimationFrame(this.raf); this.raf = 0; this.end = 0; if (!this.cv) return;
+    this.ro?.disconnect(); this.io?.disconnect(); this.spin?.cancel(); document.removeEventListener("visibilitychange", this.onVis);
+    this.cv.remove(); this.cv = this.ro = this.io = this.spin = this.key = null; this.width = 0; this.seen = true;
+  }
+  /* the card left the page or shows another design: what comes next is not a start */
+  destroy() {
+    if (this.roll) { this.roll.at = -Infinity; this.start = -Infinity; this.number(0); }
+    this.drop(); this.reset(); this.on = null; this.knob = this.num = this.icon = null;
+  }
+  /* the card is in the page again, before its next reading */
+  back() { if (this.args && this.on === null && this.args[0].isConnected) this.sync(...this.args); }
+  moving(T) { return this.end > 0 || T - this.start < GLOW_WAKE || !!this.roll || (this.cur !== null && this.want !== null && this.cur !== this.want) || (this.near && (this.rest === null || T - this.rest < GLOW_REST)); }
+  kick() { if (!this.raf && this.cv?.isConnected && this.seen && !document.hidden && this.moving(performance.now())) { this.last = 0; this.raf = requestAnimationFrame((t) => this.frame(t)); } }
+  frame() {
+    this.raf = 0; if (!this.cv?.isConnected) return;
+    const T = performance.now(), dt = this.last ? T - this.last : 16; this.last = T;
+    if (this.cur !== null && this.want !== null) { this.cur = dt > 500 ? this.want : this.cur + (this.want - this.cur) * (1 - Math.exp(-dt * .0034)); if (Math.abs(this.cur - this.want) < .02) this.cur = this.want; }
+    if (this.near && this.rest === null && Math.abs(this.cur - this.want) < .25 && T - this.start >= GLOW_WAKE) this.rest = T;
+    if (this.end && T - this.end >= GLOW_OUT) { this.drop(); return; }
+    this.paint(T);
+    if (this.seen && !document.hidden && this.moving(T)) this.raf = requestAnimationFrame((t) => this.frame(t));
+  }
+  paint(T) { if (this.on && !this.end) this.number(T); this.light(T); }
+  number(T) {
+    if (!this.num) return;
+    const out = (x) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 4), p = T - this.start;
+    /* the power sign makes room for the number */
+    const m = 1 - Math.pow(1 - Math.min(1, p / 550), 3);
+    if (this.icon) this.icon.style.transform = m < 1 ? `translate(-50%,-50%) translate(calc(var(--kd) * ${((1 - m) * .089).toFixed(4)}),calc(var(--kd) * ${((1 - m) * -.223).toFixed(4)})) scale(${(1 + (1 - m) * .78).toFixed(3)})` : "";
+    this.num.style.opacity = p < 450 ? String(Math.max(0, (p - 120) / 330)) : "";
+    const r = this.roll; if (!r) return;
+    const x = out((T - r.at) / r.ms);
+    if (x >= 1) { this.roll = null; this.num.classList.remove("run"); this.num.innerHTML = `<b>${esc(r.list[r.list.length - 1])}<i>°</i></b>`; return; }
+    const at = x * (r.list.length - 1), i = Math.floor(at), f = at - i, y = (k) => ((r.up ? -1 : 1) * k * GLOW_STEP).toFixed(4);
+    this.num.classList.add("run");
+    this.num.innerHTML = [[i, -f], [i + 1, 1 - f]].map(([k, v]) => (r.list[k] === undefined ? "" : `<b style="transform:translateY(calc(var(--kd) * ${y(v)}))">${esc(r.list[k])}<i>°</i></b>`)).join("");
+  }
+  colours() {
+    const css = getComputedStyle(this.knob), of = (n) => (css.getPropertyValue(n).match(/\d+/g) || [128, 128, 128]).slice(0, 3).map(Number), c = of(this.warm ? "--pc-heat" : "--ds-info");
+    /* on a light card white light cannot be seen: there the line has the full colour */
+    return { c, core: this.knob.closest("ha-card")?.dataset.scheme === "light" ? c : c.map((x) => Math.round(x + (255 - x) * .78)) };
+  }
+  light(T) {
+    const cv = this.cv; if (!cv || !this.width) return;
+    const px = Math.round(this.width * Math.min(2, window.devicePixelRatio || 1)); if (cv.width !== px) cv.width = cv.height = px;
+    const g = cv.getContext("2d"), k = px / GLOW_SIZE, M = GLOW_MID, ease = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); }, lerp = (a, b, f) => a + (b - a) * f;
+    const p = T - this.start, w = 1 - Math.pow(1 - Math.min(1, p / GLOW_WAKE), 3), set = this.near && this.rest !== null ? T - this.rest : -1;
+    const calm = set < 0 ? 0 : ease(400, 2000, set), swell = set < 0 || set > 1500 ? 0 : Math.sin(Math.PI * set / 1500) * Math.exp(-set * .0005);
+    const known = this.known && this.cur !== null, d = known ? Math.min(1, Math.abs(this.cur - this.goal) / GLOW_FAR) : 1;
+    const half = lerp(.35, known ? lerp(Math.PI * 1.12, .95, Math.pow(d, .7)) : 1.1, w), mid = GLOW_AT - (1 - w) * 2.3;
+    const pow = ease(0, 350, p) * lerp(known ? 1 : .5, .62, calm) * (1 + .55 * swell) * (this.end ? 1 - ease(0, GLOW_OUT, T - this.end) : 1);
+    const { c, core } = this.colours(), shade = (v, a) => `rgba(${v.join(",")},${Math.min(1, Math.max(0, a)).toFixed(4)})`;
+    const fill = (r0, r1, stops) => { const q = g.createRadialGradient(M, M, r0, M, M, r1); for (const [x, a] of stops) q.addColorStop(x, shade(c, a * pow)); g.fillStyle = q; };
+    g.setTransform(k, 0, 0, k, 0, 0); g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, GLOW_SIZE, GLOW_SIZE);
+    /* behind the button, then a little of it on the button's own edge, then the line itself */
+    fill(GLOW_R, 94, [[0, .62], [.08, .42], [.2, .24], [.42, .1], [.7, .03], [1, 0]]); g.beginPath(); g.rect(0, 0, GLOW_SIZE, GLOW_SIZE); g.moveTo(M + GLOW_R, M); g.arc(M, M, GLOW_R, 0, Math.PI * 2); g.fill("evenodd");
+    fill(30, 56, [[0, 0], [.5, .035], [.8, .13], [.94, .3], [1, .5]]); g.beginPath(); g.arc(M, M, 56, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(M, M, GLOW_R, 0, Math.PI * 2); g.lineWidth = 2.2; g.strokeStyle = shade(c, .75 * pow); g.stroke(); g.lineWidth = 1.1; g.strokeStyle = shade(core, pow); g.stroke();
+    if (!g.createConicGradient) return; /* iOS before 16.1: the whole ring */
+    const mask = g.createConicGradient(mid + Math.PI, M, M);
+    for (let i = 0; i <= 72; i++) { const x = Math.abs(i / 72 - .5) * Math.PI * 2 / half; mask.addColorStop(i / 72, shade(core, Math.max(x >= 1 ? 0 : Math.pow(Math.cos(x * Math.PI / 2), 1.5), calm * .8))); }
+    g.globalCompositeOperation = "destination-in"; g.fillStyle = mask; g.fillRect(0, 0, GLOW_SIZE, GLOW_SIZE);
   }
 }
 
@@ -9575,7 +10415,7 @@ function vehicleSigBeat(box) {
 }
 
 /* ───────────────────────── Vehicle location on the card ─────────────────────────
- * Embedded section, Expandable row, Popup Quick Action and the shared window, all on the one model of
+ * Expandable row, Popup Quick Action and the shared window, all on the one model of
  * source/core/location-model.js. The map is Home Assistant's own map surface: no key, no subscription and no
  * second map engine. It is created only when it is seen and dropped when the section closes, the card is
  * removed or the window closes, so a disabled or collapsed feature costs nothing.
@@ -9873,9 +10713,8 @@ class CompanionLocationPart {
     this.track(m);
     if (m.status === "ok" && m.coord) this.last = { entity: m.entity, coord: m.coord, at: Date.now() };
     const mode = locMode(c), hidden = (c.hidden || []).includes("location");
-    if (mode === "hero") { this.hero(el, m, c, hidden); this.prune(el); return; }
-    this.heroOff(el);
-    const show = !!m.configured && mode !== "popup" && mode !== "trips" && !hidden && (m.status === "ok" || !m.hide);
+    if (locHero(c)) this.hero(el, m); else this.heroOff(el);
+    const show = mode === "expand" && !hidden && locShown(m);
     if (!show) { if (this.node) { this.node.remove(); this.node = null; this.shape = ""; } this.prune(el); return; }
     const node = this.ensure(el);
     if (!node) return;
@@ -9883,18 +10722,18 @@ class CompanionLocationPart {
     const shape = `${mode}|${m.status === "ok" ? "live" : "note"}|${m.mapped ? "map" : m.home ? "home" : "plain"}|${this.expanded ? "open" : "closed"}|${this.d.preview() ? "demo" : "real"}`;
     node.hidden = false; node.dataset.mode = mode;
     node.style.order = String(Math.max(0, (c.order || []).indexOf("location")));
-    if (shape !== this.shape) { this.shape = shape; node.innerHTML = this.markup(m, v, mode); }
+    if (shape !== this.shape) { this.shape = shape; node.innerHTML = this.markup(m, v); }
     this.paint(node, m, v);
     const host = node.querySelector("[data-loc-map]");
-    if (host && (mode === "embed" || this.expanded)) this.mountHost(host, m); else if (host) this.drop(host);
+    if (host && this.expanded) this.mountHost(host, m); else if (host) this.drop(host);
     this.prune(el);
   }
   /* ── Hero Map: the vehicle image area switches to the map, and back ──
    * The button lives in the hero toolbar that card.js builds; it is read-only and never sends a command. The chosen
    * view is temporary UI state on the card, so an unrelated entity update keeps the map where the user left it. */
-  hero(el, m, c, hidden) {
+  hero(el, m) {
     const btn = this.d.locBtn(), hm = this.d.heroMap();
-    const ok = !!m.configured && !hidden && (m.status === "ok" || !m.hide);
+    const ok = locShown(m);
     if (!ok && this.d.heroView()) this.d.heroOff();
     const on = ok && !!this.d.heroView();
     if (btn) {
@@ -9909,7 +10748,6 @@ class CompanionLocationPart {
         btn.setAttribute("aria-pressed", String(on));
       } else { btn.classList.remove("on"); btn.removeAttribute("aria-pressed"); btn._ic = ""; }
     }
-    if (this.node) { this.node.remove(); this.node = null; this.shape = ""; }
     if (!hm) return;
     if (hm.hidden === on) hm.hidden = !on;
     if (el && el.hero) { if (on) el.hero.dataset.hmap = "1"; else delete el.hero.dataset.hmap; }
@@ -9921,7 +10759,7 @@ class CompanionLocationPart {
     /* The vehicle identity is part of the map header: the hero title leaves this corner to the native zoom control,
      * so the name and the configured identifier carry the identity here, in both views. */
     const id = this.d.identity ? this.d.identity() : null;
-    const kicker = id && id.name ? id.name + (id.plate ? " · " + id.plate : "") : T("Map and trips");
+    const kicker = id && id.name ? id.name + (id.plate ? " · " + id.plate : "") : T("Map & Trips");
     this.text(hm, "[data-loc-kicker]", kicker);
     this.text(hm, "[data-loc-name]", v.text);
     this.mountHost(host, m);
@@ -9973,16 +10811,10 @@ class CompanionLocationPart {
   homeMarkup(demo) {
     return this.mapMarkup(demo, true) + (demo ? "" : `<p class="loc-cap" data-loc-cap>${esc(T("Map shows your home zone"))}</p>`);
   }
-  /* Embedded: the map is the surface, with a short line of text over its own lower gradient. Expandable: one
-   * compact strip that opens the same map underneath. Neither draws a card inside the card. */
-  markup(m, v, mode) {
+  /* Expandable: one compact strip that opens the map underneath, without a card inside the card. */
+  markup(m, v) {
     const demo = this.d.preview(), canMap = m.mapped || !!m.home;
     const head = `<span class="loc-ic" data-loc-ic></span><span class="loc-tx"><b data-loc-name>${esc(v.text)}</b><small data-loc-sub></small></span>`;
-    if (mode === "embed") {
-      const map = canMap ? this.mapMarkup(demo, !m.mapped) : "";
-      return `<div class="locamb">${map}<div class="locamb-g" aria-hidden="true"></div>
-        <button class="locamb-b" data-loc-open type="button" aria-label="${esc(T("Open map"))}"><span class="locamb-k">${esc(T("Map and trips"))}</span>${head}<small class="locamb-c" data-loc-cap hidden></small></button></div>`;
-    }
     const body = canMap ? this.mapMarkup(demo, !m.mapped) : `<p class="loc-note">${esc(T("Map unavailable"))}</p>`;
     return `<div class="loc-strip-w"><button class="loc-strip" data-loc-toggle type="button" aria-expanded="${this.expanded}" aria-label="${esc(T("Show the map"))}">${head}<i class="loc-chev" aria-hidden="true"></i></button>${this.expanded ? `<div class="loc-body">${body}<small class="loc-cap" data-loc-cap hidden></small><button class="loc-go wide" data-loc-open type="button" aria-label="${esc(T("Open map"))}">${ico("pin")}<span>${esc(T("Open map"))}</span></button></div>` : ""}</div>`;
   }
@@ -10194,7 +11026,7 @@ DeepalS05Card.prototype._locationPart = function () {
 };
 registerCardComponent({ id: "location", update: (card) => card._locationPart().update(), destroy: (card) => { card._location?.destroy(); card._location = null; } });
 
-/* ───────────────────────── Map and trips ─────────────────────────
+/* ───────────────────────── Map & Trips ─────────────────────────
  * The strip on the card (location_mode "trips"), the window "Now / Trips" and the window of one trip.
  * The backend works the trips out (trips.py); here they are only asked for, shown and formatted. The maps are the ones of
  * companion-location.js, so there is no second map code. Nothing here sends a command to the car.
@@ -10207,6 +11039,9 @@ const TRIP_SOON_MS = 15000, TRIP_AGAIN_MS = 60000, TRIP_RUN_MS = 120000, TRIP_SE
 const TRIP_MAX_DAYS = 366, TRIP_STEP_DAYS = 30; /* the backend answers at most one year; a long list grows by this many days */
 const TRIP_LINE_POINTS = 500; /* enough for a phone; the line keeps its first and last point */
 const TRIP_DRAWING = '<svg viewBox="0 0 92 64" aria-hidden="true"><path class="rail" d="M12 52h68M12 12h68"/><path class="run" d="M18 46C36 46 32 32 46 32S58 18 74 18"/><circle class="stop" cx="18" cy="46" r="5"/><circle class="end" cx="74" cy="18" r="6"/></svg>';
+
+/* whose positions a line holds (line_from): name, icon and tone. A line saved before the source was kept has none. */
+const TRIP_FROM = { car: ["Car GPS", "carside", "ok"], phone: ["Phone GPS", "phone", "info"], both: ["Car and phone GPS", "pin", "info"] };
 
 const TRIP_EVENTS = ["click", "change", "keydown"];
 
@@ -10236,7 +11071,8 @@ function tripText(hass, unit) {
     F, U,
     dist(km) { if (!tripKnown(km)) return dash; const v = km * U.k; return F.num(v, v < 100 ? 1 : 0, 0) + "\u00a0" + U.d; },
     speed: (kmh) => (tripKnown(kmh) ? F.num(kmh * U.k, 0) + " " + U.t("km/h") : dash),
-    use: (per100, name) => (tripKnown(per100) ? "≈ " + F.num(per100 / U.k, 1) + " " + name + "/" + U.per : dash),
+    /* the averages the backend gave this trip, as [figure, unit]: electricity, petrol, both or none */
+    averages: (trip) => [[trip.kwh_per_100km, "kWh"], [trip.l_per_100km, "L"]].filter(([v]) => tripKnown(v)).map(([v, name]) => ["≈ " + F.num(v / U.k, 1, 1), name + "/" + U.per]),
     span(seconds) {
       if (!tripKnown(seconds) || seconds < 0) return dash;
       const min = Math.max(1, Math.round(seconds / 60));
@@ -10283,7 +11119,7 @@ function tripText(hass, unit) {
   };
   return x;
 }
-/* One month to choose days from, for Map and trips (from and to) and Car logs (one day). It is the window's own and not a native
+/* One month to choose days from, for Map & Trips (from and to) and Car logs (one day). It is the window's own and not a native
    date field, because an iPhone or iPad turns that into a full-screen calendar when the window repaints, and it takes one day only. */
 function tripCalendar(x, { month: first, at, from, to = from, today, min = "", hint = "", bad = false, end = "" }) {
   const row = x.week(first), lead = tripDays(row, first), here = Array.from({ length: tripDays(first, tripMonth(first, 1)) }, (_, i) => tripShift(first, i)), off = (iso) => iso > today || iso < min;
@@ -10316,7 +11152,7 @@ class CompanionTrips {
     this.onBox = (event) => (event.type === "keydown" ? this.keys(event) : this.act(event));
   }
   /* A choice in the card's location settings; nobody's card gets it by itself. */
-  on() { const c = this.d.config(); return this.d.strip !== false && !!c && !!c.location_on && locMode(c) === "trips" && !(c.hidden || []).includes("location"); }
+  on() { const c = this.d.config(); return this.d.strip !== false && !!c && !!c.location_on && locMode(c) === "trips" && !(c.hidden || []).includes("location") && locShown(this.place()); }
   /* The control button "Trips": the distance of today. It needs no position and no display mode, only the Companion backend. */
   offered() { return this.d.preview() || this.d.ready(); }
   shown() { const c = this.d.config(); return this.d.strip !== false && !!c && (c.buttons || []).includes("trips") && !(c.buttons_hidden || []).includes("trips"); }
@@ -10385,13 +11221,13 @@ class CompanionTrips {
     const order = String(Math.max(0, (c.order || []).indexOf("location"))); if (this.node.style.order !== order) this.node.style.order = order;
     const lines = this.stripText(m, demo ? this.demo() : this.today);
     ["a", "b", "c"].forEach((key, i) => this.map.text(this.node, `[data-${key}]`, lines[i]));
-    const hit = this.node.querySelector(".tr-hit"), label = [T("Map and trips"), ...lines].filter(Boolean).join(", ");
+    const hit = this.node.querySelector(".tr-hit"), label = [T("Map & Trips"), ...lines].filter(Boolean).join(", ");
     if (hit.getAttribute("aria-label") !== label) hit.setAttribute("aria-label", label);
     /* the picture: the real map, small, when the car reports a place; otherwise a drawing that is clearly not a map */
     const box = this.node.querySelector(".tr-thumb"), kind = m.mapped && !demo ? "map" : "drawing";
     if (box.dataset.kind !== kind) {
       const old = box.querySelector("[data-loc-map]"); if (old) this.map.drop(old);
-      box.dataset.kind = kind; this.thumbAt = ""; box.innerHTML = kind === "map" ? '<div class="loc-map" data-loc-map></div>' : TRIP_DRAWING;
+      box.dataset.kind = box.parentNode.dataset.kind = kind; this.thumbAt = ""; box.innerHTML = kind === "map" ? '<div class="loc-map" data-loc-map></div>' : TRIP_DRAWING;
     }
     if (kind === "map") {
       const host = box.querySelector("[data-loc-map]"), at = m.coord.lat + "," + m.coord.lon;
@@ -10419,7 +11255,7 @@ class CompanionTrips {
     if (!this.d.connected()) return; /* a detached card asks nothing; update() opens the window again when it is back */
     if (this.box !== box) { this.box = box; for (const type of TRIP_EVENTS) box.addEventListener(type, this.onBox); }
     if (!this.win) {
-      this.win = { tab: this.d.tab() || (this.place().mapped ? "now" : "trips"), day: this.x().today(), sel: "", pick: null, cal: null, more: 1, list: null, error: "", pos: null, id: null, trip: null, tripError: "", lines: new Map(), full: false, seq: 0, tripSeq: 0, reading: 0, shape: "" };
+      this.win = { tab: this.d.tab() || (this.place().mapped ? "now" : "trips"), day: this.x().today(), sel: "", pick: null, cal: null, step: "", more: 1, list: null, error: "", pos: null, id: null, trip: null, tripError: "", lines: new Map(), full: false, seq: 0, tripSeq: 0, reading: 0, shape: "" };
       this.loadList(false); this.loadPositions();
     }
     const w = this.win, id = this.d.trip();
@@ -10431,7 +11267,7 @@ class CompanionTrips {
   row(id) { return (this.win.list?.rows || []).find((r) => r.id === id) || (this.today?.last?.id === id ? this.today.last : null); }
   /* A map belongs to a car that shows its place, or that has saved lines. Every other car gets the week without a map. */
   mapped(m) { const w = this.win; return m.mapped || !!(w.pos && (w.pos.reports || w.pos.saved)) || !!this.today?.last?.has_line || !!w.list?.rows.some((r) => r.has_line); }
-  /* Now and Trips: for a car with a map, and for everyone who turned Map and trips on. The Trips button also works without it. */
+  /* Now and Trips: for a car with a map, and for everyone who turned Map & Trips on. The Trips button also works without it. */
   tabs(m) { return m.configured || this.mapped(m); }
   range() {
     const x = this.x(), w = this.win;
@@ -10441,7 +11277,7 @@ class CompanionTrips {
   }
   async loadList(quiet) {
     const w = this.win, r = this.range(), seq = ++w.seq;
-    w.span = r.key; if (!quiet) { w.list = null; w.error = ""; this.paint(); }
+    w.span = r.key; if (!quiet) { w.list = null; w.step = ""; w.error = ""; this.paint(); }
     try {
       const list = await this.d.request("trips_list", { start_time: r.start, end_time: r.end });
       if (w.gone || seq !== w.seq) return;
@@ -10491,12 +11327,12 @@ class CompanionTrips {
       if (body && seen && seen !== "one") w.scroll = { shape: seen, top: body.scrollTop };
       this.dropMap(); this.view = null; w.shape = shape;
       /* a host with its own header (the Control Center) gets the title there */
-      const head = this.d.head ? "" : w.id ? sheetHd("trip", T("Trip"), " ") : sheetHd(tabs ? "pin" : "trip", T(tabs ? "Map and trips" : "Trips"), this.d.vehicle());
+      const head = this.d.head ? "" : w.id ? sheetHd("trip", T("Trip"), " ") : sheetHd(tabs ? "pin" : "trip", T(tabs ? "Map & Trips" : "Trips"), this.d.vehicle());
       box.innerHTML = `${this.d.head ? `<style>${TRIP_HOST_CSS}</style>` : head}<div class="msbody dk" data-tr-body data-ha-name><div data-s="top"></div><div data-s="map"></div><div data-s="rows"></div></div>`;
     }
     const part = shape === "one" ? this.oneParts(m, x) : shape === "now" ? this.nowParts(m, x) : this.dayParts(m, x, shape === "week");
     if (w.id) { const sub = w.trip ? x.day(x.dayOf(w.trip)) + ", " + tripLower(x.when(w.trip)) : ""; if (this.d.head) this.d.head(sub); else this.map.text(box, ".hd .ver", sub); }
-    this.put("top", (tabs && !w.id ? KIT.seg({ items: [["now", T("Now")], ["trips", T("Trips")]], value: w.tab, tabs: true, label: T("Map and trips"), extra: { "data-tr": "tab" } }) : "") + (part.top || ""));
+    this.put("top", (tabs && !w.id ? KIT.seg({ items: [["now", T("Now")], ["trips", T("Trips")]], value: w.tab, tabs: true, label: T("Map & Trips"), extra: { "data-tr": "tab" } }) : "") + (part.top || ""));
     this.put("rows", part.rows);
     this.paintMap(m, part.map);
     if (seen !== shape && w.scroll?.shape === shape) box.querySelector("[data-tr-body]").scrollTop = w.scroll.top;
@@ -10507,9 +11343,12 @@ class CompanionTrips {
     const active = this.box.getRootNode().activeElement;
     const keep = active && slot.contains(active) ? ["tr", "v", "id"].map((k) => (active.dataset[k] === undefined ? "" : `[data-${k}=${JSON.stringify(active.dataset[k])}]`)).join("") : "";
     slot._html = html; slot.innerHTML = html;
-    if (keep) (slot.querySelector(keep) || slot.querySelector("[data-tr=cal]"))?.focus({ preventScroll: true }); /* the calendar closed: back to its button */
+    if (!keep) return;
+    let back = slot.querySelector(keep) || slot.querySelector("[data-tr=cal]"); /* the calendar closed: back to its button */
+    if (back?.disabled) back = back.closest(".dk-period")?.querySelector("button:not(:disabled)"); /* the last arrow that way: on to the other one */
+    back?.focus({ preventScroll: true });
   }
-  /* part: null = no map, "wait" = a line is on its way, { view } = lines, {} = the car */
+  /* part: null = no map, "wait" = a line is on its way, { note } = words in its place, { view } = lines, {} = the car */
   paintMap(m, part) {
     const slot = this.box.querySelector("[data-s=map]"), big = this.win.full;
     if (!part) { if (slot.firstChild) { this.dropMap(); slot.innerHTML = ""; } return; }
@@ -10517,7 +11356,7 @@ class CompanionTrips {
     const frame = slot.firstChild, host = frame.querySelector("[data-loc-map]"), full = frame.querySelector("[data-tr=full]"), label = T(big ? "Smaller map" : "Larger map");
     frame.toggleAttribute("data-full", big);
     if (full.title !== label) { full.title = label; full.setAttribute("aria-label", label); full.innerHTML = ico(big ? "close" : "expand"); }
-    if (part === "wait") { this.map.note(host, T("Loading…")); return; }
+    if (part === "wait" || part.note) { this.dropMap(); this.view = null; this.map.note(host, part.note || T("Loading…")); return; }
     this.map.track(m);
     this.map.mountHost(host, m, part.view && this.lines(part.view, host));
   }
@@ -10541,7 +11380,36 @@ class CompanionTrips {
   middle(text) { return KIT.note(text, { "data-center": true }); }
   fault(text) { return KIT.box(text, { icon: ico("alert"), attrs: { role: "status" } }) + KIT.go(T("Try again"), { quiet: true, attrs: { "data-tr": "retry" } }); }
   wait() { return `<div class="tr-wait">${loaderHtml("trip")}</div>`; }
-  openRow(trip, x, tone) { return `<button type="button" class="dk-row" data-tr="trip" data-id="${esc(trip.id)}"><span class="tr-ln" style="--t:var(${tone})" aria-hidden="true"></span><span class="dk-x">${esc(x.when(trip))}<small>${esc(x.line(trip))}</small></span>${KIT.chev()}</button>`; }
+  openRow(trip, x, tone) {
+    const [use] = x.averages(trip), from = TRIP_FROM[trip.line_from];
+    return `<button type="button" class="dk-row" data-tr="trip" data-id="${esc(trip.id)}"><span class="tr-ln" style="--t:var(${tone})" aria-hidden="true"></span><span class="dk-x">${esc(x.when(trip))}<small>${esc(x.line(trip))}</small></span>`
+      + `<span class="tr-avg">${use ? `<b>${esc(use[0])}</b> <small>${esc(use[1])}</small>` : "<b>—</b>"}</span>${from ? KIT.icon(ico(from[1]), from[2]) + `<span class="dk-sr">${esc(T(from[0]))}</span>` : ""}${KIT.chev()}</button>`;
+  }
+  /* Whose GPS drew the line of this trip. */
+  from(trip) { const from = TRIP_FROM[trip.line_from]; return from ? KIT.chips([KIT.chip(T(from[0]), { icon: ico(from[1]), tone: from[2], strong: true })]) : ""; }
+  /* What a trip used and its figures, the same under the map of the day and in the window of one trip. Every value is the backend's. */
+  detail(t, x, hasFuel) {
+    const a = t.battery_start, b = t.battery_end, uses = x.averages(t), level = (v) => (tripKnown(v) ? x.F.num(v, 0) + "%" : "—"), notes = [];
+    const line = (icon, tone, name, value, more = "") => `<div class="tr-lv" data-dk="${tone}"><span>${ico(icon)}${esc(T(name))}</span><b>${esc(value)}</b>${more}</div>`;
+    const bar = tripKnown(a) && tripKnown(b) ? `<div class="tr-lvbar" aria-hidden="true"><i style="width:${Math.min(a, b)}%"></i><i data-used style="width:${Math.abs(a - b)}%"></i></div>` : "";
+    if (!uses.length && !t.running) notes.push(T("No average for this trip: it was too short, or a reading is missing."));
+    if (t.gap) notes.push(T("A part of this trip was not recorded."));
+    if (!t.running && !tripKnown(t.duration)) notes.push(T("The exact times are not known, so there is no duration."));
+    return `<div class="dk-card tr-use"><div class="dk-hl"><h4 class="dk-title">${esc(T("Consumption"))}</h4>${uses.length ? `<small class="dk-note">${esc(T("Estimate"))}</small>` : ""}</div>`
+      + (uses.length ? `<div class="tr-bigs">${uses.map(([value, unit]) => `<b class="dk-big">${esc(value)}<i> ${esc(unit)}</i></b>`).join("")}</div>` : "")
+      + line("battery", "ok", "Battery", !tripKnown(a) && !tripKnown(b) ? "—" : level(a) === level(b) ? level(a) : level(a) + " → " + level(b), bar)
+      + (hasFuel ? line("fuel", "fuel", "Petrol", !tripKnown(t.fuel_used) ? "—" : t.fuel_used > 0 ? x.F.num(t.fuel_used, 1) + " L" : T("None used")) : "")
+      + `</div><div class="tr-three">${KIT.tile({ label: T("Distance"), text: x.dist(t.km) })}${KIT.tile({ label: T("Duration"), text: x.tile(t.duration) })}${KIT.tile({ label: T("Average speed"), text: x.speed(t.avg_speed_kmh) })}</div>`
+      + (notes.length ? this.middle(notes.join(" ")) : "");
+  }
+  /* The line under the map: the whole day first, then its trips one by one, in the order they were driven. */
+  walk(list, at, x) {
+    const n = list.rows.length, trip = list.rows[at - 1];
+    return `<div class="dk-card tr-walk">${KIT.period({ title: trip ? T("Trip {0} of {1}", x.F.num(at), x.F.num(n)) : T("Whole day"), sub: trip ? x.when(trip) : T("One by one with the arrows"), labels: { prev: T("Previous trip"), next: T("Next trip") },
+      prev: { "data-tr": "walk", "data-v": "-1", disabled: !at }, next: { "data-tr": "walk", "data-v": "1", disabled: at === n } })}${trip ? this.from(trip) : ""}</div>`;
+  }
+  /* 0 = the whole day, else the place of the chosen trip. A trip that is gone from the list is the whole day again. */
+  walked() { const w = this.win; return w.step && w.list ? w.list.rows.findIndex((r) => r.id === w.step) + 1 : 0; }
 
   nowParts(m, x) {
     const t = this.today, last = t?.last, rows = [], zone = m.status === "ok" && m.zone, moving = !!t?.running && !!last;
@@ -10553,8 +11421,8 @@ class CompanionTrips {
       const day = x.dayOf(last) === x.today() ? "" : x.day(x.dayOf(last)), text = moving ? x.line(last) : tripKnown(last.duration) ? T("{0} in {1}", x.dist(last.km), x.span(last.duration)) : x.dist(last.km);
       rows.push(KIT.row({ icon: ico("trip"), title: T(moving ? "This trip" : "Last trip"), sub: [day, text].filter(Boolean).join(", "), tag: "button", end: KIT.chev(), attrs: { "data-tr": "trip", "data-id": last.id } }));
     }
-    if (this.d.canSettings?.()) rows.push(KIT.row({ icon: ico("sliders"), title: T("Map and trips settings"), tag: "button", end: KIT.chev(), attrs: { "data-tr": "settings" } }));
-    const fix = m.mapped ? locFix(m) : T(m.home ? "Map shows your home zone" : m.status === "none" ? "Choose a location entity" : "Location not available"), note = fix ? this.middle(fix) : "";
+    if (this.d.canSettings?.()) rows.push(KIT.row({ icon: ico("sliders"), title: T("Map & Trips settings"), tag: "button", end: KIT.chev(), attrs: { "data-tr": "settings" } }));
+    const fix = m.mapped ? locFix(m) : m.phone && m.status !== "ok" ? locWhy(m) : T(m.home ? "Map shows your home zone" : m.status === "none" ? "Choose a location entity" : "Location not available"), note = fix ? this.middle(fix) : "";
     return { map: m.mapped || m.home ? {} : null, rows: note + KIT.list(rows) + (this.error ? this.fault(this.error) : t && !t.available ? this.middle(x.U.t("The car does not report its kilometres, so there are no trips.")) : "") };
   }
 
@@ -10572,8 +11440,12 @@ class CompanionTrips {
     if (week) return { top, map: null, rows: this.week(x, list, first, today) + settings };
     const tone = (i) => TRIP_TONES[i % TRIP_TONES.length], waiting = list.rows.some((r) => r.has_line && !w.lines.has(r.id));
     const drawn = list.rows.map((trip, i) => ({ trip, tone: tone(i), points: w.lines.get(trip.id) || [] })).filter((l) => l.trip.has_line && l.points.length > 1);
-    const car = first === today && m.mapped, map = drawn.length ? { view: { lines: drawn, car, ends: !car } } : waiting ? "wait" : null;
-    const rows = list.rows.length ? KIT.list(list.rows.map((trip, i) => this.openRow(trip, x, tone(i)))) + (map ? "" : this.middle(T("No line was saved for these trips."))) : this.middle(T("No trips on this day"));
+    const at = this.walked(), one = list.rows[at - 1], shown = one ? drawn.filter((l) => l.trip === one) : drawn, car = m.mapped && (one ? !!one.running : first === today);
+    /* a trip without a line keeps the frame of the map, so the arrows stay under the finger */
+    const map = !drawn.length ? (waiting ? "wait" : null) : shown.length ? { view: { lines: shown, car, ends: !car } } : one.has_line && !w.lines.has(one.id) ? "wait" : { note: T("No line was saved for this trip.") };
+    if (one) return { top, map, rows: this.walk(list, at, x) + this.detail(one, x, list.has_fuel) };
+    /* the list comes oldest first, which is also the order of the line colours; every list shows the latest trip on top */
+    const rows = list.rows.length ? this.walk(list, 0, x) + KIT.list(list.rows.map((trip, i) => this.openRow(trip, x, tone(i))).reverse()) + (map ? "" : this.middle(T("No line was saved for these trips."))) : this.middle(T("No trips on this day"));
     return { top, map, rows: rows + settings };
   }
   /* The chosen dates: the newest day first, each with its trips. */
@@ -10581,7 +11453,7 @@ class CompanionTrips {
     const by = new Map(); for (const trip of list.rows) { const iso = x.dayOf(trip); if (!by.has(iso)) by.set(iso, []); by.get(iso).push(trip); }
     const all = [...by.keys()].sort().reverse(), show = all.slice(0, this.win.more * TRIP_STEP_DAYS);
     if (!all.length) return this.middle(T("No trips in this period"));
-    return show.map((iso) => KIT.label(x.day(iso), KIT.value(x.dist(list.day_totals?.[iso]?.km))) + KIT.list(by.get(iso).map((trip) => this.openRow(trip, x, "--cp-accent")))).join("")
+    return show.map((iso) => KIT.label(x.day(iso), KIT.value(x.dist(list.day_totals?.[iso]?.km))) + KIT.list(by.get(iso).map((trip) => this.openRow(trip, x, "--cp-accent")).reverse())).join("")
       + (all.length > show.length ? KIT.go(T("Show more"), { quiet: true, attrs: { "data-tr": "more" } }) : "");
   }
   calendar(x, today) {
@@ -10600,7 +11472,7 @@ class CompanionTrips {
     }).join("");
     const rows = list.rows.filter((trip) => x.dayOf(trip) === sel);
     return `<div class="dk-card"><div class="tr-bars" role="group" aria-label="${esc(T("Distance per day"))}">${bars}</div></div>` + KIT.label(x.weekday(sel, true), rows.length ? KIT.value(x.dist(of(sel).km)) : "")
-      + (rows.length ? KIT.list(rows.map((trip) => this.openRow(trip, x, "--cp-accent"))) : this.middle(T("No trips on this day")))
+      + (rows.length ? KIT.list(rows.map((trip) => this.openRow(trip, x, "--cp-accent")).reverse()) : this.middle(T("No trips on this day")))
       + this.middle(x.U.t("Without a position only time, distance and use are kept. A line on the map needs a position."));
   }
 
@@ -10621,13 +11493,7 @@ class CompanionTrips {
     if (!t) return { map: null, rows: this.wait() };
     const points = w.lines.get(w.id), at = Math.max(0, (w.list?.rows || []).findIndex((r) => r.id === t.id)), tone = TRIP_TONES[this.mapped(m) ? at % TRIP_TONES.length : 0], car = !!t.running && m.mapped;
     const map = points?.length > 1 ? { view: { lines: [{ trip: t, tone, points }], car, ends: !car } } : t.has_line && !points ? "wait" : null;
-    const level = x.levels(t), strong = (text) => KIT.value(text, { strong: true }), notes = [];
-    const rows = [KIT.row({ icon: ico("battery"), tone: "ok", title: T("Battery"), end: strong(level ? level + "%" : "—") })];
-    if (w.hasFuel ?? this.today?.has_fuel) rows.push(KIT.row({ icon: ico("fuel"), tone: "warn", title: T("Petrol"), end: strong(!tripKnown(t.fuel_used) ? "—" : t.fuel_used > 0 ? x.F.num(t.fuel_used, 1) + " L" : T("None used")) }));
-    for (const [value, unit] of [[t.kwh_per_100km, "kWh"], [t.l_per_100km, "L"]]) if (tripKnown(value)) rows.push(KIT.row({ icon: ico("pulse"), tone: "info", title: T("Average use"), sub: T("Estimate"), end: strong(x.use(value, unit)) }));
-    if (t.gap) notes.push(T("A part of this trip was not recorded."));
-    if (!t.running && !tripKnown(t.duration)) notes.push(T("The exact times are not known, so there is no duration."));
-    return { map, rows: `<div class="tr-three">${KIT.tile({ label: T("Distance"), text: x.dist(t.km) })}${KIT.tile({ label: T("Duration"), text: x.tile(t.duration) })}${KIT.tile({ label: T("Average speed"), text: x.speed(t.avg_speed_kmh) })}</div>` + KIT.list(rows) + (notes.length ? this.middle(notes.join(" ")) : "") };
+    return { map, rows: this.from(t) + this.detail(t, x, w.hasFuel ?? this.today?.has_fuel) };
   }
 
   /* ── touches ── */
@@ -10638,6 +11504,7 @@ class CompanionTrips {
     if (kind === "tab") { if (w.tab !== hit.dataset.v) { w.tab = hit.dataset.v; w.full = false; this.paint(); this.loadLines(); } }
     else if (kind === "step" && w.pick) this.move(Number(hit.dataset.v));
     else if (kind === "step") this.go(tripShift(w.day, Number(hit.dataset.v) * (this.mapped(this.place()) ? 1 : 7)), "");
+    else if (kind === "walk") { const rows = w.list?.rows || []; w.step = rows[this.walked() + Number(hit.dataset.v) - 1]?.id || ""; this.paint(); }
     else if (kind === "cal") { w.cal = w.cal ? null : { month: tripMonth(w.pick?.to || w.sel || w.day), from: "" }; this.paint(); }
     else if (kind === "month") { w.cal.month = tripMonth(w.cal.month, Number(hit.dataset.v)); this.paint(); }
     else if (kind === "pick") this.pick(hit.dataset.v);
@@ -10685,7 +11552,7 @@ class CompanionTrips {
   }
   go(day, sel) {
     const w = this.win, today = this.x().today(), next = day > today ? today : day, before = w.span;
-    w.pick = null; w.day = next; w.sel = sel > today ? today : sel;
+    w.pick = null; w.step = ""; w.day = next; w.sel = sel > today ? today : sel;
     if (this.range().key === before && w.list) this.paint(); else this.loadList(false);
   }
   directions() {
@@ -10743,8 +11610,8 @@ registerCardComponent({ id: "trips", update: (card) => { if (card._trips || (car
  * The window "I leave at 7:30": the car charged and the cabin ready at that time, once. The backend (departure.py) works out
  * every time, level and plan, sends the commands and puts the normal charge plan back; here its answers are only asked for,
  * shown and formatted.
- * Commands: only a press on Prepare, Cancel, Put my normal plan back or Keep the car's plan sends one request, straight away,
- * as Save in the charge plan and Start in Preconditioning do. Opening, changing, closing, reconnecting and rendering send
+ * Commands: only a press on Prepare, Put my normal plan back or Keep the car's plan sends one request, straight away, as Save in
+ * the charge plan and Start in Preconditioning do. Cancel asks first and sends its one request after Yes. Opening, changing, closing, reconnecting and rendering send
  * nothing to the car; a lost answer is never sent again, the state is read instead.
  * Requests: departure_preview shortly after a change and once a minute while the window plans; departure_get every 15 s while
  * the window is open, else when the backend reports a change or, while something shows the departure, once a minute.
@@ -10905,7 +11772,15 @@ class CompanionDeparture {
       w.target = c.on && c.target && UI.chargeTargetValid(c.target, this.policy()) ? c.target : undefined;
       w.temperature = (b.on && b.temperature) || undefined; w.level = b.seat || undefined;
     }
-    this.ask(0);
+    w.base = this.mark(w); this.ask(0);
+  }
+  /* What the person can choose here, to tell whether something was changed since the window offered it. */
+  mark(w) { return JSON.stringify([w.time, w.on.charge, w.on.cabin, w.on.seat, w.target ?? null, w.temperature ?? null, w.level ?? null]); }
+  unsaved() { const w = this.win; return !!w?.base && !w.busy && !this.planned() && this.mark(w) !== w.base; }
+  /* Cancelling asks first. The answer counts for the departure the question was about, and only while it is still the one that runs. */
+  cancel(s) {
+    this.d.ask({ key: "departure_cancel", show: { icon: "timer", head: "Departure", text: this.moment(s), sub: this.back(s.restore) || "", rgb: "var(--ds-warn)", noText: "No", yesText: "Yes" },
+      run: () => { const now = this.state; if (now?.active && now.id === s.id) this.send("departure_cancel", { revision: now.revision }); } });
   }
   policy() { return this.d.config().constraints?.charge_target; }
   wanted(w) {
@@ -10946,7 +11821,7 @@ class CompanionDeparture {
     else {
       const { accepted, reason, view, ...state } = answer;
       this.state = state; this.known = true; this.error = ""; this.at = Date.now();
-      if (accepted) w.edit = false; else w.note = this.reason(reason);
+      if (accepted) { w.edit = false; w.base = this.mark(w); } else w.note = this.reason(reason);
     }
     if (w.gone) { if (w.note) this.d.toast(w.note, "error"); this.show(); return; }
     if (error) this.load(); /* what was really done is read, never sent again */
@@ -10957,7 +11832,7 @@ class CompanionDeparture {
 
   /* ── painting ── */
   paint() {
-    const w = this.win, box = this.box, s = this.state; if (!w || !box || !this.d.isOpen() || !this.d.connected()) return;
+    const w = this.win, box = this.box, s = this.state; if (!w || !box || !this.d.isOpen() || this.d.covered() || !this.d.connected()) return; /* covered: a question uses the box now */
     if (!w.time && s && !this.active()) { this.begin(false); return; }
     const shape = !s ? (this.error ? "error" : "wait") : this.planned() ? "set" : "plan";
     if (w.shape !== shape || !box.querySelector("[data-dp-body]")) {
@@ -11070,8 +11945,8 @@ class CompanionDeparture {
     /* the driver's seat, only for a car that has it */
     if (seat.reason === "no_seat_heating") { this.put("seat", ""); this.put("seat-set", ""); return; }
     const top = seat.max_level || 3, level = Math.min(w.level ?? seat.level ?? 1, top);
-    const seatOpen = this.part("seat", { icon: "seatheat", tone: seat.available ? "heat" : "neutral", title: T("Driver seat"), set: !w.off.seat, lines: [seat.available ? T("Heating {0}", this.num(level)) : this.reason(seat.reason, "seat")] });
-    this.put("seat-set", seatOpen ? `<div class="dk-fold">${KIT.seg({ label: T("Driver seat heating"), value: level, items: Array.from({ length: top }, (_, i) => [i + 1, this.num(i + 1)]), extra: { "data-dp": "level" } })}</div>` : "");
+    const seatOpen = this.part("seat", { icon: "seatheat", tone: seat.available ? "heat" : "neutral", title: T("Driver seat"), set: !w.off.seat, lines: [!seat.available ? this.reason(seat.reason, "seat") : w.on.seat ? T("Heating {0}", this.num(level)) : T("Off")] });
+    this.put("seat-set", seatOpen ? `<div class="dk-fold">${KIT.seg({ label: T("Driver seat heating"), value: w.on.seat ? level : null, items: Array.from({ length: top }, (_, i) => [i + 1, this.num(i + 1)]), extra: { "data-dp": "level" } })}</div>` : "");
   }
   /* What the charge will do, how long it takes, and what that figure comes from. */
   chargeLines(c, on, short, cabin, warned) {
@@ -11148,7 +12023,7 @@ class CompanionDeparture {
     if (s.active || !s.ended) return "";
     const r = s.restore, open = ["pending", "sending", "sent", "failed"].includes(r.status);
     if (!open && (s.status === "cancelled" || s.now - s.ended > DEP_RESULT_S)) return "";
-    const tone = r.status === "failed" || s.status === "failed" ? "bad" : s.status === "done" ? "ok" : "warn";
+    const tone = s.status === "failed" ? "bad" : s.status === "done" && r.status !== "failed" ? "ok" : "warn"; /* a plan that did not come back does not make a prepared departure a failed one */
     return KIT.list([this.step(tone, T(DEP_RESULT[s.status] || "The departure at {0} is over", this.F().clock(s.time)), this.back(r))]) + (r.can_restore ? this.decide(!!w.busy) : "");
   }
 
@@ -11163,12 +12038,12 @@ class CompanionDeparture {
     else if (kind.startsWith("open-")) { const part = kind.slice(5); w.open = w.open === part ? "" : part; this.paint(); }
     else if (kind === "charge-step") { const p = this.policy(); w.target = Math.max(UI.chargeTargetPolicy(p).min, UI.chargeTargetStep(w.target ?? v.charge.target_asked, dir, p)); this.ask(); }
     else if (kind === "cabin-step") { w.temperature = w.ctl.climateStep("temperature", w.temperature ?? v.cabin.temperature, dir * w.ctl.TEMP_STEP); this.ask(); }
-    else if (kind === "level") { w.level = dir; this.ask(); }
+    else if (kind === "level") { w.level = dir; w.on.seat = true; this.ask(); } /* choosing a level means heating */
     else if (kind === "retry") { this.error = ""; w.error = ""; this.load(); if (w.time) this.ask(0); else this.paint(); }
     else if (kind === "edit") { w.edit = true; w.note = ""; w.view = null; this.begin(true); }
     else if (kind === "back") { w.edit = false; w.note = ""; w.seq++; clearTimeout(w.wait); this.paint(); }
     else if (kind === "prepare") { if (v?.ok && !w.dirty) this.send("departure_prepare", { ...w.sent, revision: v.revision, departure: v.departure }); }
-    else if (kind === "cancel") this.send("departure_cancel", { revision: s.revision });
+    else if (kind === "cancel") this.cancel(s);
     else if (kind === "restore") this.send("departure_restore", { revision: s.revision });
     else if (kind === "keep") this.send("departure_restore", { revision: s.revision, keep: true });
   }
@@ -11180,16 +12055,16 @@ DeepalS05Card.prototype._departurePart = function () {
     el: () => this._el, config: () => this._c, hass: () => this._hass, connected: () => this.isConnected, preview: () => !!this._isCompanionPreview,
     ready: () => !!this._companion?.vehicle_id && !!this._rawHass, vehicleId: () => this._companion?.vehicle_id || "", revision: () => this._compSeenRevision,
     request: (op, data) => companionRequest(this._rawHass, this._companion, op, data), toast: (text, kind) => this._toast(text, kind), force: () => this._force(), controls: () => this._climateControls(),
+    ask: (question) => this._ask(question), covered: () => !!this._confirm,
     isOpen: () => !!this._depSheet, open: () => { this._depSheet = true; this._force(); }, hosts: () => this.shadowRoot.querySelectorAll("[data-dep-entry]"),
     shown: () => this._planSheet || this._view === "climate" || !(this._c.buttons_hidden || []).includes("departure"),
   }));
 };
 registerCardComponent({ id: "departure", update: (card) => { if (card._c) card._departurePart().update(); }, destroy: (card) => card._departure?.destroy() });
 
-/* Xmas mode: a temporary holiday look of the 3/4 Car View (1 December - 7 January). A small button on the image turns it on and off and the choice stays on
-   this device. It draws snow and lights only: it reads the lock and the doors like the scene does, and never sends a command.
+/* The Christmas costume of the 3/4 Car View. companion-costumes.js says when it is worn (the setting, or its calendar). It draws snow and lights only: it reads the lock and the doors like the scene does, and never sends a command.
    All positions are in the picture's own pixels (1320x1503, three for each point of a 440 px wide card); the car's frame in them is XMAS_CAR. */
-const XMAS_W = 1320, XMAS_H = 1503, XMAS_CAR = { x: -66.06, y: 588.87, w: 1425.6, h: 950.4 };
+const XMAS_H = 1503, XMAS_CAR = { x: -66.06, y: 588.87, w: 1425.6, h: 950.4 };
 const XMAS_LAMP_BOX = [0, 600, 1320, 480], XMAS_CAR_BOX = [130, 790, 1100, 480], XMAS_STAR = [1232, 682];
 /* the lamps of the picture: x, y, 1 = on the building (calmer), then the colour that shows the lamp switched off */
 const XMAS_SCENE = [[1169,951,0,109,89,62],[1294,951,0,109,89,62],[1224,885,0,43,31,17],[1239,885,0,43,31,17],[1220,802,0,89,67,43],[1243,802,0,89,67,43],[1228,983,0,90,65,42],[1152,1000,0,103,84,62],[1311,1000,0,103,84,62],[1221,854,0,100,89,81],[1242,854,0,100,89,81],[1158,920,0,94,77,62],[1305,920,0,94,77,62],[1181,957,0,79,61,36],[1282,957,0,79,61,36],[1214,782,0,94,76,53],[1249,782,0,94,76,53],[1172,885,0,89,72,55],[1291,885,0,89,72,55],[1172,1001,0,79,59,39],[1291,1001,0,79,59,39],[1205,979,0,98,77,59],[1258,979,0,98,77,59],[1195,830,0,103,87,72],[1268,830,0,103,87,72],[1179,854,0,86,69,56],[1284,854,0,86,69,56],[1205,938,0,54,41,25],[1258,938,0,54,41,25],[1197,1046,0,80,67,58],[1265,1046,0,83,68,58],[1225,931,0,63,47,29],[1238,931,0,63,47,29],[1159,964,0,76,58,37],[1304,964,0,76,58,37],[1222,915,0,64,47,30],[1241,915,0,64,47,30],[1146,844,0,76,63,53],[1317,844,0,73,61,50],[1278,1046,0,71,62,56],[1184,1047,0,74,64,59],[61,791,1,85,69,53],[162,892,1,84,73,62],[110,844,1,84,75,65],[79,807,1,69,54,41],[1068,873,1,104,82,77],[252,822,1,93,82,72],[80,792,1,79,64,54],[93,804,1,90,70,56],[19,808,1,67,53,40],[228,935,1,90,76,66],[59,885,1,92,69,47],[12,883,1,120,91,63],[45,955,1,106,79,53],[73,885,1,111,83,55],[1092,892,1,96,83,75],[35,941,1,94,72,46],[29,872,1,115,89,61],[16,958,1,64,40,16],[48,874,1,107,83,60],[239,825,1,88,78,68],[139,948,1,85,61,45],[450,858,1,88,83,80],[25,928,1,78,59,32],[9,864,1,85,65,47],[34,807,1,69,56,46],[39,885,1,101,77,54],[232,891,1,100,82,72],[98,937,1,117,85,55],[11,937,1,83,64,44],[50,899,1,105,77,54],[44,980,0,91,66,34],[45,955,0,107,80,54],[37,963,0,76,51,24],[35,941,0,93,70,44],[16,958,0,64,40,17],[25,928,0,78,59,32],[15,946,0,85,58,32],[33,978,0,79,59,35],[54,1003,0,70,49,27],[10,1005,0,61,43,22],[21,1013,0,80,58,36],[50,899,0,106,78,55],[55,985,0,96,67,44]];
@@ -11197,10 +12072,8 @@ const XMAS_WREATH = [[280,1188,78,58,29],[278,1160,88,72,40],[213,1167,68,59,31]
 /* the cable on the car, from the left headlamp over the wing and the roof line to the tail */
 const XMAS_CABLE = [[103,713],[150,729],[205,737],[262,734],[312,725],[352,716],[392,701],[440,687],[474,672],[491,646],[508,613],[526,587],[549,568],[585,558],[628,555],[668,560],[698,572],[722,590],[745,602],[772,615]];
 const XMAS_COLOURS = { w: [255,196,104], r: [255,52,44], g: [52,226,104], b: [72,142,255] };
-const XMAS_KEY = "deepal-companion-xmas";
+const XMAS_KEY = "deepal-companion-xmas"; /* the choice of the former button, kept in the browser; only removed now */
 const XMAS_FRAME = 33; /* about 30 pictures a second */
-/* 1 December to 7 January, in the day of Home Assistant (YYYY-MM-DD) */
-const xmasSeason = (day) => { const d = String(day || "").slice(5); return d >= "12-01" || (d !== "" && d <= "01-07"); };
 const xmasClamp = (v) => Math.min(1, Math.max(0, v)), xmasEase = (v) => { v = xmasClamp(v); return v * v * (3 - 2 * v); };
 const xmasRandom = (s) => () => ((s = Math.imul(s ^ s >>> 15, 1 | s) + 0x6D2B79F5 | 0, ((s ^ s >>> 14) >>> 0) / 4294967296));
 /* four programs, like a real light controller. Every lamp fades in about a second: at most one flash in two seconds, far below three a second. */
@@ -11261,16 +12134,13 @@ class CompanionXmas {
   constructor(card) {
     this.card = card; this.images = null; this.ready = false; this.failed = false; this.raf = 0; this.timer = 0; this.last = 0; this.gen = 0;
     this.since = -99; /* seconds since it was switched on; a page that opens with the mode on shows the finished picture at once */
-    this.on = lsRead(XMAS_KEY) === true; this.shown = false;
+    this.on = this.worn(); this.shown = false; lsWrite(XMAS_KEY, null);
     this.string = xmasString(); this.far = xmasFlakes(XMAS_FAR); this.near = xmasFlakes(XMAS_NEAR);
     this.lamps = XMAS_SCENE.map(([x, y, g, ...off], i) => ({ x, y, g, off, p: (i * 2.399) % XMAS_TURN, v: .16 + (i * 37 % 17) / 60, q: (i * 13 % 10) / 10 }));
     this.wreath = XMAS_WREATH.map(([x, y, ...off], i) => ({ x, y, g: 0, off, p: (i * 2.4) % XMAS_TURN, v: .2 + (i % 5) * .05, q: 1 }));
   }
-  /* The button is there in the season, on the 3/4 view of the car: not on photos, the top view, the charging scene or the map. */
-  offered() {
-    const c = this.card, el = c._el, v = el?.hero.dataset;
-    return !!v && v.style === "carview" && !c._heroMap && c._heroView() !== "top" && !el.hero.classList.contains("chgscene") && xmasSeason(haDayIso(Date.now(), c._hass));
-  }
+  worn() { return this.card._costumePart().now() === "xmas"; }
+  offered() { return this.card._costumePart().offered(); }
   active() { return this.on && this.ready && this.offered(); }
   still() { return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches; }
   /* the winter picture replaces the time-of-day photo only when every file is there, so a slow or missing file never leaves an empty scene */
@@ -11285,32 +12155,11 @@ class CompanionXmas {
       if (this.card.isConnected) this.update();
     }).catch(() => { if (gen !== this.gen) return; this.images = null; this.failed = true; if (this.card.isConnected) this.update(); });
   }
-  toggle() {
-    this.on = !this.on; this.failed = false; lsWrite(XMAS_KEY, this.on ? true : null);
-    this.since = this.on && !this.still() ? 0 : -99; this.drawnCar = "";
-    this.update();
-  }
   sky() { return `<img class="xms" src="${esc(this.images.scene.src)}" alt="" draggable="false"><canvas class="xml" width="880" height="320"></canvas>${skyRing("night")}<canvas class="xmf"></canvas>`; }
-  button(offered) {
-    const el = this.card._el; let b = el.hero.querySelector(":scope>.xmb");
-    if (!offered) { b?.remove(); return; }
-    if (!b) {
-      b = document.createElement("button"); b.type = "button"; b.className = "xmb";
-      b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path class="t" d="M12 3.2 16.4 9h-2.1l3.9 5h-2.4l4 5.2H4.2l4-5.2H5.8l3.9-5H7.6zM10.8 19.2h2.4V22h-2.4z"/><path class="o" d="m12 .9.9 1.7 1.9.3-1.4 1.3.4 1.9-1.8-.9-1.8.9.4-1.9L9.2 2.9l1.9-.3z"/><circle class="o r" cx="10.2" cy="11.6" r="1.15"/><circle class="o" cx="13.6" cy="13.5" r="1.15"/><circle class="o" cx="8.9" cy="16.9" r="1.15"/><circle class="o r" cx="14.8" cy="17.2" r="1.15"/></svg>`;
-      b.addEventListener("click", (e) => { e.stopPropagation(); this.toggle(); });
-      el.hero.append(b);
-    }
-    const label = T("Xmas mode"), pressed = String(this.on);
-    if (b.getAttribute("aria-label") !== label) { b.setAttribute("aria-label", label); b.title = label; }
-    if (b.getAttribute("aria-pressed") !== pressed) b.setAttribute("aria-pressed", pressed);
-    /* open doors show their own icons in this corner, and "More" stands next to the gear: then the button moves one row up */
-    b.classList.toggle("solo", !!el.foot.hidden);
-    b.classList.toggle("up", (!el.tells.hidden && !!el.tells.childElementCount) || !!el.hero.querySelector(":scope>.himore"));
-  }
   update() {
     const c = this.card, el = c._el; if (!el || !c._c || !c.isConnected) return;
-    const offered = this.offered(); this.button(offered);
-    if (offered && this.on) this.load();
+    const worn = this.worn(); if (worn !== this.on) { this.on = worn; this.failed = false; this.since = worn && !this.still() ? 0 : -99; this.drawnCar = ""; } /* put on now: it arrives piece by piece */
+    if (this.on && this.offered()) this.load();
     const active = this.active();
     if (active !== this.shown) { this.shown = active; c._skySet(el.hero.dataset.style === "carview" && !el.hero.classList.contains("chgscene")); }
     if (!active) { this.clear(); return; }
@@ -11321,9 +12170,7 @@ class CompanionXmas {
       el.cva.append(this.deco);
     }
     if (!this.front || this.front.parentNode !== el.hero) { this.front?.remove(); this.front = document.createElement("canvas"); this.front.className = "xmf xmn"; this.front.setAttribute("aria-hidden", "true"); el.bayover.after(this.front); }
-    /* a cable and snow drawn on closed doors would float in the air when one is open */
-    const open = ["front_left_door", "front_right_door", "rear_left_door", "rear_right_door", "hood", "trunk"].some((k) => c._is("binary_sensor." + k, "on"));
-    this.deco.classList.toggle("open", open);
+    costumeCut(c, this.deco, "xmas", [...this.deco.children].map((e) => [e, "xmas", 13.753, 21.163, 77.16, 50.506])); /* .xmc in card-xmas.css: a cable and snow drawn on closed doors would float in the air when one is open */
     this.kick();
   }
   clear() { cancelAnimationFrame(this.raf); clearTimeout(this.timer); this.raf = 0; this.timer = 0; this.last = 0; this.deco?.remove(); this.deco = null; this.front?.remove(); this.front = null; }
@@ -11408,8 +12255,581 @@ class CompanionXmas {
     x.globalAlpha = 1;
   }
 }
+/* ---- Christmas in the top view: snow and a wreath on the car (one picture), the cable with the same lamps and programs as above, snow that falls away from the eye,
+   and a snowy ground. companion-costumes.js puts it on and takes it off. The cable is in the car's 750x750 box, the car facing up. */
+const XMAS_TOP_HALF = [[298,616],[292,560],[291,475],[290,410],[286,350],[277,300],[268,260],[263,220],[262,180],[267,145],[283,118],[315,102],[374.5,95]];
+const XMAS_TOP_LOOP = [...XMAS_TOP_HALF, ...XMAS_TOP_HALF.slice(0, -1).reverse().map(([x, y]) => [749 - x, y]), [443,664], [374.5,671], [306,664], [298,616]];
+const XMAS_TOP_BOX = [215, 60, 320, 640], XMAS_TOP_K = 1.6; /* the canvases over the car, in the box; their pixels for each of its points */
+const XMAS_TOP_ROAD = { "road-day": { "#3d5a34": "#c6d2e2", "#2f4a2a": "#dfe8f3", "#4a6b3b": "#eef3fa", "#385630": "#cfdbe9", "#6d665a": "#d5deea", "#4a4e55": "#59606b" }, "road-night": { "#0b0f14": "#2a3550", "#0f1a15": "#4a5a7c", "#132019": "#5d6e92", "#1d2128": "#262c38" } }; /* grass and asphalt of the drawn road under snow */
+function xmasTopString() {
+  const wire = [], bulbs = [], line = [], rnd = xmasRandom(9), order = ["r", "w", "g", "w", "b", "w"], P = XMAS_TOP_LOOP; let left = 4, run = 0;
+  for (let i = 0; i < P.length - 1; i++) { /* a smooth curve through the points */
+    const p = [P[Math.max(0, i - 1)], P[i], P[i + 1], P[Math.min(P.length - 1, i + 2)]];
+    for (let s = 0; s < 24; s++) { const t = s / 24, at = (k) => .5 * (2 * p[1][k] + (p[2][k] - p[0][k]) * t + (2 * p[0][k] - 5 * p[1][k] + 4 * p[2][k] - p[3][k]) * t * t + (3 * p[1][k] - p[0][k] - 3 * p[2][k] + p[3][k]) * t * t * t); line.push([at(0), at(1)]); }
+  }
+  for (let i = 0; i < line.length - 1; i++) {
+    const [ax, ay] = line[i], [bx, by] = line[i + 1], L = Math.hypot(bx - ax, by - ay), nx = -(by - ay) / L, ny = (bx - ax) / L, side = nx * (ax - 374.5) + ny * (ay - 384) > 0 ? 1 : -1;
+    for (let d = 0; d < L; d += .5) {
+      run += .5; const u = d / L, bow = Math.abs(Math.sin(run * Math.PI / 62)) * 4.6, x = ax + (bx - ax) * u + nx * side * bow, y = ay + (by - ay) * u + ny * side * bow; wire.push([x, y]);
+      if ((left -= .5) < 0) { left = 13.2; const n = bulbs.length; bulbs.push({ x, y, c: order[n % 6], a: Math.atan2(-nx * side, ny * side) + (rnd() - .5) * .9, p: rnd() * XMAS_TURN, v: .2 + rnd() * .22, i: n, s: .30 + rnd() * .04 }); }
+    }
+  }
+  return { wire, bulbs };
+}
+class CompanionXmasTop {
+  constructor(card, box, folder) {
+    this.card = card; this.box = box; this.folder = folder; this.raf = 0; this.timer = 0; this.last = 0; this.dead = false; this.items = []; this.string = xmasTopString();
+    const rnd = xmasRandom(31); this.flakes = Array.from({ length: 250 }, (_, i) => ({ x: rnd() * 1.3 - .15, y: rnd() * 1.3 - .15, o: rnd(), v: (i < 12 ? .30 : .17) * (.75 + rnd() * .5), s: i < 12 ? 3.4 : 1.25 + 1.5 * rnd() * rnd(), a: .65 + rnd() * .35, w: 6 + rnd() * 14, p: rnd() * XMAS_TURN, q: .5 + rnd(), big: i < 12 }));
+  }
+  /* everything appears together, or the car stays without a costume */
+  async start() {
+    const pic = async (n) => { const i = new Image(); i.alt = ""; i.draggable = false; i.src = layerAsset(`${this.folder}${n}.webp`); await i.decode(); return i; };
+    const [car, floor, at] = await Promise.all([pic("xmas"), pic("xmas-ground"), fetch(layerAsset(`${this.folder}xmas.json`)).then((r) => { if (!r.ok) throw new Error("xmas"); return r.json(); })]); if (this.dead) return;
+    const lamp = (off) => ([x, y], i) => ({ x, y, off, p: (i * 2.399) % XMAS_TURN, v: .16 + (i * 37 % 17) / 60, q: (i * 13 % 10) / 10 });
+    this.lamps = at.tree.map(lamp("30,30,22")); this.wreath = at.wreath.map(lamp("84,65,48")).map((b, i) => ({ ...b, q: 1, v: .2 + (i % 5) * .05 })); this.floor = floor.src;
+    const [x, y, w, h] = at.car, [bx, by, bw, bh] = XMAS_TOP_BOX; car.style.cssText = `left:${x}%;top:${y}%;width:${w}%;height:${h}%`;
+    this.cable = xmasCanvas(bw * XMAS_TOP_K, bh * XMAS_TOP_K); this.bulbs = xmasCanvas(bw * XMAS_TOP_K, bh * XMAS_TOP_K); for (const c of [this.cable, this.bulbs]) c.className = "xmt";
+    this.box.append(car, this.cable, this.bulbs); this.items = [[car, "xmas", x, y, w, h], ...[this.cable, this.bulbs].map((c) => [c, "xmas-lights", bx / 7.5, by / 7.5, bw / 7.5, bh / 7.5])];
+    this.front = document.createElement("canvas"); this.front.className = "xmf xmn"; this.front.setAttribute("aria-hidden", "true");
+    const g = this.cable.getContext("2d"), K = XMAS_TOP_K; g.setTransform(K, 0, 0, K, -bx * K, -by * K); g.lineJoin = "round";
+    for (const [width, colour, dx] of [[2.6, "rgba(0,0,0,.4)", -1.4], [1.5, "rgb(16,40,28)", 0], [.5, "rgba(150,190,165,.42)", .4]]) { g.lineWidth = width; g.strokeStyle = colour; g.beginPath(); this.string.wire.forEach(([a, b], i) => i % 3 || (i ? g.lineTo(a + dx, b) : g.moveTo(a + dx, b))); g.stroke(); }
+    this.ground(); this.kick();
+  }
+  /* snow over the parking bay or beside the road; the card's own ground comes back when the costume goes */
+  ground() {
+    if (this.dead || !this.floor) return; const el = this.card._el.sky, p = el.dataset.p || "", bay = p.startsWith("bay"), road = !bay && el.querySelector("svg.road");
+    el.classList.toggle("snowy", bay);
+    if (!bay) el.querySelector(".xmg")?.remove();
+    else if (!el.querySelector(".xmg")) { const g = document.createElement("div"), i = new Image(), c = xmasCanvas(1320, 1501); g.className = "xmg"; i.alt = ""; i.src = this.floor; g.append(i, c); el.append(g); }
+    if (road && !road.dataset.snow && XMAS_TOP_ROAD[p]) { road.dataset.snow = "1"; road.innerHTML = road.innerHTML.replace(/#[0-9a-f]{6}/g, (h) => XMAS_TOP_ROAD[p][h] || h); }
+  }
+  kick() { if (!this.dead && !this.raf && !this.timer) this.raf = requestAnimationFrame((t) => this.frame(t)); }
+  frame(ms) {
+    this.raf = 0; const el = this.card._el; if (this.dead || !this.card.isConnected || !this.front) return;
+    if (document.hidden || el.card.classList.contains("off")) { this.timer = setTimeout(() => { this.timer = 0; this.kick(); }, 800); return; } /* nothing to see: no drawing */
+    if (this.front.parentNode !== el.hero) el.bayover.after(this.front);
+    if (ms - this.last >= XMAS_FRAME - 4) { const still = costumeCalm(); this.last = ms; this.paint(still ? 26 : ms / 1000 + 20, still); if (still) { this.timer = setTimeout(() => { this.timer = 0; this.kick(); }, 2000); return; } }
+    this.kick();
+  }
+  /* the small lamps of the tree and the wreath are in the picture: they are darkened and lit again */
+  small(x, list, t, still, R, G) {
+    const glow = xmasArt().glow.w;
+    for (const b of list) {
+      b.k = still ? .9 : b.q < .25 ? .92 : XMAS_PROGRAMS[0](b, t); const a = (1 - b.k) * .92; if (a <= .03) continue;
+      if (!b.fill) { b.fill = x.createRadialGradient(b.x, b.y, 0, b.x, b.y, R); for (const [o, k] of [[0, 1], [.55, .8], [1, 0]]) b.fill.addColorStop(o, `rgba(${b.off},${k})`); }
+      x.globalAlpha = a; x.fillStyle = b.fill; x.fillRect(b.x - R, b.y - R, 2 * R, 2 * R);
+    }
+    x.globalCompositeOperation = "lighter"; for (const b of list) { x.globalAlpha = b.k * .62; x.drawImage(glow, b.x - G, b.y - G, G * 2, G * 2); }
+    x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+  }
+  paint(t, still) {
+    const art = xmasArt(), x = this.bulbs.getContext("2d"), all = this.string.bulbs, K = XMAS_TOP_K, [bx, by] = XMAS_TOP_BOX, turn = (c = 1, s = 0, px = 0, py = 0) => x.setTransform(K * c, K * s, -K * s, K * c, (px - bx) * K, (py - by) * K);
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, this.bulbs.width, this.bulbs.height); turn(); this.small(x, this.wreath, t, still, 4.6, 13); for (const b of all) b.k = still ? 1 : xmasLight(b, t);
+    x.globalCompositeOperation = "lighter"; for (const b of all) { x.globalAlpha = b.k * .4; x.drawImage(art.glow[b.c], b.x - 34, b.y - 34, 68, 68); } x.globalCompositeOperation = "source-over";
+    for (const b of all) { const w = 36 * b.s, h = 48 * b.s; turn(Math.cos(b.a), Math.sin(b.a), b.x, b.y); x.globalAlpha = 1; x.drawImage(art.glass[b.c][0], -w / 2, -1, w, h); x.globalAlpha = b.k; x.drawImage(art.glass[b.c][1], -w / 2, -1, w, h); }
+    turn(); x.globalCompositeOperation = "lighter"; for (const b of all) { x.globalAlpha = b.k; x.drawImage(art.glow[b.c], b.x - 17, b.y - 17, 34, 34); } x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+    const tree = this.card._el.sky.querySelector(".xmg > canvas"); if (tree) { const y = tree.getContext("2d"); y.clearRect(0, 0, 1320, 1501); this.small(y, this.lamps, t, still, 5.5, 19); }
+    this.fall(t);
+  }
+  /* a flake starts large, close to the eye, drifts with the wind, gets smaller and settles */
+  fall(t) {
+    const c = this.front, el = this.card._el.hero, w = el.clientWidth, h = el.clientHeight, d = Math.min(2, window.devicePixelRatio || 1); if (!w || !h) return;
+    if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
+    const x = c.getContext("2d"), art = xmasArt().flakes, u = Math.max(.8, Math.min(1.5, w / 440)), wind = 26 + 16 * Math.sin(t * .21) + 9 * Math.sin(t * .53 + 1); x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, w, h);
+    for (const f of this.flakes) {
+      const age = t * f.v + f.o, n = Math.floor(age), g = age - n, z = 1 - g, k = 1 + .75 * z, px = (f.x + n * .377) % 1.3 - .15, py = (f.y + n * .613) % 1.3 - .15, S = f.s * u * (.75 + 2.1 * z * z);
+      const X = w / 2 + (px * w - w / 2) * k + wind * u * z * 1.6 + Math.sin(t * f.q + f.p) * f.w * z, Y = h / 2 + (py * h - h / 2) * k + 14 * u * z + Math.cos(t * f.q * .8 + f.p) * f.w * .7 * z;
+      x.globalAlpha = f.a * Math.min(1, g * 5) * Math.min(1, z * 6) * (f.big ? .42 * z + .1 : .55 + .45 * g); x.drawImage(art[f.big || z > .72 ? 1 : 0], X - S, Y - S, S * 2, S * 2);
+    }
+    x.globalAlpha = 1;
+  }
+  destroy() {
+    this.dead = true; cancelAnimationFrame(this.raf); clearTimeout(this.timer); this.front?.remove(); const c = this.card, el = c._el?.sky; if (!el) return;
+    el.classList.remove("snowy"); el.querySelector(".xmg")?.remove();
+    if (el.querySelector("svg.road[data-snow]")) { c._skyP = undefined; c._skySet(c._el.hero.dataset.style === "carview" && !c._el.hero.classList.contains("chgscene")); }
+  }
+}
 DeepalS05Card.prototype._xmasPart = function () { return this._xmas || (this._xmas = new CompanionXmas(this)); };
 registerCardComponent({ id: "xmas", update: (card) => { if (card._c && card._el) card._xmasPart().update(); }, mount: (card) => { if (card._built && card._c && card._el) card._xmasPart().update(); }, destroy: (card) => card._xmas?.destroy() });
+
+/* The Tron costume: one WebGL2 canvas over the car's own pictures, no library. companion-costumes.js puts it on and takes it off.
+   Lines are traced on the car's picture and carry 3D positions, so one wave of light runs over them in metres.
+   It has two views with their own data file: the side view (750x500, a camera) and the top view (750x750, straight from above, car facing up). */
+class TronSuit {
+  static LINE_V = (top) => `#version 300 es
+in vec2 c;in vec4 p;in vec4 a;in vec4 q;uniform float refl;out vec2 v;flat out vec4 e;flat out vec4 g;
+void main(){vec4 k=mix(p,q,refl);vec2 d=k.zw-k.xy;float l=max(length(d),.001);d/=l;vec2 n=vec2(-d.y,d.x);float R=mix(30.,34.,refl);
+v=mix(k.xy-d*R,k.zw+d*R,c.x)+n*(c.y*2.-1.)*R;e=k;g=a;gl_Position=vec4(v.x/750.-1.,1.-${top ? `v.y/750.` : `v.y/500.`},0,1);}`;
+  static LINE_F = `#version 300 es
+precision highp float;in vec2 v;flat in vec4 e;flat in vec4 g;uniform float refl,F,dir,smax,rest,lit,px;out vec4 o;
+void main(){vec2 d=e.zw-e.xy;float t=clamp(dot(v-e.xy,d)/max(dot(d,d),1e-4),0.,1.);float r=length(v-e.xy-d*t);
+float s=mix(g.x,g.y,t);if(dir<0.)s=smax-s;float b=F-s;
+float on=lit>.5?1.:smoothstep(-.02,.05,b);
+float tail=b>0.?exp(-b/.85):exp(b*b*-900.);float head=exp(-pow(max(abs(b)-.02,0.)/.075,2.));
+float i=(rest*on+tail*.95)*g.z+head*.6;
+if(refl>.5){float z=g.w;float w=3.+z*13.;o=vec4(0,0,0,i*exp(-r*r/(w*w))*exp(-z*1.15)*(1.-smoothstep(24.,34.,r))*.8);return;}
+float w=(1.35+1.*g.z)*clamp(px*.72,1.,1.3)+head*1.4,A=max(.8,px*.75);float core=1.-smoothstep(w-A,w+A,r);
+float gl=(exp(-r*r/34.)*.62+exp(-r/8.5)*.36)*(1.-smoothstep(20.,30.,r));
+o=vec4(core*clamp(i*1.15,0.,1.),gl*clamp(i,0.,1.),max(core,exp(-r*r/60.))*head,0);}`;
+  static MAIN_V = `#version 300 es
+in vec2 c;out vec2 u;void main(){u=vec2(c.x,1.-c.y);gl_Position=vec4(c*2.-1.,0,1);}`;
+  static MAIN_F = (top) => `#version 300 es
+precision highp float;in vec2 u;out vec4 o;
+uniform sampler2D mat,nor,dep,lit,lin;${top ? `` : `uniform vec3 C,fw,R,U,cam;`}uniform vec4 L[9];uniform vec3 tint;uniform float F,dir,dress,rest,T,wave,waveI,run;uniform vec2 wc;
+float h(float n){return fract(sin(n*91.7+3.1)*437.5);}
+float dressAt(float x){return smoothstep(-.12,.5,dress-(.95-x)*1.32);}
+vec2 grid(vec2 p,vec2 w,float k){vec2 g=p/.55,a=max(w/.55,vec2(1e-4));vec2 d=abs(fract(g-.5)-.5);vec2 l=(1.-smoothstep(a*k*.4,a*k*1.2,d))*(1.-smoothstep(.16,.5,a*k));return l;}
+float packets(vec2 p,vec2 l){vec2 id=floor(p/.55+.5);float s=0.;
+ float a=h(id.y);if(a>.5){float q=fract(p.x/7.*(a>.75?1.:-1.)-T*.16+h(id.y+7.));s+=l.y*pow(q,26.);}
+ a=h(id.x+40.);if(a>.55){float q=fract(p.y/7.*(a>.78?1.:-1.)-T*.13+h(id.x+3.));s+=l.x*pow(q,26.);}return s;}
+void main(){
+ ${top ? `vec2 P=u*1500.;vec3 V=vec3(0,0,1);` : `vec2 P=u*vec2(1500,1000);vec3 D=fw+(P.x-cam.x)/cam.z*R-(P.y-cam.y)/cam.z*U;vec3 V=-normalize(D);`}
+ vec4 m=texture(mat,u),ln=texture(lin,vec2(u.x,1.-u.y));vec2 E=texture(lit,u).rg;E=E/(1.02-E)*4.;
+ vec3 hot=mix(tint,vec3(1),.72);
+ /* ---- floor (the top view: 263.6 pixels per metre, quiet where the card writes; no reflections on the body): a disc of dark glass with a grid of light */
+ ${top ? `vec3 f=vec3((393.86-P.y)/263.6,(749.-P.x)/263.6,0.);` : `float t=C.z/max(-D.z,1e-3);vec3 f=C+t*D;`}vec2 w=vec2(length(vec2(dFdx(f.x),dFdy(f.x))),length(vec2(dFdx(f.y),dFdy(f.y))));
+ ${top ? `vec2 rel=(f.xy-vec2(-1.42,0))/vec2(3.7,2.25);` : `vec2 rel=(f.xy-vec2(-1.45,0))/vec2(4.0,2.7);`}float rr=length(rel);
+ ${top ? `float fd=1.-smoothstep(.42,1.,rr);` : `float fd=D.z<-.004?1.-smoothstep(.3,1.,rr):0.;`}vec2 ed=min(u,1.-u);${top ? `fd*=smoothstep(.0,.12,ed.x)*smoothstep(.0,.05,ed.y);
+ float quiet=smoothstep(-.75,-.25,f.x)*smoothstep(.95,1.2,abs(f.y));` : `fd*=smoothstep(.0,.17,ed.x)*smoothstep(.0,.1,ed.y);
+ fd*=1.-.8*(1.-smoothstep(.36,.5,u.x))*smoothstep(.83,.9,u.y);`}
+ float fdr=dressAt(clamp(f.x,-3.7,.95));fd*=fdr;
+ vec2 g=grid(f.xy,w,1.),gw=grid(f.xy,w,3.6);float gl=max(g.x,g.y),gs=max(gw.x,gw.y);
+ float en=.2*rest/.36,pool=0.;if(fd>.002&&m.r<.997)for(int i=0;i<9;i++){vec3 d=L[i].xyz-f;float r2=dot(d,d);en+=L[i].w*.34/(r2+.12);pool+=L[i].w*max(d.z,0.)/sqrt(r2)/(r2+.15);}
+ float wr=min(20.,length((f.xy-wc)*vec2(1.,1.15)));float wv=wave>0.?waveI*(exp(-pow((wr-wave)/.16,2.))+.5*step(wr,wave)*exp(-max(wave-wr,0.)/.7)):0.;
+ en+=wv*1.25;float pk=packets(f.xy,g)*run;
+ vec3 fc=tint*(gl*en*.8+gs*en*.16)+hot*pk*.8+tint*(pool*.035+E.y*.030*rest)+tint*wv*.035;
+ fc+=mix(tint,hot,ln.a*.6)*ln.a*.62*fdr;${top ? `fc*=fd*(1.-.72*quiet);float fa=.66*fd;` : `fc*=fd;float fa=.66*fd;`}
+ /* ---- body: a dark suit; passing light opens it and the real paint comes through */
+ ${top ? `vec3 p=vec3(f.xy,texture(dep,u).r*2.);` : `float z=texture(dep,u).r;vec3 p=C+z*D;`}vec3 n=normalize(texture(nor,u).xyz*2.-1.);float on=dressAt(p.x);
+ float df=0.,sp=0.;if(m.r>.003)for(int i=0;i<9;i++){vec3 d=L[i].xyz-p;float r2=dot(d,d);vec3 l=d/sqrt(r2+1e-5);float a=L[i].w/(r2+.055);
+  df+=a*clamp(dot(n,l)*.8+.2,0.,1.);sp+=a*pow(max(dot(n,normalize(l+V)),0.),mix(38.,120.,m.b));}
+ float fr=pow(1.-clamp(dot(n,V),0.,1.),3.);
+ vec3 r=reflect(-V,n);float gr=0.;float k=p.z/max(-r.z,.03);vec2 q=p.xy+r.xy*k;vec2 qw=max(vec2(length(vec2(dFdx(q.x),dFdy(q.x))),length(vec2(dFdx(q.y),dFdy(q.y)))),vec2(.012));if(m.r>.003&&m.g>.01&&${top ? `r.z<-2.` : `r.z<-.03`}){
+  vec2 b=grid(q,min(qw,vec2(.3)),2.2);float e2=.34;for(int i=0;i<9;i++){vec2 d=L[i].xy-q;e2+=L[i].w*.3/(dot(d,d)+.3);}
+  float wq=length((q-wc)*vec2(1.,1.15));if(wave>0.)e2+=waveI*1.6*exp(-pow((wq-wave)/.3,2.));
+  gr=max(b.x,b.y)*e2*exp(-k*.55)*(.16+fr);}
+ float open=(1.-exp(-df*.10))*m.g;
+ float ba=mix(.70,mix(.95-.085*smoothstep(.1,1.,n.z)-.05*smoothstep(.3,.9,p.z)*(1.-n.z),.62,m.b),max(m.g,m.b))*on*(1.-open*.86);
+ float lift=.5+.5*n.z;
+ vec3 bc=tint*(df*.011*mix(.35,1.,m.g)+E.x*E.x*.0032*rest*mix(.4,1.,m.g)+fr*.16*lift+gr*1.5*m.g)+tint*vec3(.012,.013,.017)*(.6+lift)+hot*sp*mix(.010,.03,m.b);bc*=on;
+ vec3 c=mix(fc,bc,m.r);float al=mix(fa,ba,m.r);
+ vec3 li=tint*ln.g*.95;li=1.-(1.-li)*(1.-mix(tint,vec3(1),.55+.4*ln.b)*ln.r);li=1.-(1.-li)*(1.-mix(hot,vec3(1),.5)*ln.b);
+ c=1.-exp(-c*1.15);c=1.-(1.-c)*(1.-li);float mx=max(max(li.r,li.g),li.b);al=1.-(1.-al)*(1.-mx);al=max(al,max(max(c.r,c.g),c.b));
+ o=vec4(c,al);}`;
+  static TINT = { white: [.5, .9, 1], silver: [.42, .86, 1], grey: [.52, .66, 1], blue: [.22, .55, 1], black: [.10, .82, 1] };
+  constructor(canvas, data, top) { this.cv = canvas; this.d = data; this.top = !!top; this.t0 = null; this.on = false; }
+  async start() {
+    const gl = this.gl = this.cv.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: "low-power" }); if (!gl) return false;
+    const im = await Promise.all(["mat", "nor", "dep", "lit"].map(async (k) => { const i = new Image(); i.src = this.d.img[k]; await i.decode(); return i; }));
+    const prog = (v, f) => { const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(h)); gl.attachShader(p, h); } gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p)); const u = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const a = gl.getActiveUniform(p, i).name; u[a.replace("[0]", "")] = gl.getUniformLocation(p, a); } return { p, u }; };
+    this.PL = prog(TronSuit.LINE_V(this.top), TronSuit.LINE_F); this.PM = prog(TronSuit.MAIN_V, TronSuit.MAIN_F(this.top));
+    const tex = (i) => { gl.activeTexture(gl.TEXTURE0 + i); const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [a, b] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, a, b); return t; };
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    im.forEach((m, i) => { tex(i); if (i !== 2 || this.top) return gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, m);
+      const c = document.createElement("canvas"); c.width = m.width; c.height = m.height; const x = c.getContext("2d", { colorSpace: "srgb" }); x.drawImage(m, 0, 0); const a = x.getImageData(0, 0, c.width, c.height).data, o = new Float32Array(c.width * c.height); for (let k = 0; k < o.length; k++) o[k] = 4 + (a[k * 4] * 256 + a[k * 4 + 1]) / 65535 * 8;
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, c.width, c.height, 0, gl.RED, gl.FLOAT, o); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); });
+    this.T4 = tex(4); this.fb = gl.createFramebuffer();
+    const q = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, q); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    this.VM = gl.createVertexArray(); gl.bindVertexArray(this.VM); let l = gl.getAttribLocation(this.PM.p, "c"); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 0, 0);
+    this.VL = gl.createVertexArray(); gl.bindVertexArray(this.VL); l = gl.getAttribLocation(this.PL.p, "c"); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this.d.seg), gl.STATIC_DRAW); this.n = this.d.seg.length / 12;
+    ["p", "a", "q"].forEach((k, i) => { const a = gl.getAttribLocation(this.PL.p, k); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 4, gl.FLOAT, false, 48, i * 16); gl.vertexAttribDivisor(a, 1); });
+    const { p, u } = this.PM, c = this.d.cam; gl.useProgram(p); ["mat", "nor", "dep", "lit", "lin"].forEach((k, i) => gl.uniform1i(u[k], i)); if (c) { gl.uniform3fv(u.C, c.C); gl.uniform3fv(u.fw, c.fw); gl.uniform3fv(u.R, c.r); gl.uniform3fv(u.U, c.u); gl.uniform3f(u.cam, c.cx, c.cy, c.f); }
+    return true;
+  }
+  size(w) { const k = Math.min(1500, Math.round(w)), h = this.top ? k : Math.round(k * 2 / 3), gl = this.gl; if (this.cv.width === k && this.w === k) return; this.w = k; this.cv.width = k; this.cv.height = h; gl.activeTexture(gl.TEXTURE4); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, k, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.T4, 0); }
+  at(k, s) { const a = this.d.path[k]; if (s < a[0][0] || s > a[a.length - 1][0]) return null; let i = 1; while (i < a.length - 1 && a[i][0] < s) i++; const p = a[i - 1], q = a[i], f = Math.min(1, Math.max(0, (s - p[0]) / (q[0] - p[0] || 1))); return [1, 2, 3].map((j) => p[j] + (q[j] - p[j]) * f); }
+  /* the score: the first pass puts the suit on, then a pass to the tail and one back to the nose, each ends in a ring on the floor */
+  score(t) {
+    const S = this.d.smax, P = 2.9, CY = 6.6, k = Math.floor(t / CY), x = t - k * CY, run = (y) => { const u = y / P; return u * .55 + .45 * u * u * (3 - 2 * u); };
+    const dir = k % 2 ? -1 : 1, u = x / P, F = u <= 1 ? run(x) * (S + .3) - .15 : S + .15 + (x - P) * 2.6;
+    const wx = x - (dir > 0 ? 2.45 : 2.6), wave = wx > 0 ? .5 + wx * 2.7 : 0, waveI = wx > 0 ? 1.7 * Math.min(1, wx * 5) * Math.exp(-wx * .8) : 0;
+    return { F, dir, dress: k > 0 ? 99 : F, lit: k > 0 ? 1 : 0, wave, waveI, wc: dir > 0 ? [-3.35, 0] : [.45, 0], rest: .36 };
+  }
+  draw(t, still) {
+    const gl = this.gl, S = this.d.smax, s = still ? { F: 3.35, dir: 1, dress: 99, lit: 1, wave: 0, waveI: 0, wc: [0, 0], rest: .5 } : this.score(t), L = new Float32Array(36); let n = 0;
+    const add = (k, b, i, side) => { const F = s.F - b, q = this.at(k, s.dir > 0 ? F : S - F); if (q && n < 9) { L.set([...q.map((v, j) => side == null ? v + (j === 1 ? .05 * Math.sign(v || 1) : j === 2 ? .03 : 0) : j === 1 ? (v + .05) * side : v + (j === 2 ? .05 : 0)), i], n * 4); } n++; };
+    if (this.top) { for (const [k, b, i] of [["U", 0, .7], ["U", .3, .5], ["L", 0, .6], ["L", .35, .42]]) { add(k, b, i, 1); add(k, b, i, -1); } add("V", 0, .55, 0); } /* both sides of the car are seen */
+    else { add("U", 0, .8); add("U", .2, .62); add("U", .5, .42); add("V", 0, .55); add("L", 0, .8); add("L", .2, .62); add("L", .5, .42); add("W", 0, .42); add("W", .28, .3); }
+    gl.disable(gl.DITHER); gl.viewport(0, 0, this.cv.width, this.cv.height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb); gl.colorMask(true, true, true, true); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendEquation(gl.MAX); gl.useProgram(this.PL.p); gl.bindVertexArray(this.VL); let u = this.PL.u;
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.uniform1f(u.F, s.F); gl.uniform1f(u.dir, s.dir); gl.uniform1f(u.smax, S); gl.uniform1f(u.rest, s.rest); gl.uniform1f(u.lit, s.lit); gl.uniform1f(u.px, 1500 / this.cv.width);
+    for (const r of this.top ? [0] : [0, 1]) { gl.colorMask(!r, !r, !r, !!r); gl.uniform1f(u.refl, r); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.n); }
+    gl.colorMask(true, true, true, true); gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, this.T4); gl.useProgram(this.PM.p); gl.bindVertexArray(this.VM); u = this.PM.u;
+    gl.uniform4fv(u.L, L); gl.uniform3fv(u.tint, TronSuit.TINT[this.color] || TronSuit.TINT.black); gl.uniform1f(u.F, s.F); gl.uniform1f(u.dress, s.dress); gl.uniform1f(u.rest, s.rest); gl.uniform1f(u.T, t); gl.uniform1f(u.wave, s.wave); gl.uniform1f(u.waveI, s.waveI); gl.uniform2fv(u.wc, s.wc); gl.uniform1f(u.run, still ? 0 : Math.min(1, Math.max(0, t - 2.5)));
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+}
+/* its lines, maps and camera (about 230 KB, the top view 155 KB), each file asked for once and shared by every card */
+const tronData = new Map();
+function companionTronData(url) {
+  if (!tronData.has(url)) tronData.set(url, fetch(url).then((r) => { if (!r.ok) throw Error("tron.json " + r.status); return r.json(); }).catch((e) => { tronData.delete(url); throw e; }));
+  return tronData.get(url);
+}
+/* draws only while the car is on the screen; one still picture with reduced motion */
+class CompanionTron {
+  constructor(data, lost, { top = false } = {}) {
+    const c = this.canvas = document.createElement("canvas"); this.suit = new TronSuit(c, data, top); this.t = 0; this.last = 0; this.seen = true; this.ok = false; this.raf = 0;
+    this.calm = matchMedia("(prefers-reduced-motion: reduce)"); this.wake = () => this.kick();
+    this.calm.addEventListener("change", this.wake); document.addEventListener("visibilitychange", this.wake);
+    c.addEventListener("webglcontextlost", (e) => { e.preventDefault(); if (this.dead) return; this.ok = false; lost(); });
+    this.io = new IntersectionObserver((e) => { this.seen = e.at(-1).isIntersecting; this.kick(); }); this.io.observe(c);
+    this.ro = new ResizeObserver(this.wake); this.ro.observe(c);
+  }
+  async start() { if (!(await this.suit.start())) throw Error("WebGL2 is not available"); if (this.dead) return; this.ok = true; this.kick(); }
+  set color(v) { if (this.suit.color === v) return; this.suit.color = v; this.kick(); }
+  live() { return this.ok && !this.calm.matches && !document.hidden && this.seen && this.canvas.isConnected; }
+  kick() { if (!this.ok || this.raf || !this.canvas.isConnected || !this.canvas.clientWidth) return; this.last = 0; this.raf = requestAnimationFrame((n) => this.frame(n)); }
+  frame(n) {
+    this.raf = 0; if (!this.ok) return;
+    this.suit.size(this.canvas.clientWidth * 1.08 * Math.min(2, devicePixelRatio));
+    if (this.live()) { this.t += this.last ? Math.min(.1, (n - this.last) / 1000) : 0; this.last = n; this.suit.draw(this.t); this.raf = requestAnimationFrame((m) => this.frame(m)); }
+    else if (!document.hidden) this.suit.draw(0, true);
+  }
+  destroy() { this.dead = true; this.ok = false; cancelAnimationFrame(this.raf); this.calm.removeEventListener("change", this.wake); document.removeEventListener("visibilitychange", this.wake); this.io.disconnect(); this.ro.disconnect(); this.suit.gl?.getExtension("WEBGL_lose_context")?.loseContext(); this.canvas.remove(); }
+}
+
+/* Costumes: a holiday or seasonal look for the car in the Car View, from the side (3/4) and from above. The setting "car_costume" names one, or "auto" follows the calendar below.
+   Christmas is drawn by companion-xmas.js and Tron by companion-tron.js; every other costume is a handful of transparent pictures placed in the car's own
+   box (750x500 from the side, 750x750 from above, where the card turns it), so they fit every colour and wheel. It reads the doors and windows like the car's layers do and never sends a command. */
+const COSTUMES = [["xmas", "Christmas"], ["newyear", "New Year"], ["carnival", "Carnival"], ["bunny", "Easter bunny"], ["summer", "Summer"], ["halloween", "Halloween"], ["ghost", "Ghost"], ["tron", "Tron"]];
+
+/* ---- the calendar of "auto": the one place with the periods. They must never overlap (tests/test_costumes.cjs checks many years).
+   from and to are the first and the last day: "MM-DD", or days counted from Easter Sunday, for Orthodox and Western Easter. "in" limits a period to some countries.
+   A costume without a period, like Tron, is worn only when it is chosen. */
+const COSTUME_ORTHODOX = ["GR", "CY", "BG", "RO", "RS"];
+const COSTUME_PERIODS = [
+  { id: "xmas", from: "12-01", to: "12-29" },
+  { id: "newyear", from: "12-30", to: "01-06" },
+  /* Greece and Cyprus: Tsiknopempti to Clean Monday. The others: Thursday to Shrove Tuesday, only where carnival is kept. */
+  { id: "carnival", easter: { orthodox: [-59, -48], western: [-52, -47] }, in: ["GR", "CY", "DE", "AT", "CH", "IT", "ES", "PT", "FR", "BE", "NL"] },
+  { id: "bunny", easter: { orthodox: [-7, 1], western: [-7, 1] } }, /* Palm Sunday to Easter Monday */
+  { id: "summer", from: "06-01", to: "08-31" },
+  { id: "halloween", from: "10-20", to: "10-29" },
+  { id: "ghost", from: "10-30", to: "10-31" },
+];
+const COSTUME_DAY = 864e5;
+/* Easter Sunday as UTC midnight. Western: the Gregorian computus. Orthodox: the Julian one, moved to today's calendar (13 days until 2099). */
+function costumeEaster(year, orthodox) {
+  if (orthodox) {
+    const d = (19 * (year % 19) + 15) % 30, e = (2 * (year % 4) + 4 * (year % 7) - d + 34) % 7, n = d + e + 114;
+    return Date.UTC(year, Math.floor(n / 31) - 1, n % 31 + 1 + 13);
+  }
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3),
+    h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), n = h + l - 7 * m + 114;
+  return Date.UTC(year, Math.floor(n / 31) - 1, n % 31 + 1);
+}
+const costumeIso = (t) => new Date(t).toISOString().slice(0, 10);
+const costumeOrthodox = (country) => COSTUME_ORTHODOX.includes(country);
+/* The periods as real dates, each one running now or the next to come, in the order they come. day is YYYY-MM-DD. */
+function costumeCalendar(day, country) {
+  const year = Number(String(day || "").slice(0, 4)); if (!year) return [];
+  const way = costumeOrthodox(country) ? "orthodox" : "western";
+  return COSTUME_PERIODS.filter((p) => !p.in || p.in.includes(country)).map((p) => {
+    for (let y = year - 1; ; y++) {
+      const e = p.easter ? costumeEaster(y, way === "orthodox") : 0;
+      const from = p.easter ? costumeIso(e + p.easter[way][0] * COSTUME_DAY) : `${y}-${p.from}`;
+      const to = p.easter ? costumeIso(e + p.easter[way][1] * COSTUME_DAY) : `${p.to < p.from ? y + 1 : y}-${p.to}`;
+      if (to >= day) return { id: p.id, from, to };
+    }
+  }).sort((a, b) => (a.from < b.from ? -1 : 1));
+}
+const costumeOfDay = (day, country) => costumeCalendar(day, country).find((p) => p.from <= day)?.id || "none";
+const costumeCountry = (hass) => String(hass?.config?.country || "").toUpperCase();
+/* a value the card does not know is read as "auto" */
+const costumeChoice = (v) => (v === "none" || COSTUMES.some(([id]) => id === v) ? v : "auto");
+/* what the setting means today: a costume's name, or "none" */
+function costumeNow(choice, hass, now = Date.now()) {
+  const v = costumeChoice(choice); if (v !== "auto") return v;
+  return costumeOfDay(haDayIso(now, hass), costumeCountry(hass));
+}
+
+/* ---- the picture costumes: file, x, y, width, height (% of the car's box), kind of light, 1 = a moving picture with a "-still" first frame.
+   Kinds: gl adds light; n1 n2 flicker like fairy lights, c1 c2 like a candle. */
+const COSTUME_LAYERS = {
+  newyear: [["newyear-spots", 0.0, 20.5, 100.0, 79.5, "gl", 1], ["newyear", 0.0, 0.1, 100.0, 99.9, "", 0], ["newyear-move-1", 51.778, 22.5, 36.333, 37.833, "", 1], ["newyear-move-2", 13.333, 49.667, 11.778, 20.0, "", 1], ["newyear-lights-2", 1.333, 18.1, 96.4, 79.8, "gl n2", 0], ["newyear-lights-1", 2.133, 19.7, 95.6, 76.9, "gl n1", 0]],
+  carnival: [["carnival", 0.0, 0.1, 100.0, 99.9, "", 0], ["carnival-move-1", 43.667, 5.5, 24.556, 21.167, "", 1], ["carnival-move-2", 11.556, 39.333, 45.556, 30.167, "", 1], ["carnival-move-3", 58.778, 12.833, 31.667, 54.5, "", 1], ["carnival-blower", 3.667, 43.667, 28.667, 36.833, "", 1]],
+  bunny: [["bunny", 0.0, 0.1, 100.0, 99.9, "", 0], ["bunny-move-1", 7.667, 2.833, 61.444, 68.167, "", 1], ["bunny-move-2", 80.778, 28.5, 12.667, 21.0, "", 1], ["bunny-move-3", 57.333, 67.167, 2.778, 4.167, "", 1], ["bunny-move-4", 29.111, 72.333, 3.0, 4.167, "", 1], ["bunny-move-5", 37.111, 74.833, 2.778, 4.167, "", 1]],
+  summer: [["summer", 0.0, 0.1, 100.0, 99.9, "", 0], ["summer-move-1", 50.0, 2.833, 17.778, 31.0, "", 1], ["summer-move-2", 11.556, 29.5, 72.111, 36.5, "", 1], ["summer-move-3", 69.222, 63.833, 7.556, 6.333, "", 1], ["summer-move-4", 58.0, 64.667, 4.889, 4.833, "", 1], ["summer-move-5", 24.556, 72.167, 6.0, 6.0, "", 1], ["summer-move-6", 16.333, 74.0, 5.111, 5.0, "", 1], ["summer-move-7", 42.556, 74.333, 5.333, 4.667, "", 1]],
+  halloween: [["halloween", 0.0, 0.1, 100.0, 99.9, "", 0], ["halloween-bats", 51.556, 32.5, 33.889, 30.0, "", 1], ["halloween-lights-2", 1.2, 20.4, 97.867, 77.8, "gl n2", 0], ["halloween-lights-1", 2.0, 20.3, 95.933, 77.2, "gl n1", 0], ["halloween-pumpkin", 3.867, 32.1, 58.533, 63.2, "gl c1", 0], ["halloween-pumpkin-2", 4.0, 32.1, 44.0, 62.7, "gl c2", 0], ["halloween-spider", 21.667, 5.5, 64.667, 59.0, "", 1]],
+}; /* the ghost is one sheet of cloth: CompanionSheet below */
+/* the same from above. Files in images/costumes/top/ */
+const COSTUME_TOP = {
+  newyear: [["newyear-spots", 0.333, 0.0, 99.667, 95.333, "gl", 1], ["newyear", 11.667, 0.0, 68.067, 100.0, "", 0], ["newyear-left", 30.222, 38.556, 12.333, 44.0, "", 1], ["newyear-right", 57.111, 42.556, 12.556, 36.111, "", 1], ["newyear-ball", 38.667, 0.889, 22.444, 13.0, "", 1], ["newyear-lights-2", 10.2, 1.0, 79.5, 90.5, "gl n2", 0], ["newyear-lights-1", 10.2, 4.2, 79.9, 92.8, "gl n1", 0]],
+  carnival: [["carnival", 0.0, 0.0, 100.0, 100.0, "", 0], ["carnival-hood", 34.5, 11.375, 28.75, 22.25, "", 1], ["carnival-roof", 28.375, 42.25, 41.875, 37.625, "", 1], ["carnival-tail", 29.5, 78.375, 39.5, 7.375, "", 1], ["carnival-blower", 36.25, 0.0, 12.625, 12.625, "", 1]],
+  bunny: [["bunny", 0.0, 0.0, 100.0, 100.0, "", 0], ["bunny-hood", 30.375, 6.75, 39.0, 20.375, "", 1], ["bunny-roof", 31.75, 26.125, 34.75, 51.0, "", 1], ["bunny-tail", 42.625, 88.875, 14.25, 9.125, "", 1], ["bunny-ears", 29.5, 39.25, 33.75, 27.375, "", 1]],
+  summer: [["summer", 0.0, 0.0, 100.0, 100.0, "", 0], ["summer-hood", 35.375, 11.75, 27.5, 23.625, "", 1], ["summer-roof", 33.5, 42.375, 33.0, 37.5, "", 1], ["summer-tail", 33.625, 78.5, 31.875, 11.75, "", 1]],
+  halloween: [["halloween", 23.333, 11.533, 42.867, 79.2, "", 0], ["halloween-pumpkins", 23.467, 0.0, 39.467, 31.333, "", 0], ["halloween-lights-2", 6.4, 0.6, 87.2, 99.4, "gl n2", 0], ["halloween-lights-1", 7.0, 6.7, 86.0, 86.4, "gl n1", 0], ["halloween-candle-1", 29.7, 2.2, 37.5, 42.6, "gl c1", 0], ["halloween-candle-2", 29.6, 2.3, 36.7, 41.0, "gl c2", 0], ["halloween-bats", 20.889, 41.0, 53.778, 50.111, "", 1], ["halloween-spider", 29.778, 24.0, 38.889, 53.111, "", 1]],
+  ghost: [["ghost", 17.889, 2.111, 65.556, 97.889, "", 1]],
+};
+const COSTUME_LIGHTS = { halloween: [["n1", 7, .5, 34, .05, 9000], ["n2", 19, .5, 38, .05, 11000], ["c1", 5, .32, 52, .12, 5200], ["c2", 41, 0, 60, .3, 6100]], newyear: [["n1", 7, .5, 34, .05, 9000], ["n2", 19, .5, 38, .05, 11000]] };
+/* falling paper: its colours and its width / height; the paths are in <costume>-paper.json */
+const COSTUME_PAPER = { newyear: { colours: ["233,189,88", "232,234,240", "246,227,180"], shape: 1.6 }, carnival: { colours: ["255,47,125", "255,196,0", "18,184,196", "255,106,31", "122,53,216", "53,179,74", "255,244,220"], shape: 1 } };
+/* a light that wanders like a flame: slow drift, small shiver, a rare dip; the first and the last value are the same */
+function costumeFlame(seed, low, steps, dip) {
+  const out = []; let a = seed, x = .8, hold = 0; const r = () => (a = (a * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < steps; i++) { x += (.82 - x) * .35 + (r() - .5) * .34; if (r() < dip) hold = 2; out.push(Math.max(low, Math.min(1, x - (hold-- > 0 ? .3 : 0)))); }
+  return [...out, out[0]].map((o) => ({ opacity: o.toFixed(3) }));
+}
+const costumeCalm = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ---- something is open: the costume stays on, with a hole where the open part is and where the closed part was, so what is open is always seen.
+   The holes are cut from the car's own door pictures. Parts of the 750x500 picture: fl rl are the near doors, fr rr the far ones, as drawn (the car may be mirrored). */
+const COSTUME_DOORS = { fl: ["front", "left"], rl: ["rear", "left"], fr: ["front", "right"], rr: ["rear", "right"] };
+const COSTUME_GAP = [[195, 140], [250, 150], [330, 165], [398, 200], [330, 225], [200, 205]]; /* between the raised bonnet and the engine bay */
+const COSTUME_BAND = ["summer", "carnival"]; /* glasses and mask have a strap along all the side windows: it goes as a whole */
+const COSTUME_ROOF = ["summer-move-1", "carnival-move-1", "summer-roof", "bunny-roof", "carnival-roof"]; /* on the roof, nearer than the raised tailgate */
+const COSTUME_TAIL = ["bunny-move-2", "bunny-tail"]; /* fixed on the tailgate */
+const COSTUME_BONNET = ["newyear-ball", "halloween-pumpkins", "halloween-candle-1", "halloween-candle-2"]; /* seen from above: stands on the bonnet and goes while it is up */
+const COSTUME_OVER = ["bunny-ears"]; /* seen from above: above everything that opens, never cut */
+/* top: seen from above, where all four doors and windows are near and nothing is mirrored */
+function costumeOpen(card, top) {
+  const on = (k) => card._is("binary_sensor." + k, "on"), doors = Object.entries(COSTUME_DOORS), side = (s) => (top ? s : card._ms(s));
+  /* the drawn glass glides to a new reading: open counts from the first moment to the end of the glide, and the end brings no update of its own */
+  const raw = ([, [p, s]]) => card._winRaw(p, side(s)) > 0, drawn = ([, [p, s]]) => card._winPct(p, side(s)) > 0, down = doors.filter((d) => raw(d) || drawn(d)).map(([k]) => k);
+  clearTimeout(card._cosGlide); if (doors.some((d) => drawn(d) && !raw(d))) card._cosGlide = setTimeout(() => { card._costumePart().update(); card._xmasPart().update(); }, 300);
+  return { parts: [...doors.filter(([, [p, s]]) => on(`${p}_${side(s)}_door`)).map(([k]) => k), ...["hood", "trunk"].filter(on)],
+    glass: top ? down : down.filter((k) => k === "fl" || k === "rl"), far: !top && down.some((k) => k === "fr" || k === "rr") }; /* far: a red window seen through the car */
+}
+const costumeCanvas = (h = 500) => { const c = document.createElement("canvas"); c.width = 750; c.height = h; return [c, c.getContext("2d")]; };
+/* one mask as a decoded picture: everything stays except the holes. soft = how many pixels their edge fades, wider for light. */
+async function costumeMask(cva, parts, glass, band, soft) {
+  const load = async (n) => { const i = new Image(); i.src = cva.querySelector(`img[data-n="${n}"]`).dataset.src; await i.decode(); return i; };
+  const draw = async (x, names, moves = [[0, 0]]) => { for (const i of await Promise.all(names.map(load))) for (const [dx, dy] of moves) for (let k = 0; k < 6; k++) x.drawImage(i, dx, dy, 750, 500); }; /* six times: glass is half transparent, its hole is not */
+  const [holes, x] = costumeCanvas(), door = (k) => COSTUME_DOORS[k].join("_"), near = [...parts, ...glass].some((k) => k === "fl" || k === "rl");
+  for (const k of parts) {
+    if (k === "trunk") await draw(x, ["trunk_open"]);
+    else if (k === "hood") { await draw(x, ["hood_open", "hood_closed"]); x.beginPath(); for (const p of COSTUME_GAP) x.lineTo(...p); x.fill(); }
+    else if (k === "fl" || k === "rl") await draw(x, [`door_${door(k)}_open`, `door_${door(k)}_closed`, `window_${door(k)}_closed`, `window_${door(k)}_closed_door_open`]);
+    else { /* a far door: only what stands out from behind the car */
+      const [far, y] = costumeCanvas(); await draw(y, [`door_${door(k)}_open`, `window_${door(k)}_closed_door_open`]); y.globalCompositeOperation = "destination-out";
+      await draw(y, ["base", "hood_closed", "window_front_left_closed", "door_front_left_closed"]); x.drawImage(far, 0, 0);
+    }
+  }
+  if (band && near) await draw(x, ["window_front_left_closed", "window_rear_left_closed"], [[0, 0], [-5, 0], [5, 0], [0, -5], [0, 3]]);
+  await draw(x, glass.map((k) => `window_${door(k)}_closed`));
+  return costumeStencil(holes, soft);
+}
+/* from above: the open part and its closed place. The closed doors overlap nothing else, so no part needs an exception */
+async function costumeTopMask(cvt, parts, glass, soft) {
+  const [holes, x] = costumeCanvas(750), door = (k) => COSTUME_DOORS[k].join("_");
+  const names = [...parts.flatMap((k) => (COSTUME_DOORS[k] ? [`door_${door(k)}_open`] : k === "hood" ? ["hood_open", "hood_closed"] : ["trunk_open"])), ...glass.filter((k) => !parts.includes(k)).map((k) => `window_${door(k)}_open`)];
+  await Promise.all(names.map(async (n) => { const i = new Image(); i.src = cvt.querySelector(`img[data-n="${n}"]`).dataset.src; await i.decode(); for (let k = 0; k < 6; k++) x.drawImage(i, 0, 0, 750, 750); }));
+  return costumeStencil(holes, soft);
+}
+async function costumeStencil(holes, soft) {
+  const h = holes.height, [mask, m] = costumeCanvas(h); m.fillRect(0, 0, 750, h); m.globalCompositeOperation = "destination-out";
+  if (soft) { m.shadowColor = "#000"; m.shadowBlur = soft * 2; m.shadowOffsetX = 2000; m.drawImage(holes, -2000, 0); } else m.drawImage(holes, 0, 0); /* a shadow, because Safari has no canvas blur */
+  const url = mask.toDataURL("image/png"), i = new Image(); i.src = url; await i.decode(); return `url(${url})`; /* a mask that is not decoded yet would hide the picture */
+}
+const costumeMasks = new Map(); /* shared by every card: the shapes are the same for every colour */
+function costumeMaskOf(card, p, glass, band, soft, top) {
+  const name = [p, glass, band, soft, top ? "top" : ""].join("|");
+  if (!costumeMasks.has(name)) { const m = top ? costumeTopMask(card._el.cvt, p, glass, soft) : costumeMask(card._el.cva, p, glass, band, soft); m.catch(() => costumeMasks.delete(name)); costumeMasks.set(name, m); }
+  return costumeMasks.get(name);
+}
+/* cuts one costume box. items: [element, file name, x, y, width, height in % of the car's box]. Every picture has its own mask, because a mask on the box would end the blending of the lights. */
+function costumeCut(card, box, id, items, top = false) {
+  const { parts, glass } = costumeOpen(card, top), any = parts.length + glass.length > 0, key = any ? [parts, glass].join("|") : "";
+  if (box._cut === key + items.length) return; box._cut = key + items.length;
+  const now = box._cut, mine = () => box._cut === now, set = (el, v) => { el.style.webkitMask = v; el.style.mask = v; };
+  if (!any) { box.classList.remove("open"); for (const [el] of items) { set(el, ""); el.style.visibility = ""; } return; }
+  const band = COSTUME_BAND.includes(id), late = setTimeout(() => { if (mine()) box.classList.add("open"); }, 300); /* a slow or missing picture: without the costume until the holes are there */
+  Promise.all(items.map(([el, file]) => {
+    const over = COSTUME_OVER.includes(file), p = over ? [] : COSTUME_ROOF.includes(file) ? parts.filter((k) => k !== "trunk") : parts, soft = el.classList.contains("gl") ? 5 : .7;
+    return costumeMaskOf(card, p, over ? [] : glass, band, soft, top);
+  })).then((masks) => {
+    clearTimeout(late); if (!mine()) return; box.classList.remove("open");
+    items.forEach(([el, file, x, y, w, h], i) => { el.style.visibility = (COSTUME_TAIL.includes(file) && parts.includes("trunk")) || (COSTUME_BONNET.includes(file) && parts.includes("hood")) ? "hidden" : ""; const at = (a, b) => (b >= 100 ? 0 : 100 * a / (100 - b)) + "%"; set(el, `${masks[i]} ${at(x, w)} ${at(y, h)} / ${1e4 / w}% ${1e4 / h}% no-repeat`); });
+  }).catch(() => { clearTimeout(late); if (mine()) box.classList.add("open"); });
+}
+
+/* ---- the ghost: a sheet over the whole car, simulated as cloth. It lifts off what opens and falls back when that is closed.
+   Poses: "" covers everything; "side", "front" and "rear" are lifted for the near doors and windows, the bonnet and the tailgate, "side-front" and so on for more than one.
+   Pictures: ghost-<pose>-still.webp for every pose ("move" when it covers everything) and a moving ghost-<pose>.webp for the first four. ghost-<pose>-lift.bin holds the lift as WebP frames, played backwards to come down:
+   a 32-bit count, the size of each frame, then the frames. From one lifted pose to another the pictures fade.
+   The car draws a part as open only when the sheet is out of its way (hides), so nothing sticks through the cloth; the texts and tiles of the card never wait. */
+const SHEET_LIFTS = ["side", "front", "rear"], SHEET_FPS = 16, SHEET_FREE = 32, SHEET_LATE = 4000; /* frames per second; the frame where the sheet has come to rest off the part; ms until a sheet that does not come is taken off */
+class CompanionSheet {
+  constructor(card, box, folder) {
+    this.card = card; this.box = box; this.folder = folder; this.calm = costumeCalm(); this.dead = false; this.busy = false; this.lifts = {}; this.off = "";
+    this.at = null; this.up = []; /* the pose of the picture, and the parts the sheet is lifted from; null while it loads */
+  }
+  want() { const { parts, glass, far } = costumeOpen(this.card), near = glass.length || far || parts.includes("fl") || parts.includes("rl"); return SHEET_LIFTS.filter((k) => (k === "side" ? near : parts.includes(k === "front" ? "hood" : "trunk"))).join("-"); }
+  /* part: side, front or rear. Is it still under the sheet? */
+  hides(part) { return !this.dead && this.at !== null && !this.box.classList.contains("open") && !this.up.includes(part); }
+  file(pose, end) { return layerAsset(`${this.folder}ghost-${pose || "move"}${end}`); }
+  async start() { const pose = this.want(); await this.show(pose); this.at = pose; this.free(pose); this.sync(); if (!this.calm) this.fetchLifts(); }
+  /* the car's own pictures again: a part is free, or covered */
+  free(pose) { this.up = pose ? pose.split("-") : []; const c = this.card; if (c._cvL) c._cvImgs?.forEach((im, i) => c._layerOn(im, c._cvL[i])); this.cut(); }
+  /* the hole for what is drawn open in front of the sheet; it closes only after the open part has faded. The raised tailgate stands behind the sheet on the roof: no hole */
+  cut() {
+    const free = (k) => k === "fr" || k === "rr" || !this.hides(k === "hood" ? "front" : "side"), parts = costumeOpen(this.card).parts.filter((k) => k !== "trunk" && free(k)), key = parts.join();
+    if (key === this.off) return; const fewer = key.length < this.off.length; this.off = key; const mine = () => !this.dead && this.off === key, set = (v) => { this.box.style.webkitMask = v; this.box.style.mask = v; };
+    if (!key) setTimeout(() => { if (mine()) set(""); }, 350);
+    else costumeMaskOf(this.card, parts, [], false, .7).then((m) => setTimeout(() => { if (mine()) set(`${m} 0 0 / 100% 100% no-repeat`); }, fewer ? 350 : 0)).catch(() => {});
+  }
+  sync() {
+    if (this.dead || this.at === null) return; this.cut(); if (this.busy) return; if (this.want() === this.at) { this.box.classList.remove("open"); return; }
+    this.busy = true; this.go().catch(() => this.box.classList.add("open")).finally(() => { this.busy = false; if (!this.dead) this.free(this.at); });
+  }
+  async go() {
+    for (let to; !this.dead && (to = this.want()) !== this.at;) {
+      const late = setTimeout(() => { this.box.classList.add("open"); this.free(this.at); }, SHEET_LATE), here = () => { clearTimeout(late); this.box.classList.remove("open"); };
+      const one = this.at === "" ? to : to === "" ? this.at : "", lift = !this.calm && SHEET_LIFTS.includes(one) && await this.lifts[one]?.catch(() => null);
+      try {
+        if (lift) { here(); to = await this.play(one, lift, to !== ""); if (this.dead) return; }
+        else if (this.up.some((k) => !to.split("-").includes(k))) this.free(this.up.filter((k) => to.split("-").includes(k)).join("-")); /* what closed is covered at once, what opened when the picture is there */
+        await this.show(to, here); this.at = to; this.free(to);
+      } finally { clearTimeout(late); }
+    }
+  }
+  /* the picture of a pose: it fades in over the old one; the moving one takes its place when it is here */
+  async show(pose, here) {
+    const im = new Image(), old = [...this.box.children], moves = !this.calm && (!pose || SHEET_LIFTS.includes(pose)), fade = (el, to) => el.animate([{ opacity: 1 - to }, { opacity: to }], { duration: old.some((e) => e.tagName === "CANVAS") ? 450 : 250, fill: "forwards" }).finished.catch(() => {});
+    im.alt = ""; im.decoding = "async"; im.draggable = false; im.style.cssText = "left:0;top:0;width:100%;height:100%"; im.src = this.file(pose, "-still.webp");
+    await im.decode(); if (this.dead) return; here?.(); this.box.append(im);
+    if (old.length) { await fade(im, 1); if (this.at !== null && !old.some((e) => e.tagName === "CANVAS")) await Promise.all(old.map((e) => fade(e, 0))); old.forEach((e) => e.remove()); }
+    if (moves && !this.dead) { const full = new Image(), src = this.file(pose, ".webp"); full.onload = () => { if (!this.dead && im.isConnected) im.src = src; }; full.src = src; }
+  }
+  /* the lifts are fetched one after the other once the ghost is on, so the first door finds them ready */
+  fetchLifts() {
+    let last = Promise.resolve();
+    for (const k of SHEET_LIFTS) {
+      last = this.lifts[k] = last.catch(() => {}).then(async () => {
+        if (this.dead) return null; const r = await fetch(this.file(k, "-lift.bin")); if (!r.ok) throw new Error(k);
+        const b = await r.arrayBuffer(), v = new DataView(b), n = v.getUint32(0, true); let at = 4 + 4 * n;
+        return Array.from({ length: n }, (_, i) => { const size = v.getUint32(4 + 4 * i, true); at += size; return new Blob([b.slice(at - size, at)], { type: "image/webp" }); });
+      });
+      last.catch(() => {});
+    }
+  }
+  /* plays a lift, up or down, and turns round when the door does. Returns the pose where it ended. Only the next few frames are kept decoded. */
+  async play(pose, frames, up) {
+    const last = frames.length - 1, c = document.createElement("canvas"), x = c.getContext("2d"), bits = new Map(), old = [...this.box.children]; c.width = 900; c.height = 600;
+    const need = (i) => { if (i < 0 || i > last) return null; if (!bits.has(i)) { const b = createImageBitmap(frames[i]); b.catch(() => {}); bits.set(i, b); } return bits.get(i); }, drop = (i) => { bits.get(i)?.then((b) => b.close()).catch(() => {}); bits.delete(i); };
+    const tick = () => new Promise((done) => requestAnimationFrame(done));
+    let i = up ? 0 : last, due = 0;
+    if (!up) { this.free(""); await new Promise((done) => setTimeout(done, 300)); } /* the part closes first */
+    try {
+      for (;;) {
+        for (let k = 1; k < 6; k++) need(i + (up ? k : -k));
+        const b = await need(i); if (this.dead) return ""; let t = await tick(); while (t < due - 4) t = await tick();
+        if (this.dead) return ""; x.clearRect(0, 0, 900, 600); x.drawImage(b, 0, 0); due = Math.max(due, t - 100) + 1000 / SHEET_FPS;
+        if (!c.parentNode) { this.box.append(c); c.animate([{ opacity: 0 }, { opacity: 1 }], 200).finished.then(() => old.forEach((e) => e.remove()), () => {}); }
+        for (const k of [...bits.keys()]) if (k !== i && (up ? k < i || k > i + 6 : k > i || k < i - 6)) drop(k);
+        const want = this.want().split("-").includes(pose); if (want !== up) { up = want; if (!up) this.free(""); }
+        if (up && i >= SHEET_FREE && !this.up.length) this.free(pose);
+        if (up ? i >= last : i <= 0) return up ? pose : "";
+        i += up ? 1 : -1;
+      }
+    } finally { for (const k of [...bits.keys()]) drop(k); }
+  }
+  destroy() { this.dead = true; }
+}
+
+/* the ghost from above. Something is about to open: first the sheet rises towards the eye and is gone, only then the car draws the open part; when all is closed again it comes down */
+class CompanionSheetTop {
+  constructor(card, box) { this.card = card; this.box = box; this.dead = false; this.busy = false; this.calm = costumeCalm(); this.up = this.want(); if (this.up) this.move(true, 0); this.draw(); }
+  want() { const { parts, glass } = costumeOpen(this.card, true); return parts.length + glass.length > 0; }
+  hides() { return !this.dead && !this.up; }
+  /* the car's own pictures again: free, or covered */
+  draw() { const c = this.card; if (c._cvtL) c._cvtImgs?.forEach((im, i) => c._layerOn(im, c._cvtL[i])); }
+  move(up, ms = this.calm ? 0 : 1400) {
+    const steps = [{ opacity: 1, transform: "none", offset: 0 }, { opacity: 1, transform: "scale(1.06)", offset: .6 }, { opacity: 0, transform: "scale(1.2)", offset: 1 }];
+    return this.box.animate(up ? steps : steps.map((s) => ({ ...s, offset: 1 - s.offset })).reverse(), { duration: ms, easing: up ? "ease-in" : "ease-out", fill: "forwards" }).finished.catch(() => {});
+  }
+  sync() {
+    if (this.dead || this.busy || this.want() === this.up) return; this.busy = true;
+    this.go(!this.up).finally(() => { this.busy = false; this.sync(); }); /* it may have changed on the way */
+  }
+  async go(up) {
+    if (up) { await this.move(true); if (this.dead) return; this.up = true; this.draw(); return; }
+    this.up = false; this.draw(); if (!this.calm) await new Promise((done) => setTimeout(done, 300)); /* the part closes first */
+    if (!this.dead) await this.move(false);
+  }
+  free() { this.draw(); }
+  destroy() { this.dead = true; }
+}
+
+class CompanionCostumes {
+  constructor(card) { this.card = card; this.id = ""; this.top = false; this.box = null; this.tron = null; this.sheet = null; this.snow = null; this.gen = 0; this.failed = ""; }
+  now() { return costumeNow(this.card._c?.car_costume, this.card._hass); }
+  /* "side" or "top": the view of the car that is on the screen; "" on photos, the charging scene and the map */
+  place() {
+    const c = this.card, el = c._el, v = el?.hero.dataset;
+    return !v || v.style !== "carview" || c._heroMap || el.hero.classList.contains("chgscene") ? "" : c._heroView() === "top" ? "top" : "side";
+  }
+  offered() { return this.place() === "side"; }
+  host() { return this.card._el[this.top ? "cvt" : "cva"]; }
+  folder() { return `${this.card._layerBase()}costumes/${this.top ? "top/" : ""}`; }
+  update() {
+    const c = this.card, el = c._el; if (!el || !c._c || !c.isConnected) return;
+    const now = this.now(), place = this.place(), top = place === "top", has = top ? now === "xmas" || now === "tron" || COSTUME_TOP[now] : now === "tron" || now === "ghost" || COSTUME_LAYERS[now];
+    if (this.failed && this.failed !== now + place) this.failed = "";
+    const id = place && !this.failed && has ? now : "";
+    if (id !== this.id || top !== this.top) { this.clear(); this.top = top; this.scene(); }
+    if (el.hero.dataset.costume !== id) el.hero.dataset.costume = id; /* a white costume needs a stronger shade behind the text */
+    if (!id) return;
+    this.id = id;
+    /* the car's layers are rebuilt when its colour or wheels change, so the costume is put back after them */
+    if (!this.box) this.dress(id); else if (this.box.parentNode !== this.host()) { this.host().append(this.box); this.tron?.kick(); }
+    /* the red of an open far window is drawn over the car: the costume goes under it, except the ghost's sheet */
+    const red = !top && id !== "ghost" && costumeOpen(c).far ? el.cva.querySelector('img[data-n="window_front_left_closed"] ~ img[data-n="window_front_right_alert"]') : null;
+    if (red ? red.previousElementSibling !== this.box : this.under) { if (red) red.before(this.box); else this.host().append(this.box); this.under = !!red; }
+    if (this.sheet) this.sheet.sync(); else this.cut();
+    if (this.tron) this.tron.color = c._c.car_color;
+  }
+  layers() { return (this.top ? COSTUME_TOP : COSTUME_LAYERS)[this.id]; }
+  cut() {
+    const items = this.id === "tron" ? (this.tron ? [[this.tron.canvas, "tron", 0, 0, 100, 100]] : []) : this.id === "xmas" ? this.snow?.items || [] : [...this.box.querySelectorAll("img")].map((im, i) => { const [file, ...at] = this.layers()[i]; return [im, file, ...at.slice(0, 4)]; });
+    costumeCut(this.card, this.box, this.id, items, this.top);
+  }
+  /* Christmas from above also changes the ground under the car; called when the card has drawn it again */
+  scene() { if (this.snow) this.snow.ground(); }
+  /* The still pictures come first and appear together; the moving ones replace them when they are here. A missing file leaves the car without a costume. */
+  dress(id) {
+    const box = this.box = document.createElement("div"), gen = ++this.gen, mine = () => gen === this.gen, calm = costumeCalm();
+    box.className = "cos wait"; box.dataset.cos = id; box.setAttribute("aria-hidden", "true"); this.host().append(box);
+    const fail = () => { if (mine()) { this.failed = id + this.place(); this.clear(); this.card._el.hero.dataset.costume = ""; } };
+    if (id === "tron") {
+      companionTronData(layerAsset(`${this.folder()}tron.json`)).then((data) => { if (!mine()) return null; this.tron = new CompanionTron(data, () => fail(), { top: this.top }); this.tron.color = this.card._c.car_color; box.append(this.tron.canvas); this.cut(); return this.tron.start(); })
+        .then(() => { if (mine()) box.classList.remove("wait"); }).catch(fail);
+      return;
+    }
+    if (id === "xmas") { const snow = this.snow = new CompanionXmasTop(this.card, box, this.folder()); snow.start().then(() => { if (!mine()) return; this.cut(); box.classList.remove("wait"); }).catch(fail); return; }
+    if (id === "ghost" && !this.top) { this.sheet = new CompanionSheet(this.card, box, this.folder()); this.sheet.start().then(() => { if (mine()) box.classList.remove("wait"); }).catch(fail); return; }
+    if (id === "ghost") this.sheet = new CompanionSheetTop(this.card, box);
+    const pictures = this.layers().map(([file, x, y, w, h, kind, moves]) => {
+      const im = new Image(); im.alt = ""; im.decoding = "async"; im.draggable = false; im.className = kind; im.style.cssText = `left:${x}%;top:${y}%;width:${w}%;height:${h}%`;
+      im.src = layerAsset(`${this.folder()}${file}${moves ? "-still" : ""}.webp`); box.append(im); return [im, file, moves];
+    });
+    Promise.all(pictures.map(([im]) => im.decode())).then(() => {
+      if (!mine()) return; box.classList.remove("wait"); if (calm) return;
+      for (const [kind, ...f] of COSTUME_LIGHTS[id] || []) box.querySelector("." + kind)?.animate(costumeFlame(...f.slice(0, 4)), { duration: f[4], iterations: Infinity });
+      if (COSTUME_PAPER[id]) this.paper(id, box, mine);
+      for (const [im, file, moves] of pictures) if (moves) { const full = new Image(), src = layerAsset(`${this.folder()}${file}.webp`); full.onload = () => { if (mine()) im.src = src; }; full.src = src; }
+    }).catch(fail);
+  }
+  /* the falling paper of New Year and the confetti of carnival: simulated paths, [x %, y %, tilt, size from above] at equal steps, moved in parts of the piece's own size so any card width fits */
+  paper(id, box, mine) {
+    const { colours, shape } = COSTUME_PAPER[id], tall = this.top ? 100 : 200 / 3;
+    fetch(layerAsset(`${this.folder()}${id}-paper.json`)).then((r) => r.json()).then((pieces) => {
+      if (!mine()) return;
+      for (const p of pieces) {
+        const e = document.createElement("i"), n = p.k.length; e.style.cssText = `width:${p.s}%;background:rgb(${colours[p.c]})`; e.className = shape === 1 ? "dot" : ""; box.append(e);
+        e.animate(p.k.map(([x, y, a, size = 1], j) => ({ transform: `translate(${(x / p.s * 100).toFixed(1)}%,${(y / p.s * shape * tall).toFixed(1)}%)${size === 1 ? "" : ` scale(${size})`} rotate(${p.z}deg) rotateX(${a}deg)`, opacity: this.top && j < 2 ? j / 2 : j > n - 5 ? (n - 1 - j) / 5 : 1, offset: j / (n - 1) * p.t / 8 }))
+          .concat({ transform: "none", opacity: 0, offset: 1 }), { duration: 8000, iterations: Infinity, delay: -p.d * 1000 });
+      }
+    }).catch(() => {}); /* the costume is complete without it */
+  }
+  clear() { this.gen++; this.id = ""; const snow = this.snow; this.snow = null; snow?.destroy(); this.tron?.destroy(); this.tron = null; const sheet = this.sheet; this.sheet = null; if (sheet) { sheet.destroy(); sheet.free(""); } this.box?.remove(); this.box = null; }
+  /* near doors: side; bonnet: front; tailgate: rear. True while the ghost's sheet still lies over it */
+  hides(part) { return !!this.sheet?.hides(part); }
+}
+DeepalS05Card.prototype._costumePart = function () { return this._costumes || (this._costumes = new CompanionCostumes(this)); };
+registerCardComponent({ id: "costumes", update: (card) => { if (card._c && card._el) card._costumePart().update(); }, mount: (card) => { if (card._built && card._c && card._el) card._costumePart().update(); }, destroy: (card) => card._costumes?.clear() });
 
 customElements.define(SETTINGS_TAG, DeepalS05Settings);
 customElements.define(EDITOR_TAG, DeepalS05CardEditor);

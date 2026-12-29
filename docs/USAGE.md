@@ -1,432 +1,924 @@
-# User guide
+# User manual
 
-[README](../README.md) · [All settings](SETTINGS.md) · [Preconditioning](PRECONDITIONING.md) · [Notifications](NOTIFICATIONS.md)
+[README](../README.md) · [Installation](INSTALLATION.md) · [All settings](SETTINGS.md) · [Preconditioning](PRECONDITIONING.md) · [Notifications](NOTIFICATIONS.md) · [Map & Trips](VEHICLE_LOCATION.md) · [Troubleshooting](TROUBLESHOOTING.md)
 
-## 1. Open Companion
+This manual answers one question at a time: **how do I do this?** Every task has the same parts:
 
-1. Open **Deepal Companion** from the Home Assistant sidebar. For just the card, open **Deepal Card** (`/deepal-companion-card`) instead; it shows the profile you last chose in Card & appearance. On a phone it fills the whole screen; on a computer it stays a normal card.
+- **Where:** the window or button to open.
+- **Steps:** what to press, in order.
+- **You will see:** how you know that it worked.
+- **If it does not work:** the usual reasons and what to do.
 
-Dates, times and numbers on the card and in the Companion pages follow your Home Assistant preferences: date format, 12- or 24-hour time, number format, language and the Home Assistant time zone. They are independent of each other: an English page can use a comma as the decimal mark if your number format says so. Changing a preference changes only what you see; saved schedules, charges, prices and other records are unchanged. The date and time pickers that your browser draws itself (for example when you edit a refuelling date) may use the browser's or the operating system's format instead; the value you pick is still saved and scheduled correctly.
+You do not need to read it from start to end. Find your task in the list below. The pictures show a plug-in hybrid with example data; an electric car shows no petrol anywhere.
 
-The card and the Companion pages follow your Home Assistant theme, light or dark. The vehicle photo areas (Car View and the interior view) always stay dark, with white text. To show it in the sidebar, turn on **Show “Deepal Card” in the sidebar** under **Card & appearance → Advanced → App** (off by default).
-2. Choose your vehicle if you have more than one configured.
-3. Companion opens as the **Control Center**:
-   - **Overview** — costs and energy, the next service, preconditioning, the charge target and Charge plan, charging sessions, alerts and recent car activity. Tap a widget to open it.
-   - **Settings** — **Card & appearance**, **Charger setup**, **Charging profiles & tariffs**, **Alert Center**, **Automation protection**, **Comfort defaults**, **Maintenance setup**, **Data management** and **Health**. The search box and **Quick access** (Alerts, Schedules, Charge target, Charge plan) find the rest.
-   - **Health** — checks, diagnostics and reports. See the [Preconditioning guide](PRECONDITIONING.md) for the climate.
+## What do you want to do?
 
-### Arrange the Overview
-
-Tap the dashboard icon beside the **Overview** title to rearrange its widgets. Each widget shows a handle in its top corner: drag it, or focus the handle and use the arrow keys (Home and End jump to the start and the end), and the other widgets move out of the way. **Save** keeps the arrangement for your Home Assistant user on this vehicle, **Cancel** leaves the dashboard as it was, and **Reset to default** restores the factory order until you save. The phone layout and the wide layout are stored separately, so rearranging on the phone never changes the desktop order. Nothing in this mode sends a command to the car.
-
-The open screen is kept in the URL, so refreshing returns you to it. Links from older versions (`#card`, `#charging`, `#sessions`, `#notifications`, `#preconditioning`, `#logs`, `#health`) open the matching screen.
-
-## 2. Choose and name a card profile
-
-1. Open **Settings → Card & appearance → Profile** and use the arrow at the right of its header to open it. The badge shows whether Deepal Alternative is connected (**Active**, **Offline** or **No data**).
-2. Open the arrow in **Card profile** to select a profile.
-3. To rename it, edit the name in that same field and leave the field or press Enter.
-4. Use **Duplicate** to copy a profile, **New profile** to start another, or **Delete** to remove one.
-5. Under **Card design**, choose the **Design style**: Profile default, **Mobile**, **Tablet** or **Energy**.
-6. Leave **Max width** at 0 for automatic, or enter a width in pixels.
-
-Each dashboard card selects a profile. You can use a compact mobile profile and a wider tablet profile for the same vehicle. Charging history and charging locations remain shared.
-
-## 3. Arrange the card
-
-1. Open **Card & appearance → Layout**.
-2. Under **Sections**, switch sections on or off.
-3. Drag a section, or use its up/down buttons, to change its position.
-4. Under **On the image**, choose the name, plate, range, cloud connection and update details to show.
-5. Arrange the top-right buttons and main control buttons.
-6. Choose the control button layout, labels, size and main-row count.
-7. Choose the information tiles you want below the main card content. They form one strip: the icon in a small frame, the value with a smaller unit next to it, and the name under the value. You can add as many as you like, your own devices too. When they do not all fit, the next one shows at the edge and that side fades: swipe, drag with the mouse, use a trackpad or the arrow keys to move along the strip. A name that is too long glides slowly sideways (it stays still if your device asks for reduced motion), and tapping or holding an item works as before.
-8. Drag the Info rows, or use their up/down buttons, to set their order.
-9. Use the same controls to arrange your custom information tiles.
-
-New/reset profiles use this section order: Vehicle image → Control buttons → Status → Charging → Temperature & battery → Info → Charging costs. The separate **Charging** and **Charging costs** sections start off. **Charging curve** (in **Advanced → Charging records**) starts on and appears while charging.
-
-The charging text on the vehicle image is configured separately in **Card & appearance → Charging**.
-
-## 4. Check the preview
-
-1. Select **Preview state → Live** to see current vehicle data.
-2. Try **Parked**, **Plugged in**, **AC charging**, **DC charging**, **Charge complete**, **Alerts**, **Doors & boots open** or **Climate on** to check those appearances.
-3. Enable **Allow clicks** to interact with the preview.
-4. Use the view button on the image to switch between top and 3/4 views. In the top view a parked car stands in a parking bay, and while the car is on it stands on a road: a day or a night road, following the sun. The lights the car reports are drawn on it: position lamps, headlights, tail lights, turn signals and the rear fog lamp. While the car is plugged in, the top view shows a wall charger and cable. The card does not switch views by itself. The background setting applies to the 3/4 view.
-5. Return to **Live** when finished.
-
-Simulated states use the same card display with example vehicle readings. Demo commands stay in the preview. With **Live** and **Allow clicks** selected, controls can send commands to your vehicle.
-
-### Read the card status
-
-- **Data age:** the small badge on the refresh button shows how old the vehicle data is (now, 1m, 3m, 1h …). It turns yellow after 2 hours and red after 4 hours. Turn it off with **Card & appearance → Layout → On the image → Last update**.
-- **Lock line:** the car’s cloud is read about every 5 minutes and an unlock lasts only seconds, so the exact lock time cannot always be known. While the engine or power is on, the card shows **In use** instead of a lock state, because the car may lock itself while driving. If the car was driven since the last lock change (the engine turned off, or the odometer changed), it shows **Locked after 21:14** instead of a time it cannot know. Otherwise it shows **Locked at …**.
-- **Settings gear:** the gear at the bottom right of the image opens the Companion dashboard. It is shown to Home Assistant administrators only. Turn it off with **Card & appearance → Layout → On the image → Settings button**.
-
-## 5. Change the look
-
-1. Open **Card & appearance → Appearance**.
-2. Choose **Photos** or **Car View**, and select the default view.
-3. Adjust image zoom, aspect ratio and space around the car.
-4. Choose a plain background, an automatic day/night background, or a fixed time of day. The four times of day are pictures of a modern glass building. The circle under the car lights up in your theme colour when the car is locked and orange when it is unlocked.
-5. Set margins and on-screen messages.
-6. Set the airflow colours, the battery and fuel level colours and the colour of each live notification state in **Card & appearance → Advanced → Look → Colours**.
-7. In **Appearance**, pick a **Theme colour** from nine colours. In Car View, **Neon city** is a background that changes between day, afternoon and night.
-8. In **Appearance → Car View**, set **Car side** to Auto, Driver or Passenger side to mirror the 3/4 picture so the car faces the side you prefer. The plate text stays readable.
-9. Open **Card & appearance → Vehicle** to change the car colour and wheels. Use **Card & appearance → Advanced → Vehicle and sensors** for custom photos, and **Card & appearance → Advanced → App** for the **Data update rate** (Live, 5 min or 10 min).
-
-**Xmas mode (1 December to 7 January):** in Car View, tap the small round button with a tree at the bottom right of the image. It shows a winter evening with falling snow, a lit tree, lights on the car and a wreath. Tap again to turn it off. It is off until you tap it, and each device remembers its own choice. If you do not see the button, check that you are in the 3/4 view of Car View and that the cable is unplugged: it is not shown on photos, in the top view or while the car is plugged in.
-
-Card appearance changes update the preview as you work. Check the save feedback before leaving a page. Where **Save** and **Cancel changes** are shown, save to keep edits or cancel to return to the saved values.
-
-## 6. Use vehicle controls
-
-1. Tap a control on the card, such as lock, windows, tailgate or climate.
-2. Confirm the action if asked.
-3. Check the card’s response message and the next vehicle update.
-4. Open climate, cabin or tyres for the detailed controls and readings.
-
-Every command that asks first (lock, unlock, windows, trunk, climate, lights, horn, locate and refresh) uses the same window as the lock on the car image: the current state, **Cancel** and **Confirm**, with the question underneath. To change which commands ask, open **Card & appearance → Controls**. That menu also contains the climate tile style and temperature selector. The climate-on mode is in **Advanced → Vehicle and sensors**. Available actions depend on your vehicle entities.
-
-## 7. Set up a charging location
-
-1. Open **Charging**.
-2. Expand a location, such as **Home** or **Work**, or choose **Add location**.
-3. Enter its name. Start typing to choose a suggested charging network, or enter your own name. Suggestions do not set a tariff.
-4. For a free location, enable **Free charging**.
-5. For a paid location, enter the price per kWh in your Home Assistant currency.
-6. Choose its energy source:
-   - **Battery estimate** — use the battery level increase and the configured charging efficiency.
-   - **Total energy meter** — select the charger’s cumulative energy sensor.
-   - **Session energy meter** — select the charger’s session energy sensor.
-   - **Charger power** — select the charger’s power sensor.
-7. Select the matching entity if the source needs one.
-8. Set charging efficiency when using battery estimates. The field is also shown for free profiles, because it still sets the estimated kWh of those charges. When you have entered the receipt kWh of at least three charges (5 kWh or more each), Companion shows the efficiency they give under the field, with a button such as **Use 84%**. It changes only later charges, and only when you tap it.
-9. Choose **Save profiles**.
-
-Each location can use a different charger sensor. Energy sensors use Wh or kWh; power sensors use W or kW. Choose a total or session energy meter rather than a daily energy meter.
-
-Home, Work, Free, Ionity and Public are provided as starting locations. Work and Free start as free charging. Set the other tariffs before using them.
-
-### Apply a new price to past charges
-
-Each saved charge keeps the price its location had when the charge was assigned, so changing a location’s price or Free setting does not change older charges by itself. After you save a new price or Free setting, choose **Apply to past charges** under that location, pick a **From** date (it starts at the first charge that still has the old price), and read the confirmation. It shows how many charges will change. Confirm to update only the price and Free setting of that location’s charges from that date. Charges with a typed total paid and manual charges keep their own amounts. Changing the date closes the confirmation, so confirm again with the new count.
-
-### Delete a charging profile
-
-1. Expand the profile in **Charging**.
-2. Choose **Delete profile** and read the confirmation.
-3. Confirm deletion, then choose **Save profiles**.
-4. Use **Cancel changes** before saving if you want to restore it.
-
-Existing charging sessions and their saved costs remain unchanged. You can delete all profiles and continue recording one-off manual charges.
-
-Charges linked to a deleted profile show a **Profile removed** icon beside their saved location. Select it to choose another profile, then save. Cancel keeps the original location and cost. Manual charges do not show this warning.
-
-Suggested network names include Zunder, Iberdrola | bp pulse, Repsol, Wenea and Atlante for Spain; Plenitude On the Road, Ewiva, Free To X and A2A E-moving for Italy; and PPC blue, incharge, EKO Charge & Go, Blink Charging, EV Loader and Electrip for Greece. IONITY and Tesla Supercharger are included too. You can always use your own name and tariff.
-
-## 8. Assign a cost to a charge
-
-While the car is charging you can change the location right away: tap the location row under the charging curve on the card.
-
-1. Open **Charging Sessions** (**All sessions** on the Overview) and find the charging session.
-2. Choose **Edit charge**.
-3. Select its charging location.
-4. For a receipt or a one-off charge, open **Receipt or manual correction**.
-5. Enter a price per kWh, measured energy, total paid or free charging as appropriate.
-6. Save the charge.
-
-You can enter a one-off payment without creating a location. Entering **Total paid** keeps the charging profile you chose and clears the free-charging selection; without a profile the charge becomes a **Manual charge (no profile)**. A total payment overrides the calculated amount. **Not priced** means a price has not been assigned; **Free charging** means zero cost. Changing a location’s tariff does not reprice charges already assigned to it.
-
-If a **Charging detected** reminder appears on the card, select a profile and assign it, open charging costs, or dismiss it until the next charge. Assigning the cost in Charging Sessions clears the reminder too. Enable **Card & appearance → Advanced → Charging records → Charging reminder** to show these reminders. **Charging costs** controls the separate cost block. Either block can stay off while the other is on; your saved sessions and costs are kept.
-
-### Test the charging-detected reminder
-
-1. Open **Card & appearance → Advanced → Charging records** and enable **Charging reminder**. Charging costs can stay off.
-2. In **Live preview**, select **Charging detected**.
-3. Enable **Allow clicks**.
-4. Choose a sample profile and select **Assign**, or try **Dismiss until next charge**.
-5. Switch to another preview state and back to reset the demo.
-
-Preview actions do not save costs, dismiss real reminders or send vehicle commands. The sample profiles and prices are demonstration values.
-
-On the real card, the reminder needs a finished charge that added at least the minimum set in **Card & appearance → Advanced → Charging records → Ask for a charging profile after at least (%)** (3 percentage points by default), without a data gap, and no location assigned. A charge that is still in progress does not ask. If you missed several charges, they are offered one at a time, oldest first, among the latest charges set in **Recent charges checked for the reminder** (10 by default). It is an on-card reminder. Assigning a location from Sessions clears it; dismissing a charge hides only that charge, for that user, and the next unanswered charge is shown.
-
-**Ignore one-off battery jumps above (%)** (default 20) protects the recorded charge: a single battery reading far above the charge so far is ignored until the next reading confirms it. A real fast jump is counted as soon as one more reading agrees.
-
-**Charge target.** Set the **Charge target** (the limit button on the Energy tile, or **Settings → Charge target**) to **None**, or a goal from **50 to 100 %** (steps of 5 up to 95, then 1 % steps). **100 %** means full: it is a valid goal, but the charger is not stopped early. A target stored by an earlier version (for example 45 or 77 %) keeps its limit and is shown as a legacy target until you choose a value from 50 to 100 %. While charging, the Energy tile shows the goal with an estimated time, for example “80 % at ~22:21”; at 100 % it shows “Full at” that time. The card itself cannot stop charging; the Charger limit can, when you connect your own charger there. For Feyree (Tuya Local) wallboxes, set **Charger type** to **Feyree (Tuya Local)** above the Stop control; Companion then finds the Start/Stop charging command and the power and status sensors itself. For a Tuya cloud integration EV charger, keep **Charger type** on **Auto (switch or lock)** (not yet tested on hardware): its on/off switch is the stop control, and the status, power (kW) and session energy sensors are used. To receive a phone alert when the target is reached, enable the charging notification and use it together with this setting in the **Alert Center**.
-
-## 9. Browse sessions and charts
-
-1. Open **Charging Sessions** (**All sessions** on the Overview).
-2. Choose **All charging profiles**, **Not set**, or an individual charging profile.
-3. Choose newest/oldest first or highest/lowest cost.
-4. Select **Grid** or **Table**.
-5. Use **Load more** to fetch the next six sessions.
-6. Change the chart period (it opens on the weekly view) and use its arrows to browse earlier dates.
-7. Hover over or touch a chart or a bar to inspect its values.
-
-Under the header, four figures follow the chart period: **Energy from charger**, **Charging cost**, **Paid price** per kWh and the **Free charging** share of energy. The boxes in the header show all-time totals. In each session card the bar spans only the battery levels the charge covered, and the pencil edits the charge.
-
-Filtering and sorting apply to the saved archive, including sessions that have not been loaded on screen. The grid shows three cards per row on wide screens, two on medium screens and one on phones.
-
-The card’s **Energy** window also shows today at a glance, the history by week, month or your own dates, daily distance and estimated consumption, charges and cost assignments. Enable **Card & appearance → Charging → “Energy” sheet on the tile**, then tap the Energy tile to open it.
-
-The **Costs** tab shows the chosen period: the total split into Electricity and Fuel, an expense chart, and the charges and refuellings below it. The **Per day** table in **History** lists each day’s distance, charging (kWh with the day’s cost), battery use and, on plug-in hybrids, fuel. Charging shows **Free** only for a charge from a profile marked free, and **Not priced** when no price is set. A tariff with a price of 0 shows 0. When some charges in the period are unpriced, the total shows a partial figure with **{n} not priced** instead of a false 0 or **Free**. On plug-in hybrids with fuel-range history, each day’s petrol use is estimated from the vehicle range and the fuel readings, and the line shows **≈** in front of the litres. An estimate that is still open is marked **Awaiting fuel reading**, and earlier estimates are adjusted automatically when a new fuel measurement arrives. Fuel that cannot be assigned to a day is shown as **Unallocated fuel** under the table, and a note says when some estimates are incomplete. Without fuel-range history, the table keeps the quantity-based daily figures (a day shows petrol use only when the fuel volume really dropped while driving). A day under 5 km shows its total kWh instead of kWh/100 km. The **How it is calculated** note explains the estimate. Below the table, **≈ x L/100 km (average)** shows the petrol used in the period you are viewing divided by all its kilometres, electric ones included. It appears when the period has more than 50 km. Tap a column header to sort by it, tap **Day** to switch newest and oldest first, and use the button under the table to switch battery use between kWh and kWh/100 km.
-
-Prices come only from the integration. A charge without a price shows **Not priced**, never 0.
-
-**Estimates are marked.** A drive that crosses midnight is split between the two days by the odometer readings; when no reading lies inside the drive, its distance is shared by elapsed time and the days show **≈**. The daily charging chart uses one energy basis: the charger side when every session shown has it, otherwise the energy added to the battery for all of them (the note under the chart says which). While some sessions are free or not priced, the charging cost total shows **—** until a real amount is known. A charge that was already running when you updated shows its session length instead of a partial charging time, and time lost while Home Assistant was restarting is not counted as charging time.
-
-In the costs dashboard, the energy total is labelled **Energy from charger**. It includes charging losses, so it is higher than the *Energy added to battery* sensor. When any charge in the period has its energy estimated from the battery level rather than measured, the total is shown with **≈** in front. A charge that loses its car connection for a while stays one session. If the car never reports again, the charge closes after 6 hours at its last known reading.
-
-### Confirm a detected refuelling (plug-in hybrids)
-
-When the fuel-volume sensor shows a refuelling, a **Refuelling detected** strip appears on the card, with a pump icon and a badge for the number waiting. Tap it, then:
-
-1. Check **Litres**. It is prefilled with the sensor estimate; change it if needed.
-2. Enter **Total paid**. The price per litre is shown while you type.
-3. Press ✓ to save.
-
-If it was not a refuelling, tap **Not a refuelling**, then tap again to confirm. The strip is a Layout section, so you can move or hide it in **Card & appearance → Layout**. Detection needs **Refuelling detection** turned on (see [Refuelling](SETTINGS.md#refuelling-plug-in-hybrid)).
-
-### Fuel history and manual entries
-
-Open the **Costs** tab in the Energy window and choose **Week**, **Month** or **Custom** at the top. The refuellings of the period are listed below the chart; tap one to open its editor. Administrators can edit litres, total paid or time, restore the sensor estimate, or delete a refuelling (**Undo** is offered after a delete). **Add refuelling** records one by hand and offers to complete a nearby detected refuelling instead.
-
-The average price is the total paid divided by the litres that have a price. Refuellings without a price stay unpriced and do not affect it. Refuellings also appear in Charging Sessions and in Car logs.
-
-Detected refuellings are estimates. The first time detection is set up, the last 12 months of saved fuel readings are scanned once; refuellings found this way have no cost until you add one. Electric-only cars show none of this. Slow sensor updates can miss or merge a short fill-up, The JSON export includes them in a `refuels` list; importing that list does not restore them yet.
-
-## 10. Open a charging curve
-
-1. In **Charging Sessions**, select the curve icon next to **Edit charge**.
-2. In the card’s **Energy → History → Charging sessions** list, choose **Curve** beside a charge.
-3. Tap, drag or hover along the graph to inspect a recorded reading.
-4. With a keyboard, focus the graph and use the arrow keys, Home or End.
-5. Check **Low** and **High** for the charging-current range.
-6. Close the popup using its X button or Escape.
-
-Curves use amps over time and fit the recorded charging interval. Tap, drag or use the arrow keys to mark a reading. Battery percentages appear below the time axis when battery readings are available. The final zero reading marks the charging stop; Low/High describe the active charging current.
-
-To display the current charge on the main card, enable **Card & appearance → Advanced → Charging records → Charging curve**. It appears while charging. Saved curves remain available from each archived charge when readings were captured or imported.
-
-The curve is a step line: each reported current is held until the next change, so nothing is drawn between readings the car never sent. Changes smaller than 0.2 A are not drawn. A stretch with no battery progress for longer than **Card & appearance → Advanced → Charging records → A stop longer than this starts a new charge (min)** is joined by a lighter grey line; hover or touch it to see that data is missing, and when it started and ended. Turn this off with **Highlight Missing Data**. While the car charges, the line continues from the last reading to the current time and battery level, so a steady current still shows progress. If the car reports nothing new, the line is refreshed every few minutes (**Card & appearance → Advanced → Charging records → Refresh the charging curve every (min)**, default 5).
-
-### Correct or delete a charge (administrators)
-
-Open the charging curve from **Charging Sessions**; the tools under the graph let you:
-
-1. **AC / DC** – change the charge type when it was recorded wrongly, for example a false DC reading at the end of an AC charge.
-2. **Remove readings** – switch it on, then drag across the graph to choose a time range. The charging-current readings in that range are removed from every curve. Battery readings are kept. This cannot be undone.
-3. **Delete charge** – removes the charge from the lists, totals, charts and export.
-
-A deleted charge is kept for 30 days under **Settings → Data management → Deleted charges**, where **Restore** brings it back. After 30 days it is removed for good, together with its receipt. The bin icon next to a session does the same as **Delete charge**. A deleted charge is not brought back by **Import older Recorder charges**.
-
-## 11. Keep and recover history
-
-1. Open **Charging Sessions** to load available older Recorder charges into Companion.
-2. If an older session is missing, open **Settings → Data management → Import older Recorder charges**.
-3. Reopen the session and check its curve.
-4. Use **Settings → Data management → Database backup** regularly.
-
-Saved sessions, prices and charging readings remain in Companion’s archive after Home Assistant Recorder purges its history. Older readings that were already deleted before import cannot be recovered. Historical sensor charts can contain gaps where neither source has readings.
-
-### Archive storage
-
-- Recent readings stay available directly; dense sensor history older than 30 days is compressed automatically in small background batches.
-- Compression keeps the original timestamps, states and units. Sessions, saved costs and captured curves have no automatic expiry.
-- Retained history still uses disk space over time. Integration diagnostics include archive size and stored-reading counts.
-- On an existing database, freed space can be reused by future records even if the file does not immediately become smaller.
-- Download a database backup before replacing or downgrading the integration. Keep Home Assistant backups too.
-- **Database backup** saves a copy to `.storage/deepal_companion.backup.sqlite` in the Home Assistant config folder. Each new backup replaces the previous file, so copy it elsewhere if you need to keep it.
-
-## 12. Set up notifications
-
-1. Open **Settings → Alert Center**.
-2. Select your phones under **Delivery**.
-3. Under **Rules**, choose **Basic**, **Recommended** or **All**, then open a category to review its alerts.
-4. Send a test and confirm it reaches the phone.
-5. Configure quiet hours and save.
-6. Follow the [notification guide](NOTIFICATIONS.md) to customise individual alerts and enable Live notifications.
-7. In **Card & appearance → Advanced → Look → Colours**, choose Red, Orange, Yellow or Green for each live notification state.
-
-## 13. Warm or cool the car before you leave
-
-Quick start: in the climate pop-up, use the slim line: pick **Cool**, **Comfort** or **Warm**, then **5**, **10** or **15** minutes, then **Start**. While it runs the line shows the countdown and **Stop**. The seat heating and ventilation buttons are in the Seats view.
-
-For more options:
-
-1. On the card, open **Preconditioning** (in **More**).
-2. Move the **Temperature** and **Duration** bars, then press **Start preconditioning**. Press **Stop preconditioning** to end it early.
-3. To start automatically, open **Preconditioning** in the Control Center (**Settings → Quick access → Schedules**), turn on **Scheduled preconditioning** (it is off by default), then choose **New schedule**. Pick **Start at** a time, or **Ready by** a time to start earlier. In a schedule, **Intelligent Climate** makes it start only when the cabin is colder or hotter than the limits you choose; otherwise that day's run is skipped and noted in Recent runs.
-4. In **Alert Center → Rules → Preconditioning messages**, choose the phones and the events you want to hear about, then press **Send test notification**.
-5. Optional: turn on **Battery protection** and choose a minimum battery level.
-
-The car allows remote climate for 15 minutes and only while it is parked and switched off. Read the [Preconditioning guide](PRECONDITIONING.md) for every option.
-
-## 14. Set the charging schedule (Charge plan)
-
-1. Tap the clock button on the **Energy** tile, or the **Charge plan** tile if you added it to the Information row.
-2. Turn on **Scheduled charging**, then choose the **Start** and **End** times. The window must be at least 30 minutes and at most 23 hours 55 minutes. Switching the plan off never needs a valid window.
-3. To charge without a cut-off, press **Until full** next to End (S05 PHEV and S05 EV alike). The field then reads **Until full / No cutoff**. On the S05 EV the plan is saved with only a start time, as in the car and the Deepal app, and the car charges from the start time until it is done.
-4. Press **Save plan**. The tile shows the plan and **Health** checks that the car agrees.
-
-On the S05 only one plan stays active. Once the car confirms the plan you saved, Companion deletes older plans that are still on. Plans that are off stay, and nothing is deleted after a change in the Deepal app or in the car.
-
-The window opens only when the car has the schedule entities from Deepal Alternative. A plan set in the Deepal app or on the car (S05 PHEV) cannot be changed here: turn it off there first.
-
-### Prepare one departure
-
-Open **Departure** from the line at the end of the **Charge plan** or **Climate** window. You can also add a **Departure** control button in **Card & appearance**.
-
-1. Choose the time you leave, with − and + or by tapping the time. It can be up to 24 hours ahead.
-2. Switch on what you want: charging, the cabin and the driver's seat heating. Tap a line to change its target, temperature or level. The seat is heated together with the cabin.
-3. Read what will happen: when charging starts, when it is ready and when the cabin starts. If there is not enough time, the window says how far it will get.
-4. Press **Prepare it**. Nothing is sent to the car before that.
-
-The car has only one charge plan, so Companion sends a temporary one and puts your normal plan back 5 minutes after the departure, or at once when you press **Cancel the departure**. If you change the plan yourself in the meantime, yours stays. If the normal plan cannot be put back, you get a message with its times, and the window offers **Put my normal plan back**. If the car still has the temporary plan on behind your normal one, Companion sends your normal plan once more, which removes it, and tells you if that did not help.
-
-Keep Home Assistant running until the normal plan is back: while it is off, the temporary plan stays in the car and repeats every day. Cancel a prepared departure before you remove or disable Companion. A departure can be prepared by everyone who may control the charge plan and the climate of the car.
-
-## 15. Read the car logs
-
-Open **Car logs** from the recent car activity on the Overview, or search for it in **Settings** (the search also finds every single setting; see [Searching the settings](SETTINGS.md#searching-the-settings)). The page opens at today and shows the day from left to right.
-
-- **The line on top** says how the car is now: secured or not, what is open, and the battery.
-- **The board** has one row for each part of the car: Unlocked, Doors, Windows, Trunk, Driving, Charging and Warnings. Hood, Climate and Refuelling appear on days when they have something. A bar shows from when to when; the number at the right is how often. A thin mark is a single moment, or a change whose other half the car did not report.
-- **Tap or slide** to a time. The card below says what happened there: which doors, how many times, the distance of a drive or the energy of a charge. With a keyboard, the arrow keys go from event to event.
-- **Every change with its time** opens the exact list, to the second.
-- **Another day:** use the arrows beside the date, or the calendar. The log keeps 30 days.
-
-The Driving row needs a car that reports its trips. The page only reads what Companion has recorded; nothing is sent to the car.
-
-## 16. Open a statistics window
-
-Tap a number tile on the card, such as **Odometer**, **Fuel**, **Inside** or **Humidity**. Choose **7 days**, **30 days** or **12 months** for the chart. The figures below show distance (today, this week, this month), fuel used and the last refuel, or the average, lowest and highest value. Touch the chart to read one point. Sensors without long-term statistics show up to 30 days.
-
-## 17. See your real range
-
-1. Tap the big range number on the card.
-2. Choose **7 days**, **30 days** or **12 months** for the chart. Plug-in hybrids also show the petrol tank level as a dashed line.
-3. Read the figures under the chart: **Efficiency** (your real range compared with the car’s figure), **Per 1% battery** (real kilometres per 1 % of battery) and **Per 100 km** (battery energy in kWh, plus petrol in litres on hybrids). Once there is enough data, bars show the real range by outside temperature.
-
-The car’s own range is only the battery level times a fixed factor, so Companion works out the real range from the kilometres you drove and the battery you used. Short trips count. Trips with the engine running, trips that end below 15 % battery and trips with charging in the middle are left out, so a few days of driving are needed before the figures settle.
-
-### Miles instead of kilometres
-
-There is nothing to switch on. Companion looks at the unit your **odometer** has in Home Assistant: with `mi`, every distance is in miles, speeds are in mph, energy and petrol use are per 100 mi, the cost is per mile, and maintenance follows the official service schedule of the United Kingdom. With `km`, nothing changes.
-
-To change the unit, open the odometer in Home Assistant, choose the gear, and set **Unit of measurement** to `mi`. That is the only one to change: the ranges, the limit of the **Low fuel** alert and the full-tank range in the settings follow the odometer, even when their own sensors still report kilometres. A sensor that already reports miles is not converted again. You can go back to `km` in the same way; nothing you saved is changed.
-
-## 18. Check that everything works
-
-Open **Health** at the top of the Control Center. It lists the vehicle sensors, the charging recorder, the database, notification devices, the last notification and charging prices, each marked OK, Warning or Error. Passing checks are folded into one **N checks passed** dropdown; failing checks and the Charge plan stay visible. A problem says what is wrong and what to do, in the Home Assistant language where a translation exists. Electric cars are not checked for fuel sensors. A pulsing red dot on the button means a warning or error. The page only reads; it never changes settings or sends a notification.
-
-In the **Alert Center**, choose **Why isn’t it sending?** on an alert to see why it is or is not being sent right now: switches, condition (each part with its current value), delay, send limit, repeat, quiet hours and devices. Tap **?** beside a line to learn what the sensor is and when it changes.
-
-The notifications button on the card shows a red number for alerts you have not opened yet. It is saved per Home Assistant user and clears when you open the list.
-
-## 19. Read the Energy and Costs window
-
-The battery tile opens one window with three tabs: **Today**, **History** and **Costs**.
-
-**Today** answers the everyday questions:
-
-1. The car now: **Battery**, **Petrol** (plug-in hybrids only), the ranges and the last charge. While charging, the finish time comes first. **≈ N days of your usual driving** compares the electric range with the distance you normally drive on the days you drive; it appears once there is enough history.
-2. **Without a price**: charges and refuellings that still need a price. Administrators can tap one of their charging profiles to price a charge, or **Enter cost** for a receipt. The card disappears when everything is priced.
-3. **This month**: the total, its electricity and fuel parts and, when every item is priced, the cost per kilometre.
-4. **Last 7 days**: the distance of each day, with a dot on days that used petrol.
-
-**History** reads from top to bottom:
-
-1. The period: **Week** and **Month** are calendar weeks and months, with arrows for earlier ones. **Custom** opens your own dates and has a **Last 30 days** button. History and Costs share this choice.
-2. The figures of the period: distance, average consumption, energy added and, on plug-in hybrids, petrol used.
-3. **Per day** and **Charging sessions**.
-4. **Battery and petrol level** (the chart) and **How it is calculated**, folded until you open them. The chart has the series switches, the Auto or 0–100 % axis, and Lowest, Highest and Latest.
-
-**Moving around zoomed charts.** Battery & Petrol History, the live and saved charging curves and the Costs daily chart use the same navigation. On a touchscreen, pinch with two fingers to zoom, drag horizontally with one finger to move, and drag vertically to scroll the page or popup; a tap still shows the reading. With a mouse, hover or click to inspect, drag with the left button while zoomed, Ctrl + scroll (⌘ + scroll on a Mac) to zoom around the pointer, and scroll normally for the surrounding popup. On a trackpad, a horizontal swipe moves a zoomed chart. With a chart focused, Shift + Left/Right Arrow pans it by a tenth of the visible span; plain arrow keys keep their existing point inspection. The Reset zoom button restores the full period.
-
-**Custom dates.** Press **Custom** (the calendar icon), then choose **From** and **To**. Both days count, so the same day twice is one day. Future dates are refused. **From** and **To** sit in one row with the check button (**Apply**) and the cross button (**Cancel**); the day count and the year are under them. Apply stays off until the range is valid. Cancel keeps the period you already had. Companion asks for new data only when you press **Apply**; editing the dates changes nothing by itself. The chosen period is saved to your Home Assistant account for this car, so it comes back when you open the window again. An old saved range that is no longer valid falls back to Week.
-
-The range uses your Home Assistant time zone and whole calendar days. A range that crosses a clock change, a month, a year or 29 February still covers exactly the days you picked. It can cover at most one year.
-
-**The same calendar in more places.** **Energy Insights** on the Control Center's Overview, the Control Center's Energy window and the card's Energy window offer **Week**, **Month** and **Custom**, with **Last 30 days** inside **Custom**. The period statistics of the All sessions page offer **Weekly**, **Monthly** and **Custom**. Each one opens the same calendar and shows the applied range with an Edit button. Every figure of that place follows the chosen days: the totals, the charts, the session list and the comparison with the previous period. Each place remembers its own choice. **Explore** in Energy Insights opens the Energy sheet on the range you chose there; closing the sheet brings the Overview's own range back.
-
-**Costs** shows the chosen period: the total with the distance and the cost per kilometre, the electricity and fuel split, the expense chart and the **Transactions** list. Every figure follows the chosen days, including the refuelling list. The columns of the chart follow the length of the period: hours of a day for one or two days, days for up to two weeks, weeks for up to about four months, and months for a longer range. Tap a column to read it, tap a charge or a refuelling to edit it, and use **Add refuelling** on a plug-in hybrid. When every recorded charge is free and there is no other money in the period, the chart is replaced by a small summary of the sessions, the energy and the cost. **Charging profiles & tariffs** opens the locations and prices in the same place.
-
-On a wide screen the cards sit side by side. The tab bar stays in place while the content scrolls.
-
-### Understand the energy and cost figures
-
-- **Energy added to battery** is what reached the battery. **Energy from charger** is what the charger delivered; it includes charging losses, so it is higher.
-- **Measured or estimated.** Energy is measured when your charging location has an energy meter (**Total energy meter** or **Session energy meter**) or when you enter a receipt (**Receipt energy**). Otherwise Companion estimates it from the battery level (**Estimated from battery**) or from the charging power (**Estimated from power**). Estimates are marked, and totals that include one carry a **≈**. They are not laboratory measurements: the battery estimate uses the battery capacity and efficiency you set.
-- **Free, paid and not priced.** A **Free charging** location costs nothing. A paid location uses its price per kWh. A charge with no price is **Not priced**: it is never treated as free or as zero, it is left out of cost totals and averages, and the total shows an unknown value until you add a price. A refuelling that is waiting for its price shows **Cost pending**.
-- **More than one currency.** Amounts in different currencies are never added together; the window says **Different currencies are not added**.
-- **Cost per kilometre** is the total of the period divided by the distance driven in that period (from the odometer). It is hidden when the total is unknown or some items are not priced.
-- **Charging time.** A session shows its elapsed time and, separately, the time Companion actually saw charging. If the car stopped reporting for a while, the session keeps a **data gap**, and the charging curve draws that stretch as **Missing car data**. The energy is still the battery level gained.
-- **History.** The charts combine Home Assistant's history with Companion's own archive. Periods before Companion was installed, or before the car reported, may have no data.
-
-## 20. Change the card in Card & appearance
-
-Open **Settings → Card & appearance**. The window has one row of tabs and a **Live preview** beside them on a wide screen (on a phone the preview is its own tab):
-
-| Tab | What it holds |
+| I want to… | Go to |
 |---|---|
-| **Layout** | Sections, their order and their switches, what is shown on the image, the top-right buttons, information tiles and **Map and trips** |
-| **Appearance** | Style, car image or Car View, background, zoom, spacing and messages |
-| **Controls** | The control buttons, their order, size, labels and action confirmations |
-| **Charging** | Charging on the card, the Energy tile and refuelling on plug-in hybrids |
-| **Vehicle** | The vehicle name, type and fuel tank capacity |
-| **Advanced** | App, vehicle and sensors, look, colours and the charging-record settings |
+| Know what is where | [The card and the Control Center](#the-card-and-the-control-center) |
+| Put the card on my dashboard | [Add the card to a dashboard](#add-the-card-to-a-dashboard) |
+| Understand what the card shows | [Read the card](#read-the-card) |
+| Lock, unlock, open the windows or the trunk | [Lock, windows and trunk](#lock-windows-and-trunk) |
+| Turn on the climate, the seats or the steering wheel | [Climate](#turn-the-climate-on-or-off), [Seats](#heat-or-ventilate-the-seats) |
+| Find the car in a car park | [Find the car](#find-the-car) |
+| Get newer data from the car | [Refresh the data](#refresh-the-data) |
+| See tyre pressures and warnings | [Tyres and warnings](#check-the-tyres-and-the-warnings) |
+| Know my real range | [Real range](#see-your-real-range) |
+| Charge up to 80 % | [Charge target](#choose-how-full-the-battery-gets) and [Charger limit](#let-companion-stop-your-charger) |
+| Charge at night only | [Charge plan](#charge-only-at-certain-hours) |
+| Have the car charged and warm when I leave | [Prepare one departure](#prepare-one-departure) |
+| Set the price of electricity | [Charging places and prices](#set-the-price-of-a-charging-place) |
+| Give a price to a charge, or type a receipt | [Price a charge](#give-a-charge-its-price) |
+| See what I spent this month | [Energy and costs](#see-what-you-used-and-what-you-paid) |
+| Record a refuelling | [Refuelling](#record-a-refuelling-plug-in-hybrids) |
+| Warm or cool the cabin now, or every morning | [Now](#warm-or-cool-the-cabin-now), [Every morning](#warm-or-cool-the-cabin-on-a-schedule) |
+| Get a message on my phone | [Phone alerts](#get-alerts-on-your-phone) |
+| Follow the charge on my lock screen | [Live notifications](#follow-the-charge-on-your-lock-screen) |
+| Not be woken up at night | [Quiet hours](#keep-the-night-quiet) |
+| See where the car is and where it went | [Map](#see-the-car-on-the-map), [Trips](#see-your-trips) |
+| Know when a door was opened | [Car logs](#see-what-happened-to-the-car) |
+| Not forget the service | [Maintenance](#keep-track-of-the-service) |
+| Change how the card looks | [Make the card yours](#make-the-card-yours) |
+| Make a backup | [Your data](#make-a-backup) |
+| Fix something | [When something does not work](#when-something-does-not-work) |
 
-The **Card profile** selector at the top chooses which profile you are editing. Changes are saved to that profile and appear on every card that uses it. The preview uses live data and simulated states, so you can try a charging-detected reminder or a locked car without touching the vehicle.
+---
 
-## 21. See the car on the map
+# Getting started
 
-**Where:** **Card & appearance → Layout → Map and trips**, and then on the card itself in the display mode you choose.
+## The card and the Control Center
 
-**What it does:** shows the car on Home Assistant's own map, using one `device_tracker`. Home, Work and your own zones come from Home Assistant. There is no address lookup and no outside service.
+Companion has two places, and they share your settings.
 
-**How to use it:** turn on **Enable Map and trips**, leave **Location entity** empty to let Companion find the vehicle's own tracker (or choose a tracker yourself), then pick a display mode:
+<p align="center"><img src="images/guide/vehicle.webp" alt="The vehicle card" width="240"> <img src="images/guide/overview.webp" alt="Control Center, Overview" width="240"> <img src="images/guide/settings.webp" alt="Control Center, Settings" width="240"></p>
 
-- **Embedded** — a compact map inside the card.
-- **Expandable** — a location strip that opens the map.
-- **Popup** — one read-only button that opens the location window.
-- **Hero map** — a button on the vehicle image that switches it between the car and the map.
-- **Trips** — a strip with the place, how long the car is there, and today's trips and kilometres. It opens **Map and trips**. It also works for a car without a position.
+- **The card** (left) is what you use every day: it shows the car and has its buttons. You put it on a dashboard. There is also a full-screen page with just the card, **Deepal Card**.
+- **The Control Center** (middle and right) is the **Deepal Companion** page in the Home Assistant sidebar. It has three pages, at the bottom of a phone screen:
 
-**Map and trips:** **Now** shows the car, directions to it in your phone's maps app, and the last trip. **Trips** shows one day at a time; use the arrows, or tap the date for the calendar and choose a first and a last day (up to 366 days; choose the same day twice for one day). The optional **Trips** control button opens the trips directly, also when Map and trips is off; switch it on in **Card & appearance → Layout → Control buttons**. Tap a trip for its distance, duration, average speed, battery and petrol. A car that does not report its position shows a week with a bar for each day instead of a map. A dash means the car did not report the value. "Before" and "about" mark times that are not exact.
+| Page | What you do there |
+|---|---|
+| **Overview** | See costs, energy, the next service, upcoming schedules, charges, alerts and recent car activity. Tap a widget to open it. |
+| **Settings** | Everything you set up: **Card & appearance**, **Map & Trips**, **Charger setup**, **Charging profiles & tariffs**, **Alert Center**, **Automation protection**, **Comfort defaults**, **Maintenance setup**, **Data management** and **Health**. **Quick access** at the top opens the most used ones. |
+| **Health** | Check that everything works, and why something does not. |
 
-**Lines on the map:** an administrator can turn on **Save trip lines** under the list of trips. Companion then keeps where the car drives for 90 days, only in this Home Assistant. **Delete saved lines** removes them all; the trips stay. The switch appears only for a car that has its own position entity.
+**Cannot find a setting?** Type a word in **Settings → Search settings**. It finds every single setting, also by similar words, and opens the right window at the right place.
 
-**Prerequisites:** a tracker that reports GPS coordinates, and the zones you want to see. **Trips** needs only the odometer. Phone and person trackers are never chosen automatically.
+**Who can change what.** Everyone in your home can read the pages and use the card. Settings, prices, the charge target, the charge plan, alerts and maintenance need a Home Assistant **administrator**. A person who is not an administrator does not see the gear on the card.
 
-**Limits:** the map is read-only and sends nothing to the car. The car is a small top view that points where it was heading. With no usable reading it is shown at Home with a red exclamation mark (turn **Hide when the location is unavailable** on to hide the map instead). There is no street address, and street-level accuracy depends on the tracker. Full detail: [Map and trips](VEHICLE_LOCATION.md).
+## Add the card to a dashboard
 
-## 22. Charge target, Charger limit and Charge plan
+**Where:** Control Center → **Settings → Card & appearance**
 
-These three are different controls. Use the one that answers your question:
+1. Choose the card profile you want to use.
+2. Press **Add to dashboard** (it is also at the bottom of **Settings**).
+3. Choose the dashboard and the view, and confirm.
 
-1. **Charge target** — *how full do I want the battery?* Open **Quick access → Charge target** in Settings, or the Charge target control on the card. Choose **None**, or 50–100 % (steps of 5 up to 95, then 1 % steps). **100 %** means full. A stored 45 or 77 % from an older version keeps working and is labelled as a legacy target until you save a new value.
-2. **Charger limit** — *should Companion stop my charger at that level?* Open **Settings → Charger setup → Charger limit**. Follow the three steps: pick your charger, check how charging stops, then start with **Dry run** to watch what it would do, then turn the real control on. It acts only when the car is plugged in and charging and the battery has stayed at or above the target for about 45 seconds.
-3. **Charge plan** — *when may the car charge?* Open the **Charge plan** tile, the Energy tile or **Quick access → Charge plan**. Set a start time and an end time (30 to 1435 minutes later), or **Until full** on the plug-in hybrid and on the S05 EV with a start-only plan. Until full needs only a start time and no end time. A plan saved in the app can always be switched off.
+You can also do it from the dashboard: **Edit → Add card → Deepal Companion**, then choose the vehicle and the profile.
 
-All three need Home Assistant administrator rights to change, and everyone can read the result. The settings reference lists every option and default: [Settings reference](SETTINGS.md).
+**You will see** the card on that dashboard. If it was open in another tab, reload that page.
 
-## 23. Track maintenance
+**If it does not work**
 
-Maintenance reminds you when services are due. It is an aid and does not replace the manufacturer's official service requirements or your workshop's advice.
+- *The dashboard is not in the list, or cannot be changed:* dashboards written in YAML and automatic dashboards cannot be edited by Companion. Use the visual editor of another dashboard, or add `type: custom:deepal-companion-card` yourself.
+- *The card says that it does not exist:* reload the page. In the phone app use **Settings → Companion app → Debugging → Reset frontend cache**.
 
-1. **Set it up once.** Open **Settings → Maintenance setup** (administrators) and enter the purchase or delivery date and the mileage at delivery, then either **New vehicle, no previous service** or the date and mileage of your last service. Choose the **Drive** (two-wheel or four-wheel) in the vehicle settings, because the front gear oil applies only to four-wheel drive. On a plug-in hybrid you can also choose **Driving conditions**.
-2. **Read it.** The Overview's Maintenance widget and the card's Maintenance window show the **Next service**, its status, one ring for the **remaining days** and one for the **remaining kilometres**, and when each is due. Below it the **Service timeline** groups items that fall due together. Every group starts closed, on the Maintenance page and in the card's window; a tap opens it.
-3. **Record a service.** Choose **Record Service**, tick the items that were done, enter the date and mileage (for a past service, the mileage of that day) and, if you like, a cost and notes. Recorded services restart the deadlines of the items they cover. You can edit or delete a record later.
-4. **Adjust intervals.** The schedule comes from the official Deepal S05 manual and applies to the electric car and the plug-in hybrid; petrol-engine items appear only on a plug-in hybrid. You can switch items off or on and set your own **Custom mileage interval (km)** or **Custom time interval (months)**.
-5. **Reminders.** Companion tells you when an item becomes due soon, on the phones you choose in the maintenance **Reminders**. If none is chosen, the phones of your enabled notifications are used.
+**Only the card, full screen.** Open `/deepal-companion-card` in Home Assistant. To have it in the sidebar, an administrator turns on **Show “Deepal Card” in the sidebar** under **Card & appearance → Advanced → App**, then reloads the page.
 
-Only an administrator can change maintenance; everyone can read it.
+## Read the card
 
-## Saved settings and updates
+From top to bottom:
 
-Your card profiles, notification preferences, charging locations and saved sessions are stored in Home Assistant and retained during updates. The dashboard remembers the selected card profile in your browser for your Home Assistant account. The Energy window remembers its period (Weekly, Monthly or a custom range) in your Home Assistant account, for each car and for each place: the Energy tab, the Costs tab, Energy Insights, the Energy history of the Control Center and the All sessions statistics each come back with their own choice. After changing Notifications, choose **Save Changes** and wait for the confirmation before leaving.
+| Part | What it tells you | What a tap does |
+|---|---|---|
+| Big number on the picture | The total range | Opens your [real range](#see-your-real-range) |
+| Top-right buttons | Notifications (the red number is what you have not read), view, diagnostics, refresh | Opens each one |
+| Lock line | **Locked**, **Unlocked** or **In use**, and since when. The line below says what is open | Opens the lock window |
+| Gear at the bottom right of the picture | Administrators only | Opens the Control Center |
+| Control buttons | The state of each part. The small arrow below shows the rest of the buttons | Sends the command, or opens a window |
+| **Temperature** tile | The temperature in the cabin | Opens Climate |
+| **Energy** tile | Battery, petrol, ranges, and time left while charging | Opens [Energy](#see-what-you-used-and-what-you-paid) |
+| Information strip | Your own choice of figures. Swipe sideways when they do not all fit | Opens the statistics of that figure |
+
+**How old is the data?** The small badge on the refresh button says it: now, 3m, 1h. It turns yellow after 2 hours and red after 4 hours. A parked car sleeps and reports rarely, so an old reading is normal.
+
+**What the lock line means**
+
+- **Locked at 21:14**: the car reported that change.
+- **Locked after 21:14**: the car was driven after its last report, and it was locked some time after that. The exact minute is not known.
+- **In use**: the car is on. The card makes no claim about the lock, because the car can lock itself while you drive.
+
+**The light under the car** (Car View) has your theme colour when the car is locked and is orange when it is unlocked.
+
+Dates, times, numbers and units follow your own Home Assistant profile (**your name → General**).
+
+---
+
+# Using the car
+
+## Before you press a button
+
+- Every command goes to the real car. The buttons that move or open something ask first: **Cancel** or **Confirm**. The question goes away by itself if you do not answer.
+- While the car has not answered, the button shows a moving ring. It becomes normal again when the car **reports** the change, not when the command was sent.
+- Commands need a car with mobile signal. A sleeping car needs some seconds more.
+
+You choose which buttons ask under **Card & appearance → Controls → Button behaviour → Ask for confirmation**.
+
+## Lock, windows and trunk
+
+<p align="center"><img src="images/guide/confirm.webp" alt="The question before a command" width="240"></p>
+
+**Where:** the first buttons of the card
+
+1. Press **Lock**, **Windows** or **Trunk**.
+2. Read the question, for example **Unlock the vehicle?**
+3. Press **Confirm**.
+
+**You will see** the ring turn around the button, then the new state: **Locked**, **Closed**, **Open**. The car in the picture changes too.
+
+**If it does not work**
+
+- *The button is grey and says unavailable:* the car does not report this part right now. Check the [connection](#the-card-says-offline-or-shows-no-data).
+- *The ring stops and nothing changed:* the car did not confirm. Press refresh once and look at the state before you try again.
+- *A window or door shows open but it is closed:* the last report is old. Press refresh.
+
+## Turn the climate on or off
+
+<p align="center"><img src="images/guide/climate.webp" alt="The climate window" width="240"> <img src="images/guide/seats.webp" alt="The seats window" width="240"></p>
+
+**Where:** tap the **Temperature** tile
+
+1. Drag the point: right is warmer, up is more minutes. **−** and **+** change each value step by step. Nothing is sent yet.
+2. Press **Start** and confirm, or hold the button if you have switched the question off.
+3. While it runs, drag the point sideways for another temperature. **Stop** ends it at once.
+
+**You will see** the state on the car's screen in the picture change to on, and moving air in the tile.
+
+**Good to know**
+
+- The car switches remote climate off by itself after **15 minutes**. Companion cannot make it longer.
+- A start from this window is a [preconditioning](#warm-or-cool-the-cabin-now), which also checks that the car really did it.
+- **−** and **+** on the Climate tile are different: while the climate is off they turn it on. The card asks first.
+
+**If it does not work:** the car accepts remote climate only when it is **parked and switched off**.
+
+## Heat or ventilate the seats
+
+**Where:** tap the **Temperature** tile, then **Seats** at the top
+
+1. Tap the red symbol of a seat for heating or the blue one for ventilation. Each tap goes to the next level; after the last level it goes off.
+2. Tap the steering wheel to heat it.
+
+**You will see** the small bars under the symbol: one, two or three for the level. A car without one of these functions does not show its symbol.
+
+## Find the car
+
+**Where:** the small arrow under the main buttons shows the rest
+
+- **Flash**: the lights flash.
+- **Sound signal**: the horn sounds.
+- **Locate**: lights and horn together.
+
+To see the place on a map, use [Map & Trips](#see-the-car-on-the-map).
+
+## Refresh the data
+
+**Where:** the round arrow at the top right of the picture
+
+Press it **once** and wait up to half a minute. The badge goes back to **now** when the car has answered.
+
+**If nothing changes:** the car is asleep or has no signal, for example in an underground garage. Pressing again and again does not help and can make Deepal refuse commands for a while.
+
+## Check the tyres and the warnings
+
+<p align="center"><img src="images/guide/warnings.webp" alt="The diagnostics window with one warning" width="240"></p>
+
+- **Tyres** (button on the card): the four pressures. A yellow or red wheel is outside its limits.
+- **Diagnostics** (top-right button): every warning light the car reports. Problems are on top, the rest is folded under **OK**.
+
+**Change the unit or the limits:** **Card & appearance → Vehicle**. Choose bar, kPa or psi, and whether the car, your own limits, or both decide.
+
+Every warning the car reports is always checked. A warning goes away when the car stops reporting it.
+
+## See the car from above
+
+Press the **view** button at the top right of the picture. A parked car stands in a parking bay; a car that is on stands on a road, by day or by night. Doors, windows, trunk and lights follow the real car. The choice stays on this device. The view that opens first is set in **Card & appearance → Appearance → Car image and Car View → View (Car View)**.
+
+## See the history of a figure
+
+<p align="center"><img src="images/guide/odometer.webp" alt="Statistics of the odometer" width="240"> <img src="images/guide/range.webp" alt="The range window" width="240"></p>
+
+1. Tap a figure in the information strip, for example **Odometer** or **Humidity**.
+2. Choose **7 days**, **30 days** or **12 months**.
+3. Touch the chart to read one moment.
+
+**If the chart is empty:** Home Assistant has no recorded readings for that sensor yet. It fills up from now on.
+
+## See your real range
+
+1. Tap the big range number on the picture.
+2. Choose **7 days**, **30 days** or **12 months**.
+
+**You will see** how far you really go on a full battery, and below it:
+
+- **Efficiency**: your real range compared with what the car says. 90 % means that you drive 90 km for every 100 the car promises.
+- **Per 1% battery**: the kilometres you drive with one percent.
+- **Per 100 km**: the energy you use, and the petrol on a plug-in hybrid.
+
+**If there are no figures yet:** drive for a few days. Companion leaves out trips with the engine running, trips with a charge in the middle and trips that end under 15 % battery, because they would give a wrong result.
+
+---
+
+# Charging
+
+Three settings sound alike but do different things. Choose the one that answers your question:
+
+| Question | Use |
+|---|---|
+| How full do I want the battery? | [Charge target](#choose-how-full-the-battery-gets) |
+| Should my charger stop by itself at that level? | [Charger limit](#let-companion-stop-your-charger) |
+| At what hours may the car charge? | [Charge plan](#charge-only-at-certain-hours) |
+
+And for one morning only: [Prepare one departure](#prepare-one-departure).
+
+## Choose how full the battery gets
+
+<p align="center"><img src="images/guide/charge.webp" alt="The Charge target window" width="240"></p>
+
+**Where:** Control Center → **Settings → Quick access → Charge target**, or the limit button on the card's **Energy** tile
+
+1. Move the slider, or press **70%**, **80%**, **90%** or **100%**. **None** means no target.
+2. Press **Save**.
+
+**You will see** the goal on the Energy tile. While the car charges, the tile also shows about when it gets there, for example "80 % at ~22:21".
+
+**Important:** the target alone **does not stop** the charge, and it does not change the limit that is set in the car. It is the number that the card shows, that the alert uses and that the Charger limit obeys. To really stop the charge, set up the [Charger limit](#let-companion-stop-your-charger).
+
+**If it does not work:** if **Save** stays grey, nothing changed, or you are not an administrator.
+
+## Let Companion stop your charger
+
+<p align="center"><img src="images/guide/charger-setup.webp" alt="The Charger Setup window" width="240"></p>
+
+**You need** a home charger (or a smart plug that is made for the current of your charger) that is already in Home Assistant and that can be switched off from there.
+
+**Where:** Control Center → **Settings → Charger setup**
+
+1. Under **The charger** press **Change** and choose your charger.
+2. Under **How does charging stop?** check what Companion will do, for example "When the switch turns off".
+3. Under **Mode** choose **Dry run** first. Companion then only tells you when it *would* stop.
+4. Charge once and look at the result. If it was right, change **Mode** to **Live**.
+5. Optional: under **Power and energy** choose the power and energy sensors of the charger.
+
+**You will see** "Waiting for 80%" at the top. When the battery gets there, the card says "Stopped at 80%".
+
+**What it does exactly**
+
+- It stops when the battery has been at the target, or above it, for about 45 seconds. The car reports only now and then, so the battery can end 1 or 2 % higher.
+- It stops once for each time you plug in, and tries up to three times if the charger does not answer.
+- It does nothing when the target is **None** or **100%**.
+
+**I want to charge more today:** press **Charge anyway** on the card. The limit rests until you plug in again. Starting the charger yourself does the same.
+
+**If it does not work**
+
+- *My charger is not in the list:* it has no switch or lock in Home Assistant. Check the charger's own integration first.
+- *It never stops:* look at **Mode**. In **Dry run** and **Off** nothing is stopped.
+- *The charger shows unavailable:* Companion cannot reach it. Repair the charger's integration; the limit works again by itself.
+- *It is a Feyree charger with Tuya Local:* set **Charger type** to **Feyree (Tuya Local)**. For other Tuya chargers keep **Auto (switch or lock)**.
+
+Every option: [Settings, Charger limit](SETTINGS.md).
+
+## Charge only at certain hours
+
+<p align="center"><img src="images/guide/plan.webp" alt="The Charge Plan window" width="240"></p>
+
+The plan is kept in the car, so it works with every charger.
+
+**Where:** the clock button on the card's **Energy** tile, or **Settings → Quick access → Charge plan**
+
+1. Turn on **Scheduled charging**.
+2. Set **Start** and **End**.
+3. To charge from the start time until the battery is full, turn on **Until full** instead of an end time.
+4. Press **Save**.
+
+**You will see** the hours lit on the ring, and under **The car's plan** the word **Verified** when the car has the same hours. This can take a few minutes.
+
+**To stop using it:** turn off **Scheduled charging** and press **Save**.
+
+**If it does not work**
+
+- *Save is grey:* the plan must be at least 30 minutes long and at most 23 hours and 55 minutes. The window says why.
+- *The plan was set in the Deepal app or in the car:* turn it off there first. The car does not let Companion change that plan.
+- *The car shows other hours:* open **Health** and look at **Charge Plan**. It says what the car has and what Companion sent.
+- *The car charges at once although a plan is on:* look at the car's screen, and check that the charger itself has no timer. Two timers work against each other.
+- *There is no Charge plan at all:* Deepal Alternative does not give one for this car.
+
+The S05 keeps one active plan. When the car confirms yours, Companion removes older plans that are still on.
+
+## Prepare one departure
+
+<p align="center"><img src="images/guide/departure.webp" alt="The Departure window" width="240"></p>
+
+You say when you leave. Companion works out when to charge and when to warm or cool the cabin. This is for **one** departure, up to 24 hours ahead. For every morning, use a [schedule](#warm-or-cool-the-cabin-on-a-schedule).
+
+**Where:** tap the **Temperature** tile and then **Departure**, or use the line at the end of the Charge Plan window. You can also give it its own button: **Card & appearance → Layout → Control buttons → Departure**.
+
+1. Set the time with **−** and **+**, or tap the time and type it.
+2. Switch on what you want: charging, the cabin, the driver seat.
+3. Tap a line to change its battery level, temperature or heat.
+4. Read the bar: it shows when charging starts, when it is ready and when the cabin starts.
+5. Press **Prepare it**. Nothing is sent to the car before that.
+
+**You will see** the prepared departure, with a button **Cancel the departure**. It asks before it cancels.
+
+**Good to know**
+
+- Plug the cable in. Companion cannot do that for you.
+- If there is not enough time, the window says how far the battery will get.
+- The car has only one charge plan. Companion borrows it, and puts your normal plan back 5 minutes after you leave, or at once when you cancel.
+- Keep Home Assistant running until then. While it is off, the temporary plan stays in the car and repeats every day.
+- Cancel a prepared departure before you remove or switch off Companion.
+- The time is always the time zone of Home Assistant, not of your phone.
+
+**If it does not work**
+
+- *Your normal plan did not come back:* you get a message with its hours, and the window has a button **Put my normal plan back**.
+- *The cabin did not start:* the car must be parked and switched off. See [Preconditioning does not start](#preconditioning-does-not-start-or-stops).
+
+---
+
+# Prices and costs
+
+## Set the price of a charging place
+
+<p align="center"><img src="images/guide/tariffs.webp" alt="The list of charging places" width="240"> <img src="images/guide/place.webp" alt="A charging place opened" width="240"></p>
+
+A charging place (a **charging profile**) is where you charge and what it costs: Home, Work, a public network. Do this first, because all costs come from here.
+
+**Where:** Control Center → **Settings → Charging profiles & tariffs**
+
+1. Tap a place, or press **Add location**.
+2. Type the **Name**. While you type, known networks are suggested. A suggestion fills in the name only, never a price.
+3. Type the price for one kWh, or turn on **Free charging**.
+4. Choose the **Energy source**:
+
+| Choose | When |
+|---|---|
+| **Battery estimate** | You have no meter. Companion works it out from the battery level |
+| **Total energy meter** | Your charger has a counter that only goes up. This is the best choice |
+| **Session energy meter** | Your charger counts each charge from zero |
+| **Charger power** | Your charger reports only how strong it charges now |
+
+5. For the last three, choose the sensor of the charger below. Do not choose a counter that starts from zero every day.
+6. Press **Save profiles**.
+
+**You will see** the price beside the name of the place.
+
+**Good to know**
+
+- **Suggest for new charges**: this place is already chosen when the card asks where a new charge was. Only one place can have it.
+- **Battery estimate efficiency (%)**: some energy is lost as heat while charging. 90 means that 90 of every 100 kWh you pay reach the battery. After three charges with a receipt of at least 5 kWh, Companion shows the number that your receipts give, with a button such as **Use 84%**.
+- Drag a place by its dots to change the order. You can have up to 12.
+
+### The price changed
+
+1. Open the place, type the new price and press **Save profiles**.
+2. Charges that are already done **keep their old price**.
+3. If older charges must change too, press **Apply to past charges**, choose the **From** date, read how many will change, and confirm.
+
+Charges where you typed the amount yourself never change.
+
+### Delete a place
+
+Open it, press **Delete charging profile**, then **Save profiles**. Old charges keep their cost and show that the profile was removed.
+
+## Give a charge its price
+
+<p align="center"><img src="images/guide/card-reminder.webp" alt="The question on the card after a charge" width="240"> <img src="images/guide/sessions.webp" alt="Charging Sessions" width="240"> <img src="images/guide/price.webp" alt="Editing one charge" width="240"></p>
+
+**The quick way:** after a charge without a place, the card asks **Charging detected**. Choose the place and press **Assign**.
+
+**For any charge:**
+
+1. Open **Charging Sessions**: Control Center → **Overview → All sessions**.
+2. Find the charge and press the pencil, **Edit charge**.
+3. Choose the **Charging profile**.
+4. Press **Save changes**.
+
+**I have a receipt, or I paid another amount**
+
+1. In the same window open **Receipt or manual correction**.
+2. Type **Total paid**. If the receipt says how many kWh you took, type them in **Receipt energy (kWh)** too.
+3. Press **Save changes**.
+
+**You will see** the amount on the charge, and in the totals of that period.
+
+**Good to know**
+
+- **Total paid** wins over the price per kWh, and the charge keeps its place.
+- A charge without a place can still have an amount. It is then called **Manual charge (no profile)**.
+- **Not priced** and **Free charging** are different. **Not priced** means that Companion does not know the cost. It is never counted as zero.
+- While the car is charging, tap the row with the place under the charging curve on the card to choose the place at once.
+
+**If the card does not ask after a charge:** turn on **Card & appearance → Advanced → Charging records → Charging reminder**. It asks only when the charge has finished and gave at least 3 % (you can change this number there), and only for the last 10 charges.
+
+## See what you used and what you paid
+
+<p align="center"><img src="images/guide/energy.webp" alt="The Energy window on the card" width="240"> <img src="images/guide/energy-more.webp" alt="The Energy window of the Control Center" width="240"></p>
+
+**Where:** the **Energy** tile on the card, or **Energy Insights** on the Overview
+
+| I want to see | Open |
+|---|---|
+| How the car is now, what this month cost, the last 7 days | **Today** |
+| Kilometres, kWh and petrol of every day | **History → Per day** |
+| The money: electricity, petrol, every payment | **Costs** |
+
+1. Choose **Week**, **Month** or **Custom**.
+2. Use the arrows to go back in time.
+3. For your own dates press **Custom**, choose **From** and **To**, and press the check mark. **Last 30 days** is there too. The longest period is one year.
+4. Tap a column of the chart to read it.
+
+**You will see** the total, how much of it was electricity and petrol, and the cost for each kilometre.
+
+**If a figure is missing or looks strange**
+
+- *A total says "not priced":* a charge or a refuelling has no price. Open **Today → Without a price** and give it one.
+- *There is no cost per kilometre:* it appears only when everything in the period has a price.
+- *There is **≈** in front:* it is an estimate, not a measurement. See [How the figures are worked out](#how-the-figures-are-worked-out).
+
+**If the Energy tile opens nothing:** turn on **Card & appearance → Charging → “Energy” sheet on the tile**.
+
+## Look at a charge more closely
+
+<p align="center"><img src="images/guide/curve.webp" alt="A charging curve" width="240"> <img src="images/guide/battery-history.webp" alt="Battery history" width="240"></p>
+
+**See the charging curve**
+
+1. Open **Charging Sessions**.
+2. Press the curve button of the charge, **View charging curve**.
+3. Touch the curve to read the current and the battery at that moment.
+
+**Zoom a chart:** use two fingers on a phone, or Ctrl and the mouse wheel. Then drag sideways to move. The round arrow above the chart goes back to the whole picture.
+
+**Correct a charge** (administrators, under the curve)
+
+- **AC / DC**: when the type was recorded wrongly.
+- **Remove readings**: switch it on, then drag over the part that is wrong. **This cannot be undone.**
+- **Delete charge**: removes the charge from lists and totals. You can bring it back for 30 days, see [Your data](#bring-back-a-deleted-charge).
+
+**Battery history** shows the battery level of weeks and months, with charging and driving below it. Find it with **Settings → Search settings**.
+
+## Record a refuelling (plug-in hybrids)
+
+<p align="center"><img src="images/guide/fuel.webp" alt="Fuel and Refuelling" width="240"></p>
+
+**When the car noticed it:** the card shows **Refuelling detected**.
+
+1. Tap it.
+2. Check the litres. They come from the car's sensor, so they are an estimate.
+3. Type **Total paid**.
+4. Press the check mark.
+
+If it was not a refuelling, tap **Not a refuelling** and then tap again to confirm.
+
+**By hand:** open **Energy → Costs** on the card, or **Fuel & Refuelling** in the Control Center, and press **Add refuelling**.
+
+**To correct one:** tap it in the list. An administrator can change the litres, the amount and the time, or delete it.
+
+**If a refuelling was not noticed:** the car reports the fuel slowly, and less than 5 litres is not recognised. Add it by hand. Also check that **Card & appearance → Advanced → Vehicle and sensors → Refuelling detection** is on, see [Refuelling](SETTINGS.md#refuelling-plug-in-hybrid).
+
+---
+
+# Climate before you leave
+
+## Warm or cool the cabin now
+
+<p align="center"><img src="images/guide/schedules.webp" alt="The Preconditioning window" width="240"></p>
+
+**Where:** **Preconditioning** on the card, or **Settings → Quick access → Schedules**
+
+1. Choose the temperature on the ring, or press **Cool 18°**, **Comfort 21°** or **Warm 24°**.
+2. Choose the **Duration**: 5, 10 or 15 minutes.
+3. Press **Start preconditioning**.
+
+**You will see** first that the command was sent, and then that it runs, when the car has confirmed it. To end it early press **Stop preconditioning**.
+
+**Good to know:** the car allows 15 minutes and only while it is **parked and switched off**. It then switches off by itself.
+
+## Warm or cool the cabin on a schedule
+
+<p align="center"><img src="images/guide/schedule.webp" alt="Editing a schedule" width="240"> <img src="images/guide/comfort.webp" alt="Comfort defaults" width="240"></p>
+
+**Where:** Control Center → **Settings → Quick access → Schedules**
+
+1. Turn on **Scheduled preconditioning**. It is off at first, and no schedule runs while it is off.
+2. Press **New schedule**.
+3. Choose **Ready by** (the cabin is ready at this time) or **Start at** (the climate starts at this time).
+4. Set the time and tap the days.
+5. Open **Temperature**, **Duration** and **Seats & steering wheel** if you want to change them.
+6. Press **Save**.
+
+**You will see** the schedule with its next run, and the same on the Overview under **Upcoming**.
+
+**Useful choices**
+
+- **Only when needed**: starts only when the cabin is colder or hotter than the limits you set. On a mild day nothing happens, and **Recent runs** says that it was skipped.
+- **Repeat → Once**: runs on one date only.
+- **Schedule enabled**: turn it off for the holidays without deleting it.
+- **Comfort defaults** (in **Settings**): the temperature and duration that every *new* schedule starts with.
+
+You can have up to 20 schedules.
+
+## Protect the battery
+
+<p align="center"><img src="images/guide/protection.webp" alt="Automation Protection" width="240"></p>
+
+**Where:** Control Center → **Settings → Automation protection**
+
+1. Turn on **Battery protection**.
+2. Set the lowest level with the slider, from 10 to 50 %.
+3. Choose what it does: do not start below this level, stop at this level, and whether it also counts while charging.
+4. Press **Apply**.
+
+**You will see** under the ring whether a start is allowed now.
+
+Every option is in the [Preconditioning guide](PRECONDITIONING.md).
+
+---
+
+# Phone alerts
+
+## Get alerts on your phone
+
+<p align="center"><img src="images/guide/alerts.webp" alt="Alert Center" width="240"> <img src="images/guide/live.webp" alt="The alert rules" width="240"></p>
+
+**You need** the Home Assistant app on the phone, signed in to this Home Assistant and allowed to send notifications.
+
+**Where:** Control Center → **Settings → Alert Center**
+
+1. The first time, press **Use recommended**. It turns on three alerts: charging complete, car left unlocked, critical warnings.
+2. Open **Delivery**, press **Add a phone** and choose your phone.
+3. Press **Save**.
+4. Under **Test** press **Send**, and look at the phone.
+
+**You will see** the test message on the phone. The word **Sent** in the list means that Home Assistant accepted the message. It does not prove that the phone showed it.
+
+**Choose which alerts you want**
+
+1. Open **Rules**.
+2. Press **Basic**, **Recommended** or **All**, or open a group and switch single alerts on or off.
+3. Tap an alert to change it: how long to wait, how often to repeat, **Only when I am away**, **Only while parked**, the text, the icon and the buttons.
+4. Press **Save rule**.
+
+**Make your own alert:** **Rules → Custom alerts → New custom alert**. Choose the conditions, write the text and save.
+
+**If no alert comes**
+
+1. **Notifications** must be on, at the top of **Overview** in the Alert Center.
+2. Open the alert and press **Why isn’t it sending?** It lists every condition and shows which one is not met.
+3. Send a test. If the test does not arrive either, check the notification permission of the Home Assistant app on the phone.
+4. New phone? Remove the old one under **Delivery** and add the new one.
+
+All alerts and their options: [Notifications](NOTIFICATIONS.md).
+
+## Follow the charge on your lock screen
+
+**Where:** **Alert Center → Rules → Live notifications**
+
+1. Turn on **Live charging**, **Live climate** or **Left open or unlocked**.
+2. Save, if the window asks you to.
+
+**You will see** one message that updates itself while the car charges, with the battery level and the time left, until your charge target when you have set one.
+
+**You need** an iPhone with iOS 17.2 or newer, or Android 16 or newer, with this function allowed in the Home Assistant app. Details: [Live notifications](NOTIFICATIONS.md#live-notifications-on-the-lock-screen).
+
+## Keep the night quiet
+
+<p align="center"><img src="images/guide/quiet.webp" alt="Quiet hours" width="240"></p>
+
+**Where:** **Alert Center → Quiet**
+
+1. Turn on **Quiet hours**.
+2. Set **From** and **To**. The hours can pass midnight.
+3. Choose **Silent** (the message comes without sound) or **No notification**.
+4. Press **Save**.
+
+Critical alerts always get through.
+
+---
+
+# Where the car is and what it did
+
+## See the car on the map
+
+**Where to turn it on:** Control Center → **Settings → Map & Trips** (administrators)
+
+1. Turn on **Enable Map & Trips**.
+2. Leave **Vehicle location** on **Automatic**. Companion finds the tracker of the car. If you have another tracker, choose it here.
+
+   **The car gives no position yet?** As a workaround, choose your phone under **Phone fallback → Device**, right below. With CarPlay or Android Auto the rest fills itself. The car appears after your next drive and stays where you park. Once the car gives its own position, that is used. [More](VEHICLE_LOCATION.md#position-from-the-phone).
+
+3. Choose the **Display mode**:
+
+| Display mode | What the card shows |
+|---|---|
+| **Expandable** | A line with the place. A tap opens the map |
+| **Popup** | A button that opens the map window |
+| **Summary** | Where the car is, since when, and the trips of today. The map fills the tile. It also works for a car that gives no position. |
+
+**Map button on vehicle image** adds a button on the picture that changes between the car and the map. It works with every display mode. For only this button, choose **Popup** and turn off the Map & Trips button under **Control buttons**.
+
+**Hide unavailable location** takes all of these away while there is no position.
+
+**You will see** the car on the map, seen from above, pointing where it was going. The names of the places (Home, Work) are your Home Assistant zones.
+
+**Go to the car:** open **Map & Trips → Now** and press **Directions to the car**. Your phone's maps app opens.
+
+**If it does not work**
+
+- *A red mark, and the car stands at Home:* the car gives no position. Not every car or account does.
+- *Map unavailable:* open any dashboard once and come back.
+- *No street name:* Companion never asks an address service. It shows only your own zones.
+
+Everything about the map and privacy: [Map & Trips](VEHICLE_LOCATION.md).
+
+## See your trips
+
+<p align="center"><img src="images/guide/trips.webp" alt="Trips" width="240"></p>
+
+**Where:** **Map & Trips → Trips**. It can also have its own button: **Card & appearance → Layout → Control buttons → Trips**.
+
+1. Use the arrows to change the day or the week, or press the calendar to choose dates.
+2. Use the arrows under the map to go through the trips of the day one by one. The map then shows only that trip.
+3. Tap a trip for its consumption, battery, petrol, distance, duration and average speed. The latest trip is on top.
+
+**Consumption** is an estimate. A trip under 5 km, or one that used less than 5% of the battery, has no average and shows a dash.
+
+**Car GPS** or **Phone GPS** says which one drew the line. Lines saved before this version do not have it.
+
+A stop of up to 10 minutes stays in the same trip. A charge or a refuelling always ends it.
+
+**Lines on the map:** an administrator can turn on **Save trip lines** below the trips. The places are kept for 90 days, only in your own Home Assistant. **Delete saved lines** removes them all. The switch appears only for a car that reports its position.
+
+**A dash** means that the car did not report this value. **About** means that the exact time is not known.
+
+## See what happened to the car
+
+<p align="center"><img src="images/guide/activity.webp" alt="Car logs" width="240"></p>
+
+*Who opened the trunk, and when? How long was the car unlocked?*
+
+**Where:** Control Center → **Overview**, the recent car activity, or type "Car logs" in **Settings → Search settings**
+
+1. Each row is one part of the car. A bar shows from when to when.
+2. Tap or slide on the board. The card below says what happened at that moment.
+3. Press **Every change with its time** for the exact list.
+4. Use the arrows or the calendar for another day.
+
+The log keeps 30 days. The car reports about every 5 minutes, so a door that opened and closed in between may be missing. The log says what happened, never who did it.
+
+---
+
+# Maintenance
+
+## Keep track of the service
+
+<p align="center"><img src="images/guide/maintenance.webp" alt="Maintenance" width="240"> <img src="images/guide/mainsetup.webp" alt="Maintenance setup" width="240"></p>
+
+**Set it up once** (administrators): Control Center → **Settings → Maintenance setup**
+
+1. Type the date you got the car and the mileage it had then.
+2. Under **Vehicle history** choose **New vehicle**, or type the date and mileage of the last service.
+3. Plug-in hybrid: choose the **Driving conditions**.
+4. Press **Save**.
+5. Turn on **Maintenance reminders** and choose the phones. Companion tells you 30 and 10 days, and 1,000 and 500 km before.
+
+**You will see** two rings: the days and the kilometres that are left. What comes first counts.
+
+**After a service**
+
+1. Press **Record Service**.
+2. Tick what was done, and type the date and the mileage of that day.
+3. Add the cost and notes if you like, and save.
+
+The countdown of these items starts again from there.
+
+**Change an interval:** open **Schedule**, tap an item and set your own months or kilometres. The factory values come from the official Deepal S05 manual.
+
+This is a reminder only. The manufacturer's service book and your workshop decide.
+
+---
+
+# Make the card yours
+
+<p align="center"><img src="images/guide/card.webp" alt="Card and appearance" width="240"></p>
+
+**Where:** Control Center → **Settings → Card & appearance**
+
+At the top choose **Edit** to change something and **Live preview** to see it. On a wide screen both are side by side.
+
+| I want to | Open |
+|---|---|
+| Move or hide a part of the card | **Layout → Sections** |
+| Show or hide the name, plate or range on the picture | **Layout → On the image** |
+| Choose the buttons and their order | **Layout → Control buttons** |
+| Choose the figures of the information strip | **Layout → Info** |
+| Show a device of mine, for example the garage door | **Layout → Info**: choose the **Entity**, type a **Label**, press **Add** |
+| Change the background, the car view or the theme colour | **Appearance** |
+| Turn the car to the other side | **Appearance → Car image and Car View → Car side (3/4 view)** |
+| Choose which buttons ask before they send | **Controls** |
+| Change the text while charging | **Charging** |
+| Change the colour of my car and the wheels | **Vehicle** |
+| Say if the car is electric or a plug-in hybrid | **Vehicle → Vehicle type** |
+| Choose other sensors, or my own photos | **Advanced → Vehicle and sensors** |
+| Change the colours of battery, fuel and live messages | **Advanced → Look** |
+
+**You will see** each change at once in the preview. Wait for the message that it was saved before you leave.
+
+**The preview is safe.** The simulated states (parked, charging, doors open) never send anything to the car. Only **Live** together with **Allow clicks** sends real commands.
+
+## Use a different card on the phone and on the tablet
+
+1. Open **Card profile** at the top.
+2. Press **Duplicate** or **New profile**, and give it a name.
+3. Choose the **Design style** and change what you like.
+4. On the tablet's dashboard, edit the card and choose the new profile.
+
+The history, the prices and the alerts stay the same for both.
+
+## Change the order of the Overview
+
+1. Press the small dashboard symbol next to the title **Overview**.
+2. Drag the widgets by their handle.
+3. Press **Save**. **Reset to default** brings back the first order.
+
+Each person has their own order, and the phone and the computer have one each.
+
+## Dress the car for the season
+
+**Where:** Control Center → **Settings → Card & appearance → Appearance → Costume (Car View)**
+
+The car can wear a costume in **Car View**, from the side (3/4) and from above: Christmas, New Year, Carnival, Easter bunny, Summer, Halloween, Ghost or Tron.
+
+- **Automatic (by the calendar)** is the normal choice. It puts on the costume of the season. The list under the setting shows what the car wears now and the dates of every period.
+- Choose one costume to wear it all year, or **No costume** to wear none. Tron is worn only when you choose it.
+
+| Costume | Days |
+|---|---|
+| Christmas | 1 to 29 December |
+| New Year | 30 December to 6 January |
+| Carnival, in Greece and Cyprus | Tsiknopempti to Clean Monday, 59 to 48 days before Easter |
+| Carnival, in Germany, Austria, Switzerland, Italy, Spain, Portugal, France, Belgium and the Netherlands | Thursday to Shrove Tuesday, 52 to 47 days before Easter |
+| Easter bunny | Palm Sunday to Easter Monday |
+| Summer | 1 June to 31 August |
+| Halloween | 20 to 29 October |
+| Ghost | 30 and 31 October |
+
+Easter follows the country set in Home Assistant: the Orthodox one in Greece, Cyprus, Bulgaria, Romania and Serbia, the Western one elsewhere. In the other countries Automatic does not use the Carnival costume, but you can still choose it.
+
+The costume is not shown while the car charges, but it stays on while a door, a window, the hood or the trunk is open: only the part of the costume that touches what is open goes away. The Ghost is one sheet, so it lifts: off the near side for a door or a window, off the front for the hood, off the rear for the trunk, and it falls back when you close them. The picture shows the door, the hood or the trunk open once the sheet is out of the way, about two seconds later; the texts and tiles do not wait.
+
+---
+
+# Your data
+
+## Make a backup
+
+<p align="center"><img src="images/guide/data.webp" alt="Data management" width="240"></p>
+
+**Where:** Control Center → **Settings → Data management**
+
+- **Database backup → Create** saves a copy of everything on the Home Assistant server, in `.storage/deepal_companion.backup.sqlite`. Each new copy replaces the one before, so copy the file elsewhere if you want to keep it.
+- **Export JSON → Download** saves your charges as a file on this device.
+
+Keep your normal Home Assistant backups too. They contain Companion's data.
+
+## Find charges from before Companion
+
+Under **Import older Recorder charges** press **Look for them**. Companion searches the Home Assistant history. What Home Assistant has already deleted cannot come back.
+
+## Bring back a deleted charge
+
+Next to **Deleted charges** press **Open list**, then **Restore**. After 30 days a deleted charge is gone for good.
+
+## Update Companion
+
+Your settings, prices, charges and alerts stay when you update. After the update **restart Home Assistant** and reload the page. In the phone app use **Settings → Companion app → Debugging → Reset frontend cache**.
+
+---
+
+# When something does not work
+
+## First, look at Health
+
+<p align="center"><img src="images/guide/diagnostics.webp" alt="Health" width="240"></p>
+
+**Where:** Control Center → **Health**
+
+1. Press **Check everything**.
+2. A part that is not **OK** has a problem. Open **Reports** to read what is wrong and what to do.
+3. To ask for help, press **Copy diagnostics** and paste it into your message. Read it first and remove anything private.
+
+This page only reads. It changes nothing.
+
+## The card says Offline or shows no data
+
+The data comes from **Deepal Alternative**, the integration that talks to the car's cloud.
+
+1. Open **Settings → Devices & services** in Home Assistant and look at **Deepal Alternative**. If it asks you to sign in, do it.
+2. Check that the Deepal app shows the car. If it does not, wait: the cloud or the car has no connection.
+3. If only Companion shows nothing, reload the page and look at **Health**.
+
+**Connection lost** is something else. Home Assistant shows it when the phone was asleep. Wait a few seconds; the page connects again by itself.
+
+## The data is old
+
+A parked car sleeps and reports rarely. An hour is normal. Press refresh **once**. If nothing changes, the car has no mobile signal, and the data comes when it drives out.
+
+## A button does nothing
+
+1. The car may be asleep. Wait for the ring to stop.
+2. Refresh once and look at the real state.
+3. "Too many commands": wait some minutes and do not press again.
+4. "The Deepal sign-in has expired": sign in again in **Deepal Alternative**.
+
+## Preconditioning does not start, or stops
+
+| What you see | What it means |
+|---|---|
+| The car is switched on or being driven | Remote climate works only when the car is parked and switched off |
+| The car did not answer in time | It sleeps or has a weak signal. Try again in some minutes. For more time: **Automation protection → Retries and checks → Verification time** |
+| Blocked by the battery | The battery is under your limit, see [Protect the battery](#protect-the-battery) |
+| A schedule did not run | **Scheduled preconditioning** is off, the schedule is off, or Home Assistant was not running at that time. More than 5 minutes late counts as missed |
+| A schedule was skipped | **Only when needed** is on and the cabin was already comfortable |
+| It stops after 15 minutes | That is the limit of the car |
+
+## The charge does not stop at my target
+
+The target alone does not stop anything. Set up the [Charger limit](#let-companion-stop-your-charger) and check that its **Mode** is **Live**. With a public charger, or without a charger in Home Assistant, set the limit in the car.
+
+## A charge is missing or cut in two
+
+- The car or Home Assistant was not reporting. A charge with such a hole shows **data gap** and keeps the energy that reached the battery.
+- Check that the right period and "All charging profiles" are chosen.
+- Look under **Data management → Deleted charges**.
+- For an old charge try [Find charges from before Companion](#find-charges-from-before-companion).
+- Is one charge often shown as two? Raise **Card & appearance → Advanced → Charging records → A pause longer than this starts a new charge (min)**.
+
+## The cost is wrong
+
+1. Open the charge with **Edit charge** and look at the place and its price.
+2. Without a meter, the energy is an estimate. Type the kWh of the receipt, or correct the efficiency of the place.
+3. A new price does not change old charges, see [The price changed](#the-price-changed).
+
+## There is petrol on my electric car, or none on my hybrid
+
+Open **Card & appearance → Vehicle → Vehicle type** and choose **Electric** or **Plug-in hybrid** instead of **Automatic**. No data is deleted.
+
+## A setting is missing after an update
+
+The browser still shows the old files. Restart Home Assistant, then reload the page (Ctrl+F5 on a computer). In the phone app use **Settings → Companion app → Debugging → Reset frontend cache**.
+
+## Your problem is not here
+
+See [Troubleshooting](TROUBLESHOOTING.md) for more cases and for what to write when you report a problem.
+
+---
+
+# Good to know
+
+## How the figures are worked out
+
+- **Energy added to battery** is what reached the battery. **Energy from charger** is what the charger gave. The second one is higher, because some energy is lost as heat. You pay for the second one.
+- **≈** means an estimate. The energy is measured only when the place has an energy meter or when you typed a receipt.
+- **Not priced** means that the cost is not known. It is left out of totals, and it is never zero. **Cost pending** is the same for a refuelling.
+- **Different currencies** are never added together.
+- **Cost per kilometre** is all you paid in the period, divided by the kilometres of the odometer.
+- **A drive or a charge over midnight** is divided between the two days.
+- **Petrol of each day** is an estimate from the car's range and fuel readings. **Awaiting fuel reading** means that it will be corrected with the next reading. **Unallocated fuel** is petrol that does not belong to one day.
+- **A day under 5 km** shows kWh, because an average for 100 km would say nothing. The average petrol use appears for periods over 50 km.
+- **Missing car data** in a curve is a time when the car did not report. Nothing is invented there.
+
+## Miles instead of kilometres
+
+There is nothing to switch on in Companion. It follows the unit of your **odometer** in Home Assistant.
+
+1. In Home Assistant open the odometer entity of the car and press the gear.
+2. Set **Unit of measurement** to `mi`.
+
+**You will see** miles everywhere: distances, mph, use for 100 miles, cost per mile, and the service schedule of the United Kingdom. Change it back to `km` in the same way. Nothing that you saved is changed.
+
+## Dates, times and numbers
+
+They follow your own Home Assistant profile: date format, 12 or 24 hours, number format and language. Some date pickers are drawn by the browser and may look different, but the right value is saved. **Departure** always uses the time zone of Home Assistant.
+
+## Light and dark
+
+The card and the pages follow your Home Assistant theme. The pictures of the car stay dark in both.
+
+## What is remembered, and where
+
+- For the whole home, in Home Assistant: card profiles, charging places, charges, alerts, schedules and maintenance.
+- For each person: the order of the Overview, the period you chose in Energy, and which notifications you have read.
+- On each device: the view of the car.

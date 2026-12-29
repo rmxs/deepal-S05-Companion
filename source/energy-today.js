@@ -27,12 +27,12 @@ function todayLive(x){
   const dc=live&&typeof live.dc==="boolean"?live.dc:(num(v("dc"))||0)>CHG_A,kind=dc?"DC":"AC";
   let h='<section class="en-now td-live'+(charging?" chg":"")+'" aria-label="'+esc(T("Vehicle status"))+'">';
   if(charging){
-    const eta=mins>0&&known(bat)&&bat<100?x.now+mins*6e4:null,from=live&&known(live.from)?Math.min(live.from,bat):null,target=x.target?.pct;
+    const goal=x.end||null,eta=goal?goal.at:mins>0&&known(bat)&&bat<100?x.now+mins*6e4:null,from=live&&known(live.from)?Math.min(live.from,bat):null,target=x.target?.pct;
     h+='<div class="en-st"><span class="s">'+ico("bolt")+esc(T("Charging"))+'</span><small>'+esc([kind,amps>0?f(amps)+" A":""].filter(Boolean).join(" · "))+'</small></div>'
-      +'<div class="td-chg"><b>'+pct(bat)+'</b><span>'+(eta?'<strong>'+esc(T("Full at {0}",x.fmt.hm(eta)))+'</strong><small>'+esc(T("{0} left",todayLeft(mins)))+'</small>':'<small>'+esc(T("Finish time not reported yet"))+'</small>')+'</span></div>'
+      +'<div class="td-chg"><b>'+pct(bat)+'</b><span>'+(eta?'<strong>'+esc(goal?T("{0}% at ~{1}",goal.pct,x.fmt.hm(eta)):T("Full at {0}",x.fmt.hm(eta)))+'</strong><small>'+esc(T("{0} left",todayLeft(goal?goal.minutes:mins)))+'</small>':'<small>'+esc(T("Finish time not reported yet"))+'</small>')+'</span></div>'
       +(known(bat)?'<div class="td-bar" role="img" aria-label="'+esc(T("Battery")+" "+f(bat)+"%")+'"><i style="width:'+Math.max(0,Math.min(100,bat))+'%"></i>'+(from!==null?'<u style="width:'+Math.max(0,Math.min(100,from))+'%"></u>':'')+(target>0&&target<100?'<em style="left:'+target+'%"></em>':'')+'</div>':'')
-      +(live||x.target?.text?'<p class="td-note">'+[live&&known(live.from)?esc(T("From {0}% at {1}",f(live.from),x.fmt.hm(live.s))):"",live?.kwh>0?'<i class="ok">+'+esc(f(live.kwh,1))+' kWh</i>':"",x.target?.text?esc(x.target.text):""].filter(Boolean).join(" · ")+'</p>':'');
-  }else h+='<div class="en-st"><span class="s">'+(v("pow")==="on"?ico("engine")+esc(T("Vehicle on")):ico("info")+esc(T("Parked")))+'</span></div>';
+      +(live||(!goal&&x.target?.text)?'<p class="td-note">'+[live&&known(live.from)?esc(T("From {0}% at {1}",f(live.from),x.fmt.hm(live.s))):"",live?.kwh>0?'<i class="ok">+'+esc(f(live.kwh,1))+' kWh</i>':"",!goal&&x.target?.text?esc(x.target.text):""].filter(Boolean).join(" · ")+'</p>':'');
+  }else h+='<div class="en-st"><span class="s">'+(v("pow")==="on"?ico("engine")+esc(T("Vehicle on")):ico("info")+esc(T("Now")))+'</span></div>';
   const U=x.U||KM_UNITS,days=x.usual>0&&known(range)&&range>0?range/x.usual:null;
   h+='<div class="en-metrics">'+(charging?"":metric(T("Battery"),pct(bat)))+(x.hasFuel?metric(T("Petrol"),pct(fuel)):"")
     +metric(x.hasFuel?T("Electric range"):T("Range"),known(range)?esc(f(range)):"–",unit("range"))
@@ -52,7 +52,7 @@ function todayPrices(x){
     const g=item.row,charge=item.kind==="charge",energy=charge?(Number.isFinite(g.pricing?.energy)?g.pricing.energy:g.kwh):g.litres;
     const what=[energy>0?"≈ "+f(energy,1)+(charge?" kWh":" L"):"",charge&&g.assignment?.profile?profileName(g.assignment.profile):""].filter(Boolean).join(" · ");
     const chips=!x.admin?"":'<div class="td-chips">'
-      +(charge&&!g.assignment?.profile?.id?(x.profiles||[]).filter(p=>p.free||cn(p.price)!==null).slice(0,4).map(p=>'<button type="button" class="td-chip" data-td-assign="'+esc(p.id)+'" data-id="'+esc(g.id)+'">'+esc(profileName(p))+'<small>'+esc(p.free?T("Free"):x.rate(p.price))+'</small></button>').join(""):"")
+      +(charge&&!g.assignment?.profile?.id?(x.profiles||[]).filter(p=>p.free||cn(p.price)!==null).slice(0,4).map(p=>'<button type="button" class="td-chip" data-td-assign="'+esc(p.id)+'" data-id="'+esc(g.id)+'">'+esc(profileName(p))+(p.free&&profileName(p)===T("Free")?'':'<small>'+esc(p.free?T("Free"):x.rate(p.price))+'</small>')+'</button>').join(""):"")
       +'<button type="button" class="td-chip own" data-td-price="'+(charge?"charge":"refuel")+'" data-id="'+esc(charge?String(g.s):g.id)+'" data-t="'+esc(String(item.t))+'">'+ico("pen")+esc(T("Enter cost"))+'</button></div>';
     return '<li class="td-item'+(charge?"":" fuel")+'"><div class="td-it"><i aria-hidden="true">'+ico(charge?"bolt":"fuel")+'</i><span><b>'+esc(charge?T("Charging"):T("Refuelling"))+'</b><small>'+esc(todayDay(x,item.t)+" · "+x.fmt.hm(item.t)+(what?" · "+what:""))+'</small></span></div>'+chips+'</li>';
   };

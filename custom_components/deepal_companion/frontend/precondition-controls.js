@@ -178,8 +178,6 @@ export function intelligentSet(cfg, field, value) {
   const next = Math.min(Math.max(lo, top), Math.max(lo, Math.round(Number(value) * 2) / 2));
   return next === cfg[field] ? cfg : { ...cfg, [field]: next };
 }
-/* One step of a field, kept in range and in 0.5 steps. */
-export function intelligentStep(cfg, field, delta) { return intelligentSet(cfg, field, Number(cfg[field]) + delta); }
 
 /* What the schedule would do if it ran now: [icon, title, detail, tone]. {0} is the cabin reading, {1} the target. A reading
    that is not current never shows a heating or cooling decision; an outdated one already says that it will be refreshed. */

@@ -26,10 +26,20 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
  for(const [lay,fx] of [["swipe","arc"],["swipe","pulse"],["swipe","neon"],["split","neon"],["grid","neon"]]){
   await q(([f,l])=>{card._c.button_layout=l;card._c.pending_fx=f;card._pending={lock:{before:"locked",t:Date.now()-12000,sent:false,timer:setTimeout(()=>{},1e6)}};card._force()},[fx,lay]);await page.waitForTimeout(400);
   const r=await q(()=>{const s=card.shadowRoot,a=s.querySelector(".act.pending"),cap=s.querySelector(".cap.s.wait");if(!a||!cap)return null;const box=a.closest(".actions.scroll,.actions.swipe .pages,.actions"),ab=a.getBoundingClientRect(),bb=box.getBoundingClientRect(),cs=getComputedStyle(box);return{text:cap.textContent,top:ab.top-bb.top,clips:/(auto|hidden|scroll)/.test(cs.overflowY),cut:cap.scrollWidth>cap.clientWidth+1||getComputedStyle(cap).textOverflow==="ellipsis"&&cap.scrollWidth>cap.clientWidth};});
-  ok(lay+"/"+fx+": waiting button and its text are shown",!!r&&/Car waking up/.test(r.text));
-  ok(lay+"/"+fx+": the text wraps instead of ending in …",!!r&&!r.cut);
+  ok(lay+"/"+fx+": waiting button and its text are shown",!!r&&/Waking · 1\ds/.test(r.text));
+  ok(lay+"/"+fx+": the waiting text is whole, not cut with …",!!r&&!r.cut);
   ok(lay+"/"+fx+": a clipping row leaves at least 12 px above the button for the effect",!!r&&(!r.clips||r.top>=12));
  }
+ /* The three waiting texts stay on one line in every language, so the rows under the buttons do not move, and are whole on a phone. */
+ for(const lang of ["en","el","de","es","it"]){
+  if(lang!=="en")await page.addScriptTag({url:"/deepal_companion/frontend/lang/"+lang+".js"});
+  const rows=await q(async lang=>{const wait=(ms)=>new Promise(r=>setTimeout(r,ms)),out=[],h=card._rawHass;card.hass={...h,language:lang,locale:{language:lang}};
+   for(const w of [360,390,430]){card.style.width=w-20+"px";for(const l of ["split","grid"]){card._c.button_layout=l;for(const p of Object.values(card._pending))clearTimeout(p.timer);card._pending={};card._force();await wait(60);const rest=card._el.actions.offsetHeight;
+    for(const [age,sent] of [[0,false],[12,false],[12,true]]){card._pending={lock:{before:"locked",t:Date.now()-age*1000,sent,timer:setTimeout(()=>{},1e6)}};card._force();await wait(30);const c=card.shadowRoot.querySelector(".cap.s.wait");out.push({at:w+"/"+l,text:c.textContent,grew:card._el.actions.offsetHeight-rest,cut:c.scrollWidth-c.clientWidth});}}}
+   card.style.width="390px";return out;},lang);
+  const bad=rows.filter(r=>r.grew||r.cut>1);ok("waiting texts in "+lang+" keep one line "+JSON.stringify(bad.length?bad:[...new Set(rows.map(r=>r.text))]),!bad.length);
+ }
+ await q(()=>{card.hass={...card._rawHass,language:"en",locale:{language:"en"}};});
  await q(()=>{for(const p of Object.values(card._pending))clearTimeout(p.timer);card._pending={}});
  /* Security Controls (lockSheetMarkup + card _lockPick): presentation per state, confirmation, cancel, and the exact mocked service call */
  const lk=await q(async()=>{window.calls=window.calls||[];window.calls.length=0;const out={};const html=()=>card._lockHtml();const set=v=>{card._hass.states["lock.s05_doors"]={...card._hass.states["lock.s05_doors"],state:v};};
@@ -115,6 +125,12 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
   }
   return out;
  });
+ /* every question names the pressed action in large; the state of the locks appears only when the locks are what changes */
+ const questions=await q(()=>{const at={};for(const key of ["refresh","flash","honk","find","climate_temp","climate","windows","trunk","unlock","lock"]){const d=document.createElement("div");d.innerHTML=card._askHtml(key);at[key]=[d.querySelector(".lkt").textContent,d.querySelector(".lks").textContent,d.querySelectorAll("#askq").length];}return at;});
+ const says={refresh:["Refresh data?","New data will be requested from the vehicle."],flash:["Flash the lights?","The vehicle lights will flash."],honk:["Sound the horn?","The vehicle horn will sound."],
+  find:["Locate the vehicle?","The lights will flash and the horn will sound."],climate_temp:["Turn on climate?","Changing the temperature will turn on the car's climate."],climate:["Turn on climate?","Now: Off"],
+  windows:["Open the windows?","Now: Closed"],trunk:["Open the trunk?","Now: Closed"],unlock:["Unlock the vehicle?",/All closed/],lock:["Lock the vehicle?",/All closed/]};
+ for(const [key,[head,sub]] of Object.entries(says)){const [h,s,n]=questions[key];ok("question "+key+": "+h+" | "+s,h===head&&(sub instanceof RegExp?sub.test(s):s===sub)&&n===1);}
  for(const c of commands){
   ok(c.name+": the button asks first and sends nothing",c.asked&&c.afterAsk===0);
   ok(c.name+": Cancel sends nothing",c.cancelled&&c.afterCancel===0);

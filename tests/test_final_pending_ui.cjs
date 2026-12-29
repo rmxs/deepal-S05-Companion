@@ -241,13 +241,47 @@ module.exports = async page => {
     }
   }
   /* the gauge text stays inside its face at every desktop width (no overlap with the ring) */
-  const ringFit = `(()=>{const g=(${R}).querySelector('.w-charge .gauge');if(!g)return null;const face=g.querySelector('.g-face').getBoundingClientRect(),cx=face.left+face.width/2,cy=face.top+face.height/2,r=face.width/2;const bad=[];for(const n of g.querySelectorAll('.gauge-centre > *')){const rg=document.createRange();rg.selectNodeContents(n);for(const b of rg.getClientRects()){for(const [x,y] of [[b.left,b.top],[b.right,b.top],[b.left,b.bottom],[b.right,b.bottom]])if(Math.hypot(x-cx,y-cy)>r+1)bad.push(n.textContent.trim().slice(0,16));}}return {r:Math.round(r),bad:[...new Set(bad)]};})()`;
+  const ringFit = `(()=>{const g=(${R}).querySelector('.w-charge .chg-ring');if(!g)return null;const box=g.querySelector('svg').getBoundingClientRect(),k=box.width/102,cx=box.left+51*k,cy=box.top+51*k,r=39.5*k;const bad=[];for(const n of g.querySelectorAll('.chg-mid > *')){const rg=document.createRange();rg.selectNodeContents(n);for(const b of rg.getClientRects()){for(const [x,y] of [[b.left,b.top],[b.right,b.top],[b.left,b.bottom],[b.right,b.bottom]])if(Math.hypot(x-cx,y-cy)>r+1)bad.push(n.textContent.trim().slice(0,16));}}return {r:Math.round(r),bad:[...new Set(bad)]};})()`;
   for (const width of [1280, 1440, 1920]) {
     await page.setViewportSize({ width, height: 1000 }); await settled(page, 350);
     const fit = await ev(ringFit);
     assert.ok(fit && fit.bad.length === 0, width + ' px: the gauge text stays inside the face ' + JSON.stringify(fit));
   }
   await page.evaluate(() => { window.ccState.precondition.schedules[0].enabled = true; if (window.__origPre) window.pageMocks.precondition_get = window.__origPre; });
+  /* Combined has the most to show: both energies, the recorded expenses and, after a refuelling, a second chart. The row keeps the same
+     limit, with the longest words (Greek) too, and gets there by layout alone: every figure, choice and chart stays in view. */
+  const view0 = await ev(`${C}.energyView()`), lang06 = await ev('window.testHass.locale.language');
+  await page.evaluate(() => { window.__refuel06 = window.pageMocks.refuel_list; });
+  await page.addScriptTag({ url: '/deepal_companion/frontend/lang/el.js' });
+  for (const lang of ['en', 'el']) for (const [name, total] of [['no refuelling', undefined], ['priced refuelling', 38], ['unpriced refuelling', null]]) {
+    await page.evaluate(([language, cost]) => {
+      window.testHass.locale.language = window.testHass.language = language;
+      const rows = cost === undefined ? [] : [{ id: 'row06', t: Date.now() - 60000, litres: 22, total: cost, currency: 'EUR', status: 'confirmed' }];
+      window.pageMocks.refuel_list = () => ({ available: true, currency: 'EUR', rows, summary: { count: rows.length, litres: rows.length * 22, cost: cost === undefined ? 0 : cost, unpriced_count: cost === null ? 1 : 0, average_price: cost ? cost / 22 : null }, total: null });
+      document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').setEnergyView('combined');
+    }, [lang, total]);
+    await remount();
+    for (const width of [1280, 1366, 1440, 1920]) {
+      const m = await rowAt(width), label = 'Combined, ' + lang + ', ' + name + ' ' + width, hs = ['.w-energy', '.w-pre', '.w-charge'].map(k => m[k].h);
+      report['row ' + label] = hs;
+      assert.ok(Math.max(...hs) - Math.min(...hs) <= 1, label + ': shared bottom edge ' + JSON.stringify(m));
+      assert.ok(hs[0] <= 420, label + ': the row is compact (' + hs[0] + ' px) ' + JSON.stringify(m));
+      assert.deepEqual(m.esc, [], label + ': nothing leaves its widget');
+      const seen = await ev(`(()=>{const w=${q('.w-energy')},shown=n=>{const r=n.getBoundingClientRect();return r.width>0&&r.height>0;},tops=s=>new Set([...w.querySelectorAll(s)].map(n=>Math.round(n.getBoundingClientRect().top))).size;
+        const labels=[...w.querySelectorAll('.c-peak')].map(n=>n.getBoundingClientRect());
+        return {charts:[...w.querySelectorAll('.chart svg')].filter(shown).length,chartRows:tops('.chart svg'),parts:[...w.querySelectorAll('.cmb-part')].filter(shown).length,note:shown(w.querySelector('.cmb-note')),
+          choices:[...w.querySelectorAll('.en-ctl .seg button')].filter(shown).length,choiceRows:tops('.en-ctl .seg'),cut:[...w.querySelectorAll('.en-ctl .seg button,.cmb *')].filter(n=>getComputedStyle(n).overflowX!=='visible'&&n.scrollWidth>n.clientWidth+1).map(n=>n.textContent),
+          peaks:labels.length,touching:labels.some((a,i)=>labels.some((b,j)=>j>i&&a.left<b.right-1&&b.left<a.right-1&&a.top<b.bottom-3&&b.top<a.bottom-3))};})()`);
+      const refuelled = total !== undefined;
+      assert.deepEqual(seen, { charts: refuelled ? 2 : 1, chartRows: 1, parts: 2, note: true, choices: 6, choiceRows: 1, cut: [], peaks: refuelled ? 3 : 2, touching: false }, label + ': everything is shown, on one line of choices and one line of charts');
+    }
+  }
+  await page.evaluate(([language, view]) => {
+    window.testHass.locale.language = window.testHass.language = language;
+    if (window.__refuel06) window.pageMocks.refuel_list = window.__refuel06; else delete window.pageMocks.refuel_list;
+    delete window.__refuel06;
+    document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').setEnergyView(view);
+  }, [lang06, view0]);
   await remount();
   const narrow = await rowAt(390); assert.ok(narrow['.w-energy'].y < narrow['.w-pre'].y, 'mobile keeps the stacked layout');
 

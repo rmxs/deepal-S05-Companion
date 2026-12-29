@@ -1,6 +1,6 @@
 # Troubleshooting
 
-[README](../README.md) · [Installation](INSTALLATION.md)
+[README](../README.md) · [Installation](INSTALLATION.md) · [User manual](USAGE.md)
 
 ## Companion is missing from Add integration
 
@@ -23,7 +23,7 @@
 
 ## Settings are missing after an update
 
-After an update, an already open page can keep running the older Companion files until it is reloaded, and the old settings editor then lacks newer groups such as **Map and trips**. Companion registers its files under an address that carries the version and revision, and on every start it updates its own dashboard resource to that address, so a normal reload loads the new files.
+After an update, an already open page can keep running the older Companion files until it is reloaded, and the old settings editor then lacks newer groups such as **Map & Trips**. Companion registers its files under an address that carries the version and revision, and on every start it updates its own dashboard resource to that address, so a normal reload loads the new files.
 
 1. Reload the browser page (Ctrl+F5, or Cmd+Shift+R on a Mac). In the Home Assistant app use **Settings → Companion app → Debugging → Reset frontend cache**.
 2. If the group is still missing, open **Settings → Dashboards → the three-dot menu → Resources**. Keep one `/deepal_companion/frontend/loader.js`; remove old or duplicate Deepal Companion entries, such as a second card from an earlier install. Companion updates its own entry but never deletes a resource.
@@ -68,15 +68,15 @@ Battery-based figures are marked as estimates. **Not priced** sessions do not co
 2. Check the master switch and the individual alert switch.
 3. Save changes and send a test.
 4. Confirm the phone allows Home Assistant notifications.
-5. Check quiet hours, severity, away/parked conditions and old-data filtering. If every phone has a condition that is not met, the alert waits; choose **Why isn’t it sending?** on the alert to see which condition holds it, with the current values and a **?** explanation for each. If the car was left switched on, check **Car on, not moving for** (default 30 minutes): the car does not switch itself off, so it counts as parked only after the odometer stops changing.
+5. Check quiet hours, severity and the away/parked conditions. If every phone has a condition that is not met, the alert waits; choose **Why isn’t it sending?** on the alert to see which condition holds it, with the current values and a **?** explanation for each. If the car was left switched on, check **Car on, not moving for** (default 30 minutes): the car does not switch itself off, so it counts as parked only after the odometer stops changing.
 6. If the phone was replaced, recheck its Mobile App registration and recipient selection.
 7. For Live notifications, follow the separate [requirements and test steps](NOTIFICATIONS.md#live-notifications-on-the-lock-screen).
 
 ## Preconditioning does not start, or fails
 
 1. **“The car is switched on or being driven”** (Deepal code 1036): remote climate works only when the car is parked and switched off. Companion does not retry and hands the climate over to the driver.
-2. **“The car did not answer in time”:** the car may be asleep or have a weak mobile signal. Companion asks for fresh data before every start and stop, and retries up to the number of attempts set under **General → Advanced: retries and checks**.
-3. **Stop or Start was “not confirmed” although the car did change:** Companion asks the car for a fresh report after every command. If the car still does not send one within the wait time (**General → Advanced: retries and checks**), the attempt counts as not confirmed. Increase **Wait for the car to answer**, and check the Deepal Alternative integration and the car’s mobile signal.
+2. **“The car did not answer in time”:** the car may be asleep or have a weak mobile signal. Companion asks for fresh data before every start and stop, and retries up to the number of attempts set under **Settings → Automation protection → Retries and checks**.
+3. **Stop or Start was “not confirmed” although the car did change:** Companion asks the car for a fresh report after every command. If the car still does not send one within the wait time (**Settings → Automation protection → Retries and checks**), the attempt counts as not confirmed. Increase **Wait for the car to answer**, and check the Deepal Alternative integration and the car’s mobile signal.
 4. **“The Deepal sign-in has expired”:** open Deepal Alternative in Home Assistant and sign in again.
 5. **“Deepal refused because too many commands were sent”:** wait a little. Companion pauses before trying again.
 6. **Start blocked by the battery:** check **Battery protection** under **Settings → Automation protection**. The last battery reading is refreshed before every start. If the car still does not report its battery level, the start is blocked on purpose.
@@ -102,7 +102,7 @@ Battery-based figures are marked as estimates. **Not priced** sessions do not co
 
 ## The Deepal Card entry is missing from the sidebar
 
-1. It is hidden by default. An administrator can turn on **Card & appearance → Vehicle → Sidebar → Show “Deepal Card” in the sidebar**.
+1. It is hidden by default. An administrator can turn on **Card & appearance → Advanced → App → Show “Deepal Card” in the sidebar**.
 2. Reload the browser after changing it.
 3. The page itself still opens at `/deepal-companion-card`, and notifications can open it.
 
@@ -179,7 +179,7 @@ The history combines Home Assistant's recorder with Companion's own archive. A c
 
 ## The vehicle location is missing
 
-Check that **Enable Map and trips** is on and that a tracker is chosen in **Card & appearance → Layout → Map and trips**, then see [Map and trips](VEHICLE_LOCATION.md). With no position the map shows the car at Home with a red mark.
+Check that **Enable Map & Trips** is on and that a tracker is chosen in **Card & appearance → Layout → Map & Trips**, then see [Map & Trips](VEHICLE_LOCATION.md). With no position the map shows the car at Home with a red mark.
 
 ## Home Assistant shows two update entries, and one is unavailable
 

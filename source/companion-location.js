@@ -1,5 +1,5 @@
 /* ───────────────────────── Vehicle location on the card ─────────────────────────
- * Embedded section, Expandable row, Popup Quick Action and the shared window, all on the one model of
+ * Expandable row, Popup Quick Action and the shared window, all on the one model of
  * source/core/location-model.js. The map is Home Assistant's own map surface: no key, no subscription and no
  * second map engine. It is created only when it is seen and dropped when the section closes, the card is
  * removed or the window closes, so a disabled or collapsed feature costs nothing.
@@ -297,9 +297,8 @@ class CompanionLocationPart {
     this.track(m);
     if (m.status === "ok" && m.coord) this.last = { entity: m.entity, coord: m.coord, at: Date.now() };
     const mode = locMode(c), hidden = (c.hidden || []).includes("location");
-    if (mode === "hero") { this.hero(el, m, c, hidden); this.prune(el); return; }
-    this.heroOff(el);
-    const show = !!m.configured && mode !== "popup" && mode !== "trips" && !hidden && (m.status === "ok" || !m.hide);
+    if (locHero(c)) this.hero(el, m); else this.heroOff(el);
+    const show = mode === "expand" && !hidden && locShown(m);
     if (!show) { if (this.node) { this.node.remove(); this.node = null; this.shape = ""; } this.prune(el); return; }
     const node = this.ensure(el);
     if (!node) return;
@@ -307,18 +306,18 @@ class CompanionLocationPart {
     const shape = `${mode}|${m.status === "ok" ? "live" : "note"}|${m.mapped ? "map" : m.home ? "home" : "plain"}|${this.expanded ? "open" : "closed"}|${this.d.preview() ? "demo" : "real"}`;
     node.hidden = false; node.dataset.mode = mode;
     node.style.order = String(Math.max(0, (c.order || []).indexOf("location")));
-    if (shape !== this.shape) { this.shape = shape; node.innerHTML = this.markup(m, v, mode); }
+    if (shape !== this.shape) { this.shape = shape; node.innerHTML = this.markup(m, v); }
     this.paint(node, m, v);
     const host = node.querySelector("[data-loc-map]");
-    if (host && (mode === "embed" || this.expanded)) this.mountHost(host, m); else if (host) this.drop(host);
+    if (host && this.expanded) this.mountHost(host, m); else if (host) this.drop(host);
     this.prune(el);
   }
   /* ── Hero Map: the vehicle image area switches to the map, and back ──
    * The button lives in the hero toolbar that card.js builds; it is read-only and never sends a command. The chosen
    * view is temporary UI state on the card, so an unrelated entity update keeps the map where the user left it. */
-  hero(el, m, c, hidden) {
+  hero(el, m) {
     const btn = this.d.locBtn(), hm = this.d.heroMap();
-    const ok = !!m.configured && !hidden && (m.status === "ok" || !m.hide);
+    const ok = locShown(m);
     if (!ok && this.d.heroView()) this.d.heroOff();
     const on = ok && !!this.d.heroView();
     if (btn) {
@@ -333,7 +332,6 @@ class CompanionLocationPart {
         btn.setAttribute("aria-pressed", String(on));
       } else { btn.classList.remove("on"); btn.removeAttribute("aria-pressed"); btn._ic = ""; }
     }
-    if (this.node) { this.node.remove(); this.node = null; this.shape = ""; }
     if (!hm) return;
     if (hm.hidden === on) hm.hidden = !on;
     if (el && el.hero) { if (on) el.hero.dataset.hmap = "1"; else delete el.hero.dataset.hmap; }
@@ -345,7 +343,7 @@ class CompanionLocationPart {
     /* The vehicle identity is part of the map header: the hero title leaves this corner to the native zoom control,
      * so the name and the configured identifier carry the identity here, in both views. */
     const id = this.d.identity ? this.d.identity() : null;
-    const kicker = id && id.name ? id.name + (id.plate ? " · " + id.plate : "") : T("Map and trips");
+    const kicker = id && id.name ? id.name + (id.plate ? " · " + id.plate : "") : T("Map & Trips");
     this.text(hm, "[data-loc-kicker]", kicker);
     this.text(hm, "[data-loc-name]", v.text);
     this.mountHost(host, m);
@@ -397,16 +395,10 @@ class CompanionLocationPart {
   homeMarkup(demo) {
     return this.mapMarkup(demo, true) + (demo ? "" : `<p class="loc-cap" data-loc-cap>${esc(T("Map shows your home zone"))}</p>`);
   }
-  /* Embedded: the map is the surface, with a short line of text over its own lower gradient. Expandable: one
-   * compact strip that opens the same map underneath. Neither draws a card inside the card. */
-  markup(m, v, mode) {
+  /* Expandable: one compact strip that opens the map underneath, without a card inside the card. */
+  markup(m, v) {
     const demo = this.d.preview(), canMap = m.mapped || !!m.home;
     const head = `<span class="loc-ic" data-loc-ic></span><span class="loc-tx"><b data-loc-name>${esc(v.text)}</b><small data-loc-sub></small></span>`;
-    if (mode === "embed") {
-      const map = canMap ? this.mapMarkup(demo, !m.mapped) : "";
-      return `<div class="locamb">${map}<div class="locamb-g" aria-hidden="true"></div>
-        <button class="locamb-b" data-loc-open type="button" aria-label="${esc(T("Open map"))}"><span class="locamb-k">${esc(T("Map and trips"))}</span>${head}<small class="locamb-c" data-loc-cap hidden></small></button></div>`;
-    }
     const body = canMap ? this.mapMarkup(demo, !m.mapped) : `<p class="loc-note">${esc(T("Map unavailable"))}</p>`;
     return `<div class="loc-strip-w"><button class="loc-strip" data-loc-toggle type="button" aria-expanded="${this.expanded}" aria-label="${esc(T("Show the map"))}">${head}<i class="loc-chev" aria-hidden="true"></i></button>${this.expanded ? `<div class="loc-body">${body}<small class="loc-cap" data-loc-cap hidden></small><button class="loc-go wide" data-loc-open type="button" aria-label="${esc(T("Open map"))}">${ico("pin")}<span>${esc(T("Open map"))}</span></button></div>` : ""}</div>`;
   }

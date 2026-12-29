@@ -2,13 +2,14 @@
    Control Center (the production path: mountSessionsWorkspace -> showHistory -> costFrame -> attachHistoryEditor) and
    measures the three states at 320, 375, 390, 430 and 1280 px:
      A  Weekly | Monthly | Custom, then Previous | label | Next
-     B  the compact editor (From, To, check, cross) and nothing else
+     B  the editor (From, To, check, cross, the calendar) and nothing else
      C  the applied range row with Edit and one day count
    Every backend answer is mocked; nothing is sent to the vehicle or the charger. Screenshots go to
    screenshots/sessions-period/. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const calendar = require('./date_range_pick.cjs');
 
 module.exports = async page => {
   const P = "document.querySelector('deepal-companion-panel')";
@@ -69,7 +70,8 @@ module.exports = async page => {
     /* B: Custom opens the shared editor; the applied row and the step row are gone */
     await ev(`${S}.querySelector('[data-cost-period="custom"]').click()`);
     await page.waitForFunction(`!!${S}.querySelector('.cost-period .dr-editor')`, null, { timeout: 15000 });
-    await ev(`(() => { const f = ${S}.querySelector('.cost-period .dr-editor'), set = (sel, v) => { const n = f.querySelector(sel); n.value = v; n.dispatchEvent(new Event('input', { bubbles: true })); n.dispatchEvent(new Event('change', { bubbles: true })); }; set('[data-from]', ${JSON.stringify(from)}); set('[data-to]', ${JSON.stringify(to)}); })()`);
+    await calendar.install(page);
+    await ev(`pickRange(${S}.querySelector('.cost-period .dr-editor'), ${JSON.stringify(from)}, ${JSON.stringify(to)})`);
     await page.waitForTimeout(200);
     const b = await measure();
     await shot(width + '-b-editor');

@@ -6,7 +6,8 @@
 // It reports, with exact file and line:
 //   - an unjustified literal colour (hex, rgb/rgba, hsl/hsla) outside the token file;
 //   - a copied accent or feature-tone table outside its generated block;
-//   - an application colour token that is used but never defined.
+//   - an application colour token that is used but never defined;
+//   - a press, spring or sliding-highlight effect written outside source/companion-shared.css.
 //
 // A literal is accepted only when it is neutral (a mask, shadow, scrim or photograph overlay) or when the
 // exact file and value are in EXCEPTIONS below with a reason. The exception list is small and per value:
@@ -30,8 +31,12 @@ const EXCEPTIONS = [
   { file: "source/styles/card-action-rows.css", values: "*", reason: "photographic scrims" },
   { file: "source/core/vehicle-geometry.js", values: "*", reason: "fixed vehicle artwork geometry colours" },
   { file: "source/core/vehicle-layout.js", values: "*", reason: "fixed vehicle body artwork" },
-  { file: "source/styles/card-xmas.css", values: "*", reason: "fixed holiday-scene artwork and its button on the photograph" },
+  { file: "source/styles/card-xmas.css", values: "*", reason: "fixed holiday-scene artwork" },
   { file: "source/companion-xmas.js", values: "*", reason: "fixed holiday-scene artwork (lamps, bulbs, cable, snow)" },
+  { file: "source/styles/card-costumes.css", values: "*", reason: "fixed scrim over the costume artwork" },
+  { file: "source/companion-costumes.js", values: "*", reason: "fixed costume artwork (falling paper)" },
+  { file: "source/companion-tron.js", values: "*", reason: "fixed costume artwork (light of the Tron suit)" },
+  { file: "source/companion-airflow.js", values: "*", reason: "technical masks of the drawn air; its colour comes from the settings" },
   { file: "source/ui/road-scene.js", values: "*", reason: "fixed top-view artwork (road by day and night, lamps, parking floor, charger cable)" },
   { file: "source/ui/icons.js", values: "*", reason: "fixed icon artwork stroke defaults" },
   { file: "source/cost-design.html", values: "*", reason: "compile-time design source; the build maps every colour, and the generated costCss is checked below for a literal that escaped" },
@@ -82,6 +87,9 @@ const isNeutral = (v) => {
 };
 const allowed = (file, value) => EXCEPTIONS.some((e) => e.file === file && (e.values === "*" || e.values.includes(value)));
 
+// Owner decision 2026-12-27: nothing moves or shrinks when pressed; the sliding highlight and the switches have one definition.
+const LOCAL_EFFECTS = [/--cp-(?:press|spring)\b/g, /\.vpill\b[^{}"'`;]*\{/g, /:active\b[^{}"'`;]*\{[^{}]*(?<![-\w])(?:scale|transform)\s*:[^{}]*\}/g];
+
 const violations = [];
 const seen = [];
 let literals = 0, neutral = 0, exempt = 0;
@@ -92,6 +100,7 @@ for (const file of files) {
   for (const m of raw.matchAll(/--([a-z0-9-]+)\s*:/gi)) declared.add(m[1]);
   for (const m of raw.matchAll(/setProperty\(\s*["'`]--([a-z0-9-]+)/gi)) declared.add(m[1]);
   const text = strip(raw);
+  if (file !== "source/companion-shared.css") for (const re of LOCAL_EFFECTS) for (const m of text.matchAll(re)) violations.push(`${file}:${text.slice(0, m.index).split("\n").length} local effect "${m[0].slice(0, 60)}": press, slide and switch effects belong in source/companion-shared.css`);
   const lineOf = (index) => text.slice(0, index).split("\n").length;
   for (const m of text.matchAll(LITERAL)) {
     const value = m[0];

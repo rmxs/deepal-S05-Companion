@@ -112,8 +112,8 @@ module.exports = async page => {
   await ev(`${q('.cc-sheet [data-eact="period"][data-value="month"]')}.click()`); await page.waitForTimeout(250);
   c = await centred();
   assert(c.n === 3 && Math.abs(c.label) <= 1 && c.left > 0 && c.right > 0, 'with a disabled arrow the label stays centred and the arrows keep their space: ' + JSON.stringify(c));
-  const pressed = await ev(`(()=>{const b=${q('.cc-sheet .en-tabs [aria-pressed=true]')},o=${q('.cc-sheet .en-tabs [aria-pressed=false]')};return [getComputedStyle(b).backgroundColor,getComputedStyle(o).backgroundColor]})()`);
-  assert.notEqual(pressed[0], pressed[1], 'the selected Energy mode has its own background');
+  const pressed = await ev(`(()=>{const b=${q('.cc-sheet .en-tabs [aria-pressed=true]')},o=${q('.cc-sheet .en-tabs [aria-pressed=false]')};const p=b.parentElement.querySelector(':scope > .vpill');return [p&&Math.abs(p.getBoundingClientRect().left-b.getBoundingClientRect().left)<=1?getComputedStyle(p).backgroundColor:'',getComputedStyle(o).backgroundColor,getComputedStyle(b).backgroundColor]})()`);
+  assert(pressed[0] && pressed[0] !== pressed[1], 'the selected Energy mode has its own background: ' + pressed);
   await closeSheet();
   /* CD-09: the workspace's own period never becomes the Overview's: period, range and figures come back as they were, and a
      period change reads only the figures of the period. */
@@ -296,5 +296,4 @@ module.exports = async page => {
   assert.equal(await commands(), commands0, 'no vehicle or charger command was sent by any of these checks');
   await page.setViewportSize({ width: 1280, height: 900 });
   console.log('REAL_DEVICE_ROUND: all checks passed');
-  await require('./test_ios_defects.cjs')(page);
 };

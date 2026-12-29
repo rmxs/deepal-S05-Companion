@@ -21,7 +21,7 @@ from .runtime import VehicleRuntime
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.DEVICE_TRACKER]
 _LOGGER = logging.getLogger(__name__)
 HISTORY_READERS = 2
 # The same words as "issues" and "exceptions" in strings.json; the panel shows them translated.

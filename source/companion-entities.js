@@ -1,4 +1,4 @@
-const companionSettingsAppCss=':host{container-type:inline-size}.tabbar{position:static}.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow:visible;cursor:default;gap:6px}@container(max-width:639px){.tabs{grid-template-columns:repeat(3,minmax(0,1fr))}}@container(max-width:499px){.tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}@container(max-width:299px){.tabs{grid-template-columns:1fr}}.tabs .vpill,.tn{display:none!important}.tabs button{min-width:0;white-space:normal;min-height:46px;justify-content:flex-start;border-radius:10px;padding:9px 10px;text-align:left;font-size:12px}.tabs button .i{flex:none}.tabs.hp>button.on{background:var(--cp-on-bg);border-color:var(--cp-on-line);color:var(--cp-accent)}input:not([type=checkbox]):not([type=color]),select{height:44px;min-height:44px;max-height:44px;box-sizing:border-box}input:not([type=checkbox]):not([type=color]),select{font-size:14px}.opt{flex-wrap:wrap;gap:10px}.opt .ol{min-width:0}.seg{flex-wrap:wrap}.sw-c{min-height:44px}.sw-c input[type=color]{min-height:30px;max-height:30px;width:40px;height:30px;border-radius:6px}.lvhead,.lvrow{grid-template-columns:minmax(0,1fr) 90px 90px;gap:8px}.row{box-sizing:border-box}.row:has(>span>small){padding-top:4px;padding-bottom:4px}.swb{padding-top:0;padding-bottom:0}.row.tgnum{padding-top:0;padding-bottom:0}.seg{min-height:44px;box-sizing:border-box}.btn.sm{min-height:var(--cp-ctl-h)}.field.inline{flex-direction:column;align-items:stretch;gap:4px}@media(max-width:420px){.tabs{grid-template-columns:minmax(0,1fr)}.lvhead,.lvrow{grid-template-columns:minmax(0,1fr) 62px 62px}.lvrow input[type=number]{padding:8px 4px}.sw-c{gap:8px;font-size:12px}.sw-c input[type=color]{flex-basis:34px;width:34px}}';
+const companionSettingsAppCss=':host{container-type:inline-size}.tabbar{position:static}.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow:visible;cursor:default;gap:6px}@container(max-width:639px){.tabs{grid-template-columns:repeat(3,minmax(0,1fr))}}@container(max-width:499px){.tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}@container(max-width:299px){.tabs{grid-template-columns:1fr}}.tn{display:none!important}.tabs button{min-width:0;white-space:normal;min-height:46px;justify-content:flex-start;border-radius:10px;padding:9px 10px;text-align:left;font-size:12px}.tabs button .i{flex:none}input:not([type=checkbox]):not([type=color]),select{height:44px;min-height:44px;max-height:44px;box-sizing:border-box}input:not([type=checkbox]):not([type=color]),select{font-size:14px}.opt{flex-wrap:wrap;gap:10px}.opt .ol{min-width:0}.seg{flex-wrap:wrap}.row{box-sizing:border-box}.row:has(>span>small){padding-top:4px;padding-bottom:4px}.swb{padding-top:0;padding-bottom:0}.row.tgnum{padding-top:0;padding-bottom:0}.seg{min-height:44px;box-sizing:border-box}.btn.sm{min-height:var(--cp-ctl-h)}.field.inline{flex-direction:column;align-items:stretch;gap:4px}@media(max-width:420px){.tabs{grid-template-columns:minmax(0,1fr)}}';
 /* Entity fields: a built-in search list under the field. A native <datalist> offers nothing usable on iPhone, and Home
  * Assistant's own picker is not always loaded where the card runs. The typed text stays a normal field value. */
 const ENTITY_FIELD_ATTRS='data-entity-pick role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"';
@@ -15,7 +15,7 @@ function entityMatches(hass,query,domain,rule){
   const words=String(query||"").toLowerCase().split(/\s+/).filter(Boolean),out=[];
   for(const [id,state] of Object.entries(hass?.states||{})){
     if(domain&&!id.startsWith(domain+"."))continue;
-    if(rule&&!rule.keep(state))continue;
+    if(rule&&!rule.keep(state,id))continue;
     const name=String(state?.attributes?.friendly_name||hass.entities?.[id]?.name||""),text=(id+" "+name).toLowerCase();
     if(words.every(word=>text.includes(word)))out.push([id,name]);
   }
@@ -32,7 +32,7 @@ function bindEntityPickers(widget){
   };
   const open=input=>{
     if(field!==input)close();
-    const value=input.value.trim(),key=input.dataset.entityPick==="mapping"?String(widget._form.mkey||""):"";
+    const value=input.value.trim(),pick=input.dataset.entityPick,key=pick==="mapping"?String(widget._form.mkey||""):"";
     const rows=widget._hass?.states?.[value]?[]:entityMatches(widget._hass,value,key.split(".")[0],key?mappingRule(widget._hass,widget._cfg,key):null);
     if(!rows.length)return close();
     if(!list){list=document.createElement("div");list.className="ep-list";list.id="entity-pick-list";list.setAttribute("role","listbox");list.setAttribute("data-ha-name","");(input.closest("label")||input).after(list);}
@@ -81,7 +81,7 @@ const settingsLayout=DeepalS05Settings.prototype._tabLayout;
 DeepalS05Settings.prototype._tabLayout=function(config){
   if(this.mode==="app")return settingsLayout.call(this,config);
   const lang=this._hass?.locale?.language||"en";
-  return '<h4>'+ico('sliders')+esc(T("Card design"))+'</h4>'+this._opt(T("Design"),this._sel("companion_design",config.companion_design||"",[["",T("Use profile design")],["mobile",T("Mobile")],["tablet",T("Tablet")],["energy",T("Energy")],["minimal",T("Minimal")],["ultra",T("Ultra minimal")]]))+this._opt(T("Maximum width (px)"),this._num("companion_width",config.companion_width||0,"1"),T("0 = automatic; otherwise 280–1600 px."))+settingsLayout.call(this,config);
+  return '<h4>'+esc(T("Card design"))+'</h4>'+this._opt(T("Design"),this._sel("companion_design",config.companion_design||"",[["",T("Use profile design")],["mobile",T("Mobile")],["tablet",T("Tablet")],["energy",T("Energy")],["minimal",T("Minimal")],["ultra",T("Ultra minimal")]]))+this._opt(T("Maximum width (px)"),this._num("companion_width",config.companion_width||0,"1"),T("0 = automatic; otherwise 280–1600 px."))+settingsLayout.call(this,config);
 };
 DeepalS05Settings.prototype._bind=function(){
   settingsBind.call(this);

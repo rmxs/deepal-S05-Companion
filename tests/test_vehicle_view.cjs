@@ -19,6 +19,7 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
   await page.addInitScript(()=>{
    /* controlled clock and hand-pumped animation frames */
    let now=1e6;const q=new Map();let id=0;window.__frames=q;
+   const real=Date.now,shift=Date.parse("2026-11-30T10:00:00Z")-real();Date.now=()=>real()+shift; /* the day of the readings below, on which Automatic wears no costume */
    performance.now=()=>now;window.requestAnimationFrame=cb=>{q.set(++id,cb);return id};window.cancelAnimationFrame=i=>{q.delete(i)};
    window.__pump=(ms,step=16)=>{for(let t=0;t<ms;t+=step){now+=step;const cbs=[...q.entries()];q.clear();for(const [,cb] of cbs)cb(now)}};
   });

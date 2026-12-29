@@ -38,7 +38,19 @@ module.exports=async page=>{
     card._tap(tile('input_number.free'));card._noClickUntil=0;
     root.querySelector('[data-num-step="1"]').click();out.stepped=root.querySelector('[data-num-out]').textContent;out.beforeSet=calls.length;
     root.querySelector('[data-num-set]').click();
-    out.calls=calls;card.remove();
+    out.calls=[...calls];
+    /* a picker that is opened again starts from the entity's own value, not from what was left on the screen */
+    card._tap(tile('input_number.free'));card._noClickUntil=0;root.querySelector('[data-num-step="1"]').click();root.querySelector('[data-num-step="1"]').click();
+    card._closeSheets?.();card._numSheet=null;card._force();card._tap(tile('input_number.free'));card._noClickUntil=0;
+    out.again=root.querySelector('[data-num-out]').textContent;card._numSheet=null;card._force();
+    /* every warning the car reports is checked, also with an older choice that had switched them all off */
+    {const c0=card._c,h0=card._hass;card._c={...c0,diag:[]};card._hass={...h0,states:{...h0.states,[card._id('binary_sensor.abs_warning')]:{state:'on',attributes:{}},[card._id('binary_sensor.airbag_warning')]:{state:'off',attributes:{}}}};const all=card._diagItems();out.every=[all.length===card._diagAvail().length&&all.length>1,all.filter(d=>d.on).map(d=>d.label).includes('ABS')];card._c=c0;card._hass=h0;}
+    /* a warning is not counted as a problem; found sensors offer only what works */
+    card._diagItems=()=>[{st:'warn',label:'Key battery',ent:'sensor.x',icon:'battery'}];const dg=document.createElement('div');dg.innerHTML=card._diagHtml();
+    out.diag=[dg.querySelector('.dgcard b').textContent,dg.querySelector('.dgh').firstChild.textContent.trim(),dg.querySelectorAll('[data-dg-add]').length];
+    const on=card._climateIsOn;out.ask=[true,false].map(v=>{card._climateIsOn=()=>v;return card._askText('climate');});card._climateIsOn=on;
+    out.views=[...root.querySelectorAll('#vtabs button')].map(b=>b.getAttribute('aria-label'));
+    card.remove();
     const widget=document.querySelector('deepal-companion-panel').settings;widget._setTab('layout');
     const field=widget.shadowRoot.querySelector('[data-f="entity"]'),select=widget.shadowRoot.querySelector('[data-f="tap"]');
     const type=v=>{field.value=v;field.dispatchEvent(new Event('input',{bubbles:true}));return select.value;};
@@ -50,6 +62,11 @@ module.exports=async page=>{
   assert.equal(chip.beforePress,0);assert.equal(chip.beforeSet,1);
   assert.equal(chip.stepped,'5.5');
   assert.deepEqual(chip.calls,[['number','set_value',{value:32,entity_id:'number.ev_charger_charging_current'}],['input_number','set_value',{value:5.5,entity_id:'input_number.free'}]]);
+  assert.equal(chip.again,'5','The value picker opens again with the stored value');
+  assert.deepEqual(chip.every,[true,true],'An older choice of warnings must not hide one');
+  assert.deepEqual(chip.diag,['1 warning','Warnings',0],'A warning is called a warning');
+  assert.deepEqual(chip.ask,['Turn off climate?','Turn on climate?'],'The climate question names what will happen');
+  assert.deepEqual(chip.views,['Car View','Climate','Seats'],'The view buttons have a name also when only their icon shows');
   assert.deepEqual(chip.editor,['choose-value','more-info']);
   await require('./test_entity_picker.cjs')(page);
   console.log('PASS: Info order and custom entity order save through the settings and preview.');

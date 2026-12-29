@@ -133,7 +133,7 @@ module.exports = async page => {
       Object.assign(cards.style, { display: 'block', width: '390px', padding: '0' });
       for (const id of ['tablet', 'energy']) document.getElementById(id)?.remove();
       document.getElementById('mobile')?.remove();
-      window.views.mobile = { car_color: 'black', hero_style: 'carview', ...patch };
+      window.views.mobile = { car_color: 'black', hero_style: 'carview', car_costume: 'none', ...patch }; /* no costume, so the pictures fit every season */
       const card = document.createElement('deepal-companion-card'); card.id = 'mobile';
       card.setConfig({ type: 'custom:deepal-companion-card', vehicle_id: 'car', view_id: 'mobile' });
       cards.append(card); card.hass = window.testHass;

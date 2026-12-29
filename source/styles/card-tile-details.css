@@ -15,14 +15,20 @@
 .knob { --kc: var(--ds-info); --kd: clamp(76px, calc(80cqw - 1.6px), 112px); /* smaller on a narrow tile, so it never covers the temperature */ position:absolute; right:-18px; bottom:-16px; width: var(--kd); height: var(--kd); border-radius:50%; border:0; cursor:pointer; padding:0;
   display:grid; place-items:center; box-sizing:border-box;
   background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.16), rgba(255,255,255,.05) 70%); box-shadow: inset 0 0 0 1px var(--ds-line), 0 10px 24px rgba(0,0,0,.25);
-  -webkit-tap-highlight-color: transparent; transition: background .3s ease, scale .32s var(--cp-spring), box-shadow .3s ease; }
+  -webkit-tap-highlight-color: transparent; transition: background .3s ease, box-shadow .3s ease; }
 .knob .i { --is: 32px; color: var(--ds-fg2); transition: color .3s ease; }
-.knob.on { background: radial-gradient(circle at 35% 30%, rgba(var(--kc), .95), rgba(var(--kc), .7)); box-shadow: 0 10px 28px rgba(var(--kc), .4); } .knob.on .i { color:#fff; }
-.knob { --cp-press:.94; } .knob[disabled] { opacity:.4; }
+/* While the climate runs the button keeps its own material; the light behind its edge (.kg) and the running number are drawn by companion-climate-glow.js. The number stands in the part of the button that the tile shows. */
+.knob.on .i { color:var(--ds-fg); }
+.knob.tg .i { --is: calc(var(--kd) * .16); position:absolute; left:41%; top:72.5%; transform:translate(-50%,-50%); opacity:.8; transition:none; }
+.kg { position:absolute; left:50%; top:50%; width:171.43%; height:171.43%; margin:-85.71% 0 0 -85.71%; pointer-events:none; }
+.kt { position:absolute; left:-9%; right:9%; top:16%; height:48%; overflow:hidden; pointer-events:none; color:var(--ds-fg); font-size:calc(var(--kd) * .3125); font-weight:600; letter-spacing:-.045em; font-variant-numeric:tabular-nums; } .kt.long { font-size:calc(var(--kd) * .25); }
+.kt.run { -webkit-mask-image:linear-gradient(transparent, currentColor 24%, currentColor 76%, transparent); mask-image:linear-gradient(transparent, currentColor 24%, currentColor 76%, transparent); }
+.kt b { position:absolute; inset:0; display:grid; place-items:center; grid-auto-flow:column; justify-content:center; font-weight:inherit; line-height:1; } .kt b i { width:0; font-style:normal; }
+ .knob[disabled] { opacity:.4; }
 /* waiting for the car: the arc turns round the power icon, where the tile edge does not cut it */
 .knob .ring { position:absolute; inset:24%; width:52%; height:52%; pointer-events:none; overflow:visible; }
 .knob .ring rect { fill:none; stroke: rgb(var(--kc)); stroke-width: 6; stroke-linecap: round; stroke-dasharray: 20 80; animation: ds-dash 1.2s linear infinite; }
-.knob.on .ring rect { stroke:#fff; }
+.knob.tg .ring { inset:auto; left:26%; top:57.5%; width:30%; height:30%; } .knob.on .ring rect { stroke:var(--ds-fg); }
 .t2.batt { container-type: inline-size; }
 @container (max-width: 175px) { .gauge { width:116px; height:116px; right:-28px; bottom:-28px; } .gauge .c { font-size:22px; } .gauge .c .gf { font-size:12px; } .gauge .c small { font-size:10px; } .gauge .c .lim { font-size:9.5px; } .gauge .c.hl { padding-bottom:14px; } .t2.batt .ts { max-width: 100%; } .t2.batt .lg { margin-top:6px; } }
 @container (max-width: 125px) { .t2 .lg.hv { gap:3px; } .t2 .lg.hv span { gap:2px; } .t2 .lg.hv .i { --is:12px; } .t2 .lg.hv b { font-size:12.5px; letter-spacing:-.02em; } .t2 .lg.hv small { font-size:10px; } } /* half gauge: both ranges on one line of a narrow tile */

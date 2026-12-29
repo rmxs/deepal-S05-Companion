@@ -1,4 +1,4 @@
-/* Map and trips (companion-trips.js): the strip on the card and its two windows. Rows, tabs, tiles and the period line are the
+/* Map & Trips (companion-trips.js): the strip on the card and its two windows. Rows, tabs, tiles and the period line are the
  * design kit's; only what the kit does not have is here. Every tone is a design token. */
 .trstrip { position:relative; display:flex; align-items:center; gap:12px; box-sizing:border-box; min-height:80px; padding:8px 12px 8px 8px; border:1px solid var(--ds-line); border-radius:18px; background:var(--ds-soft); color:var(--ds-fg); }
 .trstrip:hover { background:color-mix(in srgb, var(--ds-soft) 70%, var(--card-background-color)); }
@@ -11,7 +11,13 @@
 .tr-thumb .stop { fill:var(--card-background-color); stroke:currentColor; stroke-width:3.4; }
 .tr-thumb .end { fill:currentColor; stroke:var(--card-background-color); stroke-width:3; }
 /* the picture is the real map at half its size: its own buttons and texts fall outside the frame, and the window shows them */
-.tr-thumb > .loc-map { position:absolute; left:50%; top:50%; width:264px; height:208px; margin:-104px 0 0 -132px; border-radius:0; transform:scale(.5); }
+.tr-thumb > .loc-map { position:absolute; left:calc(var(--tr-tx) * .48); top:50%; width:320%; height:calc(200% + 80px); border-radius:0; transform:translate(-50%, -50%) scale(.5); }
+/* with a position the map is the tile itself, edge to edge, the car stands at its left and it fades out behind the text.
+ * --tr-tx is where the text starts, earlier on a phone, where it keeps its line; --tr-end is where the fade ends, under the text */
+.trstrip[data-kind="map"] { --tr-tx:min(60%, max(41%, 100% - 215px)); --tr-end:min(94%, var(--tr-tx) + 42%); gap:6px; min-height:112px; padding:12px 14px 12px 16px; overflow:hidden; }
+.trstrip[data-kind="map"] .tr-thumb { position:absolute; inset:0; width:auto; height:auto; border-radius:0; background:none; -webkit-mask-image:linear-gradient(90deg, #000 calc(var(--tr-tx) * .84), rgba(0,0,0,.38) var(--tr-tx), rgba(0,0,0,.2) calc(var(--tr-tx) + 12%), rgba(0,0,0,.1) calc(var(--tr-tx) + 24%), transparent var(--tr-end)); mask-image:linear-gradient(90deg, #000 calc(var(--tr-tx) * .84), rgba(0,0,0,.38) var(--tr-tx), rgba(0,0,0,.2) calc(var(--tr-tx) + 12%), rgba(0,0,0,.1) calc(var(--tr-tx) + 24%), transparent var(--tr-end)); }
+.trstrip[data-kind="map"] .tr-tx { position:relative; margin-inline-start:var(--tr-tx); pointer-events:none; text-shadow:0 0 3px var(--card-background-color), 0 0 7px var(--card-background-color); }
+.trstrip[data-kind="map"] .dk-chev { position:relative; margin-inline-start:auto; padding:7px; border-radius:50%; background:var(--card-background-color); color:var(--ds-fg); pointer-events:none; }
 .tr-tx { flex:1; min-width:0; }
 .tr-tx b { display:block; font-size:15.5px; font-weight:700; line-height:1.25; overflow-wrap:anywhere; }
 .tr-tx small { display:block; margin-top:2px; font-size:12px; line-height:1.35; color:var(--ds-fg2); }
@@ -27,6 +33,27 @@
 .tr-fab { position:absolute; right:10px; bottom:30px; z-index:2; display:grid; gap:8px; }
 .tr-fab > button { display:grid; place-items:center; box-sizing:border-box; width:44px; height:44px; margin:0; padding:0; border:1px solid var(--cp-off-line); border-radius:13px; background:color-mix(in srgb, var(--card-background-color) 90%, transparent); color:var(--primary-text-color); font:inherit; cursor:pointer; }
 .tr-ln { flex:none; width:5px; align-self:stretch; margin:5px 0; border-radius:3px; background:var(--t); }
+/* a trip in a list: its average and whose GPS drew its line */
+.tr-avg { flex:none; text-align:end; font-variant-numeric:tabular-nums; }
+.tr-avg > b { display:block; font-size:14px; line-height:1.3; }
+.tr-avg > small { font-size:10.5px; white-space:nowrap; color:var(--cp-muted-text, var(--secondary-text-color)); }
+.dk-row[data-tr="trip"]:has(> .tr-avg) { gap:10px; }
+.tr-avg ~ .dk-g { width:28px; height:28px; border-radius:9px; }
+.tr-avg ~ .dk-g .i { --is:18px; }
+.tr-avg ~ .dk-chev { margin-inline-start:-6px; }
+/* the line under the map that walks through the trips, and what one trip used */
+.dk-card.tr-walk { padding:10px; }
+.dk-card.tr-use { gap:14px; }
+.tr-bigs { display:flex; flex-wrap:wrap; gap:4px 24px; }
+.tr-bigs > .dk-big { font-size:32px; }
+.tr-bigs > .dk-big > i { margin:0; font-size:.45em; color:var(--cp-muted-text, var(--secondary-text-color)); }
+.tr-lv { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; font-size:13.5px; line-height:1.3; }
+.tr-lv > span { display:flex; align-items:center; gap:8px; min-width:0; color:var(--cp-muted-text, var(--secondary-text-color)); }
+.tr-lv > b { font-variant-numeric:tabular-nums; }
+.tr-lv .i { --is:20px; flex:none; color:color-mix(in srgb, rgb(var(--dk-t)) var(--cp-ink-keep, 100%), var(--primary-text-color)); }
+.tr-lvbar { grid-column:1 / -1; display:flex; height:10px; overflow:hidden; border-radius:5px; background:color-mix(in srgb, var(--primary-text-color) 12%, transparent); }
+.tr-lvbar > i { display:block; background:rgb(var(--dk-t)); }
+.tr-lvbar > i[data-used] { background:rgba(var(--dk-t), .38); }
 .tr-three { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px; }
 .tr-three > .dk-tile { padding-inline:12px; }
 .tr-three > .dk-tile > b { font-size:18px; }
@@ -66,6 +93,6 @@
 }
 /* one height for every day and tab (the limit of the window still counts), so it never jumps */
 .box.wide.trbox { height:100%; }
-@media (min-width:640px) { .box.wide.trbox { max-width:640px; height:min(100%, 760px); } .tr-map { height:340px; } }
+@media (min-width:640px) { .box.wide.trbox { max-width:640px; height:min(100%, 800px); } .tr-map { height:340px; } }
 /* full size: the map takes what the header, the tabs and the first row leave, so there is always a place to scroll the window */
 .tr-map[data-full] { height:clamp(240px, calc(92vh - 300px), 760px); }

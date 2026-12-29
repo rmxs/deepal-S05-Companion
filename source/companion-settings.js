@@ -1,26 +1,44 @@
 /* Settings window (DeepalS05Settings, SETTINGS_TAG) and the card editor. Moved verbatim from card.js; the build
  * inserts this file where the classes stood, before the bridge modules that extend them. Configuration, defaults, keys
  * and persistence stay with their owners in card.js and the bridge. */
+/* The three colour sections: the shared palette, the limits that must stay in rising order, and the notifications that pick a palette colour. */
+const COLOUR_LEVELS = [["red", "Red"], ["orange", "Orange"], ["yellow", "Yellow"], ["green", "Green"]];
+const COLOUR_LIMITS = { air: ["air_t1", "air_t2"], bat: ["bat_t1", "bat_t2", "bat_t3"], fuel: ["fuel_t1", "fuel_t2", "fuel_t3"] };
+const COLOUR_NOTES = [["notify_alert_level", "Left open or unlocked", "unlock"], ["notify_ok_level", "Closed and locked", "lock"], ["notify_climate_level", "Climate", "fan"], ["notify_charge_level", "Charging", "bolt"]];
+const COLOUR_KEYS = new Set(["air_c1", "air_c2", "air_c3", ...COLOUR_LEVELS.map((x) => "lvl_" + x[0]), ...Object.values(COLOUR_LIMITS).flat(), ...COLOUR_NOTES.map((x) => x[0])]);
+/* The header of every section: [icon, what it is for (shown instead of the count), the same without a fuel tank]. A new section gets its icon here. */
+const TIRE_RANGE = [0.5, 6]; /* bar: what a limit of your own may be */
+const SEC_HEAD = {
+  "Card design": ["sliders"], "Sections": ["rows"], "On the image": ["image"], "Top-right buttons": ["corner"], "Control buttons": ["power"], "Button style": ["switch"], "Info": ["info"], "Map & Trips": ["pin"],
+  "Style": ["palette"], "Car image and Car View": ["car"], "Messages": ["chat"],
+  "Climate": ["thermo"], "Button behaviour": ["timer"],
+  "Charging on the card": ["plug"], "Energy tile": ["bolt"],
+  "Vehicle setup": ["carside"], "Tyres": ["tyregauge"],
+  "Card": ["sliders"], "App settings": ["sliders"], "Vehicle data": ["gauge"], "Refuelling": ["fuel"], "Entity mapping": ["pulse"], "Size and margins": ["expand"], "Charging records": ["plan"],
+  "Airflow colours": ["fan", "Climate temperature ranges"], "Level colours": ["battery", "Battery and fuel thresholds", "Battery thresholds"], "Notification colours": ["chat", "Live notification appearance"],
+};
 class DeepalS05Settings extends HTMLElement {
   connectedCallback() { I18N.watch(this.shadowRoot); }
-  disconnectedCallback() { this._tro?.disconnect(); this._tro = null; clearTimeout(this._hlTimer); }
+  disconnectedCallback() { this._tro?.disconnect(); this._tro = null; clearTimeout(this._hlTimer); this._revealEnd?.(); }
   constructor() {
     super();
-    this.attachShadow({ mode: "open" }); I18N.watch(this.shadowRoot);
-    this.mode = "card"; this.tab = "layout"; this._form = { entity: "", label: "", icon: "info", mkey: "", ment: "", mdi: "", tap: "", target: "", path: "", values: "", confirm:false }; this._disc = null;
+    this.attachShadow({ mode: "open" }); I18N.watch(this.shadowRoot); UI.slide(this.shadowRoot);
+    this.mode = "card"; this.tab = "layout"; this._form = { entity: "", label: "", icon: "info", mkey: "", ment: "", mdi: "", tap: "", target: "", path: "", values: "", confirm:false };
     this._sig = null; this._note = "";
   }
   set hass(h) { this._hass = h; }
   set cfg(c) {
     const s = JSON.stringify(c);
     if (s === this._sig) return;
-    this._sig = s; this._cfg = c; this._render();
+    const old = this._cfg; this._sig = s; this._cfg = c;
+    if (this._coloursOnly(old, c)) this._syncColours(); else this._render();
   }
   get cfg() { return this._cfg; }
   /* readOnly: a user who cannot change the shared card profile (the backend allows config_patch to administrators only) sees the settings but never sends a change. */
   _emit(p) {
     if (this.readOnly) return;
     if ("buttons" in p !== "buttons_hidden" in p) p = { buttons: [...this._cfg.buttons], buttons_hidden: [...this._cfg.buttons_hidden], ...p }; /* saved together: the list says which buttons it knows (OPTIONAL_BUTTONS) */
+    if (this._cfg?.location_mode === "hero" && ("location_mode" in p || "location_hero" in p)) p = { location_mode: "popup", ...p, location_hero: "location_hero" in p ? !locHero(this._cfg) : locHero(this._cfg) }; /* the retired Hero map becomes its two parts */
     this.onPatch && this.onPatch(p); }
   _setTab(t) { this._tabRequest=(this._tabRequest||0)+1;this._tabLoading=false;this.tab=t;this.onTab&&this.onTab(t);this._render(); }
   async _navigateTab(t){
@@ -41,6 +59,7 @@ class DeepalS05Settings extends HTMLElement {
     return out;
   }
   _keepScroll(draw, loading) {
+    if (this._revealed && !loading) { const target = this._revealed; this._savedTops = null; draw(); this.reveal(target); return; } /* late data redrew the page on the way to a setting: go on to it */
     const saved = this._savedTops && this._savedTops.length ? this._savedTops : this._scrollers().map((el) => [el, el.scrollTop]);
     this._savedTops = loading ? saved : null;
     draw();
@@ -75,7 +94,7 @@ class DeepalS05Settings extends HTMLElement {
     }).join("")}${sec && !items.includes("hero") ? statusTile() : ""}</div>`;
   }
   _sel(name, val, opts) { return `<select data-set="${name}">${opts.map(([v, l]) => `<option value="${v}" ${String(v) === String(val) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`; }
-  _num(name, val, step = "0.1") { const fallback=DEFAULTS[name],fuel=name==='fuel_max',k=fuel?this._carUnits().k:1,hint=fuel?Math.round(940*k):fallback??0;if(k!==1&&Number(val)>0)val=Math.round(Number(val)*k);return `<input type="number" step="${step}" data-set="${name}" data-num data-default="${esc(fallback??0)}" placeholder="${esc(hint)}" value="${val===fallback?"":esc(val)}">`; }
+  _num(name, val, step = "0.1", attrs = "") { const fallback=DEFAULTS[name],fuel=name==='fuel_max',k=fuel?this._carUnits().k:1,hint=fuel?Math.round(940*k):fallback??0;if(k!==1&&Number(val)>0)val=Math.round(Number(val)*k);return `<input type="number" step="${step}" data-set="${name}" data-num data-default="${esc(fallback??0)}" placeholder="${esc(hint)}" value="${val===fallback?"":esc(val)}"${COLOUR_KEYS.has(name) ? "" : this._range(name)}${attrs}>`; }
   /* the full-tank range is kept in km and typed in the unit of the petrol-range sensor */
   _carUnits() { return haUnits(this._hass, this._hass?.states?.[resolveId(this._hass, this._cfg || {}, "sensor.total_odometer")]?.attributes?.unit_of_measurement); }
   _iconPick() {
@@ -108,12 +127,6 @@ class DeepalS05Settings extends HTMLElement {
       ${this._tapFields()}
       <button class="btn sm" data-add="${kind}">${ico("plus")} Add</button></div>`;
   }
-  _discHtml(c) {
-    const ign = (c.diag_ignore || []).length, list = this._disc;
-    const rows = list ? (list.length ? `<div class="list">${list.map((f) => `<div class="row">${icoBadge(f.icon)}<span>${esc(f.label)}<small>${esc(f.entity)}</small></span></div>`).join("")}</div>
-` : `<p class="hint">✓ ${esc(T("No new sensors found."))}</p>`) : "";
-    return `<div id="sensors-disc"><div class="btnrow"><button class="btn sm" data-discover>${ico("refresh")} ${esc(T("Search for new sensors"))}</button>${ign ? `<button class="btn sm" data-dreset>${esc(T("Show the ones I ignored again"))} (${ign})</button>` : ""}</div>${rows}</div>`;
-  }
   _customRows(arr, kind) {
     return arr.length?'<div class="list">'+arr.map((x,i)=>`<div class="row custom-entity" data-dk="${kind}"><div class="custom-entity-header"><i class="grip" aria-hidden="true" title="${T('Drag to reorder')}"></i>${ico(x.icon||'info')}<div class="custom-entity-title"><strong>${esc(x.label||x.entity)}</strong><small>${esc(x.entity)}</small></div><button class="mv" data-mv="${kind}|${i}|-1" ${i===0?'disabled':''} aria-label="Up">${ico('up')}</button><button class="mv" data-mv="${kind}|${i}|1" ${i===arr.length-1?'disabled':''} aria-label="Down">${ico('down')}</button><button class="mv" data-del="${kind}|${i}" aria-label="Delete">${ico('trash')}</button></div>${this._tapFields(kind,i,x)}</div>`).join('')+'</div>':'';
   }
@@ -143,22 +156,102 @@ class DeepalS05Settings extends HTMLElement {
       ${this._orderList(TOP_BTN_IDS, c.top_buttons, c.top_buttons_hidden, (i) => TOP_BTN_LABELS[i], "top")}
       <h4>Control buttons</h4>
       <p class="hint">Order and visibility of the control buttons.</p>
-      ${this._orderList(BUTTON_IDS, c.buttons, c.buttons_hidden, (i) => BUTTON_LABELS[i], "btn", c.location_on ? [] : ["location"], "Enable Map and trips")}
+      ${this._orderList(BUTTON_IDS, c.buttons, c.buttons_hidden, (i) => BUTTON_LABELS[i], "btn", c.location_on ? [] : ["location"], "Enable Map & Trips")}
       <h4>Button style</h4>
       <label class="field inline">Layout ${this._sel("button_layout", c.button_layout, [["split", "Main buttons + “More”"], ["image", "Main buttons + “More” on the image"], ["imageall", "All buttons in “More” on the image"], ["swipe", "Swipe pages"], ["grid", "Rows (5 per row)"]])}</label>
       <label class="field inline">Labels ${this._sel("button_labels", c.button_labels, [["none", "No labels"], ["status", "Status only"], ["title", "Title only"], ["both", "Title + status (2 lines)"]])}</label>
       ${c.button_layout === "image" || c.button_layout === "swipe" ? this._opt(c.button_layout === "swipe" ? "Buttons per page" : "Main buttons", this._seg("button_primary", String(c.button_primary || 4), [["3", "3"], ["4", "4"], ["5", "5"]]), c.button_layout === "swipe" ? "Swipe left for the next buttons." : "The first buttons in the list go in the main row, the rest under “More”.") : ""}${c.button_layout === "split" || !c.button_layout ? `${this._opt("Main buttons", this._seg("button_primary", String(c.button_primary || 4), [["3", "3"], ["4", "4"], ["5", "5"]]), "The first buttons in the list go in the main row, the rest under “More”.")}${this._opt("The rest", this._seg("buttons_more", c.buttons_more || "collapse", [["collapse", "Hidden"], ["show", "Always visible"]]))}` : ""}
       ${this._opt("Size", this._seg("button_size", c.button_size, [["s", "Small"], ["m", "Medium"], ["l", "Large"]]))}
       ${this._infoHtml(c)}
-      <h4>Map and trips</h4>
-      <p class="hint">${esc(T("Native Home Assistant map — no API key or subscription needed."))}</p>
-      ${this._tg("location_on", !!c.location_on, esc(T("Enable Map and trips")), esc(T("Off: nothing is added to the card. Map and trips in Sections only shows or hides its place on the card; it never turns the feature on.")))}
-      ${c.location_on && (c.hidden || []).includes("location") ? `<p class="hint">${esc(T("Map and trips is hidden in Sections above. The feature stays on, also in the Control Center."))}</p>` : ""}
-      ${c.location_on ? `<label class="field">${esc(T("Location entity"))}<input type="text" ${ENTITY_FIELD_ATTRS} data-set="location_entity" data-text value="${esc(c.location_entity || "")}" placeholder="${esc(locEntity(this._hass, c) || T("Automatic"))}"></label>
-      <p class="hint">${esc(T("Empty = automatic discovery of the vehicle's own tracker. A tracker that is unknown or unavailable today can still be chosen."))}</p>
-      ${this._opt(T("Display mode"), this._seg("location_mode", locMode(c), [["embed", T("Embedded")], ["expand", T("Expandable")], ["popup", T("Popup")], ["hero", T("Hero map")], ["trips", T("Summary")]]), T("Embedded: a compact ambient map. Expandable: a compact location strip. Popup: a Quick Action that opens the window. Hero map: a button in the vehicle image switches it between the vehicle and the map.") + " " + T("Summary: where the car is, since when, and the trips of the day, also for a car without a position."))}
-      ${locMode(c) === "trips" ? "" : this._tg("location_hide", c.location_hide === true, esc(T("Hide when the location is unavailable")), esc(T("On: no empty place and no map. Off: a short note stays.")))}
-      ${locMode(c) === "popup" ? `<p class="hint">${esc(T("The Map and trips button follows Control buttons above."))}</p>` : ""}` : ""}`;
+      <h4>Map & Trips</h4>
+      ${this._help(this._tg("location_on", !!c.location_on, esc(T("Enable Map & Trips"))), T("Enables Map & Trips. The Sections settings only control its visibility on the card.") + " " + T("Uses Home Assistant's own map: no API key or subscription needed."))}
+      ${c.location_on && (c.hidden || []).includes("location") ? `<p class="hint">${esc(T("Map & Trips is hidden in Sections above. The feature stays on, also in the Control Center."))}</p>` : ""}
+      ${c.location_on ? `${this._trackerHtml(c)}${(c.location_entity && !locTracker(this._hass, c.location_entity)) ? `<p class="hint bad" role="alert">${esc(T("Only a GPS tracker (device_tracker) can be used here."))}</p>` : ""}
+      ${this._phonePositionHtml(c)}
+      <h5>${esc(T("Display"))}</h5>
+      <div class="opt"><div class="ol">${esc(T("Display mode"))}</div>${this._seg("location_mode", locMode(c), [["expand", T("Expandable")], ["popup", T("Popup")], ["trips", T("Summary")]])}<small class="od">${esc(T({ expand: "Compact location strip with expandable details.", popup: "Opens Map & Trips in a separate window, from its button in Control buttons.", trips: "Location, parked duration and daily trips." }[locMode(c)]))}</small></div>
+      ${this._help(this._tg("location_hero", locHero(c), esc(T("Map button on vehicle image"))), T("Switches the picture between the car and the map, with any display mode."))}
+      ${this._help(this._tg("location_hide", c.location_hide === true, esc(T("Hide unavailable location"))), T("On: without a position, the display on the card and both map buttons are hidden. Off: they stay, and the Summary still shows the trips."))}
+` : ""}`;
+  }
+  /* The trackers by name, the car's own first. The position kept from the phone is not a choice: it is used by itself. */
+  _trackerHtml(c) {
+    const hass = this._hass, reg = hass?.entities || {};
+    const chosen = (c.location_entity && phoneInUse(hass, c)) || c.location_entity || ""; // one phone for the car, shown in every profile
+    const name = (id) => hass?.states?.[id]?.attributes?.friendly_name || id;
+    const other = (id) => (reg[id]?.platform === "deepal" ? 0 : 1);
+    const ids = Object.keys(hass?.states || {}).filter((id) => locOffered(hass, id))
+      .sort((a, b) => other(a) - other(b) || name(a).localeCompare(name(b)));
+    if (chosen && !ids.includes(chosen)) ids.push(chosen);
+    const auto = locEntityAuto(hass, c);
+    const field = `<label class="field" data-ha-name>${esc(T("Vehicle location"))}<select data-set="location_entity" data-text><option value="">${esc(T("Automatic"))}${auto ? " · " + esc(name(auto)) : ""}</option>${ids.map((id) => `<option value="${esc(id)}" ${id === chosen ? "selected" : ""}>${esc(name(id))}</option>`).join("")}</select></label>`;
+    return this._help(`<h5>${esc(T("Location source"))}</h5>`, T("Automatic uses the vehicle's position first, and the configured phone as a fallback while the vehicle gives none."), field);
+  }
+  /* The phone that gives the car's position (phone_position.py): with Automatic it is chosen here, otherwise in Location
+   * entity. Only its own sensors that can tell it is in the car are offered. The car's own tracker, or another GPS
+   * unit, needs no phone and shows nothing here. data-ha-name: names from Home
+   * Assistant and finished sentences, which the word-by-word translation must leave alone. */
+  _phonePositionHtml(c) {
+    const hass = this._hass, phone = phoneInUse(hass, c);
+    const automatic = !c.location_entity, named = (id) => hass?.states?.[id]?.attributes?.friendly_name || id;
+    const phones = automatic ? [...new Set([phone, ...Object.keys(hass?.states || {}).filter((id) => locOffered(hass, id) && locPhone(hass, id))].filter(Boolean))]
+      .sort((a, b) => named(a).localeCompare(named(b))) : [];
+    const head = phone || phones.length ? this._help(`<h5>${esc(T(automatic ? "Phone fallback" : "Phone position"))}</h5>`, (automatic ? T("Used while the vehicle location is unavailable.") + " " : "") + T("The device gives the position while its sensor shows the connected state. The last parked location is kept.")) : "";
+    const device = phones.length ? `<label class="field" data-ha-name>${esc(T("Device"))}<select data-set="phone_tracker" data-text><option value="">${esc(T("No device"))}</option>${phones.map((id) => `<option value="${esc(id)}" ${id === phone ? "selected" : ""}>${esc(named(id))}</option>`).join("")}</select></label>` : "";
+    if (!phone) return head + device;
+    const sensor = c.phone_car_sensor || "";
+    this._loadPhoneIds(phone);
+    const found = phoneSensors(hass, phone, this._phoneIds?.uids);
+    const own = named(phone) + " ", short = (name) => (name.startsWith(own) && name.slice(own.length).trim()) || name;/* the phone is named right above */
+    const sensors = [...new Set([sensor, ...found].filter(Boolean))].map((id) => [id, short(named(id))]);
+    const select = (key, label, rows, none) => `<label class="field" data-ha-name>${esc(label)}<select data-set="${key}" data-text>${none ? `<option value="">${esc(none)}</option>` : ""}${rows.map(([v, l]) => `<option value="${esc(v)}" ${v === c[key] ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
+    const state = phoneState(hass, c), hint = (text) => `<p class="hint" data-ha-name>${esc(text)}</p>`;
+    return `${head}
+      <div class="pf">${device}${sensors.length ? select("phone_car_sensor", T("In-car detection sensor"), sensors, sensor ? "" : "—") : ""}${sensor ? select("phone_car_value", T("Connected state"), this._phoneValues(sensor).map((v) => [v, v === "on" ? T("On") : v]), c.phone_car_value ? "" : "—") : ""}</div>
+      ${!sensors.length ? hint(T("Switch on a sensor in the phone's app: Audio Output (iPhone), Android Auto or Bluetooth (Android).")) : state === "setup" ? hint(T("Finish the phone choice in the settings")) : state === "wait" && locRead(hass, c).status !== "ok" ? hint(T("Ready. The car appears on the map after the next drive.")) : ""}`;
+  }
+  /* Data that arrives late redraws the page, but not under an open list: the choice made in it would be lost. */
+  _renderLate() {
+    const menu = [...this.shadowRoot.querySelectorAll("deepal-companion-choice")].map((list) => list.menu).find((m) => m?.matches(":popover-open"));
+    const typed = this.shadowRoot.activeElement, busy = menu || (/^(SELECT|INPUT|TEXTAREA)$/.test(typed?.tagName) ? typed : null);
+    if (!busy) return this._render();
+    if (this._lateFor === busy) return;
+    this._lateFor = busy;
+    const kind = menu ? "toggle" : "blur", ended = (event) => {
+      if (menu && event.newState !== "closed") return; // the message of its own opening can still be on its way
+      busy.removeEventListener(kind, ended);
+      setTimeout(() => { if (this._lateFor === busy) this._lateFor = null; if (busy.isConnected && this.isConnected) this._renderLate(); });
+    };
+    busy.addEventListener(kind, ended);
+  }
+  /* The registry's own id of each sensor of this phone, asked once. It stays in this page only. */
+  _loadPhoneIds(phone) {
+    const hass = this._hass, reg = hass?.entities || {}, device = reg[phone]?.device_id;
+    if (!device || typeof hass.callWS !== "function") return Promise.resolve();
+    if (this._phoneIds?.device === device) return this._phoneIds.done;
+    const asked = this._phoneIds = { device, uids: {} };
+    const ids = Object.keys(reg).filter((id) => reg[id].device_id === device && /^(sensor|binary_sensor)\./.test(id));
+    asked.done = Promise.resolve(hass.callWS({ type: "config/entity_registry/get_entries", entity_ids: ids })).then((entries) => {
+      asked.uids = Object.fromEntries(Object.entries(entries || {}).filter(([, e]) => e?.unique_id).map(([id, e]) => [id, e.unique_id]));
+      if (this._phoneIds === asked && Object.keys(asked.uids).length) this._renderLate();
+    }).catch(() => {}); // without the registry the entity ids are read instead
+    return asked.done;
+  }
+  /* The values that can mean "in the car": the usual one, then what the sensor reports now and reported before. */
+  _phoneValues(id) {
+    const hass = this._hass;
+    if (this._reported?.id !== id && typeof hass?.callWS === "function") {
+      const asked = this._reported = { id, values: [] };
+      Promise.resolve(hass.callWS({ type: "history/history_during_period", start_time: new Date(Date.now() - 7 * 86400000).toISOString(),
+        entity_ids: [id], minimal_response: true, no_attributes: true, significant_changes_only: false })).then((result) => {
+        asked.values = ((result && result[id]) || []).map((row) => row.s).reverse();
+        if (this._reported === asked && asked.values.length) this._renderLate();
+      }).catch(() => {}); // without history the usual value and the current one are offered
+    }
+    const now = hass?.states?.[id]?.state, past = this._reported?.id === id ? this._reported.values : [];
+    const listed = Object.entries(hass?.states?.[id]?.attributes || {}).filter(([k, v]) => k !== "paired_devices" && Array.isArray(v)).flatMap(([, v]) => v); // e.g. connected Bluetooth devices
+    const can = [phoneCarDefault(phoneCarKind(id, this._phoneIds?.uids[id])), ...String(now || "").split(", "), ...listed, ...past].filter((v) => typeof v === "string" && v && !PHONE_NOT_CAR.test(v));
+    return [...new Set([this.cfg?.phone_car_value, ...can].filter(Boolean))].slice(0, 12);
   }
   _tiles(items) { return `<div class="tgrid">${items.map(([attr, k, l, on, ic]) => `<button class="tile ${on ? "on" : ""}" ${attr}="${esc(k)}" aria-pressed="${!!on}">${ic || ""}<span>${l}</span><i class="tk"></i></button>`).join("")}</div>`; }
   _tileWide(attr, k, l, sub, on, ic) { return `<button class="tile wide ${on ? "on" : ""}" ${attr}="${esc(k)}" aria-pressed="${!!on}">${ic || ""}<span><b>${l}</b><small>${sub}</small></span><i class="tk"></i></button>`; }
@@ -206,8 +299,10 @@ class DeepalS05Settings extends HTMLElement {
       ["dial", "Temperature ring", `<span class="pt en cl"><em class="et">Climate</em>${temp(true)}<span class="pr"><svg viewBox="0 0 240 240">${KIT.segments({ n: 40, bar: [12, 24], to: now, at: KIT.heat, mark: goal, run: { from: now, to: goal, at: KIT.heat } })}</svg><span class="cp on">${power}</span></span></span>`]
     ];
   }
-  _stp(name, val, step, unit) { const fb = DEFAULTS[name], cur = val == null ? fb : val; return `<div class="stp"><button class="mv" data-stp="${name}|-${step}" aria-label="−">${ico("minus")}</button><input type="number" step="${step}" data-set="${name}" data-num data-default="${esc(fb ?? 0)}" value="${esc(cur)}" aria-label="${esc(name)}"><b>${unit}</b><button class="mv" data-stp="${name}|${step}" aria-label="+">${ico("plus")}</button></div>`; }
-  _fitTiles() { /* phones (narrow settings): everything in one column. Wider: as many tiles as fit (max 5), never leaving a single tile alone on the last row; lists use two columns */
+  /* A number with − and +. `label` is the name of the row: the field and its two buttons are announced with it. */
+  _stp(name, val, step, unit, label) { const fb = DEFAULTS[name], cur = val == null ? fb : val, l = T(label); return `<div class="stp"><button class="mv" data-stp="${name}|-${step}" aria-label="${esc(T("Decrease {0}", l))}">${ico("minus")}</button><input type="number" step="${step}" data-set="${name}" data-num data-default="${esc(fb ?? 0)}" value="${esc(cur)}"${this._range(name)} aria-label="${esc(l)}"><b>${unit}</b><button class="mv" data-stp="${name}|${step}" aria-label="${esc(T("Increase {0}", l))}">${ico("plus")}</button></div>`; }
+  _range(name) { const r = NUM_RANGE[name]; return r ? ` min="${r[0]}" max="${r[1]}"` : ""; }
+  _fitTiles() { this._fitAxis(); /* phones (narrow settings): everything in one column. Wider: as many tiles as fit (max 5), never leaving a single tile alone on the last row; lists use two columns */
     const NARROW = 480, sr = this.shadowRoot;
     sr.querySelectorAll(".tgrid").forEach((g) => { const n = g.children.length, w = g.clientWidth; if (!w) return; if (w < NARROW) { g.style.setProperty("--c", 1); return; } const cmax = Math.max(2, Math.min(5, Math.floor((w + 8) / 108))); let c = cmax; for (let k = cmax; k >= 2; k--) if (n % k !== 1) { c = k; break; } g.style.setProperty("--c", Math.min(c, n)); });
     sr.querySelectorAll(".list.cols").forEach((g) => { if (g.clientWidth) g.style.setProperty("--lc", g.clientWidth < NARROW ? 1 : 2); });
@@ -218,23 +313,14 @@ class DeepalS05Settings extends HTMLElement {
     const conf = [["lock", "Lock"], ["unlock", "Unlock"], ["windows", "Open windows"], ["trunk", "Open trunk"], ["climate", "Climate"], ["flash", "Lights"], ["honk", "Horn"], ["find", "Locate"], ["refresh", "Refresh data"]];
     return `<h4>Climate</h4>
       ${this._opt("Climate tile", this._pick("climate_ui", c.climate_ui === "circle" || c.climate_ui === "dial" ? c.climate_ui : "steps", this._climatePreviews()), "Target with − / +: shows and adjusts the target temperature. Large circle: the classic tile with a big on/off button. Temperature ring: the inside temperature on a ring from cool to warm, with the on/off button in the middle.")}
-      ${this._opt("Temperature selector", this._seg("target_style", c.target_style === "bar" ? "bar" : "wheel", [["wheel", "Wheel"], ["bar", "Bar"]]), "How to set the temperature on the Climate page: a wheel or a slider.")}
       <h4>Climate on-mode</h4>
       <label class="field">Climate on-mode<input type="text" data-set="climate_on_mode" data-text value="${esc(c.climate_on_mode || "")}" placeholder="auto"></label>
       <h4>Waiting effect</h4>
-      ${this._opt("While a button waits for the car", this._pick("pending_fx", ["arc", "pulse", "neon"].includes(c.pending_fx) ? c.pending_fx : "arc", [["arc", "Spinning arc", '<span class="pfxd arc"></span>'], ["pulse", "Soft pulse", '<span class="pfxd pulse"></span>'], ["neon", "Neon ring", '<span class="pfxd neon"></span>']]), "Shown around a control button until the car confirms, with Sending…, Car waking up or Confirming… below.")}
+      ${this._opt("While a button waits for the car", this._pick("pending_fx", ["arc", "pulse", "neon"].includes(c.pending_fx) ? c.pending_fx : "arc", [["arc", "Spinning arc", '<span class="pfxd arc"></span>'], ["pulse", "Soft pulse", '<span class="pfxd pulse"></span>'], ["neon", "Neon ring", '<span class="pfxd neon"></span>']]), "Shown around a control button until the car confirms, with Sending…, Waking or Confirming… below.")}
       <h4>Ask for confirmation</h4>
       ${this._tiles(conf.map(([k, l]) => ["data-conf", k, l, c.confirm.includes(k), ico("shield")]))}
-      ${this._tileWide("data-tgl", "confirm_temp", "Confirm temperature change while the climate is off", "Changing the temperature turns the climate on; this prevents doing it by accident.", c.confirm_temp !== false, ico("thermo"))}
+      ${this._tileWide("data-tgl", "confirm_temp", "Confirm temperature change while the climate is off", "The − and + of the Climate tile turn the climate on; this asks first.", c.confirm_temp !== false, ico("thermo"))}
 `;
-  }
-  _tabDiag(c) {
-    const selIds = Array.isArray(c.diag) ? c.diag : DIAG.map((d) => d[0]);
-    const has = (k) => this._hass?.states?.[resolveId(this._hass, c, k)];
-    const dRows = this._tiles(DIAG.filter((d) => has(d[0])).map((d) => ["data-diag", d[0], esc(d[1]), selIds.includes(d[0]), icoBadge(d[2])]));
-    return `<h4>Diagnostics</h4>
-      ${dRows}
-      <div class="btnrow"><button class="btn sm" data-dall="0">None</button><button class="btn sm" data-dall="1">All</button></div>`;
   }
   _cardPageSection() {
     const on = this._cardPageSidebar === true, admin = !!this._hass?.user?.is_admin;
@@ -336,7 +422,7 @@ class DeepalS05Settings extends HTMLElement {
       ${(() => { const e = effPrefix(this._hass, c); return e !== c.prefix ? `<p class="hint">${T("Prefix {0} not found; using {1} automatically. Edit the field to save it.", `<code>${esc(c.prefix)}</code>`, `<code>${esc(e)}</code>`)}</p>` : ""; })()}
       ${this._opt("Vehicle type", this._seg("powertrain", c.powertrain || "auto", [["auto", "Automatic"], ["phev", "Plug-in hybrid"], ["ev", "Electric"]]), "“Automatic” detects the type from the fuel sensors.")}
       ${this._opt("Drivetrain", this._seg("drive", c.drive || "2wd", [["2wd", "Two-wheel drive"], ["awd", "Four-wheel drive (AWD)"]]), "Used by the maintenance schedule: the front gear oil of an AWD electric car.")}
-      ${this._orow("Battery capacity (kWh)", `<input type="number" step="0.1" data-set="battery_kwh" data-num value="${Number(c.battery_kwh) > 0 ? esc(c.battery_kwh) : ""}" placeholder="${autoKwh(this._hass, c)}">`, T("Automatic: 18.4 kWh (plug-in hybrid) or 68.8 kWh (electric). Enter a value only to change it."))}
+      ${this._orow("Battery capacity (kWh)", `<input type="number" step="0.1" data-set="battery_kwh" data-num min="0" max="500" value="${Number(c.battery_kwh) > 0 ? esc(c.battery_kwh) : ""}" placeholder="${autoKwh(this._hass, c)}">`, T("Automatic: 18.4 kWh (plug-in hybrid) or 68.8 kWh (electric). Enter a value only to change it."))}
       <div class="cvrow"><div class="cvbox"><span>Car colour</span><div class="swd" role="radiogroup" title="${esc(T("Used by the Car View image (vehicle popup and, if you choose it, the hero)."))}">${CAR_COLORS.map(([k, n, hex]) => `<button data-sset="car_color|${k}" class="${k === cc ? "on" : ""}" style="background:${hex}" title="${esc(T(n))}" aria-label="${esc(T(n))}"></button>`).join("")}</div></div>
         <label class="cvbox"><span>Wheels (Car View)</span>${this._sel("iso_wheels", ["cover", "open", "pro"].includes(c.iso_wheels) ? c.iso_wheels : "cover", [["cover", "20″ with covers"], ["open", "20″ without covers"], ["pro", "18″ Pro"]])}</label></div>
       ${this._tabTank(c)}
@@ -344,11 +430,7 @@ class DeepalS05Settings extends HTMLElement {
       <p class="hint">${T("Photos load from the {0} folder next to the card. Set another folder or file per photo and check that it exists.", "<code>images/car/</code>")}</p>
       <label class="field">Hero photos folder (empty = automatic)<input type="text" data-set="image_path" data-text value="${esc(c.image_path || "")}" placeholder="${esc(SCRIPT_BASE)}images/car/"></label>
       <div class="list">${Object.keys(ALL_FILES).map((k) => `<div class="chk"><span class="th" data-probe-hero="${k}"></span><div class="grow"><div>${esc(HERO_LABELS[k])}</div><input type="text" data-img="${k}" value="${esc(c.images[k] || "")}" placeholder="${esc(ALL_FILES[k])}"></div><span class="st" data-st-hero="${k}">…</span></div>`).join("")}</div>
-      ${this._tabDiag(c)}
       ${this._tabTires(c)}
-      <h4>New sensors</h4>
-      <p class="hint">${T("When the integration adds new warnings, the card can find them and add them to diagnostics.")}</p>
-      ${this._discHtml(c)}
       <h4>${esc(I18N.t("Entity mapping", []))}</h4>
       ${missing.length ? `<p class="hint">${esc(I18N.t("Some sensors were not found. Choose them below if your car has them.", []))}</p>` : ents.length ? "" : `<p class="hint">${esc(I18N.t("All sensors found automatically.", []))}</p>`}
       ${ents.length ? `<p class="hint">${esc(I18N.t("Your saved choices. Remove one to go back to automatic.", []))}</p><div class="list">${ents.map(([k, v]) => `<div class="row"><span data-ha-name>${esc(this._entityRoleName(k,c))}<small>${esc(v)}</small>${stale(v) ? `<small data-ent-stale>${esc(I18N.t("Saved entity not found. The automatic one is used instead.", []))}</small>` : ""}</span><button class="mv" data-delent="${esc(k)}" aria-label="${esc(I18N.t("Remove {0} override", [this._entityRoleName(k,c)]))}">${ico("trash")}</button></div>`).join("")}</div>` : ""}
@@ -389,6 +471,8 @@ class DeepalS05Settings extends HTMLElement {
       <h4>Car View</h4>
       ${this._opt("View (Car View)", this._seg("hero_view", c.hero_view === "top" ? "top" : "iso", [["iso", "3/4"], ["top", "Top"]]), "The view the card opens with. The top-right button switches it on that device only. While charging, the 3/4 view shows the cable.")}
       ${this._opt("Background (Car View)", this._sel("hero_sky", ["auto", "neon", "neon-day", "neon-afternoon", "neon-night", "morning", "afternoon", "evening", "night"].includes(c.hero_sky) ? c.hero_sky : "off", [["off", "Black"], ["auto", "Automatic (time of day)"], ["neon", "Neon city (automatic)"], ["neon-day", "Neon city · Day"], ["neon-afternoon", "Neon city · Afternoon"], ["neon-night", "Neon city · Night"], ["morning", "Morning"], ["afternoon", "Afternoon"], ["evening", "Evening"], ["night", "Night"]]), "Black: plain dark background. Automatic: sun and hills by day, moon and stars by night (from sun.sun or the device clock). Neon city: a coastal city photo with a neon glow under the car; automatic follows the sun, or pin Day, Afternoon or Night.")}
+      ${this._opt("Costume (Car View)", this._sel("car_costume", costumeChoice(c.car_costume), [["auto", "Automatic (by the calendar)"], ["none", "No costume"], ...COSTUMES]), "A holiday or seasonal look for the car. It shows from the side and from above, not while charging. It stays on while a door, a window, the hood or the trunk is open, and the Ghost's sheet lifts off it.")}
+      ${this._costumeCalendar(c)}
       ${this._opt("Car side (3/4 view)", this._seg("car_side", ["driver", "passenger"].includes(c.car_side) ? c.car_side : "auto", [["auto", "Auto"], ["driver", "Driver"], ["passenger", "Passenger"]]), "Which side of the car the 3/4 view shows. Auto: the passenger side while only passenger-side doors or windows are open. Driver / Passenger: always that side; the doors, windows and signals follow it.")}
       <h4>Margins</h4>
       <div class="cvrow">
@@ -417,9 +501,23 @@ class DeepalS05Settings extends HTMLElement {
   }
   /* drawing helpers */
   _seg(name, val, opts) { return `<div class="seg wide">${opts.map(([v, l]) => `<button data-sset="${name}|${v}" class="${String(v) === String(val) ? "on" : ""}">${esc(l)}</button>`).join("")}</div>`; }
-  _orow(label, ctrl, sub) { return `<div class="orow"><details class="oi"><summary><span>${label}</span>${sub ? `<i class="qm" aria-label="More information">?</i>` : ""}</summary>${sub ? `<p>${sub}</p>` : ""}</details>${ctrl}</div>`; }
+  /* The one "?" of the settings. The head (.hh) holds what the help belongs to and the "?", the text opens under it and
+   * is never part of the control. Every place and size is in styles/settings.css, the same for each kind of head. */
+  _headHelp(head, text, plain) { return `<div class="hh">${head}${text ? `<details class="oi"><summary aria-label="${esc(T("More information"))}"><i class="qm" aria-hidden="true">?</i></summary></details>` : ""}</div>${text ? `<p class="ht"${plain ? "" : " data-ha-name"}>${text}</p>` : ""}`; }
+  _help(head, text, body = "") { return `<div class="hw">${this._headHelp(head, esc(text))}${body}</div>`; }
+  _orow(label, ctrl, sub) { return `<div class="orow hw">${this._headHelp(`<span>${label}</span>${ctrl}`, sub, true)}</div>`; }
   _opt(label, ctrl, sub) { return `<div class="opt"><div class="ol">${label}${sub ? `<small>${sub}</small>` : ""}</div>${ctrl}</div>`; }
   _tg(key, on, label, sub) { return `<button class="row tg ${on ? "on" : ""}" data-tgl="${key}"><span>${label}${sub ? `<small>${sub}</small>` : ""}</span><i class="sw ${on ? "on" : ""}"></i></button>`; }
+  /* What Automatic wears today and every period with its real dates, from the calendar in companion-costumes.js */
+  _costumeCalendar(c) {
+    if (costumeChoice(c.car_costume) !== "auto") return "";
+    const hass = this._hass, day = haDayIso(Date.now(), hass), country = costumeCountry(hass), list = costumeCalendar(day, country), name = (id) => T(COSTUMES.find((x) => x[0] === id)[1]);
+    const date = (iso, year) => esc(haDateLabel(iso, hass, { year })), now = list.find((p) => p.from <= day), next = list.find((p) => p.from > day);
+    let place = country; try { place = new Intl.DisplayNames([hass?.locale?.language || "en"], { type: "region" }).of(country) || country; } catch (_) {}
+    return `<details class="custom-action-details cosc" data-action-editor="car_costume"${this._customActionsOpen?.has("car_costume") ? " open" : ""}><summary><span>${now ? T("Now: {0}, until {1}", `<b>${esc(name(now.id))}</b>`, date(now.to)) : T("Now: no costume. Next: {0}, from {1}", `<b>${esc(name(next.id))}</b>`, date(next.from))}</span></summary>
+      <dl>${list.map((p) => `<div${p === now ? ' class="on"' : ""}><dt>${esc(name(p.id))}</dt><dd>${date(p.from)} – ${date(p.to, true)}</dd></div>`).join("")}</dl>
+      <small>${country ? T("Dates for {0}, the country set in Home Assistant.", esc(place)) : T("Home Assistant has no country set, so the dates follow Western Easter.")} ${costumeOrthodox(country) ? T("Easter is the Orthodox one and is worked out every year.") : T("Easter is the Western one and is worked out every year.")} ${T("On all other days the car wears no costume. Tron is worn only when you choose it.")}</small></details>`;
+  }
   _tabGeneral(c) {
     return `<h4>Card</h4>
       <label class="field">Card name<input type="text" data-set="name" data-text placeholder="Deepal S05" value="${esc(c.name)}"></label>
@@ -440,53 +538,168 @@ class DeepalS05Settings extends HTMLElement {
         ${this._tileWide("data-tgl", "charge_cost_selector", "Cost selector while charging (curve off)", "When the curve is hidden, a small location picker appears while charging. Tap the cost in the charging block to change it later.", c.charge_cost_selector !== false, ico("pin"))}
       </div>
       <h4>Charging reminder</h4>
-      ${this._orow("Ask for a profile after charging at least (%)", this._stp("charge_prompt_min_gain", c.charge_prompt_min_gain, 1, "%"), "After a charge of at least this many percent, you are asked which charging profile to use. Default 3; 0 = every charge.")}
-      ${this._orow("Recent charges checked for the reminder", this._stp("charge_prompt_recent", c.charge_prompt_recent, 1, ""), "How many recent charges the reminder checks, so missed ones are still offered. 1–20, default 10.")}
+      ${this._orow("Ask for a profile after charging at least (%)", this._stp("charge_prompt_min_gain", c.charge_prompt_min_gain, 1, "%", "Ask for a profile after charging at least (%)"), "After a charge of at least this many percent, you are asked which charging profile to use. Default 3; 0 = every charge.")}
+      ${this._orow("Recent charges checked for the reminder", this._stp("charge_prompt_recent", c.charge_prompt_recent, 1, "", "Recent charges checked for the reminder"), "How many recent charges the reminder checks, so missed ones are still offered. 1–20, default 10.")}
       <h4>Charge detection</h4>
-      ${this._orow("Ignore one-off battery jumps above (%)", this._stp("charge_spike_jump", c.charge_spike_jump, 1, "%"), "A single reading this many percent above the rest is ignored until the next one confirms it. 5–50, default 20.")}
+      ${this._orow("Ignore one-off battery jumps above (%)", this._stp("charge_spike_jump", c.charge_spike_jump, 1, "%", "Ignore one-off battery jumps above (%)"), "A single reading this many percent above the rest is ignored until the next one confirms it. 5–50, default 20.")}
       ${hasFuel(this._hass, c) ? `<h4>Refuelling</h4>
       <div class="wtiles">${this._tileWide("data-tgl", "refuel_detection", "Refuelling detection", "Spots petrol fill-ups and asks for the litres and cost on the card. Turning it off keeps saved refuellings.", c.refuel_detection !== false, ico("fuel"))}</div>
       ${this._opt("Measure refuelling with", `<div class="wtiles two">${this._tileWide("data-sset", "refuel_source|volume", "Fuel volume (default)", "Litres straight from the fuel volume sensor.", c.refuel_source !== "level", ico("fuel"))}${this._tileWide("data-sset", "refuel_source|level", "Fuel level", "Litres calculated from the fuel level (%) and tank size.", c.refuel_source === "level", ico("fuel"))}</div>`, "No fuel volume sensor? Choose Fuel level. Saved refuellings stay when you switch.")}
       ${c.refuel_source === "volume" ? this._refuelSourceNote(c) : ""}
-      ${c.refuel_source === "level" ? this._orow("Fuel tank capacity (L)", this._stp("fuel_tank_l", c.fuel_tank_l, 1, "L"), "Used only with Fuel level. 20–120 L, default 51.") : ""}` : ""}
+      ${c.refuel_source === "level" ? this._orow("Fuel tank capacity (L)", this._stp("fuel_tank_l", c.fuel_tank_l, 1, "L", "Fuel tank capacity (L)"), "Used only with Fuel level. 20–120 L, default 51.") : ""}` : ""}
       <h4>Charging curve</h4>
-      ${this._orow("A pause longer than this starts a new charge (min)", this._stp("charge_curve_gap", c.charge_curve_gap, 1, "min"), "In the live curve, a pause shorter than this keeps one charge; a longer pause starts a new one. 1–120, default 15.")}
-      ${this._orow("Refresh the charging curve every (min)", this._stp("charge_curve_refresh", c.charge_curve_refresh, 1, "min"), "While charging, the curve moves to the current time this often, even without new car data. 1–60, default 5.")}
+      ${this._orow("A pause longer than this starts a new charge (min)", this._stp("charge_curve_gap", c.charge_curve_gap, 1, "min", "A pause longer than this starts a new charge (min)"), "In the live curve, a pause shorter than this keeps one charge; a longer pause starts a new one. 1–120, default 15.")}
+      ${this._orow("Refresh the charging curve every (min)", this._stp("charge_curve_refresh", c.charge_curve_refresh, 1, "min", "Refresh the charging curve every (min)"), "While charging, the curve moves to the current time this often, even without new car data. 1–60, default 5.")}
       <div class="wtiles">${this._tileWide("data-tgl", "charge_curve_missing", "Highlight missing data", "Shows gaps between readings as a lighter line with a tooltip. Off: one plain line.", c.charge_curve_missing !== false, ico("pulse"))}</div>`;
   }
   _tabColours(c) {
-
-    const hc = (k) => hexc(c[k], DEFAULTS[k]);
-    const LV = ["red", "orange", "yellow", "green"], nl = (k, l) => this._opt(l, `<div class="seg wide nlv">${LV.map((v) => `<button data-sset="${k}|${v}" class="${(LV.includes(c[k]) ? c[k] : DEFAULTS[k]) === v ? "on" : ""}"><i class="ndot" style="background:${esc(hc("lvl_" + v))}"></i>${esc(v[0].toUpperCase() + v.slice(1))}</button>`).join("")}</div>`);
-    const sw = (k, l) => `<label class="sw-c"><input type="color" data-set="${k}" data-text value="${esc(hc(k))}"><span>${l}</span></label>`;
-    const a = Number(c.air_t1) || 22, b = Number(c.air_t2) || 24, lo = 16, hi = 30, pc = (v) => Math.min(100, Math.max(0, ((v - lo) / (hi - lo)) * 100));
-    const lv = (t1, t2, t3, top = "lvl_green") => { const a = Number(t1) || 0, b = Number(t2) || 0, d = Number(t3) || 0; return `background:linear-gradient(90deg, ${hc("lvl_red")} 0 ${a}%, ${hc("lvl_orange")} ${a}% ${b}%, ${hc("lvl_yellow")} ${b}% ${d}%, ${hc(top)} ${d}% 100%)`; };
-    const rowL = (k, l, bk, fk) => `<div class="lvrow${fu ? "" : " nofuel"}">${sw(k, l)}${bk ? this._num(bk, c[bk], "1") : `<i class="dash">—</i>`}${fu ? (fk ? this._num(fk, c[fk], "1") : `<i class="dash">—</i>`) : ""}</div>`;
-    const fu = hasFuel(this._hass,c);
+    const hc = (k) => hexc(c[k], DEFAULTS[k]), fu = hasFuel(this._hass, c), err = (g) => `<p class="lverr" id="lverr-${g}" data-limit-error="${g}" data-ha-name role="alert" hidden></p>`;
+    /* `data-now` and `data-prev` parts are filled by _paintColours(), which reads the fields themselves: a change shows at once, before it is saved */
+    const sw = (k, l, sub = "") => `<label class="sw-c"><input type="color" data-set="${k}" data-text value="${esc(hc(k))}"><span>${l}</span>${sub}</label>`;
+    const num = (g, k, l, step, unit) => `<span class="lvn">${this._num(k, c[k], step, ` data-limit="${g}" inputmode="decimal" aria-label="${esc(l)}" aria-describedby="lverr-${g}"`)}${unit ? `<b aria-hidden="true">${unit}</b>` : ""}</span>`;
+    const prev = (g, icon, title) => `<div class="lvp" data-prev="${g}"><div class="lvt">${ico(icon)}<span>${title}</span><small data-ha-name></small></div><div class="lvbar" role="img"></div><div class="lvax" data-ha-name aria-hidden="true"></div></div>`;
+    const air = (k, l, t) => `<div class="lvrow one">${sw(k, l, `<small data-now="${k}" data-ha-name></small>`)}${t ? num("air", t, `${T("Upper limit")}: ${T(l)} (°C)`, "0.5", "°C") : `<i class="lva">Automatic</i>`}</div>`;
+    const lvl = (k, l, i) => `<div class="lvrow${fu ? "" : " one"}">${sw(k, l)}${[["bat", "Battery (%)"], ...(fu ? [["fuel", "Fuel (%)"]] : [])].map(([g, name]) => i == null ? `<i class="lva" data-now="${g}" data-ha-name></i>` : num(g, COLOUR_LIMITS[g][i], `${T(name)}: ${T(l)}`, "1")).join("")}</div>`;
+    const note = ([k, l, icon]) => `<div class="opt nrow"><i class="ni">${ico(icon)}</i><div class="nx"><div class="ol">${l}</div><small data-now="${k}" data-ha-name></small></div><div class="nlv" role="group" aria-label="${esc(l)}">${COLOUR_LEVELS.map(([v, name]) => `<button type="button" data-sset="${k}|${v}" title="${name}" aria-label="${name}"><i class="ndot">${ico("check")}</i></button>`).join("")}</div></div>`;
     return `<h4>Airflow colours</h4>
       <p class="hint">The airflow on the Climate tab is coloured by the target temperature. Set the limits and colours.</p>
-      <div class="lvhead"><span></span><span>Up to (°C)</span><span></span></div>
-      <div class="lvrow">${sw("air_c1", "Cool")}${this._num("air_t1", c.air_t1, "0.5")}<i class="dash"></i></div>
-      <div class="lvrow">${sw("air_c2", "Mild")}${this._num("air_t2", c.air_t2, "0.5")}<i class="dash"></i></div>
-      <div class="lvrow">${sw("air_c3", "Warm")}<i class="dash">—</i><i class="dash"></i></div>
-      <div class="lvbar" style="background:linear-gradient(90deg, ${hc("air_c1")} 0 ${pc(a)}%, ${hc("air_c2")} ${pc(a)}% ${pc(b)}%, ${hc("air_c3")} ${pc(b)}% 100%)"></div>
+      <div class="lvg" data-colours><div class="lvhead one"><span>Temperature range</span><span>Upper limit</span></div>
+      ${air("air_c1", "Cool", "air_t1")}${air("air_c2", "Mild", "air_t2")}${air("air_c3", "Warm")}</div>
+      ${err("air")}
+      ${prev("air", "thermo", "Temperature preview")}
       <h4>Level colours</h4>
       <p class="hint">${fu ? "The battery and fuel bars change colour with the level. Set the thresholds and colours." : "The battery bar changes colour with the level. Set the thresholds and colours."}</p>
-      <div class="lvhead${fu ? "" : " nofuel"}"><span></span><span>Battery (%)</span>${fu ? "<span>Fuel (%)</span>" : ""}</div>
-      ${rowL("lvl_red", "Red", "bat_t1", "fuel_t1")}${rowL("lvl_orange", "Orange", "bat_t2", "fuel_t2")}${rowL("lvl_yellow", "Yellow", "bat_t3", "fuel_t3")}${rowL("lvl_green", "Green", null, null)}
-      <div class="lvbar" style="${lv(c.bat_t1, c.bat_t2, c.bat_t3)}"></div>
-      ${fu ? `<div class="lvbar" style="${lv(c.fuel_t1, c.fuel_t2, c.fuel_t3)}"></div>` : ""}
+      <div class="lvg"><div class="lvhead${fu ? "" : " one"}"><span data-ha-name>${esc(T("Upper limit"))} (%)</span><span>${ico("battery")}<em>Battery</em></span>${fu ? `<span>${ico("fuel")}<em>Fuel</em></span>` : ""}</div>
+      ${COLOUR_LEVELS.map(([v, name], i) => lvl("lvl_" + v, name, i < 3 ? i : null)).join("")}</div>
+      ${err("bat")}${fu ? err("fuel") : ""}
+      ${prev("bat", "battery", "Battery")}${fu ? prev("fuel", "fuel", "Fuel") : ""}
       <h4>Notification colours</h4>
       <p class="hint">Choose which of the colours above each live notification on your phone uses.</p>
-      ${nl("notify_alert_level", "Left open or unlocked")}${nl("notify_ok_level", "Closed and locked")}${nl("notify_climate_level", "Climate")}${nl("notify_charge_level", "Charging")}`;
+      <div class="lvg">${COLOUR_NOTES.map(note).join("")}</div>`;
+  }
+  /* The limits of one group as typed (an empty field is its default) and as saved. `error` says why the typed ones cannot be saved. */
+  _limits(group) {
+    const c = this._cfg, sr = this.shadowRoot, range = NUM_RANGE[COLOUR_LIMITS[group][0]], bad = new Set(); let error = "";
+    const saved = COLOUR_LIMITS[group].map((k) => Number(c[k] ?? DEFAULTS[k]) || (group === "air" ? DEFAULTS[k] : 0)); /* read as the card reads them (climateAirTone, level bars) */
+    const typed = COLOUR_LIMITS[group].map((k) => {
+      const el = sr.querySelector(`input[data-set="${k}"]`); if (!el) return Number(c[k] ?? DEFAULTS[k]);
+      if (el.validity?.badInput) { error ||= T("Enter a number"); bad.add(k); return NaN; }
+      const v = el.value.trim() === "" ? Number(DEFAULTS[k]) : Number(el.value);
+      if (range && !(v >= range[0] && v <= range[1])) { error ||= T("Enter a value from {0} to {1}", this._fmt(range[0]), this._fmt(range[1])); bad.add(k); }
+      return v;
+    });
+    if (!error) typed.forEach((v, i) => { if (i && v < typed[i - 1]) { error = T("Each limit must be at least as high as the one above it"); bad.add(COLOUR_LIMITS[group][i - 1]).add(COLOUR_LIMITS[group][i]); } });
+    return { keys: COLOUR_LIMITS[group], saved, typed, error, bad };
+  }
+  _fmt(v) { return haNumber(this._hass, v, 1); }
+  /* A limit was entered: the group is saved together, and only while its limits are in order. Otherwise nothing is sent and the reason is shown. */
+  _commitLimit(el) {
+    const group = el.dataset.limit, { keys, typed, error } = this._limits(group), c = this._cfg, patch = {};
+    (this._limitErr ||= {})[group] = !!error;
+    if (error) return this._paintColours();
+    keys.forEach((k, i) => { if (k === el.dataset.set || typed[i] !== Number(c[k] ?? DEFAULTS[k])) patch[k] = typed[i]; const f = this.shadowRoot.querySelector(`input[data-set="${k}"]`); if (f) delete f.dataset.dirty; });
+    this._paintColours(); this._emit(patch);
+  }
+  /* The temperatures the car's climate accepts, in °C like the limits */
+  _airRange() {
+    const h = this._hass, a = h?.states?.[resolveId(h, this._cfg, "climate.cabin_climate")]?.attributes || {}, u = h?.config?.unit_system?.temperature, conv = (v) => v == null ? undefined : climateCelsius(Number(v), u);
+    const r = climateRange({ min: conv(a.min_temp), max: conv(a.max_temp) }); return r[1] > r[0] ? r : climateRange();
+  }
+  /* A change of colours only: the fields and the previews follow in place, so the field in use keeps its focus and an open section stays as it is. */
+  _coloursOnly(old, now) {
+    if (!old || !now || this.tab !== "advanced" || this._tabLoading || !this.shadowRoot.querySelector("[data-colours]")) return false;
+    for (const k of new Set([...Object.keys(old), ...Object.keys(now)])) if (!COLOUR_KEYS.has(k) && JSON.stringify(old[k]) !== JSON.stringify(now[k])) return false;
+    return true;
+  }
+  _syncColours() {
+    const c = this._cfg;
+    this.shadowRoot.querySelectorAll("input[data-set]").forEach((el) => {
+      const k = el.dataset.set; if (!COLOUR_KEYS.has(k)) return;
+      if (el.type === "color") { const v = hexc(c[k], DEFAULTS[k]); if (el.value !== v) el.value = v; return; }
+      const v = Number(c[k] ?? DEFAULTS[k]); if (el.dataset.dirty === undefined && (el.value === "" ? Number(DEFAULTS[k]) : Number(el.value)) !== v) el.value = v === DEFAULTS[k] ? "" : String(v);
+    });
+    this._paintColours();
+  }
+  _paintColours() {
+    const sr = this.shadowRoot, c = this._cfg; if (!c || !sr.querySelector("[data-colours]")) return;
+    const hex = (k) => sr.querySelector(`input[data-set="${k}"]`)?.value || hexc(c[k], DEFAULTS[k]), put = (k, text) => { const el = sr.querySelector(`[data-now="${k}"]`); if (el && el.textContent !== text) el.textContent = text; };
+    const [lo, hi] = this._airRange(), deg = (v) => `${this._fmt(v)} °C`, pct = (v) => `${this._fmt(v)}%`;
+    for (const group of Object.keys(COLOUR_LIMITS)) {
+      const box = sr.querySelector(`[data-prev="${group}"]`); if (!box) continue;
+      const air = group === "air", { keys, saved, typed, error, bad } = this._limits(group), show = !!error && (!!this._limitErr?.[group] || !keys.some((k) => sr.querySelector(`input[data-set="${k}"]`)?.dataset.dirty !== undefined));
+      const msg = sr.querySelector(`[data-limit-error="${group}"]`), text = show ? `${this._limitErr?.[group] ? `${T("Not saved")}. ` : ""}${error}.` : "";
+      if (msg.textContent !== text) msg.textContent = text; msg.hidden = !show;
+      keys.forEach((k) => { const el = sr.querySelector(`input[data-set="${k}"]`); if (!el) return; if (show && bad.has(k)) el.setAttribute("aria-invalid", "true"); else el.removeAttribute("aria-invalid"); });
+      /* limits that cannot be saved never shape the preview: it keeps showing what the card uses */
+      const lim = error ? saved : typed.map((v, i) => v || (air ? DEFAULTS[keys[i]] : 0)), fmt = air ? deg : pct, min = air ? lo : 0, max = air ? hi : 100;
+      const names = air ? ["Cool", "Mild", "Warm"] : COLOUR_LEVELS.map((x) => x[1]), cols = air ? ["air_c1", "air_c2", "air_c3"] : COLOUR_LEVELS.map((x) => "lvl_" + x[0]);
+      const last = lim.length, range = (i) => !i ? T("Below {0}", fmt(lim[0])) : i < last ? T("{0} to {1}", fmt(lim[i - 1]), fmt(lim[i])) : air ? T("Above {0}", fmt(lim[last - 1])) : `≥ ${fmt(lim[last - 1])}`;
+      if (air) cols.forEach((k, i) => put(k, range(i))); else put(group, range(last));
+      const at = (v) => Math.min(100, Math.max(0, ((v - min) / (max - min)) * 100)), edge = [0]; lim.forEach((v) => edge.push(Math.max(edge[edge.length - 1], at(v)))); edge.push(100);
+      const marks = [...new Set(lim)].filter((v) => v > min && v < max), bar = box.querySelector(".lvbar");
+      bar.innerHTML = cols.map((k, i) => `<i style="width:${(edge[i + 1] - edge[i]).toFixed(2)}%;background:${esc(hex(k))}"></i>`).join("");
+      bar.setAttribute("aria-label", names.map((n, i) => `${T(n)}: ${range(i)}`).join(", "));
+      box.querySelector(".lvt small").textContent = `${this._fmt(min)}–${fmt(max)}`;
+      box.querySelector(".lvax").innerHTML = marks.map((v) => `<i style="left:${at(v).toFixed(2)}%"></i>`).join("") + [min, ...marks, max].map((v) => `<span data-at="${at(v).toFixed(2)}">${esc(this._fmt(v))}${air ? "°" : "%"}</span>`).join("");
+    }
+    for (const [key] of COLOUR_NOTES) {
+      const now = COLOUR_LEVELS.some(([v]) => v === c[key]) ? c[key] : DEFAULTS[key];
+      sr.querySelectorAll(`[data-sset^="${key}|"]`).forEach((b) => {
+        const v = b.dataset.sset.split("|")[1], on = v === now, dot = b.querySelector(".ndot"), rgb = UI.hex2rgb(hex("lvl_" + v), "0,0,0").split(",").map((x) => { const s = x / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+        b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); dot.style.background = hex("lvl_" + v);
+        dot.style.color = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] > 0.179 ? "#000" : "#fff"; /* the check mark takes the ink with the higher contrast on the chosen colour */
+      });
+      put(key, T(COLOUR_LEVELS.find(([v]) => v === now)[1]));
+    }
+    this._fitAxis();
+  }
+  /* The values under a preview sit at their own place and move apart only where they would touch. */
+  _fitAxis() {
+    this.shadowRoot.querySelectorAll(".lvax").forEach((ax) => {
+      const w = ax.clientWidth, el = [...ax.querySelectorAll("span")]; if (!w || !el.length) return;
+      const size = el.map((x) => x.offsetWidth), gap = 5, x = el.map((e, i) => Math.min(w - size[i], Math.max(0, (Number(e.dataset.at) / 100) * w - size[i] / 2)));
+      for (let i = 1; i < x.length; i++) x[i] = Math.max(x[i], x[i - 1] + size[i - 1] + gap);
+      for (let i = x.length - 1; i >= 0; i--) x[i] = Math.min(x[i], (i === x.length - 1 ? w : x[i + 1] - gap) - size[i]);
+      el.forEach((e, i) => { e.style.left = `${Math.max(0, x[i]).toFixed(1)}px`; });
+    });
+  }
+  /* A number typed outside its limits, or two tyre limits in the wrong order, is not saved: the reason stands under the field. */
+  _checkNumber(el) {
+    const sr = this.shadowRoot, tire = el.dataset.conv !== undefined, els = tire ? [...sr.querySelectorAll("input[data-conv]")] : [el], bad = new Set();
+    let error = "";
+    for (const x of els) {
+      const typed = x.value.trim() !== "", v = Number(x.value);
+      if (x.validity?.badInput) error ||= T("Enter a number");
+      else if (typed && ((x.min !== "" && v < Number(x.min)) || (x.max !== "" && v > Number(x.max)))) error ||= T("Enter a value from {0} to {1}", haNumber(this._hass, Number(x.min), 2), haNumber(this._hass, Number(x.max), 2));
+      else continue;
+      bad.add(x);
+    }
+    if (!error && tire && this._typedTire(els[0]) >= this._typedTire(els[1])) { error = T("The minimum must be lower than the maximum"); els.forEach((x) => bad.add(x)); }
+    const box = el.closest(".grid2") || el.closest(".orow,.field"), id = "numerr-" + (tire ? "tire" : el.dataset.set);
+    let msg = sr.getElementById(id);
+    if (error && !msg) { msg = document.createElement("p"); msg.id = id; msg.className = "lverr"; msg.setAttribute("role", "alert"); msg.setAttribute("data-ha-name", ""); box.after(msg); }
+    if (msg) { if (error) msg.textContent = `${T("Not saved")}. ${error}.`; else msg.remove(); }
+    for (const x of els) { if (bad.has(x)) { x.setAttribute("aria-invalid", "true"); x.setAttribute("aria-describedby", id); } else { x.removeAttribute("aria-invalid"); x.removeAttribute("aria-describedby"); } }
+    return !error;
+  }
+  _typedTire(el) { return el.value.trim() === "" ? Number(el.dataset.default) : Number(el.value); }
+  /* Both limits are read together, so the one that waited for the other is saved with it. A field that was not touched keeps its stored value. */
+  _tirePatch(el) {
+    const c = this._cfg, u = c.tire_unit, patch = {};
+    for (const x of this.shadowRoot.querySelectorAll("input[data-conv]")) {
+      if (x !== el && x.value === x.defaultValue) continue;
+      const v = x.value.trim() === "" ? DEFAULTS[x.dataset.set] : Number(x.value);
+      patch[x.dataset.set] = x.value.trim() === "" ? v : Number((u === "kPa" ? v / 100 : u === "psi" ? v / 14.5038 : v).toFixed(3));
+    }
+    return patch;
   }
   _tabTires(c) {
-    const u = ["kPa", "psi"].includes(c.tire_unit) ? c.tire_unit : "bar", k = u === "kPa" ? 100 : u === "psi" ? 14.5038 : 1, dp = u === "kPa" ? 0 : u === "psi" ? 1 : 2, shown = (b) => Number((Number(b) * k).toFixed(dp));
+    const u = ["kPa", "psi"].includes(c.tire_unit) ? c.tire_unit : "bar", k = u === "kPa" ? 100 : u === "psi" ? 14.5038 : 1, dp = u === "kPa" ? 0 : u === "psi" ? 1 : 2, shown = (b) => Number((Number(b) * k).toFixed(dp)), range = ` min="${shown(TIRE_RANGE[0])}" max="${shown(TIRE_RANGE[1])}"`;
     const chk = c.tire_check || "vehicle";
     return `<h4>Tyres</h4>
       ${this._opt("Unit", this._seg("tire_unit", u, [["bar", "bar"], ["kPa", "kPa"], ["psi", "psi"]]))}
       ${this._opt("Pressure check", this._seg("tire_check", chk, [["vehicle", "From the vehicle"], ["limits", "My own limits"], ["both", "Both"]]), "“From the vehicle”: the status comes from the tyre alerts the car itself sends.")}
-      ${chk === "vehicle" ? "" : `<div class="grid2"><label class="field">${T("Minimum")} (${u})<input type="number" step="${dp ? 1 / 10 ** dp : 1}" data-set="tire_min" data-num data-conv data-default="${shown(DEFAULTS.tire_min)}" placeholder="${shown(DEFAULTS.tire_min)}" value="${c.tire_min===DEFAULTS.tire_min?"":shown(c.tire_min)}"></label><label class="field">${T("Maximum")} (${u})<input type="number" step="${dp ? 1 / 10 ** dp : 1}" data-set="tire_max" data-num data-conv data-default="${shown(DEFAULTS.tire_max)}" placeholder="${shown(DEFAULTS.tire_max)}" value="${c.tire_max===DEFAULTS.tire_max?"":shown(c.tire_max)}"></label></div>
+      ${chk === "vehicle" ? "" : `<div class="grid2"><label class="field">${T("Minimum")} (${u})<input type="number" step="${dp ? 1 / 10 ** dp : 1}" data-set="tire_min" data-num data-conv${range} data-default="${shown(DEFAULTS.tire_min)}" placeholder="${shown(DEFAULTS.tire_min)}" value="${c.tire_min===DEFAULTS.tire_min?"":shown(c.tire_min)}"></label><label class="field">${T("Maximum")} (${u})<input type="number" step="${dp ? 1 / 10 ** dp : 1}" data-set="tire_max" data-num data-conv${range} data-default="${shown(DEFAULTS.tire_max)}" placeholder="${shown(DEFAULTS.tire_max)}" value="${c.tire_max===DEFAULTS.tire_max?"":shown(c.tire_max)}"></label></div>
       <p class="hint">Outside the limits the pressure is shown as “low” or “high”.</p>`}`;
   }
   _exportObj() {
@@ -502,12 +715,14 @@ class DeepalS05Settings extends HTMLElement {
     const parts = html.split("<h4>"), norm = new Map(Object.keys(SEC_MAP).flatMap((k) => [[k, k], [T(k), k]]));
     return { head: parts[0], secs: parts.slice(1).map((x) => { const cut = x.indexOf("</h4>"), title = x.slice(0, cut), plain = title.replace(/<[^>]*>/g, "").trim(); return { title, key: norm.get(plain) || plain, html: x.slice(cut + 5) }; }) };
   }
+  /* a section joined to another one keeps its own name as a sub-heading, unless its first words already say it */
+  _joined(x) { return (x.html.replace(/<[^>]*>/g, "").trim().startsWith(x.title.trim()) ? "" : `<h5 data-joined>${x.title}</h5>`) + x.html; }
   _arrange(tab, html) { /* one tab: sections that belong to Advanced are removed, sections with the same `merge` title are joined */
     const { head, secs } = this._secSplit(html), out = [], at = new Map();
     for (const x of secs) {
       const m = SEC_MAP[x.key] || {};
       if (m.adv) continue;
-      if (m.merge) { if (at.has(m.merge)) { at.get(m.merge).html += x.html; continue; } const e = { title: T(m.merge), html: x.html }; at.set(m.merge, e); out.push(e); continue; }
+      if (m.merge) { if (at.has(m.merge)) { at.get(m.merge).html += this._joined(x); continue; } const e = { title: T(m.merge), html: x.html }; at.set(m.merge, e); out.push(e); continue; }
       out.push(x);
     }
     return head + out.map((x) => `<h4>${x.title}</h4>${x.html}`).join("");
@@ -520,7 +735,7 @@ class DeepalS05Settings extends HTMLElement {
     const out = [], at = new Map();
     for (const x of all) {
       const m = SEC_MAP[x.key];
-      if (m.merge) { if (at.has(m.merge)) { at.get(m.merge).html += x.html; continue; } const e = { cat: m.adv, title: T(m.merge), html: x.html }; at.set(m.merge, e); out.push(e); continue; }
+      if (m.merge) { if (at.has(m.merge)) { at.get(m.merge).html += this._joined(x); continue; } const e = { cat: m.adv, title: T(m.merge), html: x.html }; at.set(m.merge, e); out.push(e); continue; }
       out.push({ cat: m.adv, title: x.title, html: x.html });
     }
     return out.map((x) => `<h4 data-cat="${esc(x.cat)}">${x.title}</h4>${x.html}`).join("");
@@ -534,7 +749,7 @@ class DeepalS05Settings extends HTMLElement {
     const saved = I18N.tdict, plain = (h) => String(h || "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim(), out = [], at = new Map();
     const text = (el, drop) => { if (!el) return ""; const k = el.cloneNode(true); k.querySelectorAll(drop || "small,i,input,select,textarea,svg,ha-icon,style").forEach((x) => x.remove()); return k.textContent.replace(/\s+/g, " ").trim(); };
     /* A setting stays findable while the feature that owns it is switched off: the editor hides the options of an
-       off feature, so the list is read three times (as configured, every switch on, every switch off) and merged. */
+       off feature, so the list is read as configured, with every switch on and with every switch off, and merged. */
     const flip = (on) => { const v = { ...c }; for (const k of Object.keys(DEFAULTS)) if (typeof DEFAULTS[k] === "boolean") v[k] = on; return on ? { ...v, refuel_source: "level", tire_check: "both" } : v; }; /* a choice that adds options of its own (fuel level, own tyre limits) */
     const tabs = [["layout", "Layout"], ["look", "Appearance"], ["controls", "Controls"], ["charge", "Charging"], ["vehicle", "Vehicle"], ["advanced", "Advanced"]];
     /* the setting keys one piece of markup writes: switches, choices, numbers, steppers, and the lists that hold an order and a hidden set */
@@ -542,7 +757,7 @@ class DeepalS05Settings extends HTMLElement {
     const keysOf = (html) => {
       const out = new Set();
       for (const m of html.matchAll(/\sdata-(?:set|sset|tgl|stp)="([^"|]+)/g)) out.add(m[1]);
-      for (const [attr, key] of [["hs", "hero_show"], ["conf", "confirm"], ["info", "info"], ["dreset", "diag_ignore"], ["dall", "diag_ignore"], ["diag", "diag"], ["img", "images"], ["addent", "entities"]]) if (html.includes(` data-${attr}`)) out.add(key);
+      for (const [attr, key] of [["hs", "hero_show"], ["conf", "confirm"], ["info", "info"], ["img", "images"], ["addent", "entities"]]) if (html.includes(` data-${attr}`)) out.add(key);
       for (const m of html.matchAll(/\sdata-(?:dk|vis|mv|add)="([^"|]+)/g)) listKeys(m[1]).forEach((k) => out.add(k));
       return [...out];
     };
@@ -560,17 +775,19 @@ class DeepalS05Settings extends HTMLElement {
             const head = { ...base, label: section, note: "", keys: [], head: true };
             put(head);
             const tpl = document.createElement("template"); tpl.innerHTML = rest;
-            const rows = [...tpl.content.querySelectorAll(".opt,.orow,.row.tg,button.tile,label.field,.lvrow,label.sw-c,.row[data-dk],.row.status-tile")], taken = new Set();
+            const rows = [...tpl.content.querySelectorAll(".opt,.orow,.row.tg,button.tile,label.field,.lvrow,label.sw-c,.row[data-dk],.row.status-tile,h5[data-joined]")], taken = new Set();
             for (const el of rows) {
               if (rows.some((o) => o !== el && o.contains(el))) continue;
               let label, note = "";
               if (el.matches(".opt")) { label = text(el.querySelector(".ol")); note = text(el.querySelector(".ol small"), "i,svg,style"); }
-              else if (el.matches(".orow")) { label = text(el.querySelector("summary span")); note = text(el.querySelector("details p"), "svg,style"); }
+              else if (el.matches(".orow")) { label = text(el.querySelector(".hh > span")); note = text(el.querySelector(".ht"), "svg,style"); }
               else if (el.matches("button.tile")) { label = text(el.querySelector("b") || el.querySelector("span")); note = text(el.querySelector("small"), "svg,style"); }
               else if (el.matches(".row.tg")) { label = text(el.querySelector("span")); note = text(el.querySelector("span small"), "i,svg,style"); }
               else if (el.matches(".lvrow,label.sw-c")) { label = text(el.querySelector(".sw-c span") || el.querySelector("span")); }
               else if (el.matches(".row[data-dk],.row.status-tile")) { label = text(el.querySelector(":scope > span")); }
+              else if (el.matches("h5")) { label = text(el); note = el.nextElementSibling?.matches("p.hint") ? text(el.nextElementSibling, "i,svg,style") : ""; }
               else { label = text(el); }
+              if (!note) note = text(el.closest(".hw")?.querySelector(".ht") || el.querySelector(".od"), "svg,style"); /* the text behind the "?" */
               if (!label || label.length > 120) continue;
               const keys = keysOf(el.outerHTML); keys.forEach((k) => taken.add(k));
               put({ ...base, label, note, keys, head: false });
@@ -585,6 +802,7 @@ class DeepalS05Settings extends HTMLElement {
   }
   /* Opens the tab and section of a setting found by the search, scrolls to it and marks it for a moment. */
   reveal(target) {
+    this._revealEnd?.();
     const sr = this.shadowRoot, fold = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
     if (target.tab && target.tab !== this.tab) this._setTab(target.tab);
     const ids = [`${target.tab}:${target.section}`, `${target.tab}:${T(target.section)}`];
@@ -598,15 +816,21 @@ class DeepalS05Settings extends HTMLElement {
     }
     if (!row && !target.head) {
       const want = fold(T(target.label)), en = fold(target.label);
-      row = [...grp.querySelectorAll(".opt,.orow,.field,.row.tg,button.tile,.lvrow,.sw-c,.row[data-dk]")].find((el) => { const v = fold(el.textContent); return v.startsWith(want) || v.startsWith(en); }) || null;
+      row = [...grp.querySelectorAll(".opt,.orow,.field,.row.tg,button.tile,.lvrow,.sw-c,.row[data-dk],h5[data-joined]")].find((el) => { const v = fold(el.textContent); return v.startsWith(want) || v.startsWith(en); }) || null;
     }
     /* an option hidden because its feature is off: mark the switch that turns the feature on */
     if (!row && !target.head) row = grp.querySelector(".row.tg");
     const mark = row || grp;
+    /* the first setting of a section: the whole section comes into view from its heading, not only that row */
+    const top = !row || row === grp.querySelector(".opt,.orow,.field,.row.tg,button.tile,.lvrow,.sw-c");
     const calm = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    mark.scrollIntoView({ block: row ? "center" : "start", behavior: calm ? "auto" : "smooth" });
+    (top ? grp : mark).scrollIntoView({ block: top ? "start" : "center", behavior: calm ? "auto" : "smooth" });
     sr.querySelectorAll(".hl").forEach((x) => x.classList.remove("hl"));
     mark.classList.add("hl"); clearTimeout(this._hlTimer); this._hlTimer = setTimeout(() => mark.classList.remove("hl"), 2400);
+    /* until the mark goes, a redraw returns here; the reader's own touch, wheel or key ends that at once */
+    const own = new AbortController(), end = this._revealEnd = () => { own.abort(); clearTimeout(timer); this._revealed = this._revealEnd = null; }, timer = setTimeout(end, 2400);
+    this._revealed = target;
+    for (const kind of ["pointerdown", "touchstart", "wheel", "keydown"]) window.addEventListener(kind, end, { capture: true, passive: true, signal: own.signal });
     return true;
   }
 
@@ -621,20 +845,21 @@ class DeepalS05Settings extends HTMLElement {
     const secStore = lsRead(SEC_KEY) || {}, allOpen = secStore === "all" || secStore.all === true, parts = body.split(/<h4(?: data-cat="[^"]*")?>/), cats = [...body.matchAll(/<h4(?: data-cat="([^"]*)")?>/g)].map((m) => m[1] || "");
     let lastCat = "";
     const grouped = parts[0] + parts.slice(1).map((x, i) => {
-      const cut = x.indexOf("</h4>"), title = x.slice(0, cut), rest = x.slice(cut + 5), id = `${this.tab}:${title.replace(/<[^>]*>/g, "").trim()}`;
-      const n = (rest.match(/\sdata-(?:set|tgl|conf|vis|hs|info|dall|update-rate|addent|discover|card-page-sidebar|card-page-view|card-page-design)(?:="|\s|>)/g) || []).length + new Set((rest.match(/\sdata-sset="[^"|]+/g) || [])).size;
+      const cut = x.indexOf("</h4>"), title = x.slice(0, cut), rest = x.slice(cut + 5), plain = title.replace(/<[^>]*>/g, "").trim(), id = `${this.tab}:${plain}`;
+      const n = (rest.match(/\sdata-(?:set|tgl|conf|vis|hs|info|update-rate|addent|discover|card-page-sidebar|card-page-view|card-page-design)(?:="|\s|>)/g) || []).length + new Set((rest.match(/\sdata-sset="[^"|]+/g) || [])).size;
       const open = allOpen || (id in secStore ? secStore[id] === true : false);
-      const catHead = cats[i] && cats[i] !== lastCat ? (lastCat = cats[i], T(cats[i]) === title.replace(/<[^>]*>/g, "").trim() ? "" : `<div class="adv-cat">${esc(T(cats[i]))}</div>`) : "";
-      return `${catHead}<section class="grp${open ? "" : " cl"}" data-sec="${esc(id)}"><button type="button" class="gh" aria-expanded="${open}"><h4>${title}</h4>${n > 1 ? `<span class="gn">${n}</span>` : ""}<i class="gv" aria-hidden="true"></i></button><div class="gb">${rest}</div></section>`;
+      const catHead = cats[i] && cats[i] !== lastCat ? (lastCat = cats[i], T(cats[i]) === plain ? "" : `<div class="adv-cat">${esc(T(cats[i]))}</div>`) : "";
+      const hd = SEC_HEAD[Object.keys(SEC_HEAD).find((k) => k === plain || T(k) === plain)] || [], sub = hd[2] && !hasFuel(this._hass, c) ? hd[2] : hd[1];
+      return `${catHead}<section class="grp${open ? "" : " cl"}" data-sec="${esc(id)}"><button type="button" class="gh" aria-expanded="${open}"><i class="gi">${ico(hd[0])}</i><span class="gt"><h4>${title}</h4>${sub ? `<small>${sub}</small>` : ""}</span>${!sub && n > 1 ? `<span class="gn">${n}</span>` : ""}<i class="gv" aria-hidden="true"></i></button><div class="gb">${rest}</div></section>`;
     }).join("");
-    const snap = UI.pillSnap(this.shadowRoot), flips = UI.flipSnap(this.shadowRoot);
+    const flips = UI.flipSnap(this.shadowRoot);
     this._keepScroll(() => {
       this.shadowRoot.innerHTML = `<style>${SETTINGS_CSS}</style><div class="wrap${this.readOnly ? " ro" : ""}">${this._tabs()}${this.readOnly ? `<p class="hint ro-note" role="note">${esc(T("Only an administrator can change the card settings. You can look at them here."))}</p>` : ""}${grouped}</div>`;
       const flip = UI.flipPrime(this.shadowRoot, flips);
-      this._bind(); this._wireTabs(); UI.pillApply(this.shadowRoot, snap);
+      this._bind(); this._wireTabs();
       if (this.readOnly) this.shadowRoot.querySelectorAll(".gb input,.gb select,.gb textarea,.gb button").forEach((el) => { el.disabled = true; }); /* the section headers, tabs and the collapse choice stay personal and usable */
       this.shadowRoot.querySelectorAll(".grp > .gh").forEach((h) => h.addEventListener("click", () => { const g = h.parentElement, open = g.classList.toggle("cl") === false, st = lsRead(SEC_KEY), m = st && typeof st === "object" ? { ...st } : {}; delete m.all; this.shadowRoot.querySelectorAll(".grp[data-sec]").forEach((x) => { m[x.dataset.sec] = !x.classList.contains("cl"); }); h.setAttribute("aria-expanded", String(open)); lsWrite(SEC_KEY, m); this._fitTiles?.(); }));
-      this._tro?.disconnect(); const wr = this.shadowRoot.querySelector(".wrap"); this._fitTiles();
+      this._tro?.disconnect(); const wr = this.shadowRoot.querySelector(".wrap"); this._limitErr = null; this._paintColours(); this._fitTiles();
       if (wr && typeof ResizeObserver === "function") { let lw = wr.clientWidth; this._tro = new ResizeObserver(() => { if (wr.clientWidth !== lw) { lw = wr.clientWidth; this._fitTiles(); } }); this._tro.observe(wr); }
       UI.flipRun(flip);
     });
@@ -715,15 +940,7 @@ class DeepalS05Settings extends HTMLElement {
       if (d.tgl) return this._emit({ [d.tgl]: c[d.tgl] === false });
       if (d.hs) { const x = new Set(c.hero_show || []); x.has(d.hs) ? x.delete(d.hs) : x.add(d.hs); return this._emit({ hero_show: HERO_SHOW_OPTS.map((o) => o[0]).filter((k) => x.has(k)) }); }
       if (d.conf) { const s = new Set(c.confirm); s.has(d.conf) ? s.delete(d.conf) : s.add(d.conf); return this._emit({ confirm: [...s] }); }
-      if (d.diag) {
-        const cur = new Set(Array.isArray(c.diag) ? c.diag : DIAG.map((x) => x[0]));
-        cur.has(d.diag) ? cur.delete(d.diag) : cur.add(d.diag);
-        return this._emit({ diag: [...cur] });
-      }
       if (d.info) { const s = new Set(c.info); s.has(d.info) ? s.delete(d.info) : s.add(d.info); return this._emit({ info: INFO_IDS.filter((i) => s.has(i)) }); }
-      if (d.discover !== undefined) { this._disc = discoverDiag(this._hass, this._cfg); return this._render(); }
-      if (d.dreset !== undefined) { this._disc = null; return this._emit({ diag_ignore: [] }); }
-      if (d.dall !== undefined) return this._emit({ diag: d.dall === "1" ? DIAG.map((x) => x[0]) : [] });
       if (d.icon) { this._form.icon = d.icon; return this._render(); }
       if (d.add !== undefined) {
         const f = this._form, ent = f.entity.trim();
@@ -749,17 +966,33 @@ class DeepalS05Settings extends HTMLElement {
       if(d.f){this._form[d.f]=t.type==='checkbox'?t.checked:t.value;if(d.f==='tap'){this._syncTapFields(t.closest('.custom-action-fields'),t.value);t.closest('details').querySelector('summary').textContent=T('Tap action')+' · '+T(CUSTOM_TAPS.find(([value])=>value===t.value)[1]);}if(d.f==='entity')this._syncAddTap(t);return;}
       if(d.customAction){const [kind,index]=d.customAction.split('|'),items=[...c[kind]],item=items[Number(index)],group=t.closest('.custom-action-fields'),value=key=>{const input=group.querySelector('[data-action-field="'+key+'"]');return input.type==='checkbox'?input.checked:input.value;};this._syncTapFields(group,value('tap'));if(['navigate','url'].includes(value('tap'))&&!value('path').trim())return;try{if(!CUSTOM_TAPS.some(([code])=>code===value('tap')))return;items[Number(index)]={...item,tap_action:customTapConfig(value('tap'),item.entity,value('target'),value('path'),value('confirm'),value('values'))};return this._emit({[kind]:items});}catch(error){this._note=tError(error.message);return this._render();}}
       if (d.set === "_mkey") return;
+      if (d.limit) return this._commitLimit(t);
       if (d.set) {
+        if (d.num !== undefined && !this._checkNumber(t)) return;
         let v = t.value;
-        if (d.num !== undefined) { v = parseFloat(v); if (!Number.isFinite(v)) { v = Number(t.dataset.default??DEFAULTS[d.set]??0); } } if (d.set === "battery_kwh" && !(v >= 0 && v <= 500)) return; if (d.set === "fuel_max" && v > 0) v = Math.round(v / this._carUnits().k); if (NUM_RANGE[d.set]) v = Math.min(NUM_RANGE[d.set][1], Math.max(NUM_RANGE[d.set][0], v));
-        if (d.conv !== undefined) { const u = c.tire_unit; v = Number((u === "kPa" ? v / 100 : u === "psi" ? v / 14.5038 : v).toFixed(3)); }
+        if (d.num !== undefined) { v = parseFloat(v); if (!Number.isFinite(v)) { v = Number(t.dataset.default??DEFAULTS[d.set]??0); } } if (d.set === "fuel_max" && v > 0) v = Math.round(v / this._carUnits().k);
+        if (d.conv !== undefined) return this._emit(this._tirePatch(t));
         if (d.text !== undefined) { v = v.trim(); if (["image_path", "climate_on_mode", "image_aspect"].includes(d.set) && !v) v = null; if (d.set === "prefix" && !v) return; }
+        if (d.set === "location_entity" || d.set === "phone_tracker") {
+          const own = d.set === "location_entity" ? { location_entity: v } : {};
+          if (!locPhone(this._hass, v)) return this._emit({ ...own, ...(d.set === "phone_tracker" ? PHONE_OFF : phoneOff(this._hass, c, v)) });
+          return this._loadPhoneIds(v).then(() => this._emit({ ...own, ...phoneCarSetup(this._hass, v, this.cfg, this._phoneIds?.uids) }));
+        }
+        if (d.set === "phone_car_sensor" || d.set === "phone_car_value") {
+          const phone = phoneInUse(this._hass, c);
+          if (!v) return;
+          return this._emit(d.set === "phone_car_sensor" ? { phone_car_sensor: v, phone_car_value: phoneCarDefault(phoneCarKind(v, this._phoneIds?.uids[v])), phone_tracker: phone } : { phone_car_value: v, phone_tracker: phone });
+        }
         return this._emit({ [d.set]: v });
       }
       if (d.img) { const m = { ...c.images }; t.value.trim() ? (m[d.img] = t.value.trim()) : delete m[d.img]; return this._emit({ images: m }); }
     });
+    /* a limit at its default shows it as a hint; in use it becomes a real value, so the arrow keys start from it and not from 0 */
+    sr.addEventListener("focusin", (e) => { const t = e.target; if (t.dataset?.limit && t.value === "" && t.dataset.dirty === undefined) t.value = DEFAULTS[t.dataset.set]; });
+    sr.addEventListener("focusout", (e) => { const t = e.target; if (t.dataset?.limit && t.dataset.dirty === undefined && t.value !== "" && Number(t.value) === DEFAULTS[t.dataset.set]) t.value = ""; });
     sr.addEventListener("input", (e) => {
       const t = e.target;
+      if (COLOUR_KEYS.has(t.dataset.set)) { if (t.dataset.limit) t.dataset.dirty = ""; this._paintColours(); }
       if (t.dataset.f) this._form[t.dataset.f] = t.type==='checkbox'?t.checked:t.value;
       if (t.dataset.f === "entity") this._syncAddTap(t);
       if (t.dataset.entityPick === "mapping") { this._form.ment = t.value; this._paintMapping(); }
@@ -771,7 +1004,7 @@ class DeepalS05Settings extends HTMLElement {
 /* ───────────────────────── HA editor ───────────────────────── */
 class DeepalS05CardEditor extends HTMLElement {
   connectedCallback() { I18N.watch(this.shadowRoot); }
-  constructor() { super(); this.attachShadow({ mode: "open" }); I18N.watch(this.shadowRoot); this._tab = "layout"; }
+  constructor() { super(); this.attachShadow({ mode: "open" }); I18N.watch(this.shadowRoot); UI.slide(this.shadowRoot); this._tab = "layout"; }
   setConfig(config) { this._config = { ...config }; this._draw(); }
   set hass(h) { this._hass = h; if (this._s) this._s.hass = h; }
   _commit() {

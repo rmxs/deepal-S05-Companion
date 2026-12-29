@@ -16,7 +16,7 @@ ha-icon.i { --mdc-icon-size: var(--is, 20px); width: var(--is, 20px); height: va
 .vstack { display:grid; } .vgrp { grid-area:1 / 1; display:flex; flex-direction:column; justify-content:center; gap:10px; min-width:0; } .vgrp.off { visibility:hidden; pointer-events:none; }
 .vtop { flex:none; margin-bottom:10px; }
 .vgrp.slide { animation: ds-vfade .2s ease-out; } @keyframes ds-vfade { from { opacity:0; } to { opacity:1; } }
-@media (prefers-reduced-motion: reduce) { #vtabs .vpill { transition:none; } .veh .slide { animation:none; } }
+@media (prefers-reduced-motion: reduce) { .veh .slide { animation:none; } }
 .btn { padding:10px 12px; min-height:var(--cp-ctl-h); border-radius:var(--cp-ctl-r); border:1px solid var(--cp-off-line); background: var(--cp-off-bg); cursor:pointer; font-size:13px; font-weight:600; }
 .btn.go { background: rgb(var(--ds-ac)); border-color: transparent; color: rgb(var(--ds-ac-ink)); }
 .btn.stop { background: rgba(var(--ds-bad), .14); border-color: rgba(var(--ds-bad), .35); color: rgb(var(--ds-bad)); }

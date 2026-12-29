@@ -6,7 +6,6 @@ from copy import deepcopy
 from datetime import timedelta
 import json
 import logging
-import re
 import sqlite3
 import time
 from uuid import uuid4
@@ -19,7 +18,7 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.util import dt as dt_util
 
 from .charging import ChargingEngine, OFFLINE_LIMIT, number
-from .const import CAR_LOG_SIGNAL, DEEPAL_PLATFORM, DEFAULT_PROFILES, DEFAULT_SPIKE_JUMP, DOMAIN, ENERGY_KEYS, RANGES, SIGNAL, expected_entity, translation_key_of, update_floor, vehicle_entity
+from .const import CAR_LOG_SIGNAL, DEEPAL_PLATFORM, DEFAULT_SPIKE_JUMP, ENERGY_KEYS, RANGES, SIGNAL, expected_entity, translation_key_of, update_floor, vehicle_entity
 from .names import EntityNames
 from .pricing import calculate
 from . import refuel as refuel_mod
@@ -154,6 +153,8 @@ class VehicleRuntime:
         except Exception:  # the log must never block the vehicle
             _LOGGER.exception("Car log for %s could not start", self.vehicle)
         from .trips import Trips
+        from .phone_position import PhonePosition
+        self.phone = PhonePosition(self)  # before the trips: their lines follow its tracker
         self.trips = Trips(self)
         try:
             await self.trips.start()
@@ -261,6 +262,8 @@ class VehicleRuntime:
             self.car_log.refresh()
         if getattr(self, "trips", None) is not None:
             self.trips.refresh()
+        if getattr(self, "phone", None) is not None:
+            self.phone.configure()
         try:
             good = await self.hub.db("last_good_readings", self.vehicle, [e for e in self.entities.values() if e])
             if self._stopped:
@@ -785,7 +788,7 @@ class VehicleRuntime:
         self._refresh_task = None
         if self._refuel_recovery is not None and not self._refuel_recovery.done():
             self._refuel_recovery.cancel()
-        for name in ("departure", "plan_log", "car_log", "trips"):  # the departure first: it commands the others
+        for name in ("departure", "plan_log", "car_log", "phone", "trips"):  # the departure first: it commands the others
             if getattr(self, name, None) is not None:
                 try:
                     await asyncio.wait_for(getattr(self, name).stop(), self.stop_timeout)

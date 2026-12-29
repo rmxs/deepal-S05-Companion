@@ -6,10 +6,10 @@ Open **Deepal Companion** from the sidebar. The paths below use the English menu
 
 ## Searching the settings
 
-**Settings → Search settings** looks through every setting, not only the main categories: the windows, every tab, section and setting of **Card & appearance**, and the settings inside Charger setup, Alert Center, Automation protection, Comfort defaults, Maintenance, Data management and Health. It reads names, descriptions, common synonyms (for example GPS and map for Map and trips) and the translated names, ignoring capitals and accents; a part of a word is enough.
+**Settings → Search settings** looks through every setting, not only the main categories: the windows, every tab, section and setting of **Card & appearance**, and the settings inside Charger setup, Alert Center, Automation protection, Comfort defaults, Maintenance, Data management and Health. It reads names, descriptions, common synonyms (for example GPS and map for Map & Trips) and the translated names, ignoring capitals and accents; a part of a word is enough.
 
-- A name that matches ranks above a description that mentions the word, so **Location** lists **Map and trips** first.
-- Each result shows its icon, its name, a short description and where it lives, for example *Settings › Card & appearance › Layout › Map and trips*.
+- A name that matches ranks above a description that mentions the word, so **Location** lists **Map & Trips** first.
+- Each result shows its icon, its name, a short description and where it lives, for example *Settings › Card & appearance › Layout › Map & Trips*.
 - Choose a result: the right window opens (on the right tab and section), scrolls to the setting and marks it for a moment.
 - Settings that are switched off, and settings of the other vehicle type, follow the same rules as the pages themselves: a fuel setting is offered only for a plug-in hybrid.
 - **×** (or **Esc**) clears the search and shows the normal Settings page. **↓** moves into the results, **↑** back, **Enter** opens the first result.
@@ -22,7 +22,7 @@ The **Profile** box starts closed. Use the arrow next to the connection badge to
 - **Vehicle:** choose the vehicle when more than one is configured.
 - **Card profile:** select a profile or edit its name in the same field.
 - **Duplicate / New profile / Delete:** manage independent card appearances.
-- **Design style:** Profile default, Mobile, Tablet or Energy.
+- **Design style:** Profile default, Mobile, Tablet, Energy, Minimal or Ultra minimal.
 - **Max width:** automatic (0), or 280–1600 px. Dashboard column width still limits the card.
 
 **Card & appearance** has six tabs: **Layout**, **Appearance**, **Controls**, **Charging**, **Vehicle** and **Advanced**. Advanced groups the less-often-changed settings into four categories: **App**, **Vehicle and sensors**, **Look** and **Charging records**.
@@ -65,7 +65,7 @@ Appearance has three sections: **Style**, **Car image and Car View** and **Messa
 | --- | --- |
 | Image style | Photos or Car View |
 | Default Car View | 3/4 or Top |
-| Car View background | Black, Automatic, Neon city, Morning, Afternoon, Evening or Night. Neon city is a palm-lined coastal city that follows day, afternoon and night. Morning, Afternoon, Evening and Night are pictures of a modern glass building; the circle under the car lights up in your theme colour when the car is locked and orange when it is unlocked. Automatic follows the sun. The background applies to the 3/4 view; the top view has its own parking bay and road. |
+| Car View background | Black, Automatic (the default), Neon city, Morning, Afternoon, Evening or Night. A vehicle added before Automatic became the default keeps its black background until you choose another. Neon city is a palm-lined coastal city that follows day, afternoon and night. Morning, Afternoon, Evening and Night are pictures of a modern glass building; the circle under the car lights up in your theme colour when the car is locked and orange when it is unlocked. Automatic follows the sun. The background applies to the 3/4 view; the top view has its own parking bay and road. |
 
 ### Messages
 
@@ -85,7 +85,6 @@ The view button changes the view on the device you are using. The default view s
 | Setting | Available choices |
 | --- | --- |
 | Climate tile | Target with − / +, Large circle, or Temperature ring (the inside temperature on a ring from cool to warm, with the on/off button in the middle) |
-| Temperature selector | Wheel or Bar |
 | Confirm temperature change while climate is off | On/off |
 
 ### Button behaviour
@@ -93,7 +92,7 @@ The view button changes the view on the device you are using. The default view s
 | Setting | Available choices |
 | --- | --- |
 | Waiting effect | Spinning arc, Soft pulse or Neon ring while a command waits for the car |
-| Action confirmations | Choose confirmation for Lock, Unlock, Open windows, Open trunk, Climate, Lights, Horn, Locate and Refresh data |
+| Ask for confirmation | Choose confirmation for Lock, Unlock, Open windows, Open trunk, Climate, Lights, Horn, Locate and Refresh data |
 
 Climate on-mode (the HVAC mode used when turning climate on) is in **Advanced → Vehicle and sensors**.
 
@@ -103,7 +102,7 @@ Climate on-mode (the HVAC mode used when turning climate on) is in **Advanced �
 
 | Setting | Available choices |
 | --- | --- |
-| Charging details | Line, Text, Large or At the port |
+| Charging details | Above, Beside, Split (default) or Icons |
 | Charging effect | Cable flow + light pulse, cable flow, light pulse, light sweep or None. In Car View the charging scene shows the car plugged into a wall charger: the cable glows with a travelling light, the light pulse is on the charger's light strip and the light sweep passes over the car |
 
 The image’s charging details remain visible when the separate Charging section is hidden. The charging-curve switch is in **Advanced → Charging records**.
@@ -112,21 +111,17 @@ The image’s charging details remain visible when the separate Charging section
 
 | Setting | Available choices |
 | --- | --- |
-| Alternate charging text | Alternate Charging now and reported time left |
+| Switch between “Charging now” and time left | On/off. While charging, the tile rolls up to show the time left every few seconds |
 | Energy tile style | Ring, Half gauge, Liquid or Two rings (one whole ring for the battery and one for petrol, each with its range). All four also mark the charge limit: blue while the Charger limit is on, grey while it is off, none at 100 % |
 | Charge plan button | On/off. Shows the clock button on the Energy tile for setting the charging schedule |
-| Cost selector while charging | On/off. Shows the cost selector while the car charges |
+| Cost selector while charging (curve off) | On/off. When the curve is hidden, a small location picker appears while charging |
 
 **“Energy” sheet on the tile** (on by default for new setups):
 
 - **On:** a tap on the Energy or Battery tile opens the Energy sheet with battery, charging and driving history. A long press opens the battery sensor’s more-info window.
 - **Off:** a tap opens the battery sensor’s more-info window instead. The Energy sheet is not available from the tile.
 
-### Refuelling (plug-in hybrid)
-
-Shown only for plug-in hybrids. **Refuelling detection** (on by default) detects petrol refuelling from the fuel-volume sensor (default), or from the fuel level (%) times the Fuel tank capacity when Measure refuelling with is set to Fuel level, and asks for the litres and the amount paid on the card. Switch it off to stop detection and hide the card strip; saved refuellings stay. Electric cars do not show this setting.
-
-Charging reminder, charge detection and charging curve settings are in **Advanced → Charging records**.
+Refuelling (plug-in hybrid) is in **Advanced → Vehicle and sensors**. Charging reminder, charge detection and charging curve settings are in **Advanced → Charging records**.
 
 ## Card & appearance → Vehicle
 
@@ -134,18 +129,17 @@ Charging reminder, charge detection and charging curve settings are in **Advance
 | --- | --- |
 | Entity prefix | Vehicle entity prefix |
 | Vehicle type | Automatic, Plug-in hybrid or Electric. Automatic treats the car as a hybrid when it has a fuel level, fuel range or fuel volume sensor, and as electric otherwise. Electric hides fuel tiles, fuel colour settings, fuel history and fuel health checks. See [Vehicle type](#vehicle-type) |
+| Drivetrain | Two-wheel drive or Four-wheel drive (AWD). Used by the maintenance schedule |
 | Battery capacity | Automatic capacity (18.4 kWh for plug-in hybrids, 68.8 kWh for electric cars) or a kWh override, when Energy history is enabled |
 | Car colour | Black, blue, grey, silver or white (used by the Car View image) |
 | Wheels (Car View) | 20-inch with covers, 20-inch without covers or 18-inch Pro |
-| Diagnostic indicators | Enable/disable individual available warning indicators |
-| All / None | Enable or disable the diagnostic selection together |
 | Tyre unit | bar, kPa or psi |
 | Pressure check | From the vehicle, My own limits or Both |
-| Minimum / Maximum pressure | Custom limits in the selected unit |
+| Minimum / Maximum pressure | Custom limits in the selected unit, from 0.5 to 6 bar. The minimum must be lower than the maximum; anything else is explained under the fields and not saved |
 
 Empty numeric fields display the default as a hint. Enter your own value to override it. Clearing an override restores the default.
 
-Built-in indicators include Airbag, ABS, Brakes, Brake fluid, 12V battery, Low traction battery, Power system, Power limited, Power steering, Tyre pressure, the four individual tyre alarms and Key battery.
+The Diagnostics window always checks every warning the car reports; there is nothing to choose. Built-in indicators include Airbag, ABS, Brakes, Brake fluid, 12V battery, Low traction battery, Power system, Power limited, Power steering, Tyre pressure, the four individual tyre alarms and Key battery.
 
 ## Card & appearance → Advanced
 
@@ -168,8 +162,11 @@ Advanced holds the settings most people set once. It has four categories: **App*
 | Hero photos folder | Automatic image folder or a custom folder |
 | State-specific photos | Replace individual available vehicle-state images and check their previews |
 | Climate on-mode | HVAC mode used when turning climate on |
-| New sensors | Search for new sensors, ignore suggestions and restore ignored ones |
 | Entity mapping | Sensors are found automatically, in any Home Assistant language. Under **Change a sensor** (open by itself when one is missing) pick the value, see which entity it reads now, search for another and choose **Use this entity**. Removing a saved choice goes back to automatic |
+
+#### Refuelling (plug-in hybrid)
+
+Shown only for plug-in hybrids. **Refuelling detection** (on by default) detects petrol refuelling from the fuel-volume sensor (default), or from the fuel level (%) times the Fuel tank capacity when Measure refuelling with is set to Fuel level, and asks for the litres and the amount paid on the card. Switch it off to stop detection and hide the card strip; saved refuellings stay. Electric cars do not show this setting.
 
 ### Look
 
@@ -194,7 +191,7 @@ Advanced holds the settings most people set once. It has four categories: **App*
 | Warm airflow | Colour above the mild limit |
 | Level colours | Red, Orange, Yellow and Green |
 | Notification colours | For each live notification state (Left open or unlocked, Closed and locked, Climate, Charging) choose Red, Orange, Yellow or Green. The colour comes from your level colours |
-| Battery thresholds | Three percentage boundaries for the four level colours |
+| Battery thresholds | Three percentage boundaries for the four level colours, from low to high. A boundary lower than the one above it is not saved, and the reason is shown |
 | Fuel thresholds | Three percentage boundaries for the four level colours, on plug-in hybrids only; electric cars show only the battery thresholds |
 
 ### Charging records
@@ -203,7 +200,7 @@ Advanced holds the settings most people set once. It has four categories: **App*
 
 | Setting | Available choices |
 | --- | --- |
-| Ask for a charging profile after at least (%) | Minimum battery gain a finished charge needs before the Charging detected reminder appears. 0–100, default 3; 0 asks after every charge that adds battery. Shared by all cards of the vehicle |
+| Ask for a profile after charging at least (%) | Minimum battery gain a finished charge needs before the Charging detected reminder appears. 0–100, default 3; 0 asks after every charge that adds battery. Shared by all cards of the vehicle |
 | Recent charges checked for the reminder | How many of the latest charges the reminder looks at, so earlier unanswered charges are still offered. 1–20, default 10 |
 
 #### Charge detection
@@ -211,7 +208,7 @@ Advanced holds the settings most people set once. It has four categories: **App*
 | Setting | Available choices |
 | --- | --- |
 | Ignore one-off battery jumps above (%) | A single battery reading this many percent above the charge so far is ignored until the next reading confirms it, so one wrong reading cannot inflate a charge. 5–50, default 20 |
-| A stop longer than this starts a new charge (min) | In the live curve, a stop shorter than this stays part of the same charge, so a charge you stopped and restarted shows as one curve. It is also the silent time after which a stretch with no battery progress counts as missing data. 1–120, default 15 |
+| A pause longer than this starts a new charge (min) | In the live curve, a stop shorter than this stays part of the same charge, so a charge you stopped and restarted shows as one curve. It is also the silent time after which a stretch with no battery progress counts as missing data. 1–120, default 15 |
 
 #### Charging curve
 
@@ -266,7 +263,7 @@ Advanced holds the settings most people set once. It has four categories: **App*
 | Schedules (up to 20) | Name, Repeat (Once, Daily, Mon–Fri, Custom days), Mode (Start at, Ready by), Date (Once), Start or Ready time, Duration or Preparation time, Temperature (or, with **Intelligent Climate** on, its Cabin target and the two-handle Activation temperature range (Heat below, Cool above)) and an on/off switch |
 | Battery protection | Off by default. Minimum battery 10–50 % in 5 % steps, Block START at or below the minimum, Request STOP at the minimum, Apply while charging (on by default) |
 | Notifications | Set in **Alert Center → Rules → Preconditioning messages**: main switch, phones, events and test button |
-| Advanced: retries and checks | Attempts 1–3 (default 3), Wait between attempts 10–120 s (default 30 s), Wait for the car to answer 30–180 s (default 90 s) |
+| Retries and checks | In **Settings → Automation protection**: Battery reading age 300–7200 s (default 1800 s), Start attempts 1–3 (default 3), Retry delay 10–120 s (default 30 s), Verification time 30–180 s (default 90 s) |
 | Diagnostics | Current operation and session IDs, last confirmed state, last successful Start and Stop, last failure, retry count and session history (kept for 30 days, scrolls when long, with a Clear history button for administrators) |
 
 Battery protection and retries are under **Settings → Automation protection**; diagnostics are in **Health**. See the [Preconditioning guide](PRECONDITIONING.md).
@@ -288,7 +285,7 @@ Charger setup is three steps, one open at a time; a finished step shows what you
 | Setting | Available choices |
 | --- | --- |
 | Charge target | The desired battery percentage: **None**, or the slider (**50–100 %**: steps of 5 up to 95, then 1 % steps). **100 %** means full and never stops early. A legacy 45/77 % still works and is shown until you choose a new value. Shared by every display profile of the car and shown on the card |
-| Step 1: Charger | The device of your wallbox. Choosing it fills in the stop control, the power and energy sensors, and which way it stops, from the device's own lock or switch. Changing it resets only the stop control and its direction; the power and energy sensors you chose are kept |
+| Step 1: Charger device | The device of your wallbox. Choosing it fills in the stop control, the power and energy sensors, and which way it stops, from the device's own lock or switch. Changing it resets only the stop control and its direction; the power and energy sensors you chose are kept |
 | Charger type | **Auto (switch or lock)** (default) works as before. **Feyree (Tuya Local)** is for a wallbox that takes Start and Stop commands. Companion picks the charger's Start/Stop charging command (a dropdown or buttons), its power sensor and its status sensor. A line shows which command stops and which restarts the charge. Two small pickers appear only if the commands cannot be found. The stop is confirmed by the power and status sensors. For a Tuya cloud integration EV charger, choose **Auto (switch or lock)** (not yet tested on hardware): its on/off switch is the stop control, and Companion uses its status sensor (such as charger_charging, charger_pause or charger_end), its power sensor (kW) and its session energy sensor, not the total energy counter |
 | Stop control | The lock or switch that stops the charging, from any device (for a Feyree (Tuya Local) charger, the charger's Start/Stop charging command). Filled in automatically from the charger, and you can change it. **Choose another…** (last in the list) lists every lock and switch except the car's own door lock |
 | Power sensor (optional) | A power sensor from any device. Filled in automatically from the charger when it has one, and you can change it. **None / not used** clears it. kW is converted automatically. Its current value shows beside its name |
@@ -323,7 +320,6 @@ The **Alert Center** contains the integration’s notification controls:
 - Notification icon, title and message, with supported vehicle-value tags.
 - Supported action buttons, including Lock vehicle and Dismiss.
 - Per-alert reset, preview and test.
-- Ignore old data threshold.
 - Save and Cancel changes.
 - Live notifications (Live charging, Live climate, Left open or unlocked): switches, options, title, icon and tests. For Live climate and Left open or unlocked: **Only when the car is parked** (on by default) and **Count as parked after** (6 minutes by default). For Left open or unlocked, also **Wait before showing** (5 minutes by default).
 - Where the phone opens when you tap a notification.
@@ -349,7 +345,7 @@ See [Notifications](NOTIFICATIONS.md) for each alert, its purpose and full setup
 - Charging cost estimates from the selected energy source, with an estimate label when applicable.
 - Import of available Recorder charging sessions/readings when Charging Sessions opens.
 - Saved tariff/payment assignments and saved charging curves in the archive.
-- Charging-detected reminders for every unanswered recent charge, oldest first; dismissal applies to one charge and one user, and a reminder clears after assignment elsewhere. The minimum battery gain and the number of recent charges checked are set in Card Settings → Advanced → Charging records.
+- Charging-detected reminders for every unanswered recent charge, oldest first; dismissal applies to one charge and one user, and a reminder clears after assignment elsewhere. The minimum battery gain and the number of recent charges checked are set in Card & appearance → Advanced → Charging records.
 - Background notification checks, repeats, quiet hours and stopping reminders after their condition clears or they are dismissed.
 - Live charging start/update/end handling from reported charging state.
 - Preconditioning: fresh vehicle data before and after every start and stop and while waiting for the car’s answer, confirmation from the car’s own report, limited retries, schedules, battery protection and a hand-over to the driver when the car is switched on.
@@ -446,11 +442,11 @@ For live left-open/unlocked alerts, **Wait before showing** is the full continuo
 
 ## Appendix: every stored setting key
 
-Each card profile stores the keys below. The value is the factory default that Companion uses when the key is
+The keys below are stored per card profile, except the ones about the car itself (such as `prefix`, `entities`, `battery_kwh`, `car_color`, `charge_target` and the refuelling and phone keys), which every profile of the car shares. The value is the factory default that Companion uses when the key is
 absent, so an upgraded profile needs no migration for a new key. The table is complete on purpose:
 `python scripts/check-settings-docs.py` fails when a stored key is missing from this page.
 
-95 keys.
+99 keys.
 
 | Key | Factory default |
 |---|---|
@@ -468,7 +464,7 @@ absent, so an upgraded profile needs no migration for a new key. The table is co
 | `order` | ["hero","actions","status","charge","curve","stats","lo… |
 | `hidden` | ["charge","costs"] |
 | `buttons` | ["lock","windows","trunk","climate","precondition","tir… |
-| `buttons_hidden` | [] |
+| `buttons_hidden` | ["departure","trips"] |
 | `top_buttons` | ["bell","view","diag","refresh"] |
 | `top_buttons_hidden` | [] |
 | `button_layout` | "split" |
@@ -478,16 +474,20 @@ absent, so an upgraded profile needs no migration for a new key. The table is co
 | `buttons_more` | "collapse" |
 | `button_labels` | "status" |
 | `button_size` | "m" |
-| `diag` | empty |
-| `diag_ignore` | [] |
+| `diag` | empty (no longer used: every warning is checked) |
+| `diag_ignore` | [] (no longer used) |
 | `hero_show` | ["name","plate","range","cloud","updated"] |
 | `info` | ["odometer","humidity","charger_limit"] |
 | `charge_cost_selector` | on |
 | `info_order` | ["odometer","outside_temp","inside_temp","humidity","fu… |
 | `location_on` | off |
 | `location_entity` | "" |
-| `location_mode` | "expand" (also "embed", "popup", "hero", "trips") |
+| `location_mode` | "expand" (also "popup", "trips"; "hero" from older versions still loads) |
+| `location_hero` | off |
 | `location_hide` | off |
+| `phone_tracker` | "" |
+| `phone_car_sensor` | "" |
+| `phone_car_value` | "" |
 | `info_custom` | [] |
 | `entities` | {} |
 | `images` | {} |
@@ -499,10 +499,11 @@ absent, so an upgraded profile needs no migration for a new key. The table is co
 | `hero_style` | "carview" |
 | `hero_view` | "iso" |
 | `car_color` | "black" |
-| `hero_sky` | "off" |
+| `hero_sky` | "auto" |
+| `car_costume` | "auto" |
 | `car_side` | "auto" |
 | `iso_wheels` | "cover" |
-| `charge_style` | "beside" |
+| `charge_style` | "split" |
 | `charge_target` | 0 |
 | `charge_curve_gap` | 15 |
 | `charge_curve_refresh` | 5 |

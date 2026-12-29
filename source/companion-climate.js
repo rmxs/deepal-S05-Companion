@@ -1,72 +1,37 @@
 /* Climate. Stateless presentation (airflow graphic and its colour, the climate sheet frame, the interior seat layer, the
-   seat/steering-wheel indicator) plus CompanionClimate: one instance per card owning the target-temperature draft, the
-   temperature wheel (state, listeners, animation frame, timers) and the quick-preconditioning line and its request state.
+   seat/steering-wheel indicator) plus CompanionClimate: one instance per card owning the target-temperature draft, the field
+   with the one point for temperature and minutes (state, listeners, timers) and the timed start and its request state.
    The card keeps the shared infrastructure: the confirm sheet (_askTemp/_needTempConfirm), the pending-command machinery
    (_pending, power button), _climateIsOn, seats (_opt/_spot) and sheet routing; it passes them in as explicit callbacks.
-   Vehicle commands are sent only from a user action (wheel settle, step, Start/Stop): never on construction, render or reconnect. */
-/* the airflow graphic is the same for every card: built once */
-let CLIMATE_AIR_SVG = null;
-function climateAirSvgBuild() {
-  // middle vents: fan; side vents (dashboard slits): thin "natural" flow lines
-  const R = [
-    [[244, 170, 236, 195, 190, 218, 160, 233], [236, 172, 232, 200, 222, 232, 205, 250]],
-    [[270, 170, 284, 198, 320, 216, 350, 233], [262, 172, 268, 205, 285, 235, 300, 250]],
-  ];
-  const f = (n) => n.toFixed(1), P = (p) => `M${f(p[0])} ${f(p[1])}C${f(p[2])} ${f(p[3])} ${f(p[4])} ${f(p[5])} ${f(p[6])} ${f(p[7])}`;
-  const grad = (id, x0, y0, x1, y1) => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${f(x0)}" y1="${f(y0)}" x2="${f(x1)}" y2="${f(y1)}"><stop offset="0" style="stop-color:var(--a0)" stop-opacity=".95"/><stop offset=".55" style="stop-color:var(--a1)" stop-opacity=".6"/><stop offset="1" style="stop-color:var(--a2)" stop-opacity="0"/></linearGradient>`;
-  let defs = '<filter id="airb" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="2.2"/></filter><filter id="airb2" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation=".6"/></filter><filter id="airb3" x="-20%" y="-10%" width="140%" height="120%"><feGaussianBlur stdDeviation=".45"/></filter>', body = "";
-  R.forEach(([A, B], r) => {
-    const N = 9, x0 = (A[0] + B[0]) / 2, y0 = (A[1] + B[1]) / 2, x1 = (A[6] + B[6]) / 2, y1 = (A[7] + B[7]) / 2;
-    defs += grad("ag" + r, x0, y0, x1, y1);
-    const Br = `L${f(B[6])} ${f(B[7])}C${f(B[4])} ${f(B[5])} ${f(B[2])} ${f(B[3])} ${f(B[0])} ${f(B[1])}Z`;
-    body += `<path class="bg" d="${P(A)}${Br}" fill="url(#ag${r})" filter="url(#airb)" style="--d:${(-r * 0.7).toFixed(1)}s"/>`;
-    let st = "";
-    for (let k = 0; k < N; k++) {
-      const t = k / (N - 1), s = A.map((v, i) => v * (1 - t) + B[i] * t);
-      const edge = k === 0 || k === N - 1, w = edge ? 1 : 1.4 + ((k * 7 + r) % 3) * 0.5;
-      const dl = -(((k * 0.53 + r * 0.9) % 2.4)).toFixed(2), tt = (2.0 + ((k * 5 + r * 3) % 7) * 0.22).toFixed(2);
-      st += `<path class="st" d="${P(s)}" pathLength="100" stroke="url(#ag${r})" stroke-width="${w}" style="--w:${(3.4 + ((k * 3 + r) % 5) * 0.4).toFixed(2)}s;--d:${dl}s;--t:${tt}s"/>`;
-    }
-    body += `<g filter="url(#airb2)">${st}</g>`;
-  });
-  // side slits: right x 438–464 (left is a mirror), flow toward the passengers
-  // right slit: soft flow toward the passengers
-  const W = [[0, 78, -6, -16, -22], [4, 92, 5, -10, -26], [8, 70, -4, -18, -16], [12, 100, 6, -6, -24], [16, 84, -5, -14, -28], [20, 96, 4, -9, -20], [24, 74, -3, -17, -23], [27, 88, 5, -8, -30]];
-  const wisp = (p, k, side, w, da) => `<path class="st" d="${P(p)}" pathLength="100" stroke="url(#as${side})" stroke-width="${w}" stroke-dasharray="${da}" style="--w:${(3.2 + ((k * 3 + side) % 5) * 0.45).toFixed(2)}s;--d:${-(((k * 0.61 + side * 0.9) % 2.4)).toFixed(2)}s;--t:${(2.8 + ((k * 5 + side * 3) % 7) * 0.28).toFixed(2)}s"/>`;
-  defs += grad("as0", 451, 123, 430, 215) + grad("as1", 80, 122, 12, 200);
-  let st = "";
-  W.forEach(([dx, L, a, b, c], k) => { const x = 438 + dx; st += wisp([x, 123, x + a, 123 + L * 0.3, x + b, 123 + L * 0.65, x + c, 123 + L], k, 0, (0.7 + (k % 3) * 0.2).toFixed(2), k % 2 ? "78 22" : "64 36"); });
-  body += `<path class="bg" d="M438 123C436 150 424 175 412 200L440 200C450 175 464 150 465 123Z" fill="url(#as0)" filter="url(#airb)" style="opacity:.4"/><g filter="url(#airb3)">${st}</g>`;
-  // left slit: the air comes out BEHIND the steering wheel (the wheel's interior is hidden with a mask) and flows outward/downward
-  defs += '<mask id="wmask" maskUnits="userSpaceOnUse" x="0" y="0" width="510" height="285"><rect width="510" height="285" fill="#fff"/><ellipse cx="115" cy="137" rx="69" ry="63" fill="#000" filter="url(#airb3)"/></mask>';
-  st = "";
-  for (let k = 0; k < 9; k++) {
-    const sx = 70 + k * 4, ex = 6 + ((k * 7) % 5) * 7, ey = 160 + ((k * 11) % 6) * 9, ph = (k % 3) * 4;
-    st += wisp([sx, 121 + (k % 2), sx - 28, 123 + ph, ex + 24, ey - 48 - ph, ex, ey], k, 1, (0.7 + (k % 3) * 0.2).toFixed(2), k % 2 ? "78 22" : "62 38");
-  }
-  body += `<g mask="url(#wmask)"><path class="bg" d="M72 120C40 122 20 140 4 170L4 205C30 190 44 160 82 126Z" fill="url(#as1)" filter="url(#airb)" style="opacity:.45"/><g filter="url(#airb3)">${st}</g></g>`;
-  return `<svg class="air" viewBox="0 0 510 285" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>${defs}</defs>${body}</svg>`;
-}
-function climateAirSvg() { return CLIMATE_AIR_SVG || (CLIMATE_AIR_SVG = climateAirSvgBuild()); }
+   Vehicle commands are sent only from a user action (Start/Stop, a new target while it runs, the tile's step): never on construction, render or reconnect. */
 /* the colour limits are degrees C; a Fahrenheit home shows and sends degrees F */
 function climateCelsius(v, unit) { return /F/i.test(unit || "") ? (v - 32) / 1.8 : v; }
-// air colour by target temperature: < air_t1 blue, up to air_t2 yellow, above orange
-function climateAirTone(svg, cfg, v) {
-  if (!svg || !Number.isFinite(v)) return;
-  const t1 = Number(cfg.air_t1) || 22, t2 = Number(cfg.air_t2) || 24;
-  const hex2rgb = UI.hex2rgb;
-  const base = v < t1 ? cfg.air_c1 : v <= t2 ? cfg.air_c2 : cfg.air_c3, rgb = hex2rgb(base, v < t1 ? "142,197,255" : v <= t2 ? "255,204,61" : "255,122,46").split(",").map(Number);
-  const mix = (w) => `rgb(${rgb.map((x) => Math.round(x + (255 - x) * w)).join(",")})`, c = [mix(0.82), mix(0.4), mix(0)];
-  c.forEach((x, i) => svg.style.setProperty("--a" + i, x));
+/* the temperatures the car's climate accepts; 16 to 32 only for what the entity does not say */
+function climateRange(a) { return [Number(a?.min ?? 16), Number(a?.max ?? 32)]; }
+/* Air colour by target temperature. It glides through the three colours of the settings: at air_t1 it is half cool and half
+   mild, at air_t2 half mild and half warm; fully cool or warm AIR_GLIDE degrees C beyond the limit. */
+const AIR_GLIDE = 4;
+function climateAirColour(cfg, v) {
+  const t1 = Number(cfg.air_t1) || 22, t2 = Math.max(t1, Number(cfg.air_t2) || 24), mid = (t1 + t2) / 2;
+  const at = v < t1 ? Math.max(0, .5 - (t1 - v) / AIR_GLIDE / 2) : v > t2 ? Math.min(2, 1.5 + (v - t2) / AIR_GLIDE / 2) : t2 > t1 ? 1 + (v - mid) / (t2 - t1) : 1;
+  const rgb = [[cfg.air_c1, "142,197,255"], [cfg.air_c2, "255,204,61"], [cfg.air_c3, "255,122,46"]].map(([c, d]) => UI.hex2rgb(c, d).split(",").map(Number));
+  const i = at < 1 ? 0 : 1, blend = rgb[i].map((x, k) => x + (rgb[i + 1][k] - x) * (at - i)), vivid = (c) => Math.max(...c) - Math.min(...c);
+  /* opposite colours, such as blue and yellow, meet in a dull olive: what they lose in strength is made up with white */
+  const white = .2 * Math.max(0, 1 - vivid(blend) / (vivid(rgb[i]) + (vivid(rgb[i + 1]) - vivid(rgb[i])) * (at - i) || 1));
+  return `rgb(${blend.map((x) => Math.round(x + (255 - x) * white)).join(",")})`;
+}
+/* nodes: the air and the Now part, whose point and temperature have the same colour (--a2) */
+function climateAirTone(nodes, cfg, v) {
+  if (!Number.isFinite(v)) return;
+  const value = climateAirColour(cfg, v);
+  for (const n of nodes) if (n && n.style.getPropertyValue("--a2") !== value) n.style.setProperty("--a2", value);
 }
 function climateSheetMarkup(c) {
-  return `<div class="dash" id="dash"><img class="b" alt="">${climateAirSvg()}<div class="dov" id="dov"></div></div>
-    <div id="vtctl"></div>
-    <div class="pk ${c.target_style === "bar" ? "bar" : ""}" id="pk"><div class="pt">Target</div>
-      <div class="pbar"><div class="pbv"><span id="pkv">--</span><small id="pku">°C</small></div><div class="ptr"><input type="range" id="pkr" min="0" max="0" step="1" aria-label="Target"></div><div class="ptk" id="pktk"></div></div>
-      <div class="pw"><div class="pp" id="pkp"></div><div class="pf l"></div><div class="pf r"></div><div class="pc"></div></div></div>
-    <div class="pqx" id="pqx" hidden><span class="pqi" aria-hidden="true">${ico("precond")}</span><div class="pqs" data-pq-body></div></div>
-    <div data-dep-entry></div>`;
+  return `<div class="dash" id="dash"><img class="b" alt=""><canvas class="air" aria-hidden="true"></canvas><div class="dov" id="dov"></div></div>
+    <section class="cln" id="pqx"><div class="cln-v" data-pq-head></div>
+    <div class="pk" id="pk" aria-hidden="true"><div class="pk-f"><div class="pk-a"><i class="pk-lit"></i><div data-pk-min></div><i class="pk-g"></i><i class="pk-x"></i><i class="pk-d"></i></div></div><div class="pk-t" data-pk-deg></div></div>
+    <div class="cln-b" data-pq-body></div></section>
+    <section class="cln-later" data-pq-later hidden aria-label="${esc(T("Later"))}"><div data-dep-entry></div><div data-pq-plan></div></section>`;
 }
 function climateSeatsMarkup(layerBase) {
   const B = `${layerBase}interior/`;
@@ -100,24 +65,39 @@ function climateServiceCall(o, cfg, turnOn) {
 }
 
 /* deps: hass(), obj(key), entityId(key), isOn(), el(), connected(), preview() -> { companion, mode }, force(),
-   toast(msg, type), failToast(err), askTemp(v), needConfirm(), airTone(v). No other access to the card. */
+   toast(msg, type), failToast(err), askTemp(v), needConfirm(), airTone(v), airSeen(), config(), ask(question), power() = the climate button of the
+   card with its own question and pending ring, pending(). No other access to the card. */
+/* A timed start (precondition_start) takes 18 to 32 °C in half degrees and 1 to 15 whole minutes. */
+const CLIMATE_TIMED = [18, 32], CLIMATE_MAX_MIN = 15, CLIMATE_HOLD_MS = 700;
+const CLIMATE_REFUSED = {
+  battery_low: "Battery is at or below the protection level.", start_in_progress: "A start is already in progress.", stop_in_progress: "A stop is in progress.",
+  already_on: "Climate is already on, so nothing was changed.", already_active: "A preconditioning session is already running.",
+};
 class CompanionClimate {
   constructor(deps) {
     this.d = deps; this.gen = 0;
     this.tpend = undefined; this.tTimer = 0; this.tTimer2 = 0;
-    this.pk = null; this.pkKey = null; this.pkIdx = -1; this.pkItems = null; this.pkRaf = 0; this.pkT = 0; this.pkUT = 0; this.pkPT = 0; this.pkUser = false; this.pkProg = false;
-    this.pqT = null; this.pqD = null; this.pqBusy = false; this.pqTk = null; this.pqPoll = null; this.pqPollN = 0;
+    this.pk = null; this.pkKey = null; this.pick = null; this.drag = null; this.hold = 0; this.spent = false; this.face = null; this.phase = ""; this.ran = null; this.plain = 0;
+    this.pqBusy = ""; this.pqSent = 0; this.pqTk = null; this.pqPoll = null; this.pqPollN = 0;
     this.pcInfo = null; this.pcBusy = false; this.pcAt = 0; this.pcRem = null;
   }
-  /* timers, the interval and the animation frame end with the card; drafts (pqT/pqD) are kept for reconnect. Safe to repeat. */
+  /* timers, the interval and the animation frame end with the card; the choice (pick) is kept for reconnect. Safe to repeat. */
   destroy() {
     this.gen++;
+    this.air?.destroy(); this.air = null;
     clearInterval(this.pqTk); this.pqTk = null; clearTimeout(this.pqPoll); this.pqPoll = null;
-    for (const t of ["pkT", "pkUT", "pkPT", "tTimer", "tTimer2"]) clearTimeout(this[t]);
-    if (this.pkRaf) { cancelAnimationFrame(this.pkRaf); this.pkRaf = 0; }
+    for (const t of ["tTimer", "tTimer2", "plain"]) clearTimeout(this[t]);
+    this.plain = 0;
+    this.drag = null; this.letGo();
   }
-  /* the hero DOM was rebuilt: the wheel must be filled again */
-  resetWheel() { this.pkKey = null; this.pkIdx = -1; }
+  /* the air over the dashboard photo (source/companion-airflow.js); a new canvas gets a new flow, the same one goes on */
+  airSync(on) {
+    const cv = this.d.el().dash.querySelector(".air");
+    if (this.air?.cv !== cv) { this.air?.destroy(); this.air = new CompanionAirflow(cv, () => this.d.airSeen()); }
+    this.air.set(on);
+  }
+  /* the hero DOM was rebuilt: the field must be filled again */
+  resetField() { this.pkKey = null; this.drag = null; this.letGo(); }
   /* Target temperature: directly from the climate entity (no helper) */
   target() {
     const a = this.d.obj("climate.cabin_climate")?.attributes;
@@ -130,6 +110,34 @@ class CompanionClimate {
     const on = !this.d.isOn() && (this.d.obj("climate.cabin_climate")?.attributes?.hvac_modes || []).includes("heat_cool");
     return this.d.hass().callService("climate", "set_temperature", { entity_id: this.d.entityId("climate.cabin_climate"), temperature: v, ...(on ? { hvac_mode: "heat_cool" } : {}) });
   }
+  /* The choice for the next start: { t, m, u } = target, minutes, unit. It is made here and stays until it is changed here: neither a
+     reading nor the car's last target moves it. It outlives the window and the page (this device, this car), except in previews. */
+  chosen() {
+    if (!this.pick) { const p = this.d.preview().companion ? null : lsRead(this.pickKey()); this.pick = p && p.u === this.unit() ? p : {}; }
+    return this.pick;
+  }
+  pickKey() { return `deepal-s05-climate:${this.d.config().prefix}`; }
+  unit() { return this.d.hass()?.config?.unit_system?.temperature || "°C"; }
+  keep(p) { this.pick = { ...this.chosen(), ...p, u: this.unit() }; if (!this.drag && !this.d.preview().companion) lsWrite(this.pickKey(), this.pick); }
+  minutes() { return Math.min(CLIMATE_MAX_MIN, Math.max(1, Math.round(Number(this.chosen().m) || Number(this.pcInfo?.minutes) || 10))); }
+  /* the temperature the window shows: the target while the climate runs, else the choice */
+  shown() {
+    const car = parseFloat(this.target()?.state);
+    if (this.running() || this.startBusy()) return this.tpend ?? car;
+    const t = Number(this.chosen().t), [min, max] = climateRange(this.target()?.attributes);
+    return this.chosen().t != null && Number.isFinite(t) ? Math.min(max, Math.max(min, t)) : car;
+  }
+  /* A start with a known end. Not without Companion's backend, and not when the user chose a "Climate on-mode" of their own:
+     a timed start always uses the automatic mode, and the user's setting wins. */
+  timed() { const mode = this.d.config().climate_on_mode; return !!this.d.hass()?.companionRequest && (!mode || mode === "heat_cool"); }
+  /* The degrees C of a timed start at this target, or null where only the plain command can do it (a target outside 18 to 32 °C). */
+  timedAt(v) {
+    const t = Math.round(climateCelsius(Number(v), this.d.hass()?.config?.unit_system?.temperature) * 2) / 2;
+    return this.timed() && t >= CLIMATE_TIMED[0] && t <= CLIMATE_TIMED[1] ? t : null;
+  }
+  frozen() { const pv = this.d.preview(); return !!pv.companion && pv.mode !== "live"; } /* previews never send a timed start */
+  running() { return this.d.isOn() || !!this.pcInfo?.running; }
+  /* A target sent at once: a new temperature while the climate runs, or the − and + of the tile. */
   async applyTemp(v) {
     this.tpend = v; clearTimeout(this.tTimer2);
     this.tTimer2 = setTimeout(() => { this.tpend = undefined; this.d.force(); }, 6000);
@@ -154,147 +162,198 @@ class CompanionClimate {
     this.d.force();
   }
 
-  /* ── temperature wheel ── */
-  wheelInit() {
-    const el = this.d.el(), p = el.pkp, IW = 92, r = el.pkr;
-    const user = () => { this.pkUser = true; clearTimeout(this.pkUT); this.pkUT = setTimeout(() => { this.pkUser = false; }, 2500); };
-    r.addEventListener("input", () => {
-      if (!this.pk) return;
-      const i = Number(r.value); user(); this.pkIdx = i; this.wheelPaint(i);
-      clearTimeout(this.pkT); this.pkT = setTimeout(() => this.wheelSettle(i), 350);
+  /* ── the field: one point, right = warmer, up = more minutes. While the climate is off it only chooses. While it runs the point
+     falls with the time that is left and moves sideways only; the new target is sent once, when the finger leaves. The buttons
+     above it change both values step by step, also for a keyboard and a screen reader, so the field itself is hidden from those. ── */
+  fieldInit() {
+    const el = this.d.el(), f = el.pk.querySelector(".pk-f"), area = f.querySelector(".pk-a"), q = el.vclim.querySelector("#pqx");
+    const at = (e) => { const r = area.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (r.bottom - e.clientY) / r.height, r }; };
+    const move = (e) => {
+      const g = this.drag, p = at(e), n = this.pk.vals.length - 1;
+      const t = this.pk.vals[Math.min(n, Math.max(0, Math.round((p.x + g.dx) * n)))], m = Math.min(CLIMATE_MAX_MIN, Math.max(1, Math.round((p.y + g.dy) * CLIMATE_MAX_MIN)));
+      if (g.run) { if (t !== this.shown()) { g.t = t; this.tpend = t; } } else this.keep(this.timedAt(t) === null ? { t } : { t, m });
+      this.d.airTone(this.shown()); this.quickSync(el.vclim);
+    };
+    const end = (e, drop) => {
+      const g = this.drag; if (!g || e.pointerId !== g.id) return;
+      this.drag = null; el.pk.classList.remove("held");
+      if (!g.run) return this.keep({});
+      if (g.t === undefined) { this.tpend = undefined; return; }
+      if (drop || !this.running() || g.t === g.was) { this.tpend = undefined; this.d.airTone(this.shown()); return this.quickSync(el.vclim); }
+      this.keep({ t: g.t }); return this.applyTemp(g.t);
+    };
+    f.addEventListener("pointerdown", (e) => {
+      if (this.drag || e.button > 0 || !this.pk || (this.phase !== "off" && this.phase !== "on")) return;
+      const p = at(e), run = this.phase === "on", dot = f.querySelector(".pk-d").getBoundingClientRect(), dx = dot.left + dot.width / 2 - e.clientX, dy = dot.top + dot.height / 2 - e.clientY;
+      const near = Math.hypot(dx, dy) <= 44; if (run && !near) return; /* a running climate changes only by the point itself, never by a touch beside it */
+      e.stopPropagation(); /* the window does not take this for a pull to close */
+      this.drag = { id: e.pointerId, run, dx: near ? dx / p.r.width : 0, dy: near ? -dy / p.r.height : 0, was: this.shown() };
+      if (run) clearTimeout(this.tTimer2);
+      try { f.setPointerCapture(e.pointerId); } catch (_) {}
+      el.pk.classList.add("held"); if (!near) move(e);
     });
-    const idx = () => (this.pk ? Math.max(0, Math.min(this.pk.vals.length - 1, Math.round(p.scrollLeft / IW))) : 0);
-    p.addEventListener("scroll", () => {
-      if (!this.pk) return;
-      this.wheelFrame();
-      const i = idx();
-      if (i !== this.pkIdx) { this.pkIdx = i; this.wheelPaint(i); }
-      if (this.pkProg) return;
-      clearTimeout(this.pkT);
-      this.pkT = setTimeout(() => this.wheelSettle(i), 220);
-    }, { passive: true });
-    ["pointerdown", "touchstart", "wheel"].forEach((ev) => p.addEventListener(ev, user, { passive: true }));
-    p.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); p.scrollBy({ left: Math.sign(e.deltaY) * IW, behavior: "smooth" }); } }, { passive: false });
-    UI.drag(p, { th: 4, start: (e) => { p.style.scrollSnapType = "none"; p.setPointerCapture(e.pointerId); }, end: () => { p.style.scrollSnapType = ""; p.scrollTo({ left: idx() * IW, behavior: "smooth" }); } });
-    p.addEventListener("click", (e) => {
-      const n = e.target.closest(".pn"); if (!n) return;
-      user(); this.pkProg = false; p.scrollTo({ left: Number(n.dataset.i) * IW, behavior: "smooth" });
+    f.addEventListener("pointermove", (e) => { if (this.drag && e.pointerId === this.drag.id) move(e); });
+    f.addEventListener("pointerup", (e) => end(e, false)); f.addEventListener("pointercancel", (e) => end(e, true)); f.addEventListener("lostpointercapture", (e) => end(e, true));
+    f.addEventListener("touchmove", (e) => { if (this.drag && e.cancelable) e.preventDefault(); }, { passive: false });
+    /* Hold to start: a scroll, a short tap or a finger that leaves the button starts nothing */
+    q.addEventListener("pointerdown", (e) => {
+      this.spent = false; const go = e.target.closest("[data-pq-go]"); this.face = go ? go.classList.contains("stop") : null;
+      const b = e.target.closest("[data-pq-hold]"); if (!b || b.disabled || e.button > 0) return;
+      this.letGo(); b.classList.add("hold");
+      this.hold = { b, id: e.pointerId, x: e.clientX, y: e.clientY, timer: setTimeout(() => { this.letGo(); if (b.isConnected && this.phase === "off") { this.spent = true; this.begin(); } }, CLIMATE_HOLD_MS) };
     });
+    const leave = (e) => { if (this.hold && e.pointerId === this.hold.id) this.letGo(); };
+    q.addEventListener("pointermove", (e) => { if (this.hold && e.pointerId === this.hold.id && Math.hypot(e.clientX - this.hold.x, e.clientY - this.hold.y) > 12) this.letGo(); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach((ev) => q.addEventListener(ev, leave));
+    q.addEventListener("contextmenu", (e) => { if (e.target.closest("[data-pq-hold],.pk-f")) e.preventDefault(); });
   }
-  wheelFrame() {
-    if (this.pkRaf || !this.pkItems) return;
-    this.pkRaf = requestAnimationFrame(() => {
-      this.pkRaf = 0;
-      const p = this.d.el().pkp, x = p.scrollLeft / 92;
-      this.pkItems.forEach((n0, k) => {
-        const n = n0.firstChild, f = k - x, a = Math.abs(f); if (a > 3.2) { n.style.transform = "none"; n.style.opacity = "0"; return; } /* the transform goes on the inner span: the snap points (.pn) stay still */
-        n.style.transform = `perspective(260px) rotateY(${(-f * 36).toFixed(1)}deg) scale(${Math.max(0.62, 1 - a * 0.14).toFixed(3)})`;
-        n.style.opacity = String(Math.max(0, 1 - Math.max(0, a - 1.2) * 0.5).toFixed(2));
-      });
-    });
-  }
-  wheelSetup(o) {
-    const el = this.d.el(), a = o.attributes || {}, min = Number(a.min ?? 16), max = Number(a.max ?? 32), step = Number(a.step || 0.5), key = `${min}|${max}|${step}|${haNumberLocale(this.d.hass())}`; /* a changed number format writes the wheel again */
+  letGo() { const h = this.hold; if (!h) return; this.hold = 0; clearTimeout(h.timer); h.b.classList.remove("hold"); }
+  fieldSetup(o) {
+    const el = this.d.el(), a = o.attributes || {}, [min, max] = climateRange(a), step = Number(a.step || 0.5), cfg = this.d.config(), h = this.d.hass();
+    const key = [min, max, step, this.unit(), haNumberLocale(h), cfg.air_t1, cfg.air_t2, cfg.air_c1, cfg.air_c2, cfg.air_c3].join("|"); /* a changed number format or airflow colour draws it again */
     if (this.pkKey === key) return;
-    el.pk.querySelector("#pku").textContent = this.d.hass()?.config?.unit_system?.temperature || "°C";
     const dec = (String(step).split(".")[1] || "").length, vals = [];
     for (let x = min; x <= max + step / 100; x += step) vals.push(Number(x.toFixed(dec)));
-    this.pk = { vals, dec }; this.pkKey = key; this.pkIdx = -1;
-    el.pkp.innerHTML = vals.map((x, i) => `<div class="pn" data-i="${i}"><span>${esc(haNumber(this.d.hass(), x, dec, dec))}</span></div>`).join("");
-    this.pkItems = [...el.pkp.children]; this.wheelFrame();
-    el.pkr.max = String(vals.length - 1);
-    const ticks = [0, 0.25, 0.5, 0.75, 1].map((q) => vals[Math.round(q * (vals.length - 1))]);
-    el.pktk.innerHTML = ticks.map((x) => `<span>${Math.round(x)}°</span>`).join("");
+    this.pk = { vals, dec, min, max }; this.pkKey = key;
+    const at = (x) => ((x - min) / (max - min || 1)) * 100, stops = Array.from({ length: 9 }, (_, i) => climateAirColour(cfg, climateCelsius(min + ((max - min) * i) / 8, this.unit())));
+    el.pk.style.setProperty("--pk-hue", `linear-gradient(90deg, ${stops.join(", ")})`);
+    el.pk.querySelector("[data-pk-deg]").innerHTML = [...new Set([0, 0.25, 0.5, 0.75, 1].map((k) => Math.round(min + (max - min) * k)))].map((x) => `<span style="left:${Math.min(100, at(x)).toFixed(2)}%">${esc(haNumber(h, x, 0, 0))}°</span>`).join("");
+    el.pk.querySelector("[data-pk-min]").innerHTML = [5, 10, 15].map((m) => `<span class="pk-m" style="bottom:${((m / CLIMATE_MAX_MIN) * 100).toFixed(2)}%">${esc(haNumber(h, m, 0, 0))}′</span>`).join("");
   }
-  wheelPaint(i) {
-    const el = this.d.el(), { vals, dec } = this.pk;
-    this.pkItems.forEach((n, k) => { n.classList.toggle("act2", k === i); n.classList.toggle("near", Math.abs(k - i) === 1); });
-    this.d.airTone(vals[i]);
-    el.pkv.textContent = haNumber(this.d.hass(), vals[i], dec, dec); el.pkr.value = String(i);
-    el.pkr.style.setProperty("--pf", `${(i / Math.max(1, vals.length - 1)) * 100}%`);
-    const at = climateCelsius(vals[i], this.d.hass()?.config?.unit_system?.temperature);
-    el.pk.classList.toggle("cold", at <= 20); el.pk.classList.toggle("hot", at >= 26);
-  }
-  wheelScroll(i, smooth) {
-    this.pkProg = true; this.d.el().pkp.scrollTo({ left: i * 92, behavior: smooth ? "smooth" : "auto" });
-    clearTimeout(this.pkPT); this.pkPT = setTimeout(() => { this.pkProg = false; }, smooth ? 450 : 150);
-  }
-  wheelSettle(i) {
-    this.pkUser = false;
-    const o = this.target(); if (!o || !this.pk) return;
-    const v = this.pk.vals[i], cur = parseFloat(o.state);
-    if (Number.isFinite(cur) && Math.abs(cur - v) < 0.001) return;
-    if (this.d.needConfirm()) { this.tpend = v; return this.d.askTemp(v); }
-    return this.applyTemp(v);
-  }
-  /* climate view render: fill the wheel and follow the entity unless the user is turning it */
-  wheelSync(o) {
-    this.wheelSetup(o);
-    const val = this.tpend ?? parseFloat(o.state);
-    if (Number.isFinite(val) && !this.pkUser && this.pk) {
-      let best = 0, bd = Infinity; this.pk.vals.forEach((x, i) => { const dd = Math.abs(x - val); if (dd < bd) { bd = dd; best = i; } });
-      if (best !== this.pkIdx) { this.pkIdx = best; this.wheelPaint(best); this.wheelScroll(best, false); }
-    }
+  /* climate view render: fill the field; where the point stands is written by quickSync */
+  fieldSync(o) { this.fieldSetup(o); this.quickSync(this.d.el().vclim); }
+  /* One step of a value. While the climate runs the last step is sent once, after a moment without another one. */
+  nudge(what, dir) {
+    if (!this.pk || (this.phase !== "off" && this.phase !== "on")) return;
+    if (what === "m") { if (this.phase === "off") this.keep({ m: Math.min(CLIMATE_MAX_MIN, Math.max(1, this.minutes() + dir)) }); return this.quickSync(this.d.el().vclim); }
+    const { vals } = this.pk, cur = this.shown(); let i = 0; vals.forEach((x, k) => { if (Math.abs(x - cur) < Math.abs(vals[i] - cur)) i = k; });
+    const t = vals[Math.min(vals.length - 1, Math.max(0, i + dir))]; if (t === cur) return;
+    if (this.phase === "off") this.keep({ t });
+    else { this.tpend = t; clearTimeout(this.tTimer2); clearTimeout(this.tTimer); this.tTimer = setTimeout(() => { if (!this.running()) { this.tpend = undefined; return this.d.force(); } this.keep({ t }); this.applyTemp(t); }, 800); }
+    this.d.airTone(t); this.quickSync(this.d.el().vclim);
   }
 
-  /* ── preconditioning state (card button) and the quick line in the climate view ──
+  /* ── preconditioning state (card button) and the Now and Later parts of the climate view ──
      Light polling (60 s; 15 s while a Companion session is active; 5 s while running or starting); never in previews, while hidden or detached. */
   fetch(force) {
     const h = this.d.hass();
     if (!h || !h.companionRequest || this.d.preview().companion || this.pcBusy || document.hidden || !this.d.connected()) return;
     const every = this.pcInfo && (this.pcInfo.running || this.pcInfo.starting) ? 5000 : this.pcInfo && this.pcInfo.active ? 15000 : 60000;
     if (!force && Date.now() - (this.pcAt || 0) < every) return;
-    this.pcBusy = true; this.pcAt = Date.now();
+    this.pcBusy = true; const asked = this.pcAt = Date.now();
     const gen = this.gen;
     h.companionRequest("precondition_get").then((r) => {
       if (gen !== this.gen) { this.pcAt = 0; return; } /* the card was detached meanwhile: drop the late answer, ask again on the next render */
       const st = r.state || {}, cfg = r.config || {};
-      const info = { active: st.owner === "companion" && !!st.session_start && !!(r.climate && r.climate.on), scheduled: !!cfg.scheduling_enabled && (cfg.schedules || []).some((x) => x.enabled), running: st.status === "ACTIVE" || !!(r.climate && r.climate.on), starting: ["START_REQUESTED", "STARTING", "VERIFYING_START", "RETRYING_START"].includes(st.status), stopping: !!st.status && st.status !== "IDLE" && st.status !== "ACTIVE" && /STOP/.test(st.status), hasEnd: st.owner === "companion" && !!st.session_start && r.estimated_remaining != null };
+      const info = { active: st.owner === "companion" && !!st.session_start && !!(r.climate && r.climate.on), scheduled: !!cfg.scheduling_enabled && (cfg.schedules || []).some((x) => x.enabled), running: st.status === "ACTIVE" || !!(r.climate && r.climate.on), starting: ["START_REQUESTED", "STARTING", "VERIFYING_START", "RETRYING_START"].includes(st.status), stopping: !!st.status && st.status !== "IDLE" && st.status !== "ACTIVE" && /STOP/.test(st.status), hasEnd: st.owner === "companion" && !!st.session_start && r.estimated_remaining != null,
+        minutes: cfg.default_duration, plans: (cfg.schedules || []).length, plansOn: !!cfg.scheduling_enabled, next: Math.min(...(r.upcoming || []).map((x) => x.next_start).filter(Boolean)) || null };
+      if (!Number.isFinite(info.next)) info.next = null;
       this.pcRem = { rem: r.estimated_remaining, at: Date.now() };
       const el = this.d.el(), changed = JSON.stringify(info) !== JSON.stringify(this.pcInfo || {}); if (!changed && el && el.vclim) this.quickSync(el.vclim);
-      this.pcInfo = info; if (changed) this.d.force();
+      this.pcInfo = info; this.settled(asked, info, st); if (changed) this.d.force();
     }).catch(() => {}).finally(() => { this.pcBusy = false; });
   }
-  /* quick-line taps: temperature, duration, back, Start/Stop */
-  quickTap(q) {
-    if (q.dataset.pqT) this.pqT = Number(q.dataset.pqT);
-    else if (q.dataset.pqD) this.pqD = Number(q.dataset.pqD);
-    else if (q.hasAttribute("data-pq-back")) { if (this.pqD) this.pqD = null; else this.pqT = null; }
-    else return this.quickGo();
-    this.quickSync(this.d.el().vclim);
+  /* The start sent from here has an answer from the car: the wheel follows the car again, and a failure is told once. */
+  settled(asked, info, st) {
+    if (!this.pqSent || asked < this.pqSent || this.pqBusy || info.starting) return;
+    if (!info.running && st.status === "IDLE" && Date.now() - this.pqSent < 8000) return; /* a reading from before the start: wait for the next one */
+    this.pqSent = 0; clearTimeout(this.tTimer2); this.tTimer2 = setTimeout(() => { this.tpend = undefined; this.d.force(); }, 6000);
+    if (!info.running && ["FAILED", "UNKNOWN"].includes(st.status)) { this.tpend = undefined; this.d.toast(tError(st.last_error) || T("Not confirmed by the vehicle"), "error"); }
   }
-  /* One-line quick preconditioning: temperature (Cool / Comfort / Warm), duration, Start (Stop while a Companion session runs) */
-  quickSync(root) {
-    const q = root.querySelector("#pqx"); if (!q) return;
-    const h = this.d.hass(), ok = !!(h && h.companionRequest); q.hidden = !ok; if (!ok) return;
-    const t = this.pqT, d = this.pqD, info = this.pcInfo || {}, busy = !!this.pqBusy || !!info.starting, run = !!info.running && !busy;
-    const left = run && info.hasEnd && this.pcRem && this.pcRem.rem != null ? Math.max(0, this.pcRem.rem - (Date.now() - this.pcRem.at) / 1000) : null;
-    const mmss = left == null ? "" : String(Math.floor(left / 60)).padStart(2, "0") + ":" + String(Math.floor(left % 60)).padStart(2, "0");
-    const nm = { 18: "Cool", 21: "Comfort", 24: "Warm" }, name = t ? T(nm[t] || "") + " " + t + "°" : "";
-    let html;
-    if (busy) html = `<span class="pqm"><span class="sp"></span>${esc(T("Starting"))}…</span>`;
-    else if (info.stopping) html = `<span class="pqm"><span class="sp"></span>${esc(T("Stopping"))}…</span>`;
-    else if (!run && this.d.isOn()) html = `<span class="pqm">${esc(T("Running"))}</span>`; /* climate is on but not started by Companion: nothing to stop here */
-    else if (run) html = `<span class="pqm">${esc(T("Running"))}${mmss ? " · <b>" + mmss + "</b>" : ""}</span><button type="button" class="pqg stop" data-pq-go aria-label="${esc(T("Stop preconditioning"))}">${esc(T("Stop"))}</button>`;
-    else if (!t) html = [18, 21, 24].map((v) => `<button type="button" data-pq-t="${v}" aria-label="${esc(T("Preconditioning"))}: ${esc(T(nm[v]))} ${v}°">${esc(T(nm[v]))} ${v}°</button>`).join("");
-    else if (!d) html = `<button type="button" class="pqc" data-pq-back aria-label="${esc(T("Change"))}">${esc(name)} <i>✕</i></button>` + [5, 10, 15].map((v) => `<button type="button" data-pq-d="${v}">${v} ${esc(T("min"))}</button>`).join("");
-    else html = `<button type="button" class="pqc" data-pq-back aria-label="${esc(T("Change"))}">${esc(name)} · ${d} ${esc(T("min"))} <i>✕</i></button><button type="button" class="pqg" data-pq-go aria-label="${esc(T("Start preconditioning"))}">${esc(T("Start"))}</button>`;
-    const body = q.querySelector("[data-pq-body]");
-    if (body && body.dataset.h !== html) { body.dataset.h = html; body.innerHTML = html; }
-    if ((run && left != null) || busy) { if (!this.pqTk) this.pqTk = setInterval(() => { const e = this.d.el(); if (!e || !e.vclim || !this.d.connected()) { clearInterval(this.pqTk); this.pqTk = null; return; } this.quickSync(e.vclim); }, 1000); }
-    else if (this.pqTk) { clearInterval(this.pqTk); this.pqTk = null; }
+  /* Taps of the Now part: a step, Start or Stop. A short tap on Hold to start only says how; from a keyboard or a screen reader,
+     where nothing can be held, it asks first. */
+  quickTap(q, e) {
+    if (this.spent) { this.spent = false; return; } /* the finger that held Start leaves it: the button may be Stop by now */
+    const face = this.face; this.face = null;
+    if (q.dataset.pqS) return this.nudge(q.dataset.pqS[0], q.dataset.pqS[1] === "+" ? 1 : -1);
+    if (e && e.detail > 0 && typeof face === "boolean" && face !== q.classList.contains("stop")) return; /* it turned from Start into Stop (or back) under the finger: that tap was not meant for it */
+    if (!q.hasAttribute("data-pq-hold")) return this.press();
+    if (this.phase !== "off") return;
+    return e && e.detail === 0 ? this.askStart() : this.d.toast(T("Hold to start"), "info");
   }
-  async quickGo() {
-    const h = this.d.hass(); if (this.pqBusy || !h || !h.companionRequest) return;
-    const stop = !!(this.pcInfo && this.pcInfo.running), pv = this.d.preview();
-    if (pv.companion && pv.mode !== "live") return; /* previews never send commands */
-    this.pqBusy = true; this.quickSync(this.d.el().vclim);
-    try {
-      await h.companionRequest(stop ? "precondition_stop" : "precondition_start", stop ? {} : { temperature: this.pqT ?? 21, duration: this.pqD ?? 10 }); if (!stop) { this.pqT = null; this.pqD = null; }
-      this.d.toast(T(stop ? "Stop preconditioning" : "Start preconditioning"), "ok");
-    } catch (e) { this.d.toast(tError(e && e.message) || T("Not confirmed by the vehicle"), "error"); }
-    this.pqBusy = false; this.pqPollN = 0;
+  press() {
+    if (this.pqBusy) return;
+    if (this.frozen()) return this.d.power();
+    const info = this.pcInfo || {};
+    if (info.starting || info.hasEnd || (info.running && !this.d.isOn())) return this.send("precondition_stop", {});
+    if (this.d.isOn()) return this.d.power(); /* started in the car or the Deepal app: the card's own button */
+    return this.d.config().confirm.includes("climate") ? this.askStart() : this.begin();
+  }
+  /* The one question before a start, with both values. With the confirmation off the button is held instead: one guard, never two. */
+  askStart() {
+    if (this.startBusy()) return this.startAgain();
+    const v = this.shown(), m = this.minutes(), timed = this.timedAt(v) !== null, deg = haNumber(this.d.hass(), v, 0, 1);
+    return this.d.ask({ id: "climate", key: "climate", show: { text: timed ? T("{0}° for {1} min", deg, m) : `${deg}°` }, run: () => this.begin(v, m) });
+  }
+  /* The start itself: exactly one command with everything in it. */
+  begin(v = this.shown(), m = this.minutes()) {
+    if (this.frozen()) return this.d.power();
+    if (this.running()) return;
+    if (this.startBusy()) return this.startAgain();
+    this.keep({ t: v, m });
+    if (this.timedAt(v) !== null) return this.start(v, m);
+    /* no timed start possible: the target that also turns the climate on; nothing more is sent until the car is on or had its time */
+    this.plain = setTimeout(() => { this.plain = 0; this.d.force(); }, 20000);
+    return this.applyTemp(v).then(() => { if (this.tpend === undefined) { clearTimeout(this.plain); this.plain = 0; this.d.force(); } });
+  }
+  /* From the start until the car is on, a second one would only be refused. */
+  startBusy() { return !this.running() && (this.pqBusy === "start" || !!this.pqSent || !!this.plain || !!this.pcInfo?.starting); }
+  startAgain() { this.d.toast(T(CLIMATE_REFUSED.start_in_progress), "info"); this.d.force(); }
+  start(v, m) {
+    if (this.pqBusy) return;
+    this.tpend = v; this.ran = m; clearTimeout(this.tTimer2); this.tTimer2 = setTimeout(() => { this.tpend = undefined; this.pqSent = 0; this.d.force(); }, 180000);
+    return this.send("precondition_start", { temperature: this.timedAt(v), duration: m });
+  }
+  /* One tap, one request. What the car really did is read afterwards, never sent again. */
+  async send(op, data) {
+    const h = this.d.hass(), start = op === "precondition_start"; if (this.pqBusy || !h?.companionRequest) return;
+    this.pqBusy = start ? "start" : "stop"; if (!start) { this.pqSent = 0; this.tpend = undefined; } this.d.force();
+    let bad = "";
+    try { const r = await h.companionRequest(op, data); if (r?.accepted === false) bad = T(CLIMATE_REFUSED[r.reason] || "This is not possible right now."); }
+    catch (e) { bad = tError(e?.message) || T("Not confirmed by the vehicle"); }
+    this.pqBusy = ""; this.pqSent = start && !bad ? Date.now() : 0;
+    if (bad) { if (start) this.tpend = undefined; this.d.toast(bad, "error"); }
+    if (!this.d.connected()) return;
+    this.d.force(); this.pqPollN = 0;
     const poll = () => { this.pqPoll = null; if (!this.d.connected() || this.pqPollN++ > 12) return; this.pcAt = 0; this.fetch(true); const e = this.d.el(); if (e && e.vclim) this.quickSync(e.vclim); this.pqPoll = setTimeout(poll, 2500); };
     clearTimeout(this.pqPoll); poll();
   }
+  /* Now: both values with their steps, the field, and Start or Stop. Later: Departure and the schedules. Only what changed is
+     written, in place, so a press or a drag is never lost to a new reading. */
+  quickSync(root) {
+    const q = root.querySelector("#pqx"), el = this.d.el(); if (!q) return;
+    const h = this.d.hass(), info = this.pcInfo || {}, pend = this.d.pending(), on = this.running();
+    const starting = this.pqBusy === "start" || (!!info.starting && !this.pqBusy) || ((!!this.pqSent || !!this.plain) && !on) || (pend && !on), stopping = this.pqBusy === "stop" || (!!info.stopping && !starting) || (pend && on), run = on && !starting && !stopping;
+    const left = run && info.hasEnd && this.pcRem?.rem != null ? Math.max(0, this.pcRem.rem - (Date.now() - this.pcRem.at) / 1000) : null;
+    const known = !!this.d.obj("climate.cabin_climate") && this.d.obj("climate.cabin_climate").state !== "unavailable", o = this.target();
+    this.phase = !known ? "none" : starting ? "starting" : stopping ? "stopping" : run ? "on" : "off";
+    if (!on && !starting) this.ran = null; if (on && this.plain) { clearTimeout(this.plain); this.plain = 0; }
+    const v = this.shown(), m = this.minutes(), timed = this.timedAt(v) !== null, lock = this.phase !== "off" && this.phase !== "on", dec = this.pk?.dec ?? 1;
+    const step = (k, label, end) => `<button type="button" data-pq-s="${k}" aria-label="${esc(T(label))}"${lock || end ? " disabled" : ""}>${k[1] === "+" ? KIT.sign("plus") : KIT.sign("minus")}</button>`;
+    const deg = Number.isFinite(v) ? haNumber(h, v, Number.isInteger(v) ? 0 : dec, dec) : "--";
+    let head = o ? `<div class="cln-n" role="group" aria-label="${esc(T("Temperature"))}">${step("t-", "Lower temperature", this.pk && v <= this.pk.min)}<p class="cln-c" aria-live="polite"><b class="t">${esc(deg)}°</b><small>${esc(T("Temperature"))}</small></p>${step("t+", "Higher temperature", this.pk && v >= this.pk.max)}</div>` : "";
+    if (run) head += left == null ? `<div class="cln-n one"><p class="cln-c"><b class="w"><i class="cln-d"></i>${esc(T("Running"))}</b></p></div>`
+      : `<div class="cln-n one"><p class="cln-c" role="timer"><b>${String(Math.floor(left / 60)).padStart(2, "0")}:${String(Math.floor(left % 60)).padStart(2, "0")}</b><small>${esc(T("Remaining"))}</small></p></div>`;
+    else if (timed) head += `<div class="cln-n" role="group" aria-label="${esc(T("Duration"))}">${step("m-", "Fewer minutes", m <= 1)}<p class="cln-c" aria-live="polite"><b>${esc(haNumber(h, m, 0, 0))}</b><small>${esc(T("minutes"))}</small></p>${step("m+", "More minutes", m >= CLIMATE_MAX_MIN)}</div>`;
+    this.write(q.querySelector("[data-pq-head]"), head);
+    /* the point */
+    const high = run ? (left == null ? null : left / 60) : timed ? m : null, cls = { flat: high == null, on: run, lock }, x = this.pk && Number.isFinite(v) ? Math.min(1, Math.max(0, (v - this.pk.min) / (this.pk.max - this.pk.min || 1))) : 0;
+    for (const [k, val] of Object.entries(cls)) if (el.pk.classList.contains(k) !== val) el.pk.classList.toggle(k, val);
+    const ghost = run && left != null && this.ran && this.ran * 60 > left + 20 ? this.ran : null;
+    for (const [k, val] of [["--px", (x * 100).toFixed(2) + "%"], ["--py", high == null ? "50%" : (Math.min(1, high / CLIMATE_MAX_MIN) * 100).toFixed(2) + "%"], ["--pg", ghost ? ((ghost / CLIMATE_MAX_MIN) * 100).toFixed(2) + "%" : "-1"]]) if (el.pk.style.getPropertyValue(k) !== val) el.pk.style.setProperty(k, val);
+    if (el.pk.classList.contains("fell") !== !!ghost) el.pk.classList.toggle("fell", !!ghost);
+    /* Start or Stop */
+    const wait = '<span class="cln-w" aria-hidden="true"></span>', stop = run || (starting && !!info.starting && !this.pqBusy), ask = this.frozen() || this.d.config().confirm.includes("climate");
+    const face = stop ? KIT.sign("stop") + `<span>${esc(T("Stop"))}</span>` : starting ? wait + `<span>${esc(T("Starting"))}…</span>` : stopping ? wait + `<span>${esc(T("Stopping"))}…</span>` : KIT.sign("play") + `<span>${esc(T(ask ? "Start" : "Hold to start"))}</span>`;
+    const state = starting && stop ? `<p class="cln-s">${wait}${esc(T("Starting"))}…</p>` : this.phase === "off" && o && !timed ? `<p class="cln-s">${esc(T("The car decides when it turns off"))}</p>` : "";
+    this.write(q.querySelector("[data-pq-body]"), `${state}<button type="button" class="cln-go${stop || stopping ? " stop" : ""}" data-pq-go${this.phase === "off" && !ask ? " data-pq-hold" : ""}${!known || (!stop && lock) ? " disabled" : ""}>${face}</button>`);
+    if (this.hold && !(this.hold.b.isConnected && this.phase === "off")) this.letGo();
+    const later = root.querySelector("[data-pq-later]"), plan = later.querySelector("[data-pq-plan]");
+    if (later.hidden !== !h?.companionRequest) later.hidden = !h?.companionRequest;
+    const when = !this.pcInfo ? "" : !info.plans ? T("No schedules yet.") : !info.plansOn ? T("Scheduled preconditioning is off.") : info.next ? haFmt(h).dt(info.next * 1000) : T("No upcoming run.");
+    this.write(plan, KIT.list([KIT.row({ icon: ico("cal"), tone: "info", title: T("Schedules"), sub: when, tag: "button", end: KIT.chev(), attrs: { "data-precondition": true, id: "pqplan" } })]));
+    if (left != null || starting || stopping) { if (!this.pqTk) this.pqTk = setInterval(() => { const e = this.d.el(); if (!e || !e.vclim || !this.d.connected()) { clearInterval(this.pqTk); this.pqTk = null; return; } this.fetch(); this.quickSync(e.vclim); }, 1000); }
+    else if (this.pqTk) { clearInterval(this.pqTk); this.pqTk = null; }
+  }
+  write(box, html) { if (box._html === html) return; box._html = html; UI.patch(box, html); }
 }

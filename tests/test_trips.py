@@ -99,18 +99,18 @@ class TripRules(unittest.TestCase):
     def test_short_stops_are_part_of_the_trip(self):
         lights = Car().on().drive(3).wait(90).drive(3).wait(4 * MIN).drive(3).off().trips()
         self.assertEqual([trip["km"] for trip in lights], [9.0])
-        errand = Car().on().drive(3).off().wait(3 * MIN).on().drive(3).off().trips()
-        self.assertEqual([trip["km"] for trip in errand], [6.0], "a few minutes with the car off are still one trip")
+        errand = Car().on().drive(3).off().wait(9 * MIN).on().drive(3).off().trips()
+        self.assertEqual([trip["km"] for trip in errand], [6.0], "up to ten minutes with the car off are still one trip")
         jam = Car().on().drive(3).wait(15 * MIN).drive(3).off().trips()
         self.assertEqual([trip["km"] for trip in jam], [6.0], "up to twenty minutes while the car stays on")
         self.assertFalse(jam[0]["gap"], "a standing car is not a missing reading")
 
     def test_longer_stops_end_the_trip(self):
-        parked = Car().on().drive(3).off().wait(8 * MIN).on().drive(4).off().trips()
+        parked = Car().on().drive(3).off().wait(12 * MIN).on().drive(4).off().trips()
         self.assertEqual([trip["km"] for trip in parked], [3.0, 4.0])
         waiting = Car().on().drive(3).wait(25 * MIN).drive(4).off().trips()
         self.assertEqual([trip["km"] for trip in waiting], [3.0, 4.0], "more than twenty minutes, even with the car on")
-        silent = Car().drive(3).wait(8 * MIN).drive(4)
+        silent = Car().drive(3).wait(12 * MIN).drive(4)
         silent.power = [(T0 - 60, None)]
         self.assertEqual(len(silent.trips()), 2, "an unknown power status never holds a trip together")
 
@@ -277,7 +277,7 @@ class RepeatedReadings(unittest.TestCase):
         self.assertEqual([(trip["km"], trip["start"], trip["end"]) for trip in found], [(1.4, 0, 10 * MIN), (1.4, 63 * MIN, 71 * MIN)])
 
     def test_repeated_readings_during_a_stop_change_nothing(self):
-        for minutes, off, expected in ((4, True, 1), (30, True, 2), (12, False, 1), (30, False, 2)):
+        for minutes, off, expected in ((4, True, 1), (9, True, 1), (12, True, 2), (30, True, 2), (12, False, 1), (30, False, 2)):
             for every in (1, 3, 60):  # 60: no repeated reading at all
                 car, _ = self.stop(minutes, every, off)
                 found = car.drive(6).off().trips()
@@ -327,12 +327,12 @@ class UseRules(unittest.TestCase):
         self.assertIsNone(trip["fuel_used"])
         self.assertEqual(trip["kwh_per_100km"], round(12 / 100 * 60 / 40 * 100, 1))
 
-    def test_a_hybrid_on_battery_burnt_nothing_and_a_mixed_trip_has_no_average(self):
+    def test_a_hybrid_on_battery_burnt_nothing_and_a_mixed_trip_has_both_averages(self):
         battery = Car(battery=80, fuel=30).on().drive(20).level(60).off().trips(capacity=18.4, has_fuel=True)[0]
         self.assertEqual((battery["fuel_used"], battery["kwh_per_100km"], battery["l_per_100km"]), (0, 18.4, None))
         mixed = Car(battery=80, fuel=30).on().drive(34).level(56).tank(28).off().trips(capacity=18.4, has_fuel=True)[0]
         self.assertEqual((mixed["fuel_used"], mixed["battery_used"]), (2, 24))
-        self.assertEqual((mixed["kwh_per_100km"], mixed["l_per_100km"]), (None, None), "two sources did the work")
+        self.assertEqual((mixed["kwh_per_100km"], mixed["l_per_100km"]), (13.0, 5.9), "each source over all kilometres of the trip")
         petrol = Car(battery=20, fuel=30).on().drive(50, 80).level(19).tank(27).off().trips(capacity=18.4, has_fuel=True)[0]
         self.assertEqual((petrol["l_per_100km"], petrol["kwh_per_100km"]), (6.0, None))
 
@@ -353,7 +353,7 @@ class UseRules(unittest.TestCase):
 
     def test_a_battery_that_rose_on_the_way_is_shown_as_it_is(self):
         trip = Car(battery=20, fuel=30).on().drive(40).level(26).tank(26).off().trips(capacity=18.4, has_fuel=True)[0]
-        self.assertEqual((trip["battery_used"], trip["kwh_per_100km"], trip["l_per_100km"]), (-6, None, None))
+        self.assertEqual((trip["battery_used"], trip["kwh_per_100km"], trip["l_per_100km"]), (-6, None, 10.0), "the petrol was burnt all the same")
 
 
 class ReadingTests(unittest.TestCase):

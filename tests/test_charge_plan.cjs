@@ -99,7 +99,7 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
  await q(()=>{window.__lim=[];const o=card._patch.bind(card);card._patch=p=>{window.__lim.push(p);return o(p)}});await page.evaluate(()=>card.shadowRoot.querySelector("[data-limit]").click());await page.waitForTimeout(1800);
  ok("the limit button opens the Charge target window over the card, not another page", await q(()=>{const c=document.querySelector("deepal-companion-control-center");return !!c&&!!c.shadowRoot.querySelector('.cc-sheet[data-kind="charge"]')&&/95/.test(c.shadowRoot.querySelector("[data-ct-val]")?.textContent||"")&&location.hash===""&&!c.shadowRoot.querySelector(".cc-head")}));
  await page.evaluate(()=>document.querySelector("deepal-companion-control-center").shadowRoot.querySelector('[data-ed-set="target"][data-v="80"]').click());await page.waitForTimeout(200);
- await page.evaluate(()=>document.querySelector("deepal-companion-control-center").shadowRoot.querySelector('[data-act="sheet:apply"]').click());await page.waitForTimeout(900);
+ await page.evaluate(()=>document.querySelector("deepal-companion-control-center").shadowRoot.querySelector('[data-act="sheet:apply"]').click());await page.waitForFunction(()=>!document.querySelector("deepal-companion-control-center"),null,{timeout:10000}).catch(()=>{}); /* saved, slid away and removed */
  ok("Save target saves the limit through the card's own settings and the window is removed", await q(()=>window.__lim.length===1&&window.__lim[0].charge_target===80&&!document.querySelector("deepal-companion-control-center")));
  ok("no page errors", errs.length===0);if(errs.length)console.log(errs);
  if(outDir){await page.screenshot({path:outDir+"/plan_real.png"});}

@@ -265,10 +265,13 @@ class Database(RefuelStorage, TripStorage, NameStorage, HistoryStorage):
             """)
             if "deleted" not in {r["name"] for r in db.execute("PRAGMA table_info(sessions)")}:
                 db.execute("ALTER TABLE sessions ADD COLUMN deleted REAL")  # when a user removed the charge; NULL = kept
+            # Still version 4: a column that may be empty changes nothing for an older Companion, which can go on opening the archive.
+            if "source" not in {r["name"] for r in db.execute("PRAGMA table_info(positions)")}:
+                db.execute("ALTER TABLE positions ADD COLUMN source TEXT")  # "car" or "phone"; NULL = saved before it was known
 
     def ensure_vehicle(self, vehicle, name, config):
         config = {**config, "_configured_prefix": config["prefix"],
-                  "_configured_battery": config["battery_entity"]}
+                  "_configured_battery": config["battery_entity"], "_sky_auto": True}
         # Setup appearance seeds profiles once; each profile stays independent.
         appearance = {key: config.pop(key) for key in ("car_color", "iso_wheels") if key in config}
         with self.connect() as db:
@@ -303,6 +306,12 @@ class Database(RefuelStorage, TripStorage, NameStorage, HistoryStorage):
                 # including a default "auto" saved by an older version, takes the setup type.
                 if not current.get("_powertrain_explicit") and config.get("powertrain") in {"auto", "phev", "ev"}:
                     current["powertrain"] = config["powertrain"]
+                # The default background was black before it became Automatic: a vehicle from then that never chose one keeps black.
+                if not current.get("_sky_auto"):
+                    saved = db.execute("SELECT config FROM views WHERE vehicle=?", (vehicle,)).fetchall()
+                    if "hero_sky" not in current and not any("hero_sky" in decode_config(r["config"])[0] for r in saved):
+                        current["hero_sky"] = "off"
+                    current["_sky_auto"] = True
                 current["_configured_prefix"] = config["_configured_prefix"]
                 current["_configured_battery"] = config["_configured_battery"]
                 db.execute("UPDATE vehicles SET name=?, config=? WHERE id=?", (name, encode(current), vehicle))

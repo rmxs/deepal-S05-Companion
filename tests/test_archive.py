@@ -162,6 +162,29 @@ class ArchiveTests(unittest.TestCase):
         self.db.ensure_vehicle("two", "Second", {**self.source, "powertrain": "ev"})
         self.assertEqual(self.db.config("two", view)["config"]["powertrain"], "auto")
 
+    def test_a_vehicle_from_before_the_automatic_background_keeps_black(self):
+        ids = [v["id"] for v in self.views]
+        sky = lambda: [self.db.config("one", v)["config"].get("hero_sky") for v in ids]  # noqa: E731
+
+        def before_update(view_sky=None):
+            with self.db.connect() as db:
+                car = json.loads(db.execute("SELECT config FROM vehicles WHERE id='one'").fetchone()[0])
+                car = {k: v for k, v in car.items() if k not in ("_sky_auto", "hero_sky")}
+                db.execute("UPDATE vehicles SET config=? WHERE id='one'", (json.dumps(car),))
+                db.execute("UPDATE views SET config=? WHERE id=?", (json.dumps({"hero_sky": view_sky} if view_sky else {}), ids[1]))
+
+        self.db.ensure_vehicle("one", "Car", self.source)
+        self.assertEqual(sky(), [None] * 3, "a new vehicle follows the default, also after a restart")
+        before_update()
+        self.db.ensure_vehicle("one", "Car", self.source)
+        self.assertEqual(sky(), ["off"] * 3, "an older vehicle that never chose a background keeps black")
+        self.db.patch_config("one", ids[0], {"hero_sky": "auto"})
+        self.db.ensure_vehicle("one", "Car", self.source)
+        self.assertEqual(sky(), ["auto"] * 3, "a later choice stays")
+        before_update("night")
+        self.db.ensure_vehicle("one", "Car", self.source)
+        self.assertEqual(sky(), ["night"] * 3, "a choice saved in a profile stays")
+
     def test_schema_version_is_read_from_the_database(self):
         self.assertEqual(self.db.schema_version(), 4)
 

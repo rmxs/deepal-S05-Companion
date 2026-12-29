@@ -12,7 +12,7 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
  await page.goto("http://127.0.0.1:"+server.address().port);await page.addScriptTag({url:"/deepal_companion/frontend/companion-card.js"});
  const defaults=JSON.parse(fs.readFileSync(path.join(base,"..","defaults.json"),"utf8"));
  await page.evaluate((defaults)=>{const s=document.createElement("deepal-companion-settings");s.style.cssText="display:block;width:390px";window.patches=[];s.onPatch=(p)=>window.patches.push(p);
-   s.hass={locale:{language:"en"},language:"en",states:{},entities:{},devices:{},services:{},config:{time_zone:"UTC"}};s.cfg=defaults;document.getElementById("w").append(s);window.st=s;s._setTab("advanced");},defaults);
+   s.hass={locale:{language:"en"},language:"en",states:{},entities:{},devices:{},services:{},config:{time_zone:"UTC"}};s.cfg={...defaults,powertrain:"phev"};document.getElementById("w").append(s);window.st=s;window.defaults=defaults;s._setTab("advanced");for(const h of s.shadowRoot.querySelectorAll('.grp.cl[data-sec$=" colours"] > .gh'))h.click();},defaults);
  await page.waitForTimeout(600);
  const q=(f,a)=>page.evaluate(f,a);let fails=0;const ok=(n,c)=>{console.log(c?"ok  ":"FAIL",n);if(!c)fails++};
  const rows=()=>q(()=>{const r=st.shadowRoot,o={};for(const k of ["notify_alert_level","notify_ok_level","notify_climate_level","notify_charge_level"])o[k]=[[...r.querySelectorAll(`[data-sset^="${k}|"]`)].map(x=>x.dataset.sset.split("|")[1]).join(","),[...r.querySelectorAll(`[data-sset^="${k}|"].on`)].map(x=>x.dataset.sset.split("|")[1]).join(",")];return o});
@@ -25,6 +25,22 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
  await q(()=>{st.cfg={...st._cfg,...window.patches[0]}});await page.waitForTimeout(300);
  ok("and, once the card applies it, the row shows orange selected", (await rows()).notify_alert_level[1]==="orange");
  ok("no horizontal overflow", await q(()=>{const r=st.shadowRoot.querySelector(".nlv");return r.scrollWidth<=r.clientWidth+1}));
+ ok("the selected choice is announced and named", await q(()=>{const b=[...st.shadowRoot.querySelectorAll('[data-sset^="notify_alert_level|"]')];return b.map(x=>x.getAttribute("aria-pressed")).join()==="false,true,false,false"&&b.every(x=>x.title&&x.getAttribute("aria-label")===x.title&&x.offsetWidth>=38&&x.offsetHeight>=44)&&st.shadowRoot.querySelector('[data-now="notify_alert_level"]').textContent==="Orange"}));
+ /* Limits and previews: what is typed shows at once, only a rising order is saved, and the field in use survives the save */
+ await q(()=>{st.onPatch=(p)=>{window.patches.push(p);st.cfg={...st._cfg,...p}};window.patches.length=0;window.f=(k)=>st.shadowRoot.querySelector('[data-set="'+k+'"]');window.put=(k,v,save=true)=>{const e=f(k);e.focus();e.value=v;e.dispatchEvent(new Event("input",{bubbles:true}));if(save)e.dispatchEvent(new Event("change",{bubbles:true}))};
+  window.bar=(g)=>[...st.shadowRoot.querySelectorAll('[data-prev="'+g+'"] .lvbar i')].map(x=>Math.round(parseFloat(x.style.width)));window.err=(g)=>{const e=st.shadowRoot.querySelector('[data-limit-error="'+g+'"]');return e.hidden?"":e.textContent};window.now=(k)=>st.shadowRoot.querySelector('[data-now="'+k+'"]').textContent;});
+ const same=(n,a,b)=>{const y=JSON.stringify(a)===JSON.stringify(b);ok(n+(y?"":" "+JSON.stringify(a)),y)};
+ same("the ranges follow the card's own comparison", await q(()=>["air_c1","air_c2","air_c3","bat"].map(now)),["Below 22 °C","22 °C to 24 °C","Above 24 °C","≥ "+defaults.bat_t3+"%"]);
+ same("a typed limit moves the preview before it is saved", await q(()=>{const e=f("air_t2");put("air_t2","28",false);return [bar("air"),now("air_c3"),patches.length]}),[[38,38,25],"Above 28 °C",0]);
+ same("saving keeps the same field and its focus", await q(()=>{const e=f("air_t2");put("air_t2","28");return [e===f("air_t2")&&st.shadowRoot.activeElement===e,patches]}),[true,[{air_t2:28}]]);
+ await q(()=>{f("air_t2").blur();patches.length=0;f("air_t1").focus()});await page.keyboard.press("ArrowUp");await page.keyboard.press("Tab");
+ same("the arrow keys start from the default shown", await q(()=>patches),[{air_t1:22.5}]);
+ same("limits out of order are explained and not saved", await q(()=>{patches.length=0;const keep=bar("bat");put("bat_t1","95");return [patches.length,err("bat").startsWith("Not saved. Each limit"),f("bat_t1").getAttribute("aria-invalid"),JSON.stringify(bar("bat"))===JSON.stringify(keep),f("bat_t1").value]}),[0,true,"true",true,"95"]);
+ same("completing the order saves the whole group once", await q(()=>{put("bat_t2","96",true);const mid=patches.length;put("bat_t3","97");return [mid,patches,err("bat"),bar("bat")]}),[0,[{bat_t1:95,bat_t2:96,bat_t3:97}],"",[95,1,1,3]]);
+ same("a value outside 0 to 100 is refused, not changed", await q(()=>{patches.length=0;put("fuel_t3","150");return [patches.length,f("fuel_t3").value,err("fuel")]}),[0,"150","Not saved. Enter a value from 0 to 100."]);
+ same("an empty field is the default again", await q(()=>{put("fuel_t3","");return [patches,err("fuel")]}),[[{fuel_t3:defaults.fuel_t3}],""]);
+ same("a palette colour repaints previews and notification choices", await q(()=>{put("lvl_red","#112233",false);const r=st.shadowRoot,d=r.querySelector('[data-sset="notify_ok_level|red"] .ndot').style;return [r.querySelector('[data-prev="bat"] .lvbar i').style.background,d.background,d.color]}),["rgb(17, 34, 51)","rgb(17, 34, 51)","rgb(255, 255, 255)"]);
+ same("a car without fuel sees battery limits only and keeps its fuel limits", await q(()=>{patches.length=0;st.cfg={...st._cfg,powertrain:"ev"};const r=st.shadowRoot;return [!!r.querySelector('[data-set^="fuel_t"]'),!!r.querySelector('[data-prev="fuel"]'),!!r.querySelector('[data-prev="bat"]'),st._cfg.fuel_t1,patches.length,r.querySelector('[data-sec$="Level colours"] .gh small').textContent]}),[false,false,true,defaults.fuel_t1,0,"Battery thresholds"]);
  if(process.argv[2])await page.locator("deepal-companion-settings").screenshot({path:process.argv[2]+"/notify_colours.png"});
  ok("no page errors",errs.length===0);if(errs.length)console.log(errs);
  await b.close();server.close();process.exit(fails?1:0);})();

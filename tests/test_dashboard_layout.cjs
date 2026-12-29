@@ -23,6 +23,8 @@ module.exports = async page => {
     await page.waitForFunction(`!!(${R}).querySelector('.cc-grid')`);
   }
   async function enter() {
+    await click('[data-act="view:settings"]'); assert.equal(await visible('.cc-customize'), false, 'Settings has nothing to customize');
+    await click('[data-act="view:overview"]'); await page.waitForFunction(`!!(${R}).querySelector('.cc-grid')`);
     assert.equal(await visible('.cc-customize'), true, 'the Overview shows its own customization icon');
     assert.equal(await page.evaluate(`!!(${R}).querySelector('[data-act="menu-toggle"], .cc-menu')`), false, 'no extra hamburger is added next to Home Assistant\'s own menu');
     await click('[data-act="customize"]');
@@ -346,6 +348,73 @@ module.exports = async page => {
       'the compact indicator and every drag element are removed');
     await cdp.detach();
   }
+
+  /* Whole rows only, at every width: a full-width widget never splits the small ones, a small one takes its row along,
+     and an order saved with a gap is shown without it. */
+  const gaps = () => page.evaluate(`(() => { const grid = (${R}).querySelector('.cc-grid'), g = grid.getBoundingClientRect(), rows = new Map();
+    for (const n of grid.querySelectorAll('[data-widget]:not(.cc-drag-ghost)')) { const top = n.offsetTop, row = rows.get(top) || { ids: [], right: 0 };
+      row.ids.push(n.dataset.widget); row.right = Math.max(row.right, n.offsetLeft + n.offsetWidth); rows.set(top, row); }
+    return [...rows.values()].filter(row => row.right < grid.offsetLeft + g.width - 2).map(row => row.ids); })()`);
+  const layoutWith = async list => { await page.evaluate(value => { window.layoutValue = { schema_version: 1, mobile_order: [], desktop_order: value }; }, list); await page.evaluate(`(${R}).host.loadLayout()`); await page.waitForTimeout(80); };
+  const SPLIT = ['kpis', 'agenda', 'energy', 'precondition', 'activity', 'charging', 'alerts', 'sessions', 'maintenance', 'location'];
+  for (const [width, band] of [[800, 1], [940, 2], [1100, 3], [1440, 3]]) {
+    await page.setViewportSize({ width, height: 1050 });
+    assert.equal(await page.evaluate(`(${R}).host.layoutBand()`), band, width + ' px: the expected grid is tested');
+    await layoutWith(SPLIT);
+    assert.deepEqual(await gaps(), [], width + ' px: an order saved with a gap is shown in whole rows ' + JSON.stringify(await order()));
+    await layoutWith([...FACTORY, 'location']);
+    assert.deepEqual(await order(), FACTORY, width + ' px: an order without gaps is not touched');
+    await enter();
+    for (const [id, key] of [['maintenance', 'ArrowUp'], ['maintenance', 'ArrowUp'], ['maintenance', 'ArrowUp'], ['maintenance', 'ArrowUp'], ['precondition', 'End'], ['charging', 'Home'], ['kpis', 'ArrowDown'], ['kpis', 'ArrowDown']]) {
+      const was = await order();
+      await page.evaluate(`(${R}).querySelector('[data-drag="${id}"]').focus()`);
+      await page.keyboard.press(key);
+      assert.notDeepEqual(await order(), was, width + ' px: ' + id + ' ' + key + ' moves the widget');
+      assert.deepEqual(await gaps(), [], width + ' px: ' + id + ' ' + key + ' leaves whole rows ' + JSON.stringify(await order()));
+    }
+    await leaveEdit();
+  }
+  /* Real drags on a tablet, with a finger: the preview is small, and no gap appears on the way. */
+  if (typeof page.context().newCDPSession === 'function') {
+    await page.setViewportSize({ width: 800, height: 1000 });
+    await layoutWith([...FACTORY, 'location']);
+    const cdp = await page.context().newCDPSession(page);
+    const send = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
+    const swipe = async (id, dy, watch) => {
+      await page.evaluate(`(${R}).querySelector('[data-drag="${id}"]').scrollIntoView({ block: '${dy > 0 ? 'start' : 'end'}', behavior: 'instant' }); (${R}).host.scroller().scrollTop += ${dy > 0 ? -160 : 160}`);
+      await page.waitForTimeout(80);
+      const at = await center(`[data-drag="${id}"]`), seen = [];
+      await send('touchStart', at.x, at.y); await page.waitForTimeout(70);
+      const steps = Math.ceil(Math.abs(dy) / 20);
+      for (let i = 1; i <= steps; i++) { await send('touchMove', at.x, Math.max(100, Math.min(900, at.y + dy * i / steps))); await page.waitForTimeout(60); seen.push(await watch()); }
+      await send('touchEnd');
+      await page.waitForFunction(`!(${R}).querySelector('.cc-drag-ghost')`); await page.waitForTimeout(320);
+      return seen;
+    };
+    await enter();
+    const live = async () => ({ gaps: await gaps(), order: (await order()).join(), h: await page.evaluate(`Math.round((${R}).querySelector('.cc-drag-ghost')?.getBoundingClientRect().height || 0)`), mates: await page.evaluate(`[...(${R}).querySelectorAll('[data-drag-mate]')].map(n => n.dataset.widget)`) });
+    const swaps = seen => seen.filter((step, i) => i && step.order !== seen[i - 1].order).length;
+    /* sessions goes up over the shared row */
+    const up = await swipe('sessions', -760, live), afterUp = await order();
+    assert.ok(afterUp.indexOf('sessions') < afterUp.indexOf('precondition'), 'the full-width widget passes the whole row upwards: ' + JSON.stringify({ afterUp, up: up.map(s => s.order) }));
+    assert.deepEqual(up.flatMap(step => step.gaps), [], 'no gap appears while a full-width widget moves up');
+    assert.equal(new Set(up.map(s => s.order)).size, swaps(up) + 1, 'the row does not jump back and forth: ' + JSON.stringify(up.map(s => s.order)));
+    assert.ok(up.slice(4).every(step => step.h > 0 && step.h <= 1000 * .281 + 1), 'the preview stays small under a finger: ' + JSON.stringify(up.map(s => s.h)));
+    await leaveEdit(); await layoutWith(['kpis', 'agenda', 'energy', 'sessions', 'precondition', 'charging', 'activity', 'alerts', 'maintenance', 'location']); await enter();
+    const down = await swipe('sessions', 760, live), afterDown = await order();
+    assert.ok(afterDown.indexOf('sessions') > afterDown.indexOf('charging'), 'and downwards: ' + JSON.stringify({ afterDown, down: down.map(s => s.order) }));
+    assert.deepEqual(down.flatMap(step => step.gaps), [], 'no gap appears while it moves down');
+    assert.equal(new Set(down.map(s => s.order)).size, swaps(down) + 1, 'the row does not jump back and forth downwards: ' + JSON.stringify(down.map(s => s.order)));
+    /* a small widget takes its partner along */
+    const small = await swipe('precondition', 760, live), afterSmall = await order();
+    assert.ok(small.slice(1).every(step => step.mates.join() === 'charging'), 'the partner is marked during the drag: ' + JSON.stringify(small.map(s => s.mates)));
+    assert.ok(afterSmall.indexOf('precondition') > afterSmall.indexOf('sessions') && Math.abs(afterSmall.indexOf('precondition') - afterSmall.indexOf('charging')) === 1, 'the partner follows the small widget: ' + JSON.stringify(afterSmall));
+    assert.deepEqual(await gaps(), [], 'the drop leaves whole rows');
+    assert.equal(await page.evaluate(`(${R}).querySelectorAll('[data-drag-mate]').length`), 0, 'no mark remains after the drop');
+    await leaveEdit(); await cdp.detach();
+  }
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await layoutWith([...FACTORY, 'location']);
 
   /* Reduced motion: the lift keeps its feedback but drops the transform, the blur and the shadow animation. */
   await page.emulateMedia({ reducedMotion: 'reduce' });

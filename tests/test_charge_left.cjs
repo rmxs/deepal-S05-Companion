@@ -11,6 +11,12 @@ assert.equal(UI.leftHm("unavailable"), "unavailable");
 assert.equal(UI.leftHm(null), "");
 const hours = UI.chargeTarget(40, true, "1373", 80, 0), same = UI.chargeTarget(40, true, "22:53", 80, 0);
 assert.ok(hours.eta && same.eta && hours.eta.getTime() === same.eta.getTime(), "the target estimate reads minutes like H:MM");
+/* one answer for when a charge ends: the target while it is ahead, else full; unknown stays unknown */
+const end = (...a) => { const e = UI.chargeEnd(...a, 0); return [e.pct, e.minutes, e.eta && e.eta.getTime() / 60000]; };
+assert.deepEqual(end(68, true, "01:20", 80), [80, 30, 30], "12 of 32 points take 30 of 80 minutes");
+assert.deepEqual(end(68, true, "80", 80), [80, 30, 30], "plain minutes count the same");
+for (const target of [0, 100, 68, 50]) assert.deepEqual(end(68, true, "01:20", target), [100, 80, 80], "no target, 100 % or a target already reached: full");
+assert.deepEqual(end(68, true, "unavailable", 80), [100, null, null]); assert.deepEqual(end(null, true, "01:20", 80), [100, 80, null]); assert.deepEqual(end(68, false, "01:20", 80), [100, 80, null], "not charging: no end");
 console.log("ok   remaining charge time in minutes and in H:MM gives the same hours and minutes and the same target estimate");
 // Entity detection is by translation key, so Italian (or any) entity names do not matter; without the formatted sensor the card uses the minutes sensor.
 const card = fs.readFileSync(path.join(__dirname, "..", "source", "card.js"), "utf8");

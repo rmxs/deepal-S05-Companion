@@ -226,7 +226,7 @@ class RecorderTests(Recording):
         self.now += 3600
         await self.drive_north(km=km)
         self.assertEqual(self.points(), saved)
-        self.assertEqual(self.db.add_positions("car", [(self.now, LAT, LON)]), 0, "a late write finds the switch off")
+        self.assertEqual(self.db.add_positions("car", [(self.now, LAT, LON, "car")]), 0, "a late write finds the switch off")
 
     async def test_the_switch_survives_a_restart(self):
         await self.switch(True)
@@ -315,12 +315,46 @@ class PrivacyTests(Recording):
         self.assertEqual([tuple(point) for point in one["line"]], self.points())
         self.assertTrue(one["trip"]["has_line"])
 
+    async def test_a_line_says_whether_the_car_or_the_phone_gave_it(self):
+        period = await self.recorded()
+
+        async def told():
+            row = (await self.result("trips_list", period))["rows"][0]
+            one = (await self.result("trips_get", {"id": row["id"]}))["trip"]
+            last = (await self.result("trips_today"))["last"]
+            self.assertEqual({row["line_from"], one["line_from"], last["line_from"]}, {row["line_from"]}, "the same in every answer")
+            return row["has_line"], row["line_from"]
+
+        def source(sql, *values):
+            with self.db.connect() as conn:
+                conn.execute("UPDATE positions SET source=" + sql, values)
+        self.assertEqual(await told(), (True, "car"), "the car's own tracker")
+        source("'phone'")
+        self.assertEqual(await told(), (True, "phone"))
+        source("CASE WHEN t=(SELECT MAX(t) FROM positions) THEN 'phone' ELSE 'car' END")
+        self.assertEqual(await told(), (True, "both"), "the phone took over on the way")
+        source("CASE WHEN t=(SELECT MAX(t) FROM positions) THEN 'phone' END")
+        self.assertEqual(await told(), (True, None), "partly from before it was saved: nothing is claimed")
+
+    async def test_the_tracker_of_the_phone_position_names_its_source_point_by_point(self):
+        await self.switch(True)
+        self.report(POW, backend.state("on"))
+        for i in range(8):
+            self.now += 25
+            self.report(CAR, tracker(LAT + i * 300 * NORTH, LON + (i % 2) * 200 * NORTH, position_from="car" if i < 4 else "phone"))
+            self.report(ODO, backend.state(round(1000.3 + i * .3, 1), unit_of_measurement="km"))
+        await self.runtime.trips.stop()
+        with closing(sqlite3.connect(self.path)) as conn:
+            saved = [source for source, in conn.execute("SELECT source FROM positions ORDER BY t")]
+        self.assertEqual((saved, set(saved)), (sorted(saved), {"car", "phone"}))
+        self.assertEqual(trips.position_from(tracker(LAT, LON, position_from="elsewhere")), "car", "only the two known words count")
+
     async def test_a_user_without_the_tracker_sees_the_trip_but_no_line(self):
         period = await self.recorded()
         plain = Connection(admin=False)
         plain.user.permissions.check_entity = lambda entity, rule: entity != CAR
         listed = await self.result("trips_list", period, plain)
-        self.assertEqual([(trip["km"], trip["has_line"]) for trip in listed["rows"]], [(6.0, False)])
+        self.assertEqual([(trip["km"], trip["has_line"], trip["line_from"]) for trip in listed["rows"]], [(6.0, False, None)])
         plain.results.clear()
         one = await self.result("trips_get", {"id": listed["rows"][0]["id"]}, plain)
         self.assertEqual((one["line"], one["trip"]["has_line"]), (None, False))
@@ -342,7 +376,7 @@ class PrivacyTests(Recording):
     async def test_old_places_are_removed_after_the_retention_also_while_off(self):
         await self.switch(True)
         day = 86400
-        self.db.add_positions("car", [(self.now - 91 * day, LAT, LON), (self.now - 89 * day, LAT, LON), (self.now, LAT, LON)])
+        self.db.add_positions("car", [(self.now - age * day, LAT, LON, "car") for age in (91, 89, 0)])
         await self.switch(False)
         self.assertEqual(self.db.purge_positions("car", self.now), 1)
         self.assertEqual([row[0] for row in self.points()], [self.now - 89 * day, self.now])
@@ -351,9 +385,9 @@ class PrivacyTests(Recording):
         self.db.ensure_vehicle("other", "Other", {"prefix": "x", "battery_entity": "sensor.x", "entities": {}})
         self.db.save_session("car", {"id": "s1", "s": 1000, "e": 2000, "live": False})
         await self.switch(True)
-        self.db.add_positions("car", [(1.0, LAT, LON), (2.0, LAT, LON)])
+        self.db.add_positions("car", [(1.0, LAT, LON, "car"), (2.0, LAT, LON, "phone")])
         self.db.put("other", trips.POSITION_KEY, {"on": True})
-        self.db.add_positions("other", [(1.0, LAT, LON)])
+        self.db.add_positions("other", [(1.0, LAT, LON, "car")])
         self.db.forget_positions("car")
         self.assertEqual((self.db.position_switch("car"), self.db.has_positions("car")), ({"on": False, "entity": ""}, False))
         self.assertEqual([s["id"] for s in self.db.sessions("car")], ["s1"])
@@ -398,7 +432,7 @@ class PrivacyTests(Recording):
                 await wait.wait()
                 raise sqlite3.OperationalError("locked")
             return await ask(name, *args)
-        positions.waiting = [(self.now, 41.1, 24.1), (self.now + 5, 41.2, 24.2)]
+        positions.waiting = [(self.now, 41.1, 24.1, "car"), (self.now + 5, 41.2, 24.2, "car")]
         with patch.object(self.hub, "db", broken):
             writing = asyncio.create_task(positions.flush())
             await going.wait()
@@ -408,6 +442,31 @@ class PrivacyTests(Recording):
             await asyncio.gather(writing, deleting)
         await positions.flush()
         self.assertFalse(self.db.has_positions("car"))
+
+
+class SourceColumnTests(Recording):
+    async def test_an_archive_from_before_the_source_keeps_its_trips_and_lines_without_a_badge(self):
+        await self.switch(True)
+        begin = self.now
+        await self.drive_north()
+        rows = [(begin + 25 * (i + 1), round(1000 + (i + 1) * .3, 1)) for i in range(20)]
+        self.store(ODO, [(begin - 600, 1000.0), *rows], "km")
+        self.store(POW, [(begin - 600, "off"), (begin, "on"), (rows[-1][0] + 20, "off")])
+        points, period = self.points(), {"start_time": self.day(0), "end_time": self.day(23)}
+        with self.db.connect() as conn:  # the table as build 20261228-05 made it, with the same points
+            conn.executescript("""ALTER TABLE positions RENAME TO new;
+                CREATE TABLE positions (vehicle TEXT NOT NULL REFERENCES vehicles(id), t REAL NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,
+                    PRIMARY KEY(vehicle,t)) WITHOUT ROWID;
+                INSERT INTO positions SELECT vehicle,t,lat,lon FROM new; DROP TABLE new;""")
+        self.db.initialize()
+        self.db.initialize()  # every reload checks the schema again
+        self.assertEqual((self.db.schema_version(), self.points()), (4, points), "every point is still there")
+        listed = (await self.result("trips_list", period))["rows"]
+        self.assertEqual([(trip["km"], trip["has_line"], trip["line_from"]) for trip in listed], [(6.0, True, None)])
+        self.assertEqual([tuple(point) for point in (await self.result("trips_get", {"id": listed[0]["id"]}))["line"]], points)
+        with self.db.connect() as conn:  # an older Companion opens the archive again and saves the way it did
+            conn.execute("INSERT OR IGNORE INTO positions(vehicle,t,lat,lon) VALUES('car',1,?,?)", (LAT, LON))
+        self.assertEqual(len(self.points()), len(points) + 1)
 
 
 class MigrationTests(unittest.TestCase):

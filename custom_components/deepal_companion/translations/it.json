@@ -11,7 +11,7 @@
       },
       "confirm": {
         "title": "Conferma il veicolo",
-        "description": "Trovato **{vehicle}**. Verificare il tipo di veicolo rilevato e confermarlo qui sotto. Scegliere una volta colore della carrozzeria e cerchi; si possono modificare in seguito in Avanzate → Veicolo. I sensori vengono configurati automaticamente.",
+        "description": "Trovato **{vehicle}**. Verificare il tipo di veicolo rilevato e confermarlo qui sotto. Scegliere una volta colore della carrozzeria e cerchi; si possono modificare in seguito in Scheda e aspetto → Veicolo. I sensori vengono configurati automaticamente.",
         "data": {
           "name": "Nome del veicolo",
           "powertrain": "Tipo di veicolo",
@@ -55,6 +55,11 @@
     }
   },
   "entity": {
+    "device_tracker": {
+      "car_position": {
+        "name": "Posizione dell'auto"
+      }
+    },
     "sensor": {
       "sessions": {
         "name": "Ricariche completate"

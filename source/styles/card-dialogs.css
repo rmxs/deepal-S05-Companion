@@ -1,5 +1,5 @@
 /* Sheet */
-.sheet { position:fixed; inset:0; z-index:100000; display:none; align-items:flex-end; justify-content:center; padding:10px; box-sizing:border-box; } /* the blur follows the drawer: it grows while it opens, shrinks as it is dragged down or closed */
+.sheet { position:fixed; inset:0; inset-inline-start:var(--ha-sidebar-width,var(--mdc-drawer-width,0px)); z-index:100000; display:none; align-items:flex-end; justify-content:center; padding:10px; box-sizing:border-box; } /* the blur follows the drawer: it grows while it opens, shrinks as it is dragged down or closed */
 /* fluid performance: while a window is open or the card is off screen, the effects behind freeze */
 ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off *::before, ha-card.off *::after { animation-play-state: paused !important; }
 .sheet.show, .sheet.closing { display:flex; }
@@ -9,5 +9,7 @@ ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off
 @media (min-width:640px) { .sheet { align-items:center; } .box { opacity: var(--scrim, 1); } }
 .box { overscroll-behavior: contain; width:100%; max-width:560px; max-height:70%; min-height:min(300px, 100%); box-sizing:border-box; display:flex; flex-direction:column; padding:var(--cp-sheet-p) var(--cp-sheet-p) 12px; border-radius:var(--cp-sheet-r); background: linear-gradient(var(--ha-card-background, var(--card-background-color, #222)), var(--ha-card-background, var(--card-background-color, #222))), var(--primary-background-color, #1c1c1c); /* opaque even when the theme card colour is translucent: the hero never shows through */ border:1px solid var(--ds-line); transform: translate3d(0, var(--dy, 0px), 0); will-change: transform; overflow:hidden; }
 .box.wide { overflow:hidden; } .box.confirm { min-height:0; }
+/* a tablet or a computer: a window is as tall as its content, up to the screen, so it scrolls only when it really does not fit */
+@media (min-width:640px) { .box, .box.dg { max-height:min(calc(100% - 32px), 1040px); } }
 /* The Energy & Costs workspace is the one wide workspace: its two-column composition needs the room. */
 .box.wide.enw { max-width:1040px; }

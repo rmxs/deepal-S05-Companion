@@ -11,7 +11,7 @@
       },
       "confirm": {
         "title": "Fahrzeug bestätigen",
-        "description": "**{vehicle}** gefunden. Prüfen Sie den erkannten Fahrzeugtyp und bestätigen Sie ihn unten. Wählen Sie einmal Lackfarbe und Räder; sie lassen sich später unter Erweitert → Fahrzeug ändern. Die Sensoren werden automatisch konfiguriert.",
+        "description": "**{vehicle}** gefunden. Prüfen Sie den erkannten Fahrzeugtyp und bestätigen Sie ihn unten. Wählen Sie einmal Lackfarbe und Räder; sie lassen sich später unter Karte & Darstellung → Fahrzeug ändern. Die Sensoren werden automatisch konfiguriert.",
         "data": {
           "name": "Fahrzeugname",
           "powertrain": "Fahrzeugtyp",
@@ -55,6 +55,11 @@
     }
   },
   "entity": {
+    "device_tracker": {
+      "car_position": {
+        "name": "Fahrzeugposition"
+      }
+    },
     "sensor": {
       "sessions": {
         "name": "Abgeschlossene Ladevorgänge"

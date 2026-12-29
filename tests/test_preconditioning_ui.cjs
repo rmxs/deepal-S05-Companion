@@ -12,6 +12,7 @@ const PAGE=`<!doctype html><meta charset=utf-8><style>${SHARED}</style><body sty
 <script src="/custom_components/deepal_companion/frontend/companion-card.js"></script>
 <script type=module>
 import {mountPrecondition} from '/custom_components/deepal_companion/frontend/companion-precondition.js';
+window.__DEEPAL_COMPANION_UI.slide(document.body);  // as every real page that shows this module does
 const now=()=>Date.now()/1000;
 const backend={history:Array.from({length:40},(_,i)=>({id:String(i),time:now()-60-i,kind:'start_confirmed'})),config:{scheduling_enabled:true,default_temperature:22,default_duration:15,max_attempts:3,retry_delay:30,verify_timeout:90,
   battery:{enabled:false,min_soc:20,block_start:true,auto_stop:true,while_charging:true,max_age:1800},

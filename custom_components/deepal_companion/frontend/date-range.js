@@ -1,5 +1,5 @@
-/* One shared custom date range for the card and the Control Center: the calendar button, the editor, the compact
-   applied row and the saved choice. The dates are local calendar days in the Home Assistant zone; the backend op
+/* One shared custom date range for the card and the Control Center: the calendar button, the editor with its one
+   floating calendar (first tap = one end, second tap = the other), the compact applied row and the saved choice. The dates are local calendar days in the Home Assistant zone; the backend op
    `date_range` turns them into the one window every consumer queries, so the same selection gives the same result
    in the Energy popup, the Costs popup, Energy Insights and Battery & Petrol History.
 
@@ -12,18 +12,56 @@
   const CROSS = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
   /* The one edit icon of an applied range: the same drawing in every consumer, at the standard 18 px icon size. */
   const EDIT = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M14.5 6.5l3 3"/></svg>';
+  const chevron = (dir) => '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="' + (dir < 0 ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7") + '"/></svg>';
   const CSS = `
 .dr-editor{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto auto;grid-template-areas:"from to apply cancel" "note note note note" "quick quick quick quick";align-items:end;gap:6px 8px;width:100%;min-width:0;padding:0;border:0;background:none;color:var(--ds-fg)}
 .dr-field{display:flex;flex-direction:column;gap:3px;min-width:0;margin:0} /* the panel stylesheet gives every label a 14 px margin: the fields must sit on the same line as the two actions */.dr-from{grid-area:from}.dr-to{grid-area:to}
 .dr-lab{font-size:10.5px;line-height:1.15;font-weight:600;color:var(--ds-fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dr-box{position:relative;display:flex;align-items:center;min-width:0;min-height:44px;box-sizing:border-box;padding:0 10px;border:1px solid var(--ds-line);border-radius:10px;background:rgba(var(--rgb-primary-text-color,255,255,255),.04);color:var(--ds-fg);cursor:pointer}
-.dr-field:focus-within .dr-box{border-color:rgba(var(--ds-ac,var(--ds-ok)),.55)}
-.dr-field:has(input:focus-visible) .dr-box{box-shadow:0 0 0 2px rgba(var(--ds-ac,var(--ds-ok)),.2)}
+.dr-box{display:flex;align-items:center;width:100%;min-width:0;min-height:44px;box-sizing:border-box;margin:0;padding:0 10px;border:1px solid var(--ds-line);border-radius:10px;background:rgba(var(--rgb-primary-text-color,255,255,255),.04);color:var(--ds-fg);font:inherit;text-align:start;cursor:pointer}
+.dr-box[data-next]{border-color:rgba(var(--ds-ac,var(--ds-ok)),.55)} /* the end the next tap chooses */
+.dr-box:focus-visible{outline:2px solid rgb(var(--ds-ac,var(--ds-ok)));outline-offset:2px}
 .dr-txt{flex:1 1 auto;min-width:0;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dr-box[data-empty] .dr-txt{font-weight:500;color:var(--ds-fg2)}
-.dr-box input{position:absolute;inset:0;min-width:0;width:100%;max-width:100%;height:100%;box-sizing:border-box;margin:0;padding:0;border:0;font:inherit;font-size:16px;line-height:1;color:transparent;background:transparent;-webkit-appearance:none;appearance:none;opacity:0;cursor:pointer}
-.dr-box input::-webkit-datetime-edit,.dr-box input::-webkit-date-and-time-value{min-width:0;text-align:left;-webkit-appearance:none}
-.dr-box input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer}
+/* The calendar floats over the page in the look of the phone's own one. It is a popover, so no window clips it; an old
+   browser without popovers shows it as a block under the fields. */
+.dr-pick{grid-column:1/-1;box-sizing:border-box;width:min(348px,calc(100vw - 16px));margin:0;padding:12px 12px 14px;border:1px solid var(--ds-line);border-radius:30px;background:color-mix(in srgb,var(--ds-card,var(--card-background-color)) 86%,transparent);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);box-shadow:var(--cp-shadow);color:var(--ds-fg);user-select:none;-webkit-user-select:none}
+.dr-pick[popover]{position:fixed;inset:auto;overflow:auto;overscroll-behavior:contain}
+.dr-pick[popover]:not(:popover-open){display:none}
+.dr-head{display:flex;align-items:center;gap:2px;padding-bottom:4px}
+.dr-head button,.dr-months button,.dr-day{margin:0;padding:0;border:0;background:none;box-shadow:none;color:var(--ds-fg);font:inherit;cursor:pointer;touch-action:manipulation}
+.dr-head button{display:grid;place-items:center;flex:none;width:44px;height:44px;min-width:44px;min-height:44px;border-radius:12px}
+.dr-head [data-title]{display:flex;align-items:center;justify-content:flex-start;gap:6px;width:auto;min-width:0;margin-inline-end:auto;padding:0 8px;font-size:17px;font-weight:650;white-space:nowrap}
+.dr-head [data-title] svg{width:16px;height:16px;color:rgb(var(--ds-ac,var(--ds-ok)))}
+.dr-head [data-title][aria-expanded=true] svg{rotate:90deg}
+.dr-head button:disabled,.dr-months button:disabled,.dr-day:disabled{opacity:.32;cursor:default}
+.dr-week,.dr-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.dr-week span{padding:4px 0 6px;text-align:center;font-size:11px;text-transform:uppercase;font-weight:600;color:var(--ds-fg2);white-space:nowrap;overflow:hidden}
+.dr-days{row-gap:2px}
+.dr-day{position:relative;z-index:0;display:grid;place-items:center;height:44px;min-width:0;min-height:44px;width:100%;border-radius:0;font-size:18px;font-weight:450;font-variant-numeric:tabular-nums}
+/* the range is one band behind the days; its two ends are filled circles */
+.dr-day::before,.dr-day::after{content:"";position:absolute;pointer-events:none}
+.dr-day::before{z-index:-2;inset:2px 0}
+.dr-day::after{z-index:-1;left:50%;top:50%;width:40px;height:40px;margin:-20px 0 0 -20px;box-sizing:border-box;border-radius:50%}
+.dr-day[data-in]::before{background:rgba(var(--ds-ac,var(--ds-ok)),.18)}
+.dr-day[data-in=start]::before{left:calc(50% - 20px);border-radius:20px 0 0 20px}
+.dr-day[data-in=end]::before{right:calc(50% - 20px);border-radius:0 20px 20px 0}
+.dr-day[data-in=one]::before{background:none}
+.dr-day[data-col="0"]:not([data-in=start])::before{border-top-left-radius:10px;border-bottom-left-radius:10px}
+.dr-day[data-col="6"]:not([data-in=end])::before{border-top-right-radius:10px;border-bottom-right-radius:10px}
+.dr-day[data-today]::after{border:1px solid rgba(var(--rgb-primary-text-color,255,255,255),.35)}
+.dr-day:is([data-in=start],[data-in=end],[data-in=one]){color:rgb(var(--ds-ac-ink,16,21,18));font-weight:700}
+.dr-day:is([data-in=start],[data-in=end],[data-in=one])::after{border:0;background:rgb(var(--ds-ac,var(--ds-ok)))}
+.dr-months{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding-top:4px}
+.dr-months button{min-height:56px;border-radius:14px;font-size:15px;font-weight:550}
+.dr-foot{display:flex;align-items:center;gap:8px;padding-top:10px}
+.dr-foot span{flex:1 1 auto;min-width:0;text-align:center;font-size:12.5px;line-height:1.25;font-weight:600;color:var(--ds-fg2)}
+.dr-foot button{flex:none;display:grid;place-items:center;box-sizing:border-box;height:44px;min-height:44px;margin:0;padding:0 18px;border:1px solid var(--ds-line);border-radius:22px;background:rgba(var(--rgb-primary-text-color,255,255,255),.06);color:var(--ds-fg);font:inherit;font-size:15px;font-weight:550;cursor:pointer}
+.dr-foot [data-done]{width:44px;min-width:44px;padding:0;border:0;background:rgb(var(--ds-ac,var(--ds-ok)));color:rgb(var(--ds-ac-ink,16,21,18))}
+.dr-foot button:disabled{opacity:.4;cursor:default}
+.dr-months button[aria-pressed=true]{background:rgba(var(--ds-ac,var(--ds-ok)),.18)}
+.dr-pick button:focus-visible{outline:2px solid rgb(var(--ds-ac,var(--ds-ok)));outline-offset:-2px}
+.dr-pick .dr-day:focus-visible{outline:0}.dr-pick .dr-day:focus-visible::after{outline:2px solid var(--ds-fg);outline-offset:-1px}
+@media(hover:hover){.dr-head button:not(:disabled):hover,.dr-months button:not(:disabled):hover{background:rgba(var(--rgb-primary-text-color,255,255,255),.07)}}
 .dr-btn{flex:none;display:grid;place-items:center;box-sizing:border-box;width:44px;height:44px;min-width:44px;padding:0;border:1px solid var(--ds-line);border-radius:10px;background:transparent;color:var(--ds-fg2);cursor:pointer}
 .dr-btn svg{display:block}
 .dr-btn[data-apply]{grid-area:apply;background:rgba(var(--ds-ac,var(--ds-ok)),.16);border-color:rgba(var(--ds-ac,var(--ds-ok)),.45);color:rgb(var(--ds-ac,var(--ds-ok)))}
@@ -144,22 +182,23 @@
     const t = opts.t || ((s) => s), lang = opts.lang, tz = opts.tz, fmt = opts.fmt, today = zoneDay(tz), min = opts.min || "";
     const start = opts.from && Number.isFinite(dayNo(opts.from)) ? opts.from : "";
     const end = opts.to && Number.isFinite(dayNo(opts.to)) ? opts.to : "";
-    /* One row: From, To, check and cross. Both dates sit in their own field; the native picker opens over the field it
-       belongs to, so the compact text needs no separate opener and the full picker stays one tap away. */
+    /* One row that shows the choice (From, To, check and cross) and opens the one calendar that makes it. The hidden
+       inputs hold the machine values (YYYY-MM-DD). */
     host.innerHTML = '<div class="dr-editor" role="group" aria-label="' + t("Select date range") + '">'
-      + '<label class="dr-field dr-from"><span class="dr-lab">' + t("From") + '</span><span class="dr-box" data-box="from" data-empty><span class="dr-txt" data-from-txt></span>'
-      + '<input type="date" data-from aria-label="' + t("From") + '" max="' + today + '"' + (min ? ' min="' + min + '"' : "") + ' value="' + start + '"></span></label>'
-      + '<label class="dr-field dr-to"><span class="dr-lab">' + t("To") + '</span><span class="dr-box" data-box="to" data-empty><span class="dr-txt" data-to-txt></span>'
-      + '<input type="date" data-to aria-label="' + t("To") + '" max="' + today + '"' + (min ? ' min="' + min + '"' : "") + ' value="' + end + '"></span></label>'
+      + '<div class="dr-field dr-from"><span class="dr-lab">' + t("From") + '</span><button type="button" class="dr-box" data-box="from" data-empty aria-haspopup="dialog" aria-expanded="false"><span class="dr-txt" data-from-txt></span></button>'
+      + '<input type="hidden" data-from value="' + start + '"></div>'
+      + '<div class="dr-field dr-to"><span class="dr-lab">' + t("To") + '</span><button type="button" class="dr-box" data-box="to" data-empty aria-haspopup="dialog" aria-expanded="false"><span class="dr-txt" data-to-txt></span></button>'
+      + '<input type="hidden" data-to value="' + end + '"></div>'
       + '<button type="button" class="dr-btn" data-apply disabled aria-label="' + t("Apply") + '" title="' + t("Apply") + '">' + CHECK + '</button>'
       + '<button type="button" class="dr-btn" data-cancel aria-label="' + t("Cancel") + '" title="' + t("Cancel") + '">' + CROSS + '</button>'
+      + '<div class="dr-pick" data-pick role="dialog" aria-label="' + t("Select date range") + '" lang="' + (lang || "en") + '"></div>'
       + ((opts.quick || []).length ? '<div class="dr-quick">' + opts.quick.map((q, i) => '<button type="button" data-quick="' + i + '" aria-pressed="' + !!q.on + '">' + q.label + "</button>").join("") + "</div>" : "")
       + '<p class="dr-note"><b data-days></b><span class="dr-year" data-year></span><span data-note role="status"></span></p></div>';
     const box = host.firstElementChild, from = box.querySelector("[data-from]"), to = box.querySelector("[data-to]"),
       note = box.querySelector("[data-note]"), count = box.querySelector("[data-days]"), apply = box.querySelector("[data-apply]"),
       year = box.querySelector("[data-year]"), fromTxt = box.querySelector("[data-from-txt]"), toTxt = box.querySelector("[data-to-txt]"),
       fromBox = box.querySelector('[data-box="from"]'), toBox = box.querySelector('[data-box="to"]');
-    let busy = false, touched = false; /* the first message appears after a choice, never on an untouched editor */
+    let busy = false, problem = "";
     /* The year lives in the supporting line; a range that crosses a year carries it in both fields instead. */
     const paint = () => {
       const a = dayNo(from.value), b = dayNo(to.value), cross = Number.isFinite(a) && Number.isFinite(b) && new Date(a * 864e5).getUTCFullYear() !== new Date(b * 864e5).getUTCFullYear();
@@ -168,29 +207,130 @@
       fromBox.toggleAttribute("data-empty", !short(from.value, lang, cross, fmt));
       toBox.toggleAttribute("data-empty", !short(to.value, lang, cross, fmt));
       const ya = Number.isFinite(a) ? new Date(a * 864e5).getUTCFullYear() : null, yb = Number.isFinite(b) ? new Date(b * 864e5).getUTCFullYear() : null;
+      fromBox.toggleAttribute("data-next", !from.value);
+      toBox.toggleAttribute("data-next", !!from.value && !to.value);
       year.textContent = cross ? ya + " – " + yb : yb === null ? "" : String(yb);
     };
     const check = () => {
       const f = from.value, e = to.value, n = days(f, e);
+      const open = !f || !e; /* still choosing: a hint, not a mistake */
       let bad = "";
-      if (!f || !e) bad = t("Select both dates.");
-      else if (!Number.isFinite(dayNo(f)) || !Number.isFinite(dayNo(e))) bad = t("Select both dates.");
-      else if (dayNo(e) < dayNo(f)) bad = t("The end date is before the start date.");
+      if (open) bad = t("Select both dates.");
       else if (e > today) bad = t("Future dates are not available.");
       else if (days(f, e) > MAX_DAYS) bad = t("The date range is too long.");
       count.textContent = n > 0 && !bad ? t("{0} days selected", n) : "";
       paint();
-      note.textContent = bad && touched ? bad : "";
-      if (bad && touched) note.setAttribute("data-bad", ""); else note.removeAttribute("data-bad");
+      note.textContent = bad;
+      note.parentElement.toggleAttribute("data-bad", !!bad && !open);
+      problem = open ? "" : bad;
       apply.disabled = !!bad || busy;
       return !bad;
     };
-    /* the whole field opens the native calendar; a browser without showPicker keeps its own tap to open it */
-    const openPicker = (input) => { try { input.showPicker?.(); } catch (_) { /* not from a user gesture, or already open */ } };
-    from.addEventListener("click", () => openPicker(from)); to.addEventListener("click", () => openPicker(to));
-    const onInput = () => { touched = true; if (from.value && to.value && dayNo(to.value) < dayNo(from.value)) to.value = from.value; check(); };
-    from.addEventListener("input", onInput); to.addEventListener("input", onInput);
-    from.addEventListener("change", onInput); to.addEventListener("change", onInput);
+    /* The calendar. A tap on a finished range (or on none) starts a new one; the next tap ends it, and an earlier day
+       becomes the start, so the order of the two taps never matters. */
+    const pick = box.querySelector("[data-pick]"), dayIso = (n) => new Date(n * 864e5).toISOString().slice(0, 10);
+    const allowed = (n) => n <= dayNo(today) && !(n < dayNo(min)); /* no min: the comparison with NaN is false */
+    /* an instant that falls on this calendar day in the zone the formatter prints, so a name never moves by a day */
+    const stamp = (n) => [12, 0, 23].map((h) => n * 864e5 + h * 36e5).find((at) => zoneDay(fmt?.displayTimeZone, at) === dayIso(n)) ?? n * 864e5 + 432e5;
+    const name = (kind, n, options) => { try { return (fmt?.[kind] && fmt[kind](stamp(n))) || new Intl.DateTimeFormat(lang || "en", { timeZone: "UTC", ...options }).format(new Date(n * 864e5)); } catch (_) { return dayIso(n); } };
+    const digits = (n) => fmt?.num?.(n, 0) || String(n);
+    const fullName = (n) => fmt?.dateLabel?.(dayIso(n), { month: "long", year: true, weekday: "long" }) || short(dayIso(n), lang, true);
+    const monthStart = (y, m) => Date.UTC(y, m, 1) / 864e5;
+    let cursor = dayNo(end || start || today), months = false; /* cursor: the day the keyboard stands on; its month is the one shown */
+    const draw = (focus) => {
+      const at = new Date(cursor * 864e5), y = at.getUTCFullYear(), m = at.getUTCMonth(), first = monthStart(y, m), after = monthStart(y, m + 1);
+      const back = months ? monthStart(y, 0) - 1 : first - 1, next = months ? monthStart(y + 1, 0) : after;
+      const step = (dir, n, text) => '<button type="button" data-step="' + dir + '" aria-label="' + t(text) + '"' + (allowed(n) ? "" : " disabled") + ">" + chevron(dir) + "</button>";
+      let html = '<div class="dr-head"><button type="button" data-title aria-expanded="' + months + '" aria-live="polite">' + (months ? name("year", first, { year: "numeric" }) : name("monthYear", first, { month: "long", year: "numeric" })) + chevron(1) + "</button>"
+        + step(-1, back, months ? "Earlier" : "Previous month") + step(1, next, months ? "Later" : "Next month") + "</div>";
+      if (months) {
+        html += '<div class="dr-months">';
+        for (let i = 0; i < 12; i++) {
+          const a = monthStart(y, i), z = monthStart(y, i + 1) - 1;
+          html += '<button type="button" data-month="' + i + '" aria-pressed="' + (i === m) + '"' + (a <= dayNo(today) && !(z < dayNo(min)) ? "" : " disabled") + ">" + name("monthShort", a, { month: "short" }) + "</button>";
+        }
+        html += "</div>";
+      } else {
+        const mondayBased = (new Date(first * 864e5).getUTCDay() + 6) % 7, lead = fmt?.weekOffset ? fmt.weekOffset(mondayBased) : mondayBased;
+        const a = dayNo(from.value), b = Number.isFinite(dayNo(to.value)) ? dayNo(to.value) : a;
+        html += '<div class="dr-week" aria-hidden="true">';
+        for (let i = 0; i < 7; i++) html += "<span>" + name("weekdayShort", first - lead + i, { weekday: "short" }) + "</span>";
+        html += '</div><div class="dr-days">';
+        for (let n = first; n < after; n++) {
+          const inside = n >= a && n <= b, part = !inside ? "" : a === b ? "one" : n === a ? "start" : n === b ? "end" : "mid";
+          html += '<button type="button" class="dr-day" data-day="' + dayIso(n) + '" data-col="' + (lead + n - first) % 7 + '" tabindex="' + (n === cursor ? 0 : -1) + '" aria-pressed="' + inside + '" aria-label="' + fullName(n) + '"'
+            + (part ? ' data-in="' + part + '"' : "") + (dayIso(n) === today ? ' data-today aria-current="date"' : "") + (n === first && lead ? ' style="grid-column-start:' + (lead + 1) + '"' : "") + (allowed(n) ? "" : " disabled") + ">" + digits(n - first + 1) + "</button>";
+        }
+        html += "</div>";
+      }
+      html += '<div class="dr-foot"><button type="button" data-reset' + (from.value ? "" : " disabled") + ">" + t("Reset") + '</button><span role="status">' + (problem || (to.value ? label(from.value, to.value, lang, tz, false, fmt) : ""))
+        + '</span><button type="button" data-done aria-label="' + t("Apply") + '" title="' + t("Apply") + '"' + (apply.disabled ? " disabled" : "") + ">" + CHECK + "</button></div>";
+      pick.innerHTML = html;
+      if (focus) pick.querySelector(focus)?.focus({ preventScroll: true });
+    };
+    const clamp = (n) => { const low = dayNo(min); return Math.min(dayNo(today), Number.isFinite(low) ? Math.max(low, n) : n); };
+    /* the same day in another month, or that month's last day */
+    const shift = (count) => { const at = new Date(cursor * 864e5), y = at.getUTCFullYear(), m = at.getUTCMonth() + count; cursor = clamp(Math.min(monthStart(y, m) + at.getUTCDate() - 1, monthStart(y, m + 1) - 1)); };
+    const choose = (value) => {
+      if (!from.value || to.value) { from.value = value; to.value = ""; }
+      else if (dayNo(value) < dayNo(from.value)) { to.value = from.value; from.value = value; }
+      else to.value = value;
+      cursor = dayNo(value); check(); draw('[data-day="' + value + '"]');
+    };
+    pick.addEventListener("click", (event) => {
+      const node = event.target.closest("button");
+      if (!node || node.disabled || busy) return;
+      if (node.dataset.day) choose(node.dataset.day);
+      else if (node.dataset.step) { shift(Number(node.dataset.step) * (months ? 12 : 1)); draw('[data-step="' + node.dataset.step + '"]'); }
+      else if (node.dataset.month) { shift(Number(node.dataset.month) - new Date(cursor * 864e5).getUTCMonth()); months = false; draw("[data-title]"); }
+      else if ("reset" in node.dataset) { from.value = to.value = ""; check(); draw('[tabindex="0"]'); }
+      else if ("done" in node.dataset) { hide(); apply.click(); }
+      else { months = !months; draw("[data-title]"); }
+    });
+    /* The floating window: under the fields when it fits there, else above them, else as low as the screen allows. The
+       browser closes it on a tap outside and with Escape; the dates chosen so far stay in the fields. */
+    const floating = typeof pick.showPopover === "function";
+    const shown = () => floating && pick.matches(":popover-open");
+    let up = false; /* open until its toggle event: the browser may close it before Escape reaches the page */
+    let roots = [];
+    /* Escape closes only the calendar: heard on the window first, because the card closes its own sheet on it */
+    const escape = (event) => { if (event.key !== "Escape" || !up || !box.isConnected) return; event.preventDefault(); event.stopPropagation(); hide(); fromBox.focus({ preventScroll: true }); };
+    const follow = (on) => {
+      window.removeEventListener("keydown", escape, true); window.removeEventListener("resize", place); roots.forEach((root) => root.removeEventListener("scroll", place, true)); roots = [];
+      if (!on) return;
+      window.addEventListener("keydown", escape, true); window.addEventListener("resize", place);
+      /* a scroll inside a shadow root is not heard outside it */
+      for (let node = box; node; node = node.getRootNode().host) { const root = node.getRootNode(); roots.push(root); root.addEventListener("scroll", place, true); }
+    };
+    const place = () => {
+      if (!shown()) { follow(false); return; } /* closed, or its page was painted again */
+      const a = fromBox.getBoundingClientRect(), b = toBox.getBoundingClientRect(), view = window.visualViewport, high = view?.height || innerHeight, top = (view?.offsetTop || 0) + 8, bottom = top + high - 16;
+      pick.style.maxHeight = high - 16 + "px";
+      const w = pick.offsetWidth, h = pick.offsetHeight;
+      pick.style.left = Math.max(8, Math.min((a.left + b.right - w) / 2, document.documentElement.clientWidth - w - 8)) + "px";
+      pick.style.top = (a.bottom + 8 + h <= bottom ? a.bottom + 8 : a.top - 8 - h >= top ? a.top - 8 - h : Math.max(top, bottom - h)) + "px";
+    };
+    const hide = () => { if (shown()) pick.hidePopover(); up = false; };
+    const show = () => {
+      if (busy || !box.isConnected) return;
+      if (floating && !shown()) { months = false; cursor = dayNo(to.value || from.value) || clamp(cursor); draw(); pick.showPopover(); up = true; follow(true); }
+      place(); pick.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
+    };
+    if (floating) {
+      pick.setAttribute("popover", "auto");
+      pick.addEventListener("toggle", () => { const open = up = shown(); if (!open) follow(false); [fromBox, toBox].forEach((node) => node.setAttribute("aria-expanded", open)); });
+      /* a finger on the calendar never drags the window under it */
+      ["pointerdown", "touchstart", "touchmove"].forEach((type) => pick.addEventListener(type, (event) => event.stopPropagation(), { passive: true }));
+    }
+    [fromBox, toBox].forEach((node) => node.addEventListener("click", show));
+    pick.addEventListener("keydown", (event) => {
+      if (!event.target.dataset.day) return;
+      const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key], page = { PageUp: -1, PageDown: 1 }[event.key];
+      if (!move && !page) return;
+      event.preventDefault(); event.stopPropagation();
+      if (page) shift(page); else cursor = clamp(cursor + move);
+      draw('[data-day="' + dayIso(cursor) + '"]');
+    });
     box.querySelector("[data-cancel]").addEventListener("click", () => opts.onCancel?.());
     /* a rolling choice of the host ("Last 30 days"): applied at once, it needs no dates */
     box.querySelectorAll("[data-quick]").forEach((node) => node.addEventListener("click", () => { if (!busy) opts.quick[Number(node.dataset.quick)]?.pick?.(); }));
@@ -205,8 +345,8 @@
     box.addEventListener("keydown", (event) => {
       if (event.key === "Escape") { event.stopPropagation(); event.preventDefault(); opts.onCancel?.(); }
     });
-    check();
-    return { focus: () => from.focus({ preventScroll: true }), destroy: () => { host.innerHTML = ""; } };
+    check(); draw();
+    return { focus: show, destroy: () => { hide(); follow(false); host.innerHTML = ""; } };
   };
 
   const row = (opts) => {

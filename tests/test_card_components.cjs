@@ -5,7 +5,7 @@ let checks = 0; const ok = (value, message) => { assert.ok(value, message); chec
 
 ok(!/prototype\._render\s*=/.test(bundle), "no module may wrap DeepalS05Card.prototype._render");
 const order = JSON.parse(bundle.match(/const CARD_COMPONENT_ORDER = (\[[^\]]*\]);/)[1]);
-assert.deepStrictEqual(order, ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost", "location", "trips", "departure", "xmas"]); checks++;
+assert.deepStrictEqual(order, ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost", "location", "trips", "departure", "xmas", "costumes"]); checks++;
 const registered = [...bundle.matchAll(/registerCardComponent\(\{\s*id:\s*"([^"]+)"/g)].map((m) => m[1]);
 assert.deepStrictEqual([...registered].sort(), [...order].sort(), "each component is registered exactly once"); checks++;
 

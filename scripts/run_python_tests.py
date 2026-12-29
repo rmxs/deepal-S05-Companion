@@ -5,6 +5,10 @@ validation runner, deployment script). Those test the development tools, not the
 selects them through their own files. --full, --release and CI still run every module (py_unittest).
 
   python scripts/run_python_tests.py --skip-tooling [--plain-asyncio]
+  python scripts/run_python_tests.py --part NAME          one of the groups in "python_parts", or "rest"
+
+--part runs one group of modules, so that validate.py can run the groups at the same time. "rest" is every module that no
+group names, so a new test file always belongs to a part.
 
 --plain-asyncio turns off the asyncio debug mode that unittest switches on for every async test. The tests and their
 assertions are the same; only the extra checks of the event loop are off, in about half the time. It is for everyday
@@ -27,6 +31,16 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 def tooling_modules(repo: pathlib.Path) -> list[str]:
     registry = json.loads((repo / "scripts" / "test-registry.json").read_text(encoding="utf-8"))
     return list(registry.get("python_tooling_tests", []))
+
+
+def modules_outside(repo: pathlib.Path, part: str) -> set[str]:
+    """The modules that do not belong to this part."""
+    groups = json.loads((repo / "scripts" / "test-registry.json").read_text(encoding="utf-8")).get("python_parts", {})
+    if part != "rest" and part not in groups:
+        raise SystemExit(f"unknown part: {part} (known: {', '.join([*groups, 'rest'])})")
+    if part == "rest":
+        return {module for group in groups.values() for module in group}
+    return {path.stem for path in (repo / "tests").glob("test_*.py")} - set(groups[part])
 
 
 def build_suite(repo: pathlib.Path, skip: set[str]) -> tuple[unittest.TestSuite, list[str]]:
@@ -60,13 +74,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--skip-tooling", action="store_true", help="leave out the modules named in python_tooling_tests")
     parser.add_argument("--plain-asyncio", action="store_true", help="asyncio debug mode off (everyday runs only)")
+    parser.add_argument("--part", metavar="NAME", help="only this group of modules (python_parts in the registry, or rest)")
     parser.add_argument("--repo", default=str(ROOT), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     repo = pathlib.Path(args.repo).resolve()
     skip = set(tooling_modules(repo)) if args.skip_tooling else set()
     if args.plain_asyncio:
         plain_asyncio()
-    suite, names = build_suite(repo, skip)
+    outside = modules_outside(repo, args.part) if args.part else set()
+    suite, names = build_suite(repo, skip | outside)
+    if args.part:
+        print(f"Part {args.part}: " + ", ".join(names), flush=True)
     if skip:
         print("Not run (local tooling tests, selected by their own files): " + ", ".join(sorted(skip)), flush=True)
     result = unittest.TextTestRunner(verbosity=2).run(suite)

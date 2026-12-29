@@ -11,7 +11,7 @@
       },
       "confirm": {
         "title": "Confirma tu vehículo",
-        "description": "Se ha encontrado **{vehicle}**. Comprueba y confirma el tipo de vehículo. Elige el color y las llantas; se pueden cambiar más adelante en Avanzado → Vehículo. Los sensores se configuran automáticamente.",
+        "description": "Se ha encontrado **{vehicle}**. Comprueba y confirma el tipo de vehículo. Elige el color y las llantas; se pueden cambiar más adelante en Tarjeta y apariencia → Vehículo. Los sensores se configuran automáticamente.",
         "data": {
           "name": "Nombre del vehículo",
           "powertrain": "Tipo de vehículo",
@@ -55,6 +55,11 @@
     }
   },
   "entity": {
+    "device_tracker": {
+      "car_position": {
+        "name": "Posición del coche"
+      }
+    },
     "sensor": {
       "sessions": {
         "name": "Cargas completadas"

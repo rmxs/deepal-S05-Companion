@@ -1,0 +1,6 @@
+/* Costumes (companion-costumes.js): layers in the car's own box, over the car and mirrored with it */
+.cos { position:absolute; inset:0; pointer-events:none; transition: opacity .35s ease; } .cos.open, .cos.wait { opacity:0; }
+.cva .cos > img, .cvt .cos > img { inset:auto; max-width:none; opacity:1; transition:none; } .cos > .gl { mix-blend-mode: screen; }
+.cos > canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+.cos > i { position:absolute; left:0; top:0; aspect-ratio:1.6; border-radius:8%; opacity:0; } .cos > i.dot { aspect-ratio:1; border-radius:50%; }
+.hero[data-style="carview"][data-costume="ghost"] .shade-left { opacity:1; width:52%; background: linear-gradient(90deg, rgba(0,0,0,.74), rgba(0,0,0,.46) 62%, transparent); }

@@ -73,6 +73,8 @@ function watchConnection(getHass, onResume, onDead) {
   attach(); const poll = setInterval(attach, 30000);
   return () => { clearTimeout(timer); clearInterval(poll); document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("online", onOnline); window.removeEventListener("pageshow", onShow); conn?.removeEventListener?.("ready", onReady); conn = null; };
 }
+/* What a preview shows, with the keys in one order: the server returns the same settings in its own order. */
+const previewKey = (value) => JSON.stringify(value, (key, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v));
 /* The application mounts the complete existing settings UI directly, without a card/modal. */
 /* SETTINGS-APPLY CONTRACT (one model for every surface; it changes only WHEN something is stored, never WHAT).
  *  1. Preferences and switches (card toggles, Settings, Preconditioning, Notifications) apply immediately: the change shows
@@ -89,6 +91,9 @@ window.__DEEPAL_COMPANION_UI = {
   watchConnection,
   /* the sliding pill of a .seg group (the same code as the card's Car view choices) */
   pill: (box, prev, now) => UI.pill(box, prev, now),
+  /* once per style root: every choice bar in it gets the sliding highlight, now and later (ui/ui-tools.js) */
+  slide: (root) => UI.slide(root),
+  get sharedCss() { return SHARED_CSS; }, /* companion-shared.css, for a root without the panel stylesheet */
   /* snapshot before a group is redrawn, apply after: the same pair the card's Settings use (keyed by the first button's data-sset or data-k) */
   pillSnap: (root) => UI.pillSnap(root),
   pillApply: (root, snap) => UI.pillApply(root, snap),
@@ -96,7 +101,7 @@ window.__DEEPAL_COMPANION_UI = {
   /* the shared popup lifecycle (ui/ui-tools.js): the same spring, backdrop, drag and question dialog as the card's sheets */
   popupCss: POPUP_CSS,
   controlsCss: CONTROLS_CSS, /* one button and one tab switch for every workspace */
-  /* days, distances and the month calendar of Map and trips, for the Car logs */
+  /* days, distances and the month calendar of Map & Trips, for the Car logs */
   get days() { return { css: TRIPS_CSS, text: tripText, calendar: tripCalendar, shift: tripShift, month: tripMonth, between: tripDays }; }, /* read on first use: companion-trips.js comes later in the bundle */
   ico, /* the card's own drawings by name, as markup */
   kit: KIT, /* rings, day dial, rows, choice bar, tiles and the picture slot (ui/design-kit.js); its stylesheet is kit.css */
@@ -136,7 +141,7 @@ window.__DEEPAL_COMPANION_UI = {
   credit: CARD_CREDIT,
   normalize: config => mergeConfig(config, {}),
   resolveId,
-  /* Map and trips: one model and one window for every surface (the card, the Appearance Studio preview and the
+  /* Map & Trips: one model and one window for every surface (the card, the Appearance Studio preview and the
      Control Center). The card bundle owns the code; a page outside the card reads it here instead of keeping a second
      copy of the zones, the mode or the map adapter. */
   location: {
@@ -148,7 +153,7 @@ window.__DEEPAL_COMPANION_UI = {
     action: (hass, config) => locAction(hass, config),
     actionView: (hass, config) => locActionView(hass, config),
     ago: (ms) => locAgo(ms),
-    /* The Map and trips window in a host outside the card that has its own title and close button. */
+    /* The Map & Trips window in a host outside the card that has its own title and close button. */
     mount: (host, options) => (host ? tripsMount(host, options) : null),
   },
   /* The card's own list of states that mean "no value"; the Control Center reads the same list. */
@@ -191,6 +196,7 @@ window.__DEEPAL_COMPANION_UI = {
       let picker=select._compPicker;
       if(!picker){
         picker=document.createElement('deepal-companion-choice');picker.dataset.companionChoice='';select._compPicker=picker;
+        if(select.closest('[data-ha-name]')){picker.names=true;picker.button.dataset.haName='';picker.menu.dataset.haName='';} /* names from Home Assistant: never translated, also inside the list */
         picker.style.cssText='display:block;min-width:0;width:100%;';select.after(picker);select.hidden=true;
         picker.syncAppearance=()=>{if(!select.isConnected)return;const appearance=getComputedStyle(select);for(const [key,value]of Object.entries({'padding':appearance.padding,'border':appearance.border,'radius':appearance.borderRadius,'background':appearance.backgroundColor,'color':appearance.color,'font':appearance.font}))picker.style.setProperty('--choice-'+key,value);picker.style.marginTop=appearance.marginTop;};
         requestAnimationFrame(()=>picker.syncAppearance());
@@ -201,7 +207,7 @@ window.__DEEPAL_COMPANION_UI = {
       }
       picker.syncAppearance();
       picker.hass=hass;picker.required=true;picker.disabled=select.disabled;
-      picker.selector={select:{options:[...select.options].map(option=>({value:option.value,label:T(option.textContent)})),mode:'dropdown'}};
+      picker.selector={select:{options:[...select.options].map(option=>({value:option.value,label:picker.names?option.textContent:T(option.textContent)})),mode:'dropdown'}};
       picker.value=select.value;
       const expected=select.value;
       Promise.resolve(picker.updateComplete).then(()=>{if(select.isConnected&&select.value===expected)picker.value=expected;});
@@ -328,9 +334,13 @@ window.__DEEPAL_COMPANION_UI = {
   },
   updatePreview(card,config) {
     if(!card)return;
+    const yaml={...config,type:"custom:"+TAG,...card._companion},next=mergeConfig(yaml,{}),shown=previewKey(next);
+    /* One choice arrives up to three times (at once, with the answer, after the last save): a card that already shows it is not built again. */
+    if(card._built&&card._previewShown===shown){card._yaml=yaml;card._c=next;return;}
+    card._previewShown=shown;
     if(card._c?.hero_view!==config.hero_view)card._hview=null;
-    card._yaml={...config,type:"custom:"+TAG,...card._companion};card._local={};
-    card._c=mergeConfig(card._yaml,{});card._built=false;card._sig=null;
+    card._yaml=yaml;card._local={};
+    card._c=next;card._built=false;card._sig=null;
     if(card._previewSourceHass)this.applyPreview(card,card._previewSourceHass,card._previewMode);else card._force();
   },
   context(hass, owner, config, existing=null) {

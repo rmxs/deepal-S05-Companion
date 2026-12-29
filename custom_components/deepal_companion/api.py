@@ -1,7 +1,6 @@
 """Authenticated Companion websocket API."""
 from __future__ import annotations
 
-from datetime import datetime
 import json
 import logging
 import math
@@ -154,6 +153,8 @@ async def _reload_vehicle_config(runtime):
     try:
         runtime.config = (await runtime.hub.db("config", runtime.vehicle))["config"]
         runtime._summary_revision += 1
+        if getattr(runtime, "phone", None) is not None:
+            runtime.phone.configure()
     except Exception:
         _LOGGER.warning("Saved, but Companion could not reload the vehicle settings yet; they apply on the next update", exc_info=True)
 
@@ -199,6 +200,7 @@ def _add_capability(result, runtime):
                                         "powertrain": "phev" if _has_fuel(runtime) else "ev", "entities": {},
                                         "registered": {}, "available": {},
                                         "auto_capacity_kwh": 18.4 if _has_fuel(runtime) else 68.8}
+    result["config"]["capability"]["vehicle"] = getattr(runtime, "vehicle", "")  # which car position tracker is this car's
     result["config"]["constraints"] = SETTING_CONSTRAINTS
     result["config"]["charge_target_legacy"] = legacy_charge_target(result["config"].get("charge_target"))
 
@@ -334,8 +336,8 @@ async def trips_request(hass, runtime, user, op, data):
         trip = await manager.find(data.get("id"))
         if trip is None:
             raise ValueError("This trip was not found")
-        line = await manager.line(trip, user)
-        return {"trip": {**trip, "has_line": line is not None}, "has_fuel": _has_fuel(runtime), "line": line}
+        line = await manager.line(trip, user)  # first: it also saves the last points of a trip that is still running
+        return {"trip": (await manager.with_lines([trip], user))[0], "has_fuel": _has_fuel(runtime), "line": line}
     if op == "trips_today":
         found = await manager.today(zone)
         rows, last = found.pop("rows"), found["last"]
@@ -694,6 +696,11 @@ async def request(hass, connection, msg):
             if "charge_target" in patch and not valid_charge_target(patch["charge_target"]):
                 raise ValueError("The charge target must be 0 (off), or %d to %d: steps of %d up to %d, then steps of %d" % (
                     CHARGE_TARGET_MIN, CHARGE_TARGET_MAX, CHARGE_TARGET_STEP, CHARGE_TARGET_FINE_FROM, CHARGE_TARGET_FINE_STEP))
+            for key, domains in (("phone_car_sensor", ("sensor.", "binary_sensor.")), ("phone_tracker", ("device_tracker.",))):
+                if key in patch and patch[key] != "" and not (isinstance(patch[key], str) and ENTITY.fullmatch(patch[key]) and patch[key].startswith(domains)):
+                    raise ValueError("Invalid entity mapping")
+            if "phone_car_value" in patch and not (isinstance(patch["phone_car_value"], str) and len(patch["phone_car_value"]) <= 100):
+                raise ValueError("Invalid entity mapping")
             if "refuel_detection" in patch and not isinstance(patch["refuel_detection"], bool):
                 raise ValueError("Refuelling detection must be on or off")
             if "refuel_source" in patch and patch["refuel_source"] not in ("level", "volume"):

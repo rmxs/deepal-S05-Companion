@@ -75,12 +75,31 @@ function infoTilesPatch(host, track, prev, tiles) {
    side that has more, and if an item ends exactly at the edge every item gets a few more pixels, so the next one always shows.
    Called after every render and on resize and scroll (the card's _scUpd). The first call binds the listeners of this strip once; the
    card's destroy disconnects the observer. */
+/* Where the user left the strip, per car and view, while the page is open. A dashboard may take the card off the page and put it back, or make
+   a new one in its place (a return from the background does both), and a new strip starts from its first item. */
+const INFO_AT = new Map();
+const infoKey = (card) => (card._companion && !card._previewSourceHass ? JSON.stringify([card._companion.vehicle_id, card._companion.view_id]) : "");
+function infoNote(host, track, card) {
+  if (host._back) return; /* not put back yet: this is the start of a new strip, not a choice */
+  const left = track.scrollLeft, max = track.scrollWidth - track.clientWidth; if (!track.clientWidth) return;
+  if (host._at && host._at.end && host._at.max !== max) return; /* an item changed its width and the browser moved the strip: not the user */
+  host._at = { left, max, end: max > 2 && left >= max - 2 }; const key = infoKey(card); if (key) INFO_AT.set(key, host._at);
+}
+/* After a return the strip goes back to its place; a strip that stands at its end stays there when an item gets wider. */
+function infoPlace(host, track, card) {
+  const max = track.scrollWidth - track.clientWidth, spot = host._back || host._at; if (!spot || max <= 2) return;
+  const left = host._back ? (spot.end ? max : Math.min(spot.left, max)) : spot.end && spot.max !== max ? max : null;
+  host._back = null; if (left === null) return;
+  if (Math.abs(track.scrollLeft - left) > 1) track.scrollLeft = left;
+  host._at = null; infoNote(host, track, card);
+}
 function infoTilesLayout(host, card) {
   const track = host && host.querySelector(".itrack"); if (!track) return;
   if (!host._ib) infoTilesBind(host, track, card);
   if (!host._ibw && card.isConnected) infoTilesWatch(host, card);
   const avail = track.clientWidth; if (!track.children.length || !avail) return;
-  if (host._mqDirty) { host._mqDirty = false; infoPeek(track, avail); infoMarqueeUpdate(host, track); } /* the names are measured at their final width */
+  if (host._mqDirty) { host._mqDirty = false; const at = track.scrollLeft; infoPeek(track, avail); if (track.scrollLeft !== at) track.scrollLeft = at; /* measuring makes the strip narrower for a moment */ infoMarqueeUpdate(host, track); } /* the names are measured at their final width */
+  infoPlace(host, track, card);
   const max = track.scrollWidth - avail, more = max > 2;
   track.toggleAttribute("data-scroll", more);
   track.toggleAttribute("data-l", more && track.scrollLeft > 2);
@@ -96,13 +115,26 @@ function infoPeek(track, avail) {
 }
 /* What infoTilesDestroy releases (resize and reduced motion): set up again by the first layout after the card returns to the page. */
 function infoTilesWatch(host, card) {
-  host._ibw = true;
+  host._ibw = true; host._back = host._at || INFO_AT.get(infoKey(card)) || null;
   if (typeof ResizeObserver === "function") { host._scRO = new ResizeObserver((list) => { const w = Math.round(list[list.length - 1].contentRect.width); if (w !== host._mqW) { host._mqW = w; host._mqDirty = true; } card._scSoon(); }); host._scRO.observe(host); }
   if (window.matchMedia) { host._mqMedia = matchMedia("(prefers-reduced-motion: reduce)"); host._mqOnMedia = () => { host._mqDirty = true; card._scSoon(); }; host._mqMedia.addEventListener("change", host._mqOnMedia); }
 }
 function infoTilesBind(host, track, card) {
   host._ib = true;
-  track.addEventListener("scroll", () => card._scSoon(), { passive: true });
+  /* An item was opened: the strip stays where the user left it. The browser may send it back to the start while the window opens or closes
+     (seen on an iPhone); that one jump is undone. Any other movement, or the user's next touch, wheel or key on the strip, ends this. */
+  let keep = 0;
+  const release = () => { keep = 0; }, hold = () => { keep = track.scrollLeft; };
+  track.addEventListener("scroll", () => {
+    if (keep > 24) { const at = track.scrollLeft; if (at <= 2) track.scrollLeft = keep; else if (Math.abs(at - keep) > 24) release(); }
+    if (host._ibw) infoNote(host, track, card);
+    card._scSoon();
+  }, { passive: true });
+  for (const by of ["pointerdown", "wheel", "keydown"]) track.addEventListener(by, () => { host._back = null; }, { passive: true }); /* the user moves it: nothing to put back */
+  track.addEventListener("pointerdown", release); track.addEventListener("wheel", release, { passive: true });
+  track.addEventListener("pointerup", () => { if (!drag || !drag.moved) hold(); });
+  track.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") hold(); else release(); });
+  track.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible")) release(); });
   const smooth = () => (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
   const to = (left) => track.scrollTo({ left: Math.max(0, Math.min(left, track.scrollWidth - track.clientWidth)), behavior: smooth() });
   /* mouse drag: touch and trackpad scroll natively. A drag never counts as a tap: the click that follows it is swallowed. */

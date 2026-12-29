@@ -52,6 +52,41 @@ module.exports=async page=>{
     assert((await card.locator('.charge .cg-chip small').textContent()).includes('Home'));
     assert.equal(await card.locator('.charge-assignment-prompt').count(),0);
 
+    /* 2b. readings: only what differs changes. The same elements stay, a press that started before a reading still counts, and no value stays old. */
+    const live=await page.evaluate(async()=>{
+      const card=document.getElementById('mobile'),root=card.shadowRoot,states=window.testHass.states,out={};
+      const read=(values)=>{const now=new Date().toISOString();for(const [id,v] of Object.entries(values))states[id]={...states[id],state:String(v),last_changed:now,last_updated:now};card.hass={...window.testHass};};
+      const amp=(v)=>({'sensor.s05_ac_charge_current':v,'sensor.s05_charge_current':v}),shown=()=>root.querySelector('.charge .cg-stat b').textContent,frame=()=>new Promise(r=>requestAnimationFrame(()=>r()));
+      const chip=root.querySelector('.charge [data-cc-chip]'),stat=root.querySelector('.charge .cg-stat b');
+      let writes=0;const watch=new MutationObserver(list=>{writes+=list.length;});watch.observe(card._el.charge,{subtree:true,childList:true,characterData:true,attributes:true});
+      read(amp(13));out.first=shown();read(amp(14));out.second=shown();
+      read(amp(13));read(amp(14));read(amp(13));out.back=shown();await frame();out.backLater=shown();
+      await frame();writes=0;read(amp(13));card._force();card._force();await frame();out.quiet=writes;
+      out.same=chip===root.querySelector('.charge [data-cc-chip]')&&stat===root.querySelector('.charge .cg-stat b');watch.disconnect();
+      card._built=false;card._force();await frame();read(amp(9));out.rebuilt=shown();out.chip=root.querySelector('.charge [data-cc-chip-amount]')?.textContent||'';out.stats=root.querySelectorAll('.charge .cg-stat').length;
+      /* both sensors silent: the block stays as it was for a minute and then leaves; an "off" is an answer and hides it at once */
+      const plug=(a,b)=>read({'binary_sensor.s05_charging':a,'binary_sensor.s05_charger_plugged':b}),gone=()=>card._el.charge.hidden;
+      const h=card._el.charge.offsetHeight;plug('unavailable','unavailable');out.held=[gone(),card._el.charge.offsetHeight-h,shown()];
+      card._chargeSeen=Date.now()-61000;card._force();out.after=gone();plug('on','on');out.again=gone();plug('off','off');out.off=gone();plug('unavailable','unavailable');out.offThenSilent=gone();
+      read({...amp(16),'binary_sensor.s05_charging':'on','binary_sensor.s05_charger_plugged':'on'});return out;
+    });
+    assert(/^13(\.0)? A$/.test(live.first)&&/^14 A$/.test(live.second),'every reading shows '+JSON.stringify(live));assert.equal(live.back,live.first,'13, 14, 13 at once ends on the last reading');assert.equal(live.backLater,live.first);
+    assert.equal(live.same,true,'a reading keeps the figures and the cost button in place');assert.equal(live.quiet,0,'the same reading writes nothing');
+    assert(/^9(\.0)? A$/.test(live.rebuilt)&&live.chip&&live.stats>=2,'after the card is built again every figure is there '+JSON.stringify(live));
+    assert.deepEqual([live.held[0],live.held[1],live.after,live.again,live.off,live.offThenSilent],[false,0,true,false,true,true],'a lost signal keeps the block for a minute, an answer does not '+JSON.stringify(live));
+    /* the click on Save may have scrolled the page (Playwright does, when the strip is still opening): bring the button back into view, as a person would */
+    await card.locator('.charge [data-cc-chip]').scrollIntoViewIfNeeded();
+    const press=await card.locator('.charge [data-cc-chip]').boundingBox();
+    await page.mouse.move(press.x+press.width/2,press.y+press.height/2);await page.mouse.down();await setCharging(true,70);
+    await page.evaluate(()=>{const s=window.testHass.states,id='sensor.s05_ac_charge_current';s[id]={...s[id],state:'14.2',last_updated:new Date().toISOString()};document.getElementById('mobile').hass={...window.testHass};});await page.mouse.up();
+    await block.waitFor({timeout:3000});
+    /* it closes again in one movement, together with the gap above it: right before it goes the card already has its final height (a border thinner than 1 px is still drawn as 1) */
+    await page.waitForTimeout(400);
+    const steps=await page.evaluate(async()=>{const card=document.getElementById('mobile'),box=card._el.card,open=box.offsetHeight;card.shadowRoot.querySelector('.charge [data-cc-chip]').click();
+      const run=card.shadowRoot.querySelector('.charge-cost-live')._glide,at=(t)=>{run.pause();run.currentTime=t;return box.offsetHeight;},half=at(140),end=at(279.9);run.finish();await new Promise(r=>setTimeout(r,80));
+      return {open,half,end,final:box.offsetHeight,strip:!!card.shadowRoot.querySelector('.charge-cost-live')};});
+    assert(!steps.strip&&steps.open-steps.final>30&&steps.half<steps.open&&steps.half>steps.final&&Math.abs(steps.end-steps.final)<=2,'the strip closes smoothly '+JSON.stringify(steps));
+
     /* 3. a typed receipt survives a location change made from the chip */
     await page.evaluate(async k=>{const profile=structuredClone(window.costs.profiles.find(p=>p.id==='home'));window.costs.sessions[k]={start:window.pageRows[0].s,capacity:18.4,profile,energy:5,total:3.2};},await key());
     await setCharging(true,71);

@@ -152,7 +152,7 @@ const not = async (page, text, message) => { const now = await body(page); ok(!n
 
     /* ── planning: the backend's figures, nothing sent ── */
     await card(page); await open(page);
-    for (const text of ["Tomorrow I leave at", "07:30", "Charging to 95%", "Now 62%, needs about 5 hours and 10 minutes", "Estimated from your last 4 charges", "Cabin at 21 °C", "Starts at 07:15, 15 minutes before you leave", "Driver seat", "Heating 2", "Prepare it", "Nothing is sent to the car before you press it."]) await has(page, text);
+    for (const text of ["Tomorrow I leave at", "07:30", "Charging to 95%", "Now 62%, needs about 5 hours and 10 minutes", "Estimated from your last 4 charges", "Cabin at 21 °C", "Starts at 07:15, 15 minutes before you leave", "Driver seat", "Off", "Prepare it", "Nothing is sent to the car before you press it."]) await has(page, text);
     eq(await page.evaluate(() => c.shadowRoot.querySelector("#box .dp-line").getAttribute("aria-label")), "Charging 23:00, 95% 04:10, Cabin 07:15", "the time line");
     ok(await page.evaluate(() => c.shadowRoot.querySelector("#box .dk-art").getAttribute("style").includes("departure-bg.webp")), "the picture"); await not(page, "Weekdays", "one time only");
     await forget(page); for (let i = 0; i < 3; i++) await press(page, "[data-dp=time][data-v='1']");
@@ -171,7 +171,9 @@ const not = async (page, text, message) => { const now = await body(page); ok(!n
     for (let i = 0; i < 12; i++) await page.evaluate(() => c.shadowRoot.querySelector("#box [data-dp=charge-step][data-v='-1']").click());
     await run(page, 400); eq((await last(page, "departure_preview")).charge.target, 50, "never under 50%"); ok(!(await enabled(page, "charge-step")), "the minus is off there");
     await press(page, "[data-dp=open-cabin]"); await press(page, "[data-dp=cabin-step][data-v='1']"); await has(page, "21.5 °C"); await run(page, 400); eq((await last(page, "departure_preview")).cabin, { on: true, temperature: 21.5 }, "half degrees");
-    await press(page, "[data-dp=on][data-v=seat]"); await press(page, "[data-dp=open-seat]"); await press(page, "[data-dp=level][data-v='3']"); await run(page, 400); eq((await last(page, "departure_preview")).seat, { on: true, level: 3 }, "the seat");
+    /* the seat is off: the line says so and no level is marked; choosing a level switches it on */
+    await press(page, "[data-dp=open-seat]"); eq(await page.evaluate(() => c.shadowRoot.querySelectorAll("#box [data-dp=level][aria-pressed=true]").length), 0, "no level marked while the seat is off");
+    await press(page, "[data-dp=level][data-v='2']"); await has(page, "Heating 2"); await run(page, 400); eq((await last(page, "departure_preview")).seat, { on: true, level: 2 }, "a level means heating"); ok(await page.evaluate(() => c.shadowRoot.querySelector("#box [data-dp=on][data-v=seat]").checked), "and its switch is on"); await press(page, "[data-dp=level][data-v='3']"); await run(page, 400); eq((await last(page, "departure_preview")).seat, { on: true, level: 3 }, "the seat");
     await press(page, "[data-dp=on][data-v=cabin]"); await run(page, 400); await has(page, "It starts together with the cabin."); eq((await last(page, "departure_preview")).seat.on, false, "no seat without the cabin");
     await press(page, "[data-dp=on][data-v=cabin]"); await run(page, 400); eq((await last(page, "departure_preview")).seat.on, true, "and the seat comes back with it");
     eq(await commands(page), [], "changing sends nothing"); await render(page); await run(page, 61000); eq(await commands(page), [], "nor do renders and time");
@@ -181,7 +183,7 @@ const not = async (page, text, message) => { const now = await body(page); ok(!n
     await page.evaluate(() => { hold.clear(); viewOver = { charge: { level: 11 } }; held[1](); }); await settle(page); await page.evaluate(() => { viewOver = { charge: { level: 99 } }; held[0](); }); await settle(page);
     await has(page, "Now 11%", "the newest answer stays"); eq(await page.evaluate(() => c._departure.win.view.time), newest, "for the newest time");
     /* close: no timer, no request, late answers dropped */
-    await page.evaluate(() => { hold.add("departure_preview"); held.length = 0; }); await press(page, "[data-dp=time][data-v='1']"); await run(page, 400); await press(page, "[data-close]"); ok(!(await isOpen(page)), "closed");
+    await page.evaluate(() => { hold.add("departure_preview"); held.length = 0; }); await press(page, "[data-dp=time][data-v='1']"); await run(page, 400); await press(page, "[data-close]"); await has(page, "Discard your changes?"); await press(page, "[data-sheet=yes]"); ok(!(await isOpen(page)), "closed");
     await page.evaluate(() => { hold.clear(); held.forEach((r) => r()); }); await settle(page); await forget(page); await run(page, 400000); eq(await names(page), [], "a closed window asks nothing"); eq(await commands(page), [], "closing sends nothing");
     await open(page); await page.evaluate(() => { window.gone = c; c.remove(); asked.length = 0; }); await run(page, 200000); eq(await names(page), [], "a removed card asks nothing");
     await page.evaluate(() => { document.getElementById("w").append(gone); gone.hass = testHass; }); await settle(page); await run(page, 400); ok((await names(page)).includes("departure_preview"), "back on the page it reads again"); eq(await commands(page), [], "a reconnect sends nothing");
@@ -200,8 +202,19 @@ const not = async (page, text, message) => { const now = await body(page); ok(!n
     await forget(page); await press(page, "[data-dp=edit]"); await run(page, 400); eq(await last(page, "departure_preview"), { time: "07:30", charge: { on: true, target: 95 }, cabin: { on: true, temperature: 21 }, seat: { on: false } }, "starts from what is prepared");
     await press(page, "[data-dp=back]"); await has(page, "The charge plan was sent");
     await press(page, "[data-dp=edit]"); await press(page, "[data-dp=time][data-v='1']"); await run(page, 400); await press(page, "[data-dp=prepare]"); eq((await commands(page)).length, 1, "a new prepare"); eq((await commands(page))[0][1].revision, 5, "on the present revision"); await has(page, "07:35");
-    await forget(page); await press(page, "[data-dp=cancel]"); eq(await commands(page), [["departure_cancel", { revision: 6 }]], "one cancel"); await run(page, 400);
+    await forget(page); await press(page, "[data-dp=cancel]"); await has(page, "Cancel the departure?"); await has(page, "Tomorrow at 07:35"); await run(page, 5200); await has(page, "Cancel the departure?", "a refresh does not paint over the question");
+    await press(page, ".lksw [data-close]"); await has(page, "All set for"); eq(await commands(page), [], "No sends nothing and shows the departure again");
+    await press(page, "[data-dp=cancel]"); await run(page, 8100); await has(page, "Confirmation expired"); await press(page, "[data-close]"); eq(await commands(page), [], "a question left open sends nothing");
+    await press(page, "[data-dp=cancel]"); await page.evaluate(() => { const b = c.shadowRoot.querySelector("#box [data-sheet=yes]"); b.click(); b.click(); }); await settle(page); eq(await commands(page), [["departure_cancel", { revision: 6 }]], "one cancel, after Yes"); await run(page, 400);
     await has(page, "The departure at 07:35 was cancelled"); await has(page, "Your normal plan goes back soon, 23:00 to 07:00"); await has(page, "Prepare it");
+
+    /* ── closing with changes that are not prepared asks first ── */
+    const top = () => page.evaluate(() => c._topSheet()), esc = async () => { await page.keyboard.press("Escape"); await settle(page); };
+    await card(page); await open(page); await esc(); eq(await top(), null, "nothing changed: it just closes");
+    await open(page); await press(page, "[data-dp=time][data-v='1']"); await run(page, 400); await forget(page); await esc(); eq(await top(), "_confirm"); await has(page, "Discard your changes?");
+    await run(page, 9000); await has(page, "Discard your changes?", "this question does not expire"); await press(page, ".lksw [data-close]"); eq(await top(), "_depSheet"); eq(await page.evaluate(() => c.shadowRoot.querySelector("#box input[type=time]").value), "07:35", "No keeps the choice");
+    await page.evaluate(() => c.shadowRoot.querySelector("#box .hd [data-close]").click()); await settle(page); eq(await top(), "_confirm", "x asks as well"); await press(page, "[data-sheet=yes]"); eq(await top(), null, "Yes closes"); eq(await commands(page), [], "and nothing was sent");
+    await open(page); eq(await page.evaluate(() => c.shadowRoot.querySelector("#box input[type=time]").value), "07:30", "the next opening starts afresh"); await esc();
 
     /* ── refused ── */
     await card(page); await open(page); await page.evaluate(() => { state.revision = 9; }); await press(page, "[data-dp=prepare]"); await run(page, 400); await has(page, "Something changed in the meantime."); eq((await commands(page)).length, 1, "stale: not sent again");

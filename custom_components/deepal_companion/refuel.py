@@ -378,9 +378,6 @@ def fuel_average(rows, odometer):
 class RefuelStorage:
     """Refuelling records in the archive database (Database mixin). Every method runs in the executor."""
 
-    COLUMNS = ("id", "vehicle", "t", "detected", "volume_before", "volume_after", "litres_estimated", "litres_corrected",
-               "total", "currency", "source", "quality", "dismissed", "deleted", "created", "updated", "revision")
-
     @staticmethod
     def _refuel_row(db, vehicle, ident):
         row = db.execute("SELECT * FROM refuels WHERE vehicle=? AND id=?", (vehicle, ident)).fetchone()

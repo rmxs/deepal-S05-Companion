@@ -1,10 +1,10 @@
 /* ───────────────────────── Vehicle location model ─────────────────────────
- * One model for every surface: the Embedded section, the Expandable row, the Popup Quick Action, the shared window
+ * One model for every surface: the Summary, the Expandable row, the Popup Quick Action, the shared window
  * and the Control Center. It reads one Home Assistant device_tracker, checks the coordinates, resolves the Home
  * Assistant zone and says how old the reading is. It never renders, never polls, never stores and never sends
  * anything. The coordinates stay in the browser: no request, no log line, no file.
  * A missing, unknown or unavailable reading is a normal state, not an error. */
-const LOCATION_MODES = ["embed", "expand", "popup", "hero", "trips"];
+const LOCATION_MODES = ["expand", "popup", "trips"];
 /* One zoom for every surface (the map card's default_zoom and the engine's own zoom). 15 showed about 1.3 km across
  * the 348 px hero, so a street name was unreadable; 16 shows about 650 m and keeps the car in its context. The modal is
  * large enough for 16 as well, so a marker never jumps when the window opens. */
@@ -12,8 +12,17 @@ const LOCATION_ZOOM = 16;
 const LOCATION_EARTH_R = 6371000;
 const LOCATION_ZONE_CACHE = new WeakMap();
 
-/* The chosen display mode; Expandable is the default. */
-function locMode(c) { return c && LOCATION_MODES.includes(c.location_mode) ? c.location_mode : "expand"; }
+/* What the card shows; Expandable is the default. Two choices were retired after 2.1.5 and are still read: "embed" is the
+ * Summary, "hero" is Popup with the map button in the vehicle image. */
+function locMode(c) {
+  const mode = c ? c.location_mode : "";
+  return mode === "embed" ? "trips" : mode === "hero" ? "popup" : LOCATION_MODES.includes(mode) ? mode : "expand";
+}
+/* The map button in the vehicle image: a switch of its own, next to any display mode. Hiding the section takes only the
+ * part on the card away; an older "hero" card, where it took the button too, stays as it was. */
+function locHero(c) { return !!c && (c.location_hero === true || (c.location_mode === "hero" && !(c.hidden || []).includes("location"))); }
+/* One rule for the part on the card, the button and the map button: with "hide" on they need a real reading. */
+function locShown(m) { return m.configured && (m.status === "ok" || !m.hide); }
 
 /* A number or null. Zero is a real value: it is never treated as "missing". */
 function locNum(value) {
@@ -101,10 +110,93 @@ function locEntityAuto(hass, c) {
   return rows[0].id;
 }
 
+/* What the Location entity field accepts: a device_tracker that can carry a position (the car, a phone, any GPS unit).
+ * Router and Bluetooth trackers only say home or away. A tracker that reports nothing yet is accepted. */
+function locTracker(hass, id) {
+  if (!/^device_tracker\.[a-z0-9_]+$/.test(String(id || ""))) return false;
+  const st = hass && hass.states && hass.states[id];
+  return !/^(router|bluetooth|bluetooth_le)$/.test(String((st && st.attributes && st.attributes.source_type) || ""));
+}
+
+/* A tracker of a phone that a person carries, not of a car: choosing one opens the "in the car" settings. OwnTracks and
+ * GPSLogger also run on units that stay in a car and have no sensor for it, so they are used as they are. */
+function locPhone(hass, id) { return /^(mobile_app|icloud|icloud3)$/.test(String((hass && hass.entities && hass.entities[id] && hass.entities[id].platform) || "")); }
+/* What the lists offer: every device that gives a position now, whatever it is (phone, tablet, GPS unit), and the car's own
+ * tracker also before it gives one. A device without a position is not offered. */
+function locOffered(hass, id) {
+  if (!locTracker(hass, id)) return false;
+  const platform = (hass.entities && hass.entities[id] && hass.entities[id].platform) || "", a = (hass.states && hass.states[id] && hass.states[id].attributes) || {};
+  return platform !== "deepal_companion" && (platform === "deepal" || !!locCoord(a.latitude, a.longitude));
+}
+/* What a phone's sensor can tell about being in a car, by the id the Companion app gives it. That id is the same in
+ * every language and survives renaming; the name and the entity id do not (Android translates them). The entity id is
+ * only used while the ids are not known. */
+const PHONE_CAR_KINDS = [["audio", /_iphone-audio-output$/, /audio_output/], ["auto", /_android_auto$/, /android_auto/],
+  ["bluetooth", /_bluetooth_connection$/, /bluetooth_connection/], ["wifi", /_(connectivity_b?ssid|wifi_b?connection|wifi_bssid)$/, /ssid|wi_?fi_connection/]];
+function phoneCarKind(id, uid) {
+  if (!/^(sensor|binary_sensor)\./.test(id)) return "";
+  const hit = PHONE_CAR_KINDS.find(([, byUid, byId]) => (uid ? byUid.test(uid) : byId.test(id)));
+  return hit ? hit[0] : "";
+}
+/* Values that never mean a car. */
+const PHONE_NOT_CAR = /^(built-in.*|.*(headphones|airpods).*|receiver|speaker|not connected|off|unavailable|unknown|none|<.*>|\d+)$/i;
+/* The usual "in the car" value: only CarPlay and Android Auto have one. */
+function phoneCarDefault(kind) { return kind === "audio" ? "CarPlay" : kind === "auto" ? "on" : ""; }
+function phoneSensors(hass, phone, uids) {
+  const reg = (hass && hass.entities) || {}, device = reg[phone] && reg[phone].device_id;
+  return Object.keys(reg).filter((id) => device && reg[id].device_id === device && !reg[id].disabled_by && phoneCarKind(id, uids && uids[id]));
+}
+/* Choosing a phone fills the rest: its CarPlay or Android Auto sensor. A sensor of this phone chosen before stays; a
+ * sensor that is switched off (no state) is never picked. An empty value gets the usual one again. */
+function phoneCarSetup(hass, phone, c, uids) {
+  const own = phoneSensors(hass, phone, uids).filter((id) => hass.states && hass.states[id]);
+  if (c && own.includes(c.phone_car_sensor)) {
+    const usual = c.phone_car_value ? "" : phoneCarDefault(phoneCarKind(c.phone_car_sensor, uids && uids[c.phone_car_sensor]));
+    return { phone_tracker: phone, ...(usual ? { phone_car_value: usual } : {}) };
+  }
+  const of = (kind) => own.find((id) => phoneCarKind(id, uids && uids[id]) === kind);
+  const sensor = of("audio") || of("auto") || "";
+  return { phone_tracker: phone, phone_car_sensor: sensor, phone_car_value: phoneCarDefault(sensor && phoneCarKind(sensor, uids && uids[sensor])) };
+}
+
+/* The phone in use for this car, or the one just chosen here; "" when another tracker is used here. */
+function phoneInUse(hass, c) {
+  const own = String((c && c.location_entity) || ""), phone = locPhone(hass, own);
+  return phone || !own || ((hass && hass.entities && hass.entities[own]) || {}).platform === "deepal" ? (c && c.phone_tracker) || (phone ? own : "") : "";
+}
+const PHONE_OFF = { phone_tracker: "", phone_car_sensor: "", phone_car_value: "" };
+/* Automatic uses the car and, while it gives no position, the phone chosen under it. Choosing the car's own tracker
+ * means only the car: it switches the phone off, for every profile. Another GPS unit is the choice of this profile only. */
+function phoneOff(hass, c, id) {
+  const car = !!id && ((hass && hass.entities && hass.entities[id]) || {}).platform === "deepal";
+  return car && c && (c.phone_tracker || c.phone_car_sensor || c.phone_car_value) ? { ...PHONE_OFF } : {};
+}
+
 /* The entity in use: the one the user chose, otherwise the discovered one. */
 function locEntity(hass, c) {
   const manual = String((c && c.location_entity) || "").trim();
-  return manual || locEntityAuto(hass, c);
+  const kept = locPhoneEntity(hass, c), phone = !!manual && locPhone(hass, manual);
+  /* The position kept from the phone already copies the car's own tracker, so it also replaces that one. Another tracker
+   * the user chose stays, but never the phone's own: it follows the person around, also while the setup is not complete. */
+  if (kept && (!manual || phone || (hass.entities[manual] || {}).platform === "deepal")) return kept;
+  return phone || !manual ? locEntityAuto(hass, c) : manual;
+}
+
+/* The tracker the integration keeps once the three phone settings are chosen; "" without them. With several cars the
+ * device says whose it is (its identifier holds the vehicle id); when that is not known only a single one is used. */
+function locPhoneEntity(hass, c) {
+  if (!phoneReady(c)) return "";
+  const found = Object.entries((hass && hass.entities) || {})
+    .filter(([id, entry]) => id.startsWith("device_tracker.") && entry && entry.platform === "deepal_companion" && !entry.disabled_by);
+  const vehicle = c.capability && c.capability.vehicle, ids = ([, entry]) => ((hass.devices && hass.devices[entry.device_id]) || {}).identifiers;
+  const own = vehicle && found.every(ids) ? found.filter((row) => ids(row).some((id) => id[0] === "deepal_companion" && id[1] === vehicle)) : found;
+  return own.length === 1 ? own[0][0] : "";
+}
+function phoneReady(c) { return !!(c && c.phone_car_sensor && c.phone_car_value && c.phone_tracker); }
+/* Why a phone gives no position yet: "setup" (a choice is missing), "wait" (no drive yet) or "" (no phone is used). */
+function phoneState(hass, c) {
+  if (phoneReady(c)) return !c.location_entity || locPhone(hass, c.location_entity) || locEntity(hass, c) === locPhoneEntity(hass, c) ? "wait" : "";
+  return phoneInUse(hass, c) ? "setup" : "";
 }
 
 /* Every zone of the home, with its coordinates, radius, name, icon and passive flag. */
@@ -172,10 +264,11 @@ function locZoneNamed(zones, value) {
 function locRead(hass, c, last) {
   const mode = locMode(c), hide = !!(c && c.location_hide === true);
   const model = { configured: !!(c && c.location_on), mode, hide, entity: "", status: "off", coord: null, zone: null, home: null, mapped: false,
-    accuracy: null, heading: null, updated: null, observed: null, accuracyUnit: "m", lastKnown: null };
+    accuracy: null, heading: null, updated: null, observed: null, accuracyUnit: "m", lastKnown: null, phone: "" };
   if (!model.configured) return model;
   const entity = locEntity(hass, c);
   model.entity = entity;
+  model.phone = phoneState(hass, c); // only shown while there is no position
   if (!entity) return { ...model, status: "none" };
   /* The home zone is read for every state: a tracker without a fix still gets a real map surface, and the
    * section never shows an empty box where the map should be. */
@@ -245,22 +338,26 @@ function locView(m, now) {
     return { text: T("Last known location"), icon: "pin", sub: T("Last reported location"), live: false, zone: false, tone: "" };
   }
   const text = m.status === "missing" ? T("Entity not found") : T("Location not available");
-  return { text, icon: "pin", sub: m.status === "none" ? T("Choose a location entity") : T("Waiting for vehicle GPS data"), live: false, zone: false, tone: "muted" };
+  return { text, icon: "pin", sub: locWhy(m), live: false, zone: false, tone: "muted" };
+}
+/* What to do, or wait for, while the car has no position. */
+function locWhy(m) {
+  if (m.phone === "setup") return T("Finish the phone choice in the settings");
+  if (m.phone === "wait") return T("Appears after the next drive");
+  return m.status === "none" ? T("Choose a location entity") : T("Waiting for vehicle GPS data");
 }
 
 /* A short key for the card's own render signature. Coordinates are hashed: the card never keeps them as text. */
 function locSig(hass, c) {
   if (!c || !c.location_on) return "-";
   const m = locRead(hass, c);
-  return [m.status, m.entity, m.zone ? m.zone.id : "", m.coord ? hash32(`${m.coord.lat},${m.coord.lon}`) : "", m.observed || m.updated || "", m.accuracy === null ? "" : m.accuracy, m.heading === null ? "" : m.heading].join("|");
+  return [m.status, m.phone, m.entity, m.zone ? m.zone.id : "", m.coord ? hash32(`${m.coord.lat},${m.coord.lon}`) : "", m.observed || m.updated || "", m.accuracy === null ? "" : m.accuracy, m.heading === null ? "" : m.heading].join("|");
 }
 
-/* The Quick Action is shown only in Popup mode, and only when it has something to say (or hiding is off). */
+/* The Quick Action follows its own switch in every display mode, and "hide" like everything else. */
 function locAction(hass, c) {
   if (!c || !c.location_on) return false;
-  if (locMode(c) === "trips") return true; // its window has the trips also for a car without a position
-  const m = locRead(hass, c);
-  return m.status === "ok" || c.location_hide !== true;
+  return locShown(locRead(hass, c));
 }
 
 /* The Popup Quick Action follows the same model as the map and the window. It never sends a command. */

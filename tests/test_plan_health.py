@@ -350,6 +350,22 @@ class Log(unittest.TestCase):
             self.assertEqual((len(asked), planned), (2, [40]))
         self.assertEqual({entry[:2] for entry in asked}, {("homeassistant", "update_entity")}, "nothing is ever sent to the car")
 
+    def test_open_pages_are_told_when_the_cars_list_is_back(self):
+        """After a command the list is hidden for a while; it can come back unchanged, and a page that waits must still hear it."""
+        log = self.log()
+        log._entities = {"switch": "switch.s05_charge_schedule"}
+        lists = [[PLACEHOLDER], None, None, [PLACEHOLDER], [PLACEHOLDER]]
+        told = []
+        for raw in lists:
+            SENT.clear()
+            with patch.object(plan_health, "find_source", lambda hass, entities, raw=raw: (log._watched or coordinator(raw), "car")):
+                if log._watched is not None:
+                    log._watched.data = coordinator(raw).data
+                log.watch()
+            told.append(len(SENT))
+        self.assertEqual(told, [0, 0, 0, 1, 0])
+        self.assertEqual(list(log.rows), [], "nothing changed, so nothing is written to the log")
+
     def test_a_failed_reading_leaves_the_view_as_it_is(self):
         async def call(*_args, **_kwargs):
             raise RuntimeError("offline")

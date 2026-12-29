@@ -10,7 +10,7 @@ registerCardComponent({id:"charge-cost",
   update(card){try{card._chargeCostPart().update();}catch(error){console.error('Deepal Companion charge cost',error);}},
   destroy:card=>card._chargeCost?.destroy()});
 CompanionChargeCost.prototype.destroy=function(){
-  const state=this.state;if(state){state.dead=true;clearTimeout(state.timer);clearTimeout(state.leaveTimer);}
+  const state=this.state;if(state){state.dead=true;clearTimeout(state.timer);}
   const chip=this.d.el()?.charge?.querySelector('[data-cg-cost]');if(chip)chip.innerHTML='';
   this.state=null;this.seen=0;
   this.d.el()?.card?.querySelector('.charge-cost-live')?.remove();
@@ -75,10 +75,9 @@ CompanionChargeCost.prototype.chip=function(info){
       state.editing=!state.editing;state.choice='';this.paint(state,this.demo());
     });
   }
-  if(!info){slot.innerHTML='';return;}
+  if(!info){UI.patch(slot,'');return;}
   const tag=info.admin?'button':'span',attrs=info.admin?' type="button" data-cc-chip aria-label="'+esc(T('Change'))+'" title="'+esc(T('Change'))+'"':'';
-  slot.setAttribute('aria-live','polite');
-  slot.innerHTML='<'+tag+' class="cg-chip"'+attrs+'>'+ico('plug')+'<b data-cc-chip-amount>'+esc(info.amount)+'</b>'+(info.name?'<small>'+esc(info.name)+'</small>':'')+(info.admin?ico('mdi:pencil-outline'):'')+'</'+tag+'>';
+  UI.patch(slot,'<'+tag+' class="cg-chip"'+attrs+'>'+ico('plug')+'<b data-cc-chip-amount>'+esc(info.amount)+'</b>'+(info.name?'<small>'+esc(info.name)+'</small>':'')+(info.admin?ico('mdi:pencil-outline'):'')+'</'+tag+'>');
 };
 CompanionChargeCost.prototype.paint=function(state,demo){
   const card=this.d.el()?.card;if(!card||state.dead)return;
@@ -110,12 +109,11 @@ CompanionChargeCost.prototype.paint=function(state,demo){
   const showPicker=admin&&(!slot||!assigned||state.editing);
   if(!showStrip){
     if(node&&!node.classList.contains('leaving')){
-      node.classList.add('leaving');clearTimeout(state.leaveTimer);
-      state.leaveTimer=setTimeout(()=>{if(node.classList.contains('leaving'))node.remove();},320);
+      node.classList.add('leaving');UI.glide(node);
     }
     return;
   }
-  if(node?.classList.contains('leaving')){node.classList.remove('leaving');clearTimeout(state.leaveTimer);}
+  if(node?.classList.contains('leaving')){node.classList.remove('leaving');UI.glideStop(node);}
   const profiles=demo?CC_DEMO_PROFILES:(state.profiles||state.locations);
   const options=profiles.map(item=>({id:item.id,label:(item.name||item.id)+(item.free?' · '+T('Free'):item.price!=null?' · '+price(item.price)+' '+sign+'/kWh':'')}));
   const currentId=assigned&&profile.id!=='manual'?profile.id:'';
@@ -139,7 +137,7 @@ CompanionChargeCost.prototype.paint=function(state,demo){
     else if(node.parentNode!==card)(card.querySelector(':scope > .foot'))?card.querySelector(':scope > .foot').before(node):card.append(node);
     node.style.order=String(Math.max(0,this.d.config().order.indexOf('charge')));
   }
-  if(node.dataset.structure!==structure){
+  if(node.dataset.structure!==structure){const redraw=()=>{
     node.dataset.structure=structure;
     const keep=state.choice||'';
     node.classList.toggle('pick',showPicker);
@@ -154,7 +152,7 @@ CompanionChargeCost.prototype.paint=function(state,demo){
       const select=node.querySelector('select');select.value=keep&&[...select.options].some(item=>item.value===keep)?keep:currentId;state.choice=select.value;
       this.syncSave(node);window.__DEEPAL_COMPANION_UI?.enhanceChoices(node,this.d.hass());
     }
-  }
+  };if(node.dataset.structure)UI.glide(node,redraw);else redraw();}
   /* text-only updates keep focus and avoid redrawing the block */
   const amountNode=node.querySelector('[data-cc-amount]'),subNode=node.querySelector('[data-cc-sub]');
   if(amountNode.textContent!==amount)amountNode.textContent=amount;

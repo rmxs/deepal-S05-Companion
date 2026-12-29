@@ -90,14 +90,14 @@ The Energy window has **Week**, **Month** and **Custom** for its History and Cos
 
 Companion works out the trips of the car from the readings it already saves. Nothing about a trip is stored, no request goes to the car, and it works for cars with and without a position.
 
-- A stop of up to 5 minutes is part of the trip, and up to 20 minutes while the car stays switched on. The stop counts from the last metres driven, also when the car repeats the same kilometres while it stands. A charge or a detected refuelling ends the trip.
+- A stop of up to 10 minutes is part of the trip, and up to 20 minutes while the car stays switched on. The stop counts from the last metres driven, also when the car repeats the same kilometres while it stands. A charge or a detected refuelling ends the trip.
 - Moves under 0.5 km are not listed. A trip belongs to the day it started on, in the Home Assistant time zone.
 - The distance is the car's own odometer. An odometer that runs backwards or jumps is not counted as distance.
 - A figure the car did not report stays empty; it is never shown as 0. A trip with a stretch nobody recorded is marked.
 - After an entity is renamed, older trips stay: see [Renamed sensors](#renamed-sensors). Trips found only by the odometer's values have no battery or fuel figures, and they start at their first metres.
-- The average use is given only when it means something: electricity from 5 battery points and 5 km with no petrol burnt, petrol from 2 L and 10 km with fewer than 5 battery points used. It comes from the battery level and the battery capacity setting, so it is an estimate.
+- The average use is given only when it means something: electricity from 5 battery points and 5 km, petrol from 2 L and 10 km, each divided by all kilometres of the trip. A trip that used both has both figures. While the petrol of a plug-in hybrid is unknown there is no average. It comes from the battery level and the battery capacity setting, so it is an estimate.
 
-**Trip lines on the map** are separate and off. An administrator turns them on for each car, and only a car whose own integration reports a position has the switch. A phone or a person is never read. While it is on, the positions of a drive are saved, thinned, for 90 days; a parked car saves nothing. Off stops saving and keeps what exists. The data update rate does not apply to them.
+**Trip lines on the map** are separate and off. An administrator turns them on for each car, and only a car whose own integration reports a position has the switch. A phone or a person is never read. While it is on, the positions of a drive are saved, thinned, for 90 days; a parked car saves nothing. Each position is saved with its source, the car or the phone in it. Off stops saving and keeps what exists. The data update rate does not apply to them.
 
 ### Renamed sensors
 
@@ -165,7 +165,7 @@ All times are epoch seconds, distances kilometres, speeds km/h, fuel litres, bat
 | `trips_positions_set` | `on` (administrator) | the same |
 | `trips_positions_delete` | — (administrator) | the same, with `deleted` |
 
-A trip has `id`, `start`, `start_exact`, `end` and `end_exact` (`null` while `running`), `running`, `gap`, `km`, `duration` (seconds), `avg_speed_kmh`, `battery_start`, `battery_end`, `battery_used` (negative when the level rose), `fuel_used`, `kwh_per_100km`, `l_per_100km` and `has_line`. With `start_exact` or `end_exact` false the time is the first or last reading that shows the trip, and `duration` is `null`. The rules and limits are at the top of `trips.py`.
+A trip has `id`, `start`, `start_exact`, `end` and `end_exact` (`null` while `running`), `running`, `gap`, `km`, `duration` (seconds), `avg_speed_kmh`, `battery_start`, `battery_end`, `battery_used` (negative when the level rose), `fuel_used`, `kwh_per_100km`, `l_per_100km`, `has_line` and `line_from` (whose positions the line holds: `car`, `phone` or `both`; `null` without a line, and for a line with positions saved before this was kept). With `start_exact` or `end_exact` false the time is the first or last reading that shows the trip, and `duration` is `null`. The rules and limits are at the top of `trips.py`.
 
 ### Departure operations
 

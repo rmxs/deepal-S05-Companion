@@ -107,7 +107,7 @@ module.exports=async page=>{
   /* the Energy tile rolls through Charging now, time left and the target */
   const rolls=await preview.locator('.rl3 b').allTextContents();
   assert.equal(rolls.length,4,'Three lines plus a repeat of the first for a seamless loop, got '+JSON.stringify(rolls));
-  assert.equal(rolls[0],'Charging now');assert.match(rolls[1],/left/);assert(expected.some(t=>rolls[2]==='80% at ~'+t),'The tile target line uses the same HA-formatted estimate, got: '+rolls[2]);assert.equal(rolls[3],rolls[0]);
+  assert.equal(rolls[0],'Charging now');assert.match(rolls[1],/^80% in 0h (29|30|31)m$/,'The time left runs to the target, like the clock time beside it');assert.match(text,/Until 80%/,'and the charge block names the level its time runs to');assert(expected.some(t=>rolls[2]==='80% at ~'+t),'The tile target line uses the same HA-formatted estimate, got: '+rolls[2]);assert.equal(rolls[3],rolls[0]);
   assert.equal(await preview.locator('.rl3').evaluate(e=>getComputedStyle(e).animationName),'ds-roll4');
 
   /* not charging: the goal stays, without an estimate */
@@ -122,7 +122,7 @@ module.exports=async page=>{
   /* off is not shown; a legacy stored value (45, 77, 97) is shown because the backend still enforces it */
   await setMode('ac');
   await setTarget(0);text=await chargeText();
-  assert.doesNotMatch(text,/Target/,'Target 0 must not show a chip');
+  assert.doesNotMatch(text,/Target/,'Target 0 must not show a chip');assert.match(text,/1h 20m/);assert.match(text,/Remaining/,'without a target the time runs to full');
   assert.equal(await ringTicks(),0,'Target 0 must not show a ring tick');
   await preview.evaluate(card=>{card._c={...card._c,charge_target:45};card._force();});
   await new Promise(r=>setTimeout(r,80));text=await chargeText();

@@ -12,7 +12,10 @@ function contrastScan() {
   const lum = c => { const v = c.slice(0, 3).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
   const ratio = (x, y) => (Math.max(lum(x), lum(y)) + .05) / (Math.min(lum(x), lum(y)) + .05);
   const up = e => e.assignedSlot || e.parentElement || e.getRootNode().host || null;
-  const behind = n => { let e = n; const layers = []; let alpha = 1; while (e) { const s = getComputedStyle(e); let bg = parse(s.backgroundColor); if (!bg[3] && s.backgroundImage.includes('gradient')) bg = parse((s.backgroundImage.match(/(rgba?\([^)]+\)|color\(srgb [^)]+\))/) || [''])[0]); if (bg[3]) layers.push(bg); alpha *= Number(s.opacity); e = up(e); } let back = getComputedStyle(document.body).getPropertyValue('--card-background-color').trim() === '#ffffff' ? [255, 255, 255, 1] : [28, 28, 28, 1]; for (const layer of layers.reverse()) back = over(layer, back); return { back, alpha }; };
+  /* The chosen button of a choice bar (.hp) has no background of its own: the sliding highlight (.vpill) beside it carries the
+     colour. It counts only when it really lies under the middle of the button. */
+  const pillUnder = e => { if (!e.matches('.hp > button:is(.on,[aria-pressed=true],[aria-selected=true])')) return null; const pill = e.parentElement.querySelector(':scope > .vpill'); if (!pill) return null; const a = e.getBoundingClientRect(), b = pill.getBoundingClientRect(), x = a.x + a.width / 2, y = a.y + a.height / 2; if (x < b.left || x > b.right || y < b.top || y > b.bottom) return null; const bg = parse(getComputedStyle(pill).backgroundColor); return bg[3] ? bg : null; };
+  const behind = n => { let e = n; const layers = []; let alpha = 1; while (e) { const s = getComputedStyle(e); let bg = parse(s.backgroundColor); if (!bg[3] && s.backgroundImage.includes('gradient')) bg = parse((s.backgroundImage.match(/(rgba?\([^)]+\)|color\(srgb [^)]+\))/) || [''])[0]); if (bg[3]) layers.push(bg); const pill = pillUnder(e); if (pill) layers.push(pill); alpha *= Number(s.opacity); e = up(e); } let back = getComputedStyle(document.body).getPropertyValue('--card-background-color').trim() === '#ffffff' ? [255, 255, 255, 1] : [28, 28, 28, 1]; for (const layer of layers.reverse()) back = over(layer, back); return { back, alpha }; };
   const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot;
   const bad = [];
   const name = n => n.tagName.toLowerCase() + (typeof n.className === 'string' && n.className ? '.' + n.className.trim().split(/\s+/).slice(0, 3).join('.') : '') + (n.parentElement && typeof n.parentElement.className === 'string' ? ' < ' + n.parentElement.tagName.toLowerCase() + '.' + n.parentElement.className.trim().split(/\s+/).slice(0, 2).join('.') : '');
@@ -419,7 +422,9 @@ module.exports = async page => {
       window.pageMocks.sessions_page = d => { const out = window.__keepPages(d); out.rows = out.rows.concat({ s: Date.now() - 3 * 86400000, dc: false, kwh: 7, pricing: { energy: 7.1, cost: null, free: false, source: 'charger' }, assignment: {} }, { s: Date.now() - 4 * 86400000, dc: true, kwh: 9, pricing: { energy: 9.1, cost: 4.5, free: false, source: 'charger' }, assignment: {} }); return out; };`);
     await ev(`window.pageMocks.maintenance_get = d => { const out = window.__keepMaint(d), base = out.items[0]; out.config = { ...out.config, notify: { ...out.config.notify, days: [30], km: [1000] } }; out.items = [base, ...['due_soon', 'overdue', 'setup_required'].map(status => ({ ...base, id: status, name: status, status }))]; return out; };`);
     const found = new Set();
-    const note = async where => { await settled(page, 350); for (const row of await scan()) found.add(where + ' | ' + row); };
+    /* a window fades in while it opens (data-moving, UI.drawer): its colours are read when it has arrived, however slow the computer is */
+    const arrived = () => page.waitForFunction(() => { const moving = root => [...root.querySelectorAll('*')].some(n => n.hasAttribute('data-moving') || (n.shadowRoot && moving(n.shadowRoot))); return !moving(document); }, null, { timeout: 8000 });
+    const note = async where => { await settled(page, 350); await arrived(); for (const row of await scan()) found.add(where + ' | ' + row); };
     const canon = `${q('.cc-sheet .canon')}.shadowRoot`;
     try {
       await size(390);

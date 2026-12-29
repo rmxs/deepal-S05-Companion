@@ -22,6 +22,14 @@ module.exports = async page => {
   await cc.studio(page);
   assert.equal(await panel.locator('[data-studio="name"]').inputValue(), 'Everyday', 'The saved name reloads in the studio');
 
+  /* One choice reaches the preview up to three times (at once, with the answer, after the save): it is built once. The next choice shows too. */
+  const builds = await panel.evaluate(async root => {
+    const card = root.preview, build = card._build, was = root.config.button_layout || 'split', out = []; let n = 0;
+    card._build = function (...a) { n++; return build.apply(this, a); };
+    for (const value of [was === 'grid' ? 'split' : 'grid', was]) { n = 0; root.settings._emit({ button_layout: value }); await new Promise(r => setTimeout(r, 50)); while (root.pending) await new Promise(r => setTimeout(r, 20)); await new Promise(r => setTimeout(r, 100)); out.push([n, card._c.button_layout === value]); }
+    delete card._build; return out;
+  });
+  assert.deepEqual(builds, [[1, true], [1, true]], 'Each choice builds the preview once');
   const stylesheet = await panel.evaluate(root => { window.savedPanelStylesheet = root.shadowRoot.querySelector('link'); return !!window.savedPanelStylesheet; });
   assert(stylesheet);
   const baseline = await panel.evaluate(root => JSON.parse(JSON.stringify(root.preview._c)));

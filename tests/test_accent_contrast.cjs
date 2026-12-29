@@ -35,19 +35,23 @@ assert.ok(css.includes("background:var(--cp-sw-knob-on,var(--cp-ink))"), "the on
 const builder = fs.readFileSync("scripts/build-tokens.cjs", "utf8");
 assert.ok(builder.includes("--cp-sw-knob:var(--primary-text-color,#fff);--cp-sw-knob-on:var(--cp-ink);"), "the knob tokens come from the shared builder");
 assert.ok(builder.includes("var(--cp-track-mix,49%)"), "the track uses the measured 49% mix");
-// The Control Center draws its own switch (.ccsw); the Alert Center uses the same markup. It must use the same two tokens.
+// The Control Center (and its Alert Center) uses the shared switch in its own 44 px box (.ccsw): it takes the shared rules and keeps no copy.
 const cc = fs.readFileSync("custom_components/deepal_companion/frontend/companion-control-center.js", "utf8");
-const ccOff = cc.match(/\.ccsw \.sw::after\{[^}]*\}/), ccOn = cc.match(/\.ccsw input:checked\+\.sw::after\{[^}]*\}/);
-assert.ok(ccOff && ccOff[0].includes("background:var(--cp-sw-knob,"), "the Control Center off knob uses the adaptive token");
-assert.ok(ccOn && ccOn[0].includes("background:var(--cp-sw-knob-on,"), "the Control Center on knob uses the accent ink");
-assert.ok(!/\.ccsw [^}]*background:#fff/.test(cc), "no Control Center knob keeps a fixed white");
+assert.ok(css.includes(".ccsw input:checked+.sw,"), "the shared switch covers the Control Center's markup");
+assert.ok(cc.includes("this.UI?.sharedCss"), "the Control Center loads the shared rules");
+assert.ok(!/\.ccsw [^{}]*\.sw(::after)?\{/.test(cc), "the Control Center keeps no switch look of its own");
+// The sliding highlight: the bars that ui-tools.js serves are the bars that companion-shared.css colours.
+const bars = fs.readFileSync("source/ui/ui-tools.js", "utf8").match(/BARS: "([^"]+)"/)[1].split(",").sort();
+const styled = [...css.matchAll(/:is\(([^)]*)\)>button:is\([^)]*\)[,{]/g)].flatMap((m) => m[1].split(","));
+assert.deepStrictEqual([...new Set(styled)].sort(), bars, "UI.BARS and companion-shared.css name the same choice bars");
 const MIX = .49, SW_LIGHT_TEXT = [33, 33, 33], SW_DARK_TEXT = [225, 225, 225], SW_LIGHT_CARD = [255, 255, 255], SW_DARK_CARD = [28, 28, 30];
 const mixed = (fg, bg) => fg.map((v, i) => Math.round(v * MIX + bg[i] * (1 - MIX)));
 const cardSource = fs.readFileSync("source/card.js", "utf8"), switchTones = new Function(cardSource.match(/\/\*accents:begin\*\/([\s\S]*?)\/\*accents:end\*\//)[1] + cardSource.match(/const switchTones = [\s\S]*?\n\};/)[0] + "return switchTones;")();
 const tonesOf = (id, dark, own) => { const set = {}; switchTones({style: {setProperty: (k, v) => { if (v) set[k] = v; else delete set[k]; }}}, id, dark, own); return set; };
 assert.deepStrictEqual(tonesOf("green", true), {}, "dark themes keep the shared switch tokens");
 assert.strictEqual(tonesOf("green", false, true)["--cp-sw-on"], "var(--ds-ok-sw,rgb(" + onLight.ok.join(",") + "))", "the panel follows a green the user chose");
-for (const file of ["source/companion-shared.css", "source/ui/design-kit.js", "custom_components/deepal_companion/frontend/companion-control-center.js"]) assert.ok(fs.readFileSync(file, "utf8").includes("var(--cp-sw-on,"), file + ": the on track uses the shared switch token");
+for (const file of ["source/companion-shared.css"]) assert.ok(fs.readFileSync(file, "utf8").includes("var(--cp-sw-on,"), file + ": the on track uses the shared switch token");
+assert.ok(!/\.dk-sw(::after)?\{/.test(fs.readFileSync("source/ui/design-kit.js", "utf8")), "design-kit.js draws no switch of its own: .dk-sw is in companion-shared.css");
 const WHITE = [255, 255, 255], lightOn = (a) => { const set = tonesOf(a.id, false); assert.strictEqual(set["--cp-sw-knob"], "#fff"); assert.strictEqual(set["--cp-sw-knob-on"], "#fff"); return set["--cp-sw-on"].match(/\d+/g).map(Number); };
 const switchProblems = [], off = {};
 for (const [theme, text, card] of [["light", SW_LIGHT_TEXT, SW_LIGHT_CARD], ["dark", SW_DARK_TEXT, SW_DARK_CARD]]) {

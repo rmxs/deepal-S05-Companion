@@ -93,37 +93,66 @@ const UI = {
     }
     return { goal, reached, eta };
   },
+  /* When this charge ends, the one answer for every place that shows it: at the charging target while one under 100 % is still
+     ahead, else at 100 %. pct: the level it ends at; minutes: how long still (null when the car does not say); eta: the moment. */
+  chargeEnd(battery, charging, remaining, target, now = Date.now()) {
+    const tg = UI.chargeTarget(battery, charging, remaining, target, now), m = /^(\d+):(\d{1,2})/.exec(String(UI.leftHm(remaining) || ""));
+    if (tg && tg.goal < 100 && tg.eta) return { pct: tg.goal, minutes: Math.max(1, Math.round((tg.eta - now) / 60000)), eta: tg.eta };
+    const minutes = m ? Number(m[1]) * 60 + Number(m[2]) : 0, level = battery === null || battery === undefined || battery === "" ? NaN : Number(battery);
+    return { pct: 100, minutes: minutes > 0 ? minutes : null, eta: charging && minutes > 0 && level < 100 ? new Date(now + minutes * 60000) : null };
+  },
   /* "#rrggbb" → "r,g,b" (or the default d) */
   hex2rgb(h, d) { const m = /^#?([0-9a-f]{6})$/i.exec(String(h || "").trim()); return m ? [0, 2, 4].map((i) => parseInt(m[1].substr(i, 2), 16)).join(",") : d; },
 
-  /* Sliding "pill" behind the active button (tabs, .seg choices). The container gets the class .hp.
-     prev = {x,w} from the previous render (the settings are rebuilt entirely) → the pill starts from there and slides. */
+  /* The choice bars and the one sliding highlight (.vpill) behind the chosen button; its look is in companion-shared.css, which
+     names the same bars. A page calls UI.slide(root) once; a bar needs no call of its own. */
+  BARS: ".seg,.tabs,.dk-seg,.studio-switch,.health-seg,.cc-tabs,.en-cost-tabs",
+  bars(node) { const list = [...node.querySelectorAll(UI.BARS)]; if (node.matches?.(UI.BARS)) list.unshift(node); return list; },
+  /* Watches one style root: new bars, a changed choice and a bar that is drawn again (it slides from where the removed one was).
+     Runs before the next paint. Attributes are watched only inside the bars. */
+  slide(root) {
+    if (!root || root._slide || typeof MutationObserver !== "function") return;
+    const see = (bar) => { mo.observe(bar, { subtree: true, attributes: true, attributeFilter: ["class", "aria-pressed", "aria-selected"] }); UI.pill(bar); };
+    const mo = root._slide = new MutationObserver((records) => {
+      const bars = new Set(), added = new Set(), gone = new Map();
+      for (const r of records) {
+        if (r.type === "attributes") { const bar = r.target.closest(UI.BARS); if (bar) bars.add(bar); continue; }
+        if (r.target.matches?.(UI.BARS)) bars.add(r.target);
+        for (const n of r.removedNodes) if (n.nodeType === 1) for (const bar of UI.bars(n)) if (bar._pos) gone.set(UI.pillKey(bar), bar._pos);
+        for (const n of r.addedNodes) if (n.nodeType === 1) for (const bar of UI.bars(n)) added.add(bar);
+      }
+      for (const bar of bars) if (bar.isConnected) UI.pill(bar);
+      for (const bar of added) if (bar.isConnected) { UI.pill(bar, gone.get(UI.pillKey(bar))); see(bar); }
+    });
+    mo.observe(root, { childList: true, subtree: true });
+    UI.bars(root).forEach(see);
+  },
+  /* Lays the highlight under the chosen button. prev = the place in the previous drawing: it starts there and slides. now = no slide. */
   pill(box, prev, now) {
-    /* if the container or button size changes (appearance, translation, font) we measure again without animation */
-    if (!box._ro && typeof ResizeObserver === "function") box._ro = new ResizeObserver(() => { const a = box.querySelector(":scope > button.on"); if (!box._pg || !a || box._pg !== `${a.offsetLeft}/${a.offsetWidth}`) UI.pill(box, null, true); });
-    if (box._ro) { box._ro.observe(box); box.querySelectorAll(":scope > button").forEach((b) => box._ro.observe(b)); }
-    const ab = box.querySelector(":scope > button.on");
-    if (!ab || !ab.offsetWidth) { box._pg = ""; return; }
-    box.classList.add("hp");
+    /* if the size of the bar or a button changes (appearance, translation, font) we measure again without animation */
+    if (!box._ro && typeof ResizeObserver === "function") { box._ro = new ResizeObserver(() => UI.pill(box, null, true)); box._rs = new WeakSet(); }
+    if (box._ro) for (const el of [box, ...box.querySelectorAll(":scope > button")]) if (!box._rs.has(el)) { box._rs.add(el); box._ro.observe(el); }
+    const on = box.querySelectorAll(":scope > button:is(.on,[aria-pressed=true],[aria-selected=true])"), ab = on[0];
     let p = box.querySelector(":scope > .vpill");
-    const fresh = !p;
-    if (fresh) { p = document.createElement("i"); p.className = "vpill"; box.appendChild(p); }
-    const set = (x, w) => { p.style.width = `${w}px`; p.style.transform = `translateX(${x}px)`; };
-    if (fresh || now) {
-      p.style.transition = "none";
-      set(fresh && prev ? prev.x : ab.offsetLeft, fresh && prev ? prev.w : ab.offsetWidth);
+    if (on.length !== 1) { p?.remove(); if (box.classList.contains("hp")) box.classList.remove("hp"); box._pg = ""; box._pos = null; return; }
+    if (!box.classList.contains("hp")) box.classList.add("hp"); /* before anything is measured: it makes the bar the frame of the places below, and the button never shows its own fill */
+    if (!ab.offsetWidth) { box._pg = ""; return; }
+    const at = { x: ab.offsetLeft, y: ab.offsetTop, w: ab.offsetWidth, h: ab.offsetHeight }, key = `${at.x}/${at.y}/${at.w}/${at.h}`, fresh = !p;
+    if (!fresh && box._pg === key) return;
+    if (fresh) { p = document.createElement("i"); p.className = "vpill"; p.setAttribute("aria-hidden", "true"); box.appendChild(p); }
+    const set = (g) => { p.style.width = `${g.w}px`; p.style.height = `${g.h}px`; p.style.transform = `translate(${g.x}px, ${g.y}px)`; };
+    if (fresh || now || !box._pg) {
+      p.style.transition = "none"; p.style.borderRadius = getComputedStyle(ab).borderRadius;
+      set((fresh && !now && (prev || box._pos)) || at);
       void p.offsetWidth; p.style.transition = "";
     }
-    set(ab.offsetLeft, ab.offsetWidth); box._pg = `${ab.offsetLeft}/${ab.offsetWidth}`;
+    set(at); box._pg = key; box._pos = at;
   },
-  pillKey(box) { return box.classList.contains("tabs") ? "tabs" : (d => d.sset?.split("|")[0] || d.k || "")((box.querySelector(":scope > button") || {}).dataset || {}); },
-  /* before a root is rebuilt: the pills' positions; after render: pillApply */
-  pillSnap(root) {
-    const m = new Map();
-    root.querySelectorAll(".seg.hp,.tabs.hp").forEach((b) => { const a = b.querySelector(":scope > button.on"), k = UI.pillKey(b); if (a && k) m.set(k, { x: a.offsetLeft, w: a.offsetWidth }); });
-    return m;
-  },
-  pillApply(root, snap) { root.querySelectorAll(".seg,.tabs").forEach((b) => UI.pill(b, snap && snap.get(UI.pillKey(b)))); },
+  /* the same bar in two drawings: its classes, its name and the data of its first button */
+  pillKey(box) { return [...box.classList].filter((c) => c !== "hp").concat(box.getAttribute("aria-label") || "", Object.values(box.querySelector(":scope > button")?.dataset || {})).join("|"); },
+  /* before a root is rebuilt: the places of the highlights; after render: pillApply */
+  pillSnap(root) { return new Map(UI.bars(root).filter((b) => b._pos).map((b) => [UI.pillKey(b), b._pos])); },
+  pillApply(root, snap) { UI.bars(root).forEach((b) => UI.pill(b, snap && snap.get(UI.pillKey(b)))); },
   /* a spring set by damping ratio (z) and response time in seconds (r): it always continues from the current
      position and speed, so an animation can be interrupted or taken over by a finger at any moment */
   spring(paint, alive) {
@@ -267,6 +296,48 @@ const UI = {
     for (let n = node; n; n = n.parentElement || n.getRootNode?.().host) if (n.scrollTop) boxes.push([n, n.scrollTop]);
     return () => { for (const [n, top] of boxes) if (n.scrollTop !== top) n.scrollTop = top; };
   },
+  /* Live values, the one way for the whole card: writes markup into a box that is already on screen and touches only what differs.
+     It compares with what the box really holds, never with a remembered text, so a value cannot stay old. What did not change
+     stays the same element: a press, the focus and a running animation survive a new reading. data-own marks an element
+     whose content belongs to another part of the card. */
+  patch(box, html) {
+    const tpl = document.createElement("template"); tpl.innerHTML = html;
+    const kids = (o, n) => {
+      const was = [...o.childNodes], now = [...n.childNodes];
+      now.forEach((x, i) => { const w = was[i]; if (!w) o.append(x); else if (w.nodeName !== x.nodeName) w.replaceWith(x); else node(w, x); });
+      was.slice(now.length).forEach((x) => x.remove());
+    };
+    const node = (o, n) => {
+      if (o.nodeType !== 1) { if (o.data !== n.data) o.data = n.data; return; }
+      for (const a of [...o.attributes]) if (!n.hasAttribute(a.name)) o.removeAttribute(a.name);
+      for (const a of n.attributes) if (o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value);
+      if (!n.hasAttribute("data-own")) kids(o, n);
+    };
+    kids(box, tpl.content);
+  },
+  /* A part that changes its height, or leaves, moves smoothly, so what is under it never jumps. change() makes the change; without it
+     the part closes together with the gap above it and is then removed. A new call, or UI.glideStop, ends the one that runs. */
+  glide(node, change) {
+    UI.glideStop(node);
+    const calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches, from = node.offsetHeight, st = getComputedStyle(node);
+    const first = { height: from + "px", marginTop: st.marginTop, paddingTop: st.paddingTop, paddingBottom: st.paddingBottom, borderTopWidth: st.borderTopWidth, borderBottomWidth: st.borderBottomWidth, opacity: 1 };
+    if (change) change();
+    const to = change ? node.offsetHeight : 0;
+    if (calm || !from || from === to || typeof node.animate !== "function") { if (!change) node.remove(); return; }
+    const gap = parseFloat(getComputedStyle(node.parentElement).rowGap) || 0, fixed = { boxSizing: "border-box", minHeight: 0, overflow: "hidden" };
+    const frames = change ? [{ ...fixed, height: from + "px" }, { ...fixed, height: to + "px" }]
+      : [{ ...fixed, ...first }, { ...fixed, height: 0, marginTop: -gap + "px", paddingTop: 0, paddingBottom: 0, borderTopWidth: 0, borderBottomWidth: 0, opacity: 0 }];
+    const run = node._glide = node.animate(frames, { duration: 280, easing: "cubic-bezier(.4,0,.2,1)", fill: change ? "none" : "forwards" });
+    run.onfinish = () => { if (node._glide !== run) return; node._glide = null; if (!change) node.remove(); };
+  },
+  /* While a box is written again it is empty for a moment. Safari may lay the page out right then: the page gets shorter, and a reader who
+     stands at its bottom is thrown up. The box keeps its height until the returned function is called. */
+  holdHeight(node) {
+    const h = node.isConnected ? node.getBoundingClientRect().height : 0; if (!h) return () => {};
+    node._holds = (node._holds || 0) + 1; node.style.minHeight = Math.ceil(h) + "px";
+    let done = false; return () => { if (done) return; done = true; if (!--node._holds) node.style.minHeight = ""; };
+  },
+  glideStop(node) { const run = node && node._glide; if (run) { node._glide = null; run.cancel(); } },
   /* while a window is open, dragging does not "pass through" to the HA page behind it: only what scrolls inside the window scrolls, and at its ends it does not pass further */
   noChain(sheet) {
     let y0 = 0, x0 = 0, axis = null;
@@ -374,14 +445,16 @@ const UI = {
 };
 
 /* The look of the shared popup lifecycle (UI.drawer): one backdrop, one movement, one drag handle, one question dialog.
-   Used by the card's own styles, by the Control Center's and, through UI.modal, inside each native dialog. */
+   Used by the card's own styles, by the Control Center's and, through UI.modal, inside each native dialog.
+   Every window starts beside an open Home Assistant sidebar: --ha-sidebar-width (--mdc-drawer-width before 2026.6) is its
+   width, and it is unset where the sidebar lies over the page (phone). */
 const POPUP_CSS = `
 .sheet,.cc-veil{background:color-mix(in srgb,var(--cp-scrim) calc(var(--scrim,1) * 100%),transparent);backdrop-filter:blur(calc(var(--scrim,1) * 12px));-webkit-backdrop-filter:blur(calc(var(--scrim,1) * 12px));overscroll-behavior:contain}
 .cc-veil[data-moving]>.cc-sheet,dialog.cp-modal[data-moving]{transform:translate3d(0,var(--dy,0px),0);will-change:transform}
-dialog.cp-modal{opacity:var(--scrim,1)}
+dialog.cp-modal{opacity:var(--scrim,1);inset-inline-start:var(--ha-sidebar-width,var(--mdc-drawer-width,0px))}
 dialog.cp-modal::backdrop{background:color-mix(in srgb,var(--cp-scrim,rgba(0,0,0,.6)) calc(var(--scrim,1) * 100%),transparent);backdrop-filter:blur(calc(var(--scrim,1) * 12px));-webkit-backdrop-filter:blur(calc(var(--scrim,1) * 12px))}
 @media (min-width:701px){.cc-veil>.cc-sheet{opacity:var(--scrim,1)}}
-.sheet[data-kb],.cc-veil[data-kb]{inset:auto;top:var(--kb-top,0px);left:0;right:0;height:var(--kb-h,100%)}
+.sheet[data-kb],.cc-veil[data-kb]{inset:auto;top:var(--kb-top,0px);inset-inline:var(--ha-sidebar-width,var(--mdc-drawer-width,0px)) 0;height:var(--kb-h,100%)}
 .sheet[data-kb]>.box,.cc-veil[data-kb]>.cc-sheet{max-height:100%;min-height:0}
 .cc-veil[data-kb]>.cc-sheet[data-size=full]{height:100%}
 dialog.cp-modal[data-kb]{max-height:calc(var(--kb-h,100dvh) - 24px);margin-block:calc(var(--kb-top,0px) + 12px) auto}
@@ -407,7 +480,6 @@ const CONTROLS_CSS = `
 .mt .tabs,.enpanel .en-cost-tabs{display:flex;gap:4px;box-sizing:border-box;padding:3px;border:1px solid var(--cp-off-line,var(--divider-color));border-radius:var(--cp-ctl-r,12px);background:var(--cp-off-bg)}
 :is(.mt .tabs,.enpanel .en-cost-tabs)>button{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:1 1 0;min-width:0;min-height:38px;padding:4px 12px;border:0;border-radius:calc(var(--cp-ctl-r,12px) - 3px);background:transparent;color:var(--ds-fg2,var(--secondary-text-color));font:inherit;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 :is(.mt .tabs,.enpanel .en-cost-tabs)>button{position:relative}:is(.mt .tabs,.enpanel .en-cost-tabs)>button::before{content:"";position:absolute;inset:-3px -2px}
-:is(.mt .tabs,.enpanel .en-cost-tabs)>button:is([aria-pressed=true],[aria-selected=true]){background:var(--cp-on-bg);color:var(--cp-accent-text,var(--cp-accent));box-shadow:inset 0 0 0 1px var(--cp-on-line)}
 :is(.mt .tabs,.enpanel .en-cost-tabs)>button:focus-visible{outline:2px solid var(--cp-accent);outline-offset:-2px}
 `;
 /* Shared header for all sheets (Settings, Notifications, Diagnostics, Energy): icon + title + close */

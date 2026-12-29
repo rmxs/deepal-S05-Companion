@@ -310,7 +310,6 @@ function available(hass, cfg, evId) {
   return cfg.powertrain !== "ev" && x.has(x.E.fuelr);
 }
 
-const K_X = (hass, cfg) => context(hass, cfg); /* context for use by the UI */
 /* Indicators the "critical warning" / "vehicle warning" notification can include: [key, name] */
 function diagOpts(x, evId) {
   const crit = evId === "warn_crit", keyOwn = x.n.events.key_battery.on && x.has(x.E.key); /* the key has its own update: so it does not arrive twice */

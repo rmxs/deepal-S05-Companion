@@ -237,7 +237,6 @@ export async function mountCarLog(panel,stage){
     return parts.filter(Boolean).join(' · ');
   }
   const stamp=row=>(row.poll?'≈ ':'')+F().hm(row.time*1000);
-  const pollHint=row=>row.poll?t('The car reports about every {0} min, so this time can be a little late.',Math.max(1,Math.round(row.poll/60))):'';
   function stepList(rows){
     const list=el('ul','tl-steps');
     for(const r of [...rows].sort((a,b)=>b.time-a.time)){

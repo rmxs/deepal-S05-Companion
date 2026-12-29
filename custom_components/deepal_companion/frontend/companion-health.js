@@ -64,7 +64,6 @@ const styles=`
 @media(max-width:760px){.health-list{grid-template-columns:minmax(0,1fr)}}
 .health-seg{display:flex;padding:3px;border-radius:14px;border:1px solid var(--cp-off-line);background:var(--cp-off-bg)}
 .health-seg button{flex:1;min-width:0;min-height:44px;border:0;border-radius:11px;background:none;color:var(--secondary-text-color);font:inherit;font-weight:600;cursor:pointer}
-.health-seg button[aria-selected=true]{background:rgba(var(--ds-ac,52,211,153),.18);color:var(--cp-accent-text,var(--cp-accent));box-shadow:inset 0 0 0 1px rgba(var(--ds-ac,52,211,153),.55)}
 .health-seg button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
 .health-view{display:grid;gap:12px;min-width:0}.health-view[hidden]{display:none}
 .health-off{--health-color:var(--ds-fg2,var(--secondary-text-color))}

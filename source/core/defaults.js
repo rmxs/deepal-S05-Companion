@@ -9,7 +9,7 @@ const SECTION_LABELS = {
   actions: "Control buttons",
   status: "Status (on the image)",
   stats: "Temperature & battery",
-  location: "Map and trips",
+  location: "Map & Trips",
   info: "Info",
   charge: "Charging (when plugged in)",
   costs: "Charging costs",
@@ -35,7 +35,7 @@ const BUTTON_LABELS = {
   flash: "Lights",
   honk: "Horn",
   find: "Lights + horn",
-  location: "Map and trips",
+  location: "Map & Trips",
   departure: "Departure",
   trips: "Trips",
   refresh: "Refresh",
@@ -70,16 +70,20 @@ const DEFAULTS = {
   buttons_more: "collapse", // split: collapse (hidden behind "More") | show
   button_labels: "status", // none | status | title | both
   button_size: "m", // s | m | l
-  diag: null, // null = all
-  diag_ignore: [], // sensors found by "Discovery" that the user dismissed
+  diag: null, // retired choice of warnings, kept so older profiles still load: the card always shows all
+  diag_ignore: [], // retired: sensors dismissed in the old search for new sensors, kept so older profiles still load
   hero_show: ["name", "plate", "range", "cloud", "updated"], // what shows on the image: name, plate, range, cloud, updated
   info: ["odometer", "humidity", "charger_limit"],
   charge_cost_selector: true, // charging with the curve hidden: show the cost location selector until a location is saved
   info_order: ["odometer","outside_temp","inside_temp","humidity","fuel_level","fuel_volume","power_status","charge_status","charge_plan","charger_limit","next_service"],
-  location_on: false, // Map and trips: off by default, so an existing card never changes
+  location_on: false, // Map & Trips: off by default, so an existing card never changes
   location_entity: "", // device_tracker of the car; empty = automatic discovery of the vehicle's own tracker
-  location_mode: "expand", // embed (compact ambient map) | expand (compact location strip) | popup (Quick Action + window) | hero (the map replaces the vehicle in the hero) | trips (place, time and the trips of the day; opens Map and trips)
-  location_hide: false, // hide the section or the Quick Action while there is no usable position
+  phone_car_sensor: "", // the position from the phone in the car: a sensor of the phone ...
+  phone_car_value: "", // ... the value that means "in the car" (e.g. CarPlay) ...
+  phone_tracker: "", // ... and the phone's tracker. Used only while the car's own tracker gives no position
+  location_mode: "expand", // what the card shows: expand (compact location strip) | popup (only the button that opens the window) | trips (Summary: place, time and the trips of the day)
+  location_hero: false, // the map button in the vehicle image, next to any location_mode
+  location_hide: false, // hide the part on the card, the button and the map button while there is no usable position
   info_custom: [], // [{entity, label, icon, unit, tap_action}]; long press always opens more-info
   entities: {},
   images: {},
@@ -91,7 +95,8 @@ const DEFAULTS = {
   hero_style: "carview", // hero image: photo (your black photos) | carview (3/4 render in colour; translucent view with cable while charging)
   hero_view: "iso", // Car View hero view: iso (3/4) | top (from above); the button in the hero changes it per device
   car_color: "black", // car colour in the Car View images: black · blue · grey · silver · white
-  hero_sky: "off", // Car View background: off (plain black) · auto (photo by time of day; sun.sun if present) · neon (automatic Neon city photo) · neon-day · neon-afternoon · neon-night · morning · afternoon · evening · night
+  hero_sky: "auto", // Car View background: off (plain black) · auto (default: photo by time of day; sun.sun if present) · neon (automatic Neon city photo) · neon-day · neon-afternoon · neon-night · morning · afternoon · evening · night
+  car_costume: "auto", // Car View costume: auto (by the calendar in companion-costumes.js) · none · xmas · newyear · carnival · bunny · summer · halloween · ghost · tron
   car_side: "auto", // Car View 3/4 side: auto (shows the passenger side while only passenger-side doors/windows are open) | driver | passenger
   iso_wheels: "cover", // wheels in Car View: cover (20" with caps) · open (20" without caps) · pro (18")
   charge_style: "split", // above · beside · split · icons
@@ -118,7 +123,7 @@ const DEFAULTS = {
   toasts: true, // messages on the screen
   card_padding: "none", // normal | half | none (edge-to-edge image)
   popup_padding: "none", // normal | half | none
-  target_style: "wheel", // temperature selector in Climate: wheel | bar
+  target_style: "wheel", // retired: wheel or bar in the climate window, which has one field now; kept so older profiles still load
   accent_color: "green", // green | blue | violet | amber | rose | cyan | lime | coral | orange: theme colour of the whole card
   toast_position: "bottom", // on the image: bottom | top (capsule)
   toast_duration: 5, // seconds

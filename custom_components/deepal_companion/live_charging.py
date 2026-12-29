@@ -13,7 +13,7 @@ import re
 import time
 import uuid
 
-from .const import update_floor, vehicle_entity
+from .const import normalise_charge_target, update_floor, vehicle_entity
 from .phone_text import tr
 
 DEFAULT = {"enabled": False, "devices": [], "min_interval": 300,
@@ -216,7 +216,7 @@ class LiveCharging:
         mode, current = max(active, key=lambda pair: number(pair[1]), default=("", None))
         result = {"charging": charging, "battery": round(level), "mode": mode,
                   "current": round(number(current), 1) if current else None,
-                  "updated": min(stamp(batt), latest), "evidence": latest, "end": None}
+                  "updated": min(stamp(batt), latest), "evidence": latest, "end": None, "goal": 100}
         # Optional mapped sensor, then the same formatted sensor aliases as the card.
         remaining = self.get("remaining", "sensor.remaining_charge_time_h_mm")
         if remaining is None:
@@ -233,6 +233,10 @@ class LiveCharging:
                 if duration is not None and unit in {"min", "h", "s"}:
                     seconds = duration * {"min": 60, "h": 3600, "s": 1}[unit]
             if seconds is not None and 0 < seconds <= 86400:
+                # The car counts to 100 %. With a target still ahead this charge ends there: the same share as chargeEnd in ui-tools.js.
+                target = normalise_charge_target(self.runtime.config.get("charge_target") or 0)
+                if level < target < 100:
+                    seconds, result["goal"] = seconds * (target - level) / (100 - level), target
                 end = stamp(remaining) + seconds
                 if end > now:
                     result["end"] = round(end)
@@ -258,7 +262,8 @@ class LiveCharging:
             # Hours and minutes as text (a phone timer always counts seconds); it is refreshed with every update.
             minutes = max(1, round((snapshot["end"] - (time.time() if now is None else now)) / 60))
             span = f"{minutes // 60}h {minutes % 60}m" if minutes >= 60 else f"{minutes} min"
-            remaining = tr(self.hass, "Est. {0} remaining").replace("{0}", span)
+            goal = snapshot.get("goal", 100)
+            remaining = (tr(self.hass, "Est. {0} to {1}%").replace("{1}", str(goal)) if goal < 100 else tr(self.hass, "Est. {0} remaining")).replace("{0}", span)
         parts.append(tr(self.hass, "Updated") + " " + updated)
         color = palette_color(self.runtime.config, "notify_charge_level")
         data = {"tag": tag, "live_update": True, "progress": snapshot["battery"], "progress_max": 100,

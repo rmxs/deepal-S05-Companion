@@ -1,7 +1,6 @@
-/* Xmas mode: a temporary holiday look of the 3/4 Car View (1 December - 7 January). A small button on the image turns it on and off and the choice stays on
-   this device. It draws snow and lights only: it reads the lock and the doors like the scene does, and never sends a command.
+/* The Christmas costume of the 3/4 Car View. companion-costumes.js says when it is worn (the setting, or its calendar). It draws snow and lights only: it reads the lock and the doors like the scene does, and never sends a command.
    All positions are in the picture's own pixels (1320x1503, three for each point of a 440 px wide card); the car's frame in them is XMAS_CAR. */
-const XMAS_W = 1320, XMAS_H = 1503, XMAS_CAR = { x: -66.06, y: 588.87, w: 1425.6, h: 950.4 };
+const XMAS_H = 1503, XMAS_CAR = { x: -66.06, y: 588.87, w: 1425.6, h: 950.4 };
 const XMAS_LAMP_BOX = [0, 600, 1320, 480], XMAS_CAR_BOX = [130, 790, 1100, 480], XMAS_STAR = [1232, 682];
 /* the lamps of the picture: x, y, 1 = on the building (calmer), then the colour that shows the lamp switched off */
 const XMAS_SCENE = [[1169,951,0,109,89,62],[1294,951,0,109,89,62],[1224,885,0,43,31,17],[1239,885,0,43,31,17],[1220,802,0,89,67,43],[1243,802,0,89,67,43],[1228,983,0,90,65,42],[1152,1000,0,103,84,62],[1311,1000,0,103,84,62],[1221,854,0,100,89,81],[1242,854,0,100,89,81],[1158,920,0,94,77,62],[1305,920,0,94,77,62],[1181,957,0,79,61,36],[1282,957,0,79,61,36],[1214,782,0,94,76,53],[1249,782,0,94,76,53],[1172,885,0,89,72,55],[1291,885,0,89,72,55],[1172,1001,0,79,59,39],[1291,1001,0,79,59,39],[1205,979,0,98,77,59],[1258,979,0,98,77,59],[1195,830,0,103,87,72],[1268,830,0,103,87,72],[1179,854,0,86,69,56],[1284,854,0,86,69,56],[1205,938,0,54,41,25],[1258,938,0,54,41,25],[1197,1046,0,80,67,58],[1265,1046,0,83,68,58],[1225,931,0,63,47,29],[1238,931,0,63,47,29],[1159,964,0,76,58,37],[1304,964,0,76,58,37],[1222,915,0,64,47,30],[1241,915,0,64,47,30],[1146,844,0,76,63,53],[1317,844,0,73,61,50],[1278,1046,0,71,62,56],[1184,1047,0,74,64,59],[61,791,1,85,69,53],[162,892,1,84,73,62],[110,844,1,84,75,65],[79,807,1,69,54,41],[1068,873,1,104,82,77],[252,822,1,93,82,72],[80,792,1,79,64,54],[93,804,1,90,70,56],[19,808,1,67,53,40],[228,935,1,90,76,66],[59,885,1,92,69,47],[12,883,1,120,91,63],[45,955,1,106,79,53],[73,885,1,111,83,55],[1092,892,1,96,83,75],[35,941,1,94,72,46],[29,872,1,115,89,61],[16,958,1,64,40,16],[48,874,1,107,83,60],[239,825,1,88,78,68],[139,948,1,85,61,45],[450,858,1,88,83,80],[25,928,1,78,59,32],[9,864,1,85,65,47],[34,807,1,69,56,46],[39,885,1,101,77,54],[232,891,1,100,82,72],[98,937,1,117,85,55],[11,937,1,83,64,44],[50,899,1,105,77,54],[44,980,0,91,66,34],[45,955,0,107,80,54],[37,963,0,76,51,24],[35,941,0,93,70,44],[16,958,0,64,40,17],[25,928,0,78,59,32],[15,946,0,85,58,32],[33,978,0,79,59,35],[54,1003,0,70,49,27],[10,1005,0,61,43,22],[21,1013,0,80,58,36],[50,899,0,106,78,55],[55,985,0,96,67,44]];
@@ -9,10 +8,8 @@ const XMAS_WREATH = [[280,1188,78,58,29],[278,1160,88,72,40],[213,1167,68,59,31]
 /* the cable on the car, from the left headlamp over the wing and the roof line to the tail */
 const XMAS_CABLE = [[103,713],[150,729],[205,737],[262,734],[312,725],[352,716],[392,701],[440,687],[474,672],[491,646],[508,613],[526,587],[549,568],[585,558],[628,555],[668,560],[698,572],[722,590],[745,602],[772,615]];
 const XMAS_COLOURS = { w: [255,196,104], r: [255,52,44], g: [52,226,104], b: [72,142,255] };
-const XMAS_KEY = "deepal-companion-xmas";
+const XMAS_KEY = "deepal-companion-xmas"; /* the choice of the former button, kept in the browser; only removed now */
 const XMAS_FRAME = 33; /* about 30 pictures a second */
-/* 1 December to 7 January, in the day of Home Assistant (YYYY-MM-DD) */
-const xmasSeason = (day) => { const d = String(day || "").slice(5); return d >= "12-01" || (d !== "" && d <= "01-07"); };
 const xmasClamp = (v) => Math.min(1, Math.max(0, v)), xmasEase = (v) => { v = xmasClamp(v); return v * v * (3 - 2 * v); };
 const xmasRandom = (s) => () => ((s = Math.imul(s ^ s >>> 15, 1 | s) + 0x6D2B79F5 | 0, ((s ^ s >>> 14) >>> 0) / 4294967296));
 /* four programs, like a real light controller. Every lamp fades in about a second: at most one flash in two seconds, far below three a second. */
@@ -73,16 +70,13 @@ class CompanionXmas {
   constructor(card) {
     this.card = card; this.images = null; this.ready = false; this.failed = false; this.raf = 0; this.timer = 0; this.last = 0; this.gen = 0;
     this.since = -99; /* seconds since it was switched on; a page that opens with the mode on shows the finished picture at once */
-    this.on = lsRead(XMAS_KEY) === true; this.shown = false;
+    this.on = this.worn(); this.shown = false; lsWrite(XMAS_KEY, null);
     this.string = xmasString(); this.far = xmasFlakes(XMAS_FAR); this.near = xmasFlakes(XMAS_NEAR);
     this.lamps = XMAS_SCENE.map(([x, y, g, ...off], i) => ({ x, y, g, off, p: (i * 2.399) % XMAS_TURN, v: .16 + (i * 37 % 17) / 60, q: (i * 13 % 10) / 10 }));
     this.wreath = XMAS_WREATH.map(([x, y, ...off], i) => ({ x, y, g: 0, off, p: (i * 2.4) % XMAS_TURN, v: .2 + (i % 5) * .05, q: 1 }));
   }
-  /* The button is there in the season, on the 3/4 view of the car: not on photos, the top view, the charging scene or the map. */
-  offered() {
-    const c = this.card, el = c._el, v = el?.hero.dataset;
-    return !!v && v.style === "carview" && !c._heroMap && c._heroView() !== "top" && !el.hero.classList.contains("chgscene") && xmasSeason(haDayIso(Date.now(), c._hass));
-  }
+  worn() { return this.card._costumePart().now() === "xmas"; }
+  offered() { return this.card._costumePart().offered(); }
   active() { return this.on && this.ready && this.offered(); }
   still() { return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches; }
   /* the winter picture replaces the time-of-day photo only when every file is there, so a slow or missing file never leaves an empty scene */
@@ -97,32 +91,11 @@ class CompanionXmas {
       if (this.card.isConnected) this.update();
     }).catch(() => { if (gen !== this.gen) return; this.images = null; this.failed = true; if (this.card.isConnected) this.update(); });
   }
-  toggle() {
-    this.on = !this.on; this.failed = false; lsWrite(XMAS_KEY, this.on ? true : null);
-    this.since = this.on && !this.still() ? 0 : -99; this.drawnCar = "";
-    this.update();
-  }
   sky() { return `<img class="xms" src="${esc(this.images.scene.src)}" alt="" draggable="false"><canvas class="xml" width="880" height="320"></canvas>${skyRing("night")}<canvas class="xmf"></canvas>`; }
-  button(offered) {
-    const el = this.card._el; let b = el.hero.querySelector(":scope>.xmb");
-    if (!offered) { b?.remove(); return; }
-    if (!b) {
-      b = document.createElement("button"); b.type = "button"; b.className = "xmb";
-      b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path class="t" d="M12 3.2 16.4 9h-2.1l3.9 5h-2.4l4 5.2H4.2l4-5.2H5.8l3.9-5H7.6zM10.8 19.2h2.4V22h-2.4z"/><path class="o" d="m12 .9.9 1.7 1.9.3-1.4 1.3.4 1.9-1.8-.9-1.8.9.4-1.9L9.2 2.9l1.9-.3z"/><circle class="o r" cx="10.2" cy="11.6" r="1.15"/><circle class="o" cx="13.6" cy="13.5" r="1.15"/><circle class="o" cx="8.9" cy="16.9" r="1.15"/><circle class="o r" cx="14.8" cy="17.2" r="1.15"/></svg>`;
-      b.addEventListener("click", (e) => { e.stopPropagation(); this.toggle(); });
-      el.hero.append(b);
-    }
-    const label = T("Xmas mode"), pressed = String(this.on);
-    if (b.getAttribute("aria-label") !== label) { b.setAttribute("aria-label", label); b.title = label; }
-    if (b.getAttribute("aria-pressed") !== pressed) b.setAttribute("aria-pressed", pressed);
-    /* open doors show their own icons in this corner, and "More" stands next to the gear: then the button moves one row up */
-    b.classList.toggle("solo", !!el.foot.hidden);
-    b.classList.toggle("up", (!el.tells.hidden && !!el.tells.childElementCount) || !!el.hero.querySelector(":scope>.himore"));
-  }
   update() {
     const c = this.card, el = c._el; if (!el || !c._c || !c.isConnected) return;
-    const offered = this.offered(); this.button(offered);
-    if (offered && this.on) this.load();
+    const worn = this.worn(); if (worn !== this.on) { this.on = worn; this.failed = false; this.since = worn && !this.still() ? 0 : -99; this.drawnCar = ""; } /* put on now: it arrives piece by piece */
+    if (this.on && this.offered()) this.load();
     const active = this.active();
     if (active !== this.shown) { this.shown = active; c._skySet(el.hero.dataset.style === "carview" && !el.hero.classList.contains("chgscene")); }
     if (!active) { this.clear(); return; }
@@ -133,9 +106,7 @@ class CompanionXmas {
       el.cva.append(this.deco);
     }
     if (!this.front || this.front.parentNode !== el.hero) { this.front?.remove(); this.front = document.createElement("canvas"); this.front.className = "xmf xmn"; this.front.setAttribute("aria-hidden", "true"); el.bayover.after(this.front); }
-    /* a cable and snow drawn on closed doors would float in the air when one is open */
-    const open = ["front_left_door", "front_right_door", "rear_left_door", "rear_right_door", "hood", "trunk"].some((k) => c._is("binary_sensor." + k, "on"));
-    this.deco.classList.toggle("open", open);
+    costumeCut(c, this.deco, "xmas", [...this.deco.children].map((e) => [e, "xmas", 13.753, 21.163, 77.16, 50.506])); /* .xmc in card-xmas.css: a cable and snow drawn on closed doors would float in the air when one is open */
     this.kick();
   }
   clear() { cancelAnimationFrame(this.raf); clearTimeout(this.timer); this.raf = 0; this.timer = 0; this.last = 0; this.deco?.remove(); this.deco = null; this.front?.remove(); this.front = null; }
@@ -218,6 +189,100 @@ class CompanionXmas {
     x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
     for (const f of flakes) { const S = f.s * u * 2, y = (f.y * ph + f.v * t) % ph - 20, X = ((f.x * pw + wind * f.wind + Math.sin(t * f.q + f.p) * f.w) % pw + pw) % pw - 20; x.globalAlpha = f.a; x.drawImage(art[f.sprite], X - S, y - S, S * 2, S * 2); }
     x.globalAlpha = 1;
+  }
+}
+/* ---- Christmas in the top view: snow and a wreath on the car (one picture), the cable with the same lamps and programs as above, snow that falls away from the eye,
+   and a snowy ground. companion-costumes.js puts it on and takes it off. The cable is in the car's 750x750 box, the car facing up. */
+const XMAS_TOP_HALF = [[298,616],[292,560],[291,475],[290,410],[286,350],[277,300],[268,260],[263,220],[262,180],[267,145],[283,118],[315,102],[374.5,95]];
+const XMAS_TOP_LOOP = [...XMAS_TOP_HALF, ...XMAS_TOP_HALF.slice(0, -1).reverse().map(([x, y]) => [749 - x, y]), [443,664], [374.5,671], [306,664], [298,616]];
+const XMAS_TOP_BOX = [215, 60, 320, 640], XMAS_TOP_K = 1.6; /* the canvases over the car, in the box; their pixels for each of its points */
+const XMAS_TOP_ROAD = { "road-day": { "#3d5a34": "#c6d2e2", "#2f4a2a": "#dfe8f3", "#4a6b3b": "#eef3fa", "#385630": "#cfdbe9", "#6d665a": "#d5deea", "#4a4e55": "#59606b" }, "road-night": { "#0b0f14": "#2a3550", "#0f1a15": "#4a5a7c", "#132019": "#5d6e92", "#1d2128": "#262c38" } }; /* grass and asphalt of the drawn road under snow */
+function xmasTopString() {
+  const wire = [], bulbs = [], line = [], rnd = xmasRandom(9), order = ["r", "w", "g", "w", "b", "w"], P = XMAS_TOP_LOOP; let left = 4, run = 0;
+  for (let i = 0; i < P.length - 1; i++) { /* a smooth curve through the points */
+    const p = [P[Math.max(0, i - 1)], P[i], P[i + 1], P[Math.min(P.length - 1, i + 2)]];
+    for (let s = 0; s < 24; s++) { const t = s / 24, at = (k) => .5 * (2 * p[1][k] + (p[2][k] - p[0][k]) * t + (2 * p[0][k] - 5 * p[1][k] + 4 * p[2][k] - p[3][k]) * t * t + (3 * p[1][k] - p[0][k] - 3 * p[2][k] + p[3][k]) * t * t * t); line.push([at(0), at(1)]); }
+  }
+  for (let i = 0; i < line.length - 1; i++) {
+    const [ax, ay] = line[i], [bx, by] = line[i + 1], L = Math.hypot(bx - ax, by - ay), nx = -(by - ay) / L, ny = (bx - ax) / L, side = nx * (ax - 374.5) + ny * (ay - 384) > 0 ? 1 : -1;
+    for (let d = 0; d < L; d += .5) {
+      run += .5; const u = d / L, bow = Math.abs(Math.sin(run * Math.PI / 62)) * 4.6, x = ax + (bx - ax) * u + nx * side * bow, y = ay + (by - ay) * u + ny * side * bow; wire.push([x, y]);
+      if ((left -= .5) < 0) { left = 13.2; const n = bulbs.length; bulbs.push({ x, y, c: order[n % 6], a: Math.atan2(-nx * side, ny * side) + (rnd() - .5) * .9, p: rnd() * XMAS_TURN, v: .2 + rnd() * .22, i: n, s: .30 + rnd() * .04 }); }
+    }
+  }
+  return { wire, bulbs };
+}
+class CompanionXmasTop {
+  constructor(card, box, folder) {
+    this.card = card; this.box = box; this.folder = folder; this.raf = 0; this.timer = 0; this.last = 0; this.dead = false; this.items = []; this.string = xmasTopString();
+    const rnd = xmasRandom(31); this.flakes = Array.from({ length: 250 }, (_, i) => ({ x: rnd() * 1.3 - .15, y: rnd() * 1.3 - .15, o: rnd(), v: (i < 12 ? .30 : .17) * (.75 + rnd() * .5), s: i < 12 ? 3.4 : 1.25 + 1.5 * rnd() * rnd(), a: .65 + rnd() * .35, w: 6 + rnd() * 14, p: rnd() * XMAS_TURN, q: .5 + rnd(), big: i < 12 }));
+  }
+  /* everything appears together, or the car stays without a costume */
+  async start() {
+    const pic = async (n) => { const i = new Image(); i.alt = ""; i.draggable = false; i.src = layerAsset(`${this.folder}${n}.webp`); await i.decode(); return i; };
+    const [car, floor, at] = await Promise.all([pic("xmas"), pic("xmas-ground"), fetch(layerAsset(`${this.folder}xmas.json`)).then((r) => { if (!r.ok) throw new Error("xmas"); return r.json(); })]); if (this.dead) return;
+    const lamp = (off) => ([x, y], i) => ({ x, y, off, p: (i * 2.399) % XMAS_TURN, v: .16 + (i * 37 % 17) / 60, q: (i * 13 % 10) / 10 });
+    this.lamps = at.tree.map(lamp("30,30,22")); this.wreath = at.wreath.map(lamp("84,65,48")).map((b, i) => ({ ...b, q: 1, v: .2 + (i % 5) * .05 })); this.floor = floor.src;
+    const [x, y, w, h] = at.car, [bx, by, bw, bh] = XMAS_TOP_BOX; car.style.cssText = `left:${x}%;top:${y}%;width:${w}%;height:${h}%`;
+    this.cable = xmasCanvas(bw * XMAS_TOP_K, bh * XMAS_TOP_K); this.bulbs = xmasCanvas(bw * XMAS_TOP_K, bh * XMAS_TOP_K); for (const c of [this.cable, this.bulbs]) c.className = "xmt";
+    this.box.append(car, this.cable, this.bulbs); this.items = [[car, "xmas", x, y, w, h], ...[this.cable, this.bulbs].map((c) => [c, "xmas-lights", bx / 7.5, by / 7.5, bw / 7.5, bh / 7.5])];
+    this.front = document.createElement("canvas"); this.front.className = "xmf xmn"; this.front.setAttribute("aria-hidden", "true");
+    const g = this.cable.getContext("2d"), K = XMAS_TOP_K; g.setTransform(K, 0, 0, K, -bx * K, -by * K); g.lineJoin = "round";
+    for (const [width, colour, dx] of [[2.6, "rgba(0,0,0,.4)", -1.4], [1.5, "rgb(16,40,28)", 0], [.5, "rgba(150,190,165,.42)", .4]]) { g.lineWidth = width; g.strokeStyle = colour; g.beginPath(); this.string.wire.forEach(([a, b], i) => i % 3 || (i ? g.lineTo(a + dx, b) : g.moveTo(a + dx, b))); g.stroke(); }
+    this.ground(); this.kick();
+  }
+  /* snow over the parking bay or beside the road; the card's own ground comes back when the costume goes */
+  ground() {
+    if (this.dead || !this.floor) return; const el = this.card._el.sky, p = el.dataset.p || "", bay = p.startsWith("bay"), road = !bay && el.querySelector("svg.road");
+    el.classList.toggle("snowy", bay);
+    if (!bay) el.querySelector(".xmg")?.remove();
+    else if (!el.querySelector(".xmg")) { const g = document.createElement("div"), i = new Image(), c = xmasCanvas(1320, 1501); g.className = "xmg"; i.alt = ""; i.src = this.floor; g.append(i, c); el.append(g); }
+    if (road && !road.dataset.snow && XMAS_TOP_ROAD[p]) { road.dataset.snow = "1"; road.innerHTML = road.innerHTML.replace(/#[0-9a-f]{6}/g, (h) => XMAS_TOP_ROAD[p][h] || h); }
+  }
+  kick() { if (!this.dead && !this.raf && !this.timer) this.raf = requestAnimationFrame((t) => this.frame(t)); }
+  frame(ms) {
+    this.raf = 0; const el = this.card._el; if (this.dead || !this.card.isConnected || !this.front) return;
+    if (document.hidden || el.card.classList.contains("off")) { this.timer = setTimeout(() => { this.timer = 0; this.kick(); }, 800); return; } /* nothing to see: no drawing */
+    if (this.front.parentNode !== el.hero) el.bayover.after(this.front);
+    if (ms - this.last >= XMAS_FRAME - 4) { const still = costumeCalm(); this.last = ms; this.paint(still ? 26 : ms / 1000 + 20, still); if (still) { this.timer = setTimeout(() => { this.timer = 0; this.kick(); }, 2000); return; } }
+    this.kick();
+  }
+  /* the small lamps of the tree and the wreath are in the picture: they are darkened and lit again */
+  small(x, list, t, still, R, G) {
+    const glow = xmasArt().glow.w;
+    for (const b of list) {
+      b.k = still ? .9 : b.q < .25 ? .92 : XMAS_PROGRAMS[0](b, t); const a = (1 - b.k) * .92; if (a <= .03) continue;
+      if (!b.fill) { b.fill = x.createRadialGradient(b.x, b.y, 0, b.x, b.y, R); for (const [o, k] of [[0, 1], [.55, .8], [1, 0]]) b.fill.addColorStop(o, `rgba(${b.off},${k})`); }
+      x.globalAlpha = a; x.fillStyle = b.fill; x.fillRect(b.x - R, b.y - R, 2 * R, 2 * R);
+    }
+    x.globalCompositeOperation = "lighter"; for (const b of list) { x.globalAlpha = b.k * .62; x.drawImage(glow, b.x - G, b.y - G, G * 2, G * 2); }
+    x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+  }
+  paint(t, still) {
+    const art = xmasArt(), x = this.bulbs.getContext("2d"), all = this.string.bulbs, K = XMAS_TOP_K, [bx, by] = XMAS_TOP_BOX, turn = (c = 1, s = 0, px = 0, py = 0) => x.setTransform(K * c, K * s, -K * s, K * c, (px - bx) * K, (py - by) * K);
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, this.bulbs.width, this.bulbs.height); turn(); this.small(x, this.wreath, t, still, 4.6, 13); for (const b of all) b.k = still ? 1 : xmasLight(b, t);
+    x.globalCompositeOperation = "lighter"; for (const b of all) { x.globalAlpha = b.k * .4; x.drawImage(art.glow[b.c], b.x - 34, b.y - 34, 68, 68); } x.globalCompositeOperation = "source-over";
+    for (const b of all) { const w = 36 * b.s, h = 48 * b.s; turn(Math.cos(b.a), Math.sin(b.a), b.x, b.y); x.globalAlpha = 1; x.drawImage(art.glass[b.c][0], -w / 2, -1, w, h); x.globalAlpha = b.k; x.drawImage(art.glass[b.c][1], -w / 2, -1, w, h); }
+    turn(); x.globalCompositeOperation = "lighter"; for (const b of all) { x.globalAlpha = b.k; x.drawImage(art.glow[b.c], b.x - 17, b.y - 17, 34, 34); } x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+    const tree = this.card._el.sky.querySelector(".xmg > canvas"); if (tree) { const y = tree.getContext("2d"); y.clearRect(0, 0, 1320, 1501); this.small(y, this.lamps, t, still, 5.5, 19); }
+    this.fall(t);
+  }
+  /* a flake starts large, close to the eye, drifts with the wind, gets smaller and settles */
+  fall(t) {
+    const c = this.front, el = this.card._el.hero, w = el.clientWidth, h = el.clientHeight, d = Math.min(2, window.devicePixelRatio || 1); if (!w || !h) return;
+    if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
+    const x = c.getContext("2d"), art = xmasArt().flakes, u = Math.max(.8, Math.min(1.5, w / 440)), wind = 26 + 16 * Math.sin(t * .21) + 9 * Math.sin(t * .53 + 1); x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, w, h);
+    for (const f of this.flakes) {
+      const age = t * f.v + f.o, n = Math.floor(age), g = age - n, z = 1 - g, k = 1 + .75 * z, px = (f.x + n * .377) % 1.3 - .15, py = (f.y + n * .613) % 1.3 - .15, S = f.s * u * (.75 + 2.1 * z * z);
+      const X = w / 2 + (px * w - w / 2) * k + wind * u * z * 1.6 + Math.sin(t * f.q + f.p) * f.w * z, Y = h / 2 + (py * h - h / 2) * k + 14 * u * z + Math.cos(t * f.q * .8 + f.p) * f.w * .7 * z;
+      x.globalAlpha = f.a * Math.min(1, g * 5) * Math.min(1, z * 6) * (f.big ? .42 * z + .1 : .55 + .45 * g); x.drawImage(art[f.big || z > .72 ? 1 : 0], X - S, Y - S, S * 2, S * 2);
+    }
+    x.globalAlpha = 1;
+  }
+  destroy() {
+    this.dead = true; cancelAnimationFrame(this.raf); clearTimeout(this.timer); this.front?.remove(); const c = this.card, el = c._el?.sky; if (!el) return;
+    el.classList.remove("snowy"); el.querySelector(".xmg")?.remove();
+    if (el.querySelector("svg.road[data-snow]")) { c._skyP = undefined; c._skySet(c._el.hero.dataset.style === "carview" && !c._el.hero.classList.contains("chgscene")); }
   }
 }
 DeepalS05Card.prototype._xmasPart = function () { return this._xmas || (this._xmas = new CompanionXmas(this)); };

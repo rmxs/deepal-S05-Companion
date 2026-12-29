@@ -1234,7 +1234,7 @@ class ChargingCosts {
       const g=this.model?.chg.find(row=>String(row.s)===button.dataset.start);if(!g)return;
       button.disabled=true;
       try{
-        const module=await import('/deepal_companion/frontend/charging-curve.js?v=2.1.5&rev=20261226-15');if(!this.host.isConnected)return;
+        const module=await import('/deepal_companion/frontend/charging-curve.js?v=2.2.0&rev=20261229-23');if(!this.host.isConnected)return;
         this.curveDialog?.remove();
         this.curveDialog=module.openCurveDialog(this.host.getRootNode(),this.card._hass,async()=>{
           if(g.id&&!String(g.id).startsWith('recorder_')){const data=await this.card._hass.companionRequest('session_curve',{session_id:g.id});return {...data,mode:data.mode||(typeof g.dc==='boolean'?(g.dc?'DC':'AC'):null)};}
@@ -1439,14 +1439,14 @@ function view(m, ctx) {
   const chgNow = !!liveSeg || curA > CHG_A, on = v("pow") === "on";
   /* 1. current state */
   let h = "";
-  const eta = (() => { const mm = /^(\d+):(\d{2})/.exec(String(v("left") || "")); return mm && Number.isFinite(bat) && bat < 100 ? now + (Number(mm[1]) * 60 + Number(mm[2])) * 60e3 : null; })();
+  const end = chgNow ? window.__DEEPAL_COMPANION_UI?.chargeEnd?.(Number.isFinite(bat) ? bat : null, true, v("left"), ctx.target, now) : null;
   /* 1. vehicle status: one shared surface (state, then Battery · Petrol · Range), then the last charge */
   const last = m.chg.filter((g) => !g.live).slice(-1)[0], okSoc = !!last && Number.isFinite(last.from) && Number.isFinite(last.to);
   const rangeLabel = hasFuel ? T("Electric range") : T("Range"); /* a car with fuel has an electric range and, where reported, a fuel range */
   const metric = (label, value, unit, extra) => `<div class="en-m"><small>${esc(label)}</small><b>${value}${unit ? `<i>${esc(unit)}</i>` : ""}</b>${extra ? `<em>${esc(extra)}</em>` : ""}</div>`;
   if (!ctx.cur || ctx.tabs) { /* another period: the status describes now, so it stays out; with the Today tab it lives there */ } else {
     const state = chgNow ? [ico("bolt"), T("Charging")] : on ? [ico("engine"), T("Vehicle on")] : [ico("info"), T("Parked")];
-    const meta = chgNow ? [liveSeg && liveSeg.dc ? "DC" : "AC", curA > 0 ? `${f(curA, 0)} A` : "", eta ? T("Full at {0}", hm(eta)) : ""].filter(Boolean).join(" · ") : "";
+    const meta = chgNow ? [liveSeg && liveSeg.dc ? "DC" : "AC", curA > 0 ? `${f(curA, 0)} A` : "", end?.eta ? (end.pct < 100 ? T("{0}% at ~{1}", end.pct, hm(end.eta.getTime())) : T("Full at {0}", hm(end.eta.getTime()))) : ""].filter(Boolean).join(" · ") : "";
     h += `<section class="en-now${chgNow ? " chg" : ""}" aria-label="${esc(T("Vehicle status"))}"><div class="en-st"><span class="s">${state[0]}${esc(state[1])}</span><small>${esc(meta)}</small></div><div class="en-metrics">`
       + metric(T("Battery"), Number.isFinite(bat) ? esc(f(bat, 0)) + "%" : "–")
       + (hasFuel ? metric(T("Petrol"), Number.isFinite(fuelPct) ? esc(f(fuelPct, 0)) + "%" : "–") : "")
@@ -1759,12 +1759,12 @@ function todayLive(x){
   const dc=live&&typeof live.dc==="boolean"?live.dc:(num(v("dc"))||0)>CHG_A,kind=dc?"DC":"AC";
   let h='<section class="en-now td-live'+(charging?" chg":"")+'" aria-label="'+esc(T("Vehicle status"))+'">';
   if(charging){
-    const eta=mins>0&&known(bat)&&bat<100?x.now+mins*6e4:null,from=live&&known(live.from)?Math.min(live.from,bat):null,target=x.target?.pct;
+    const goal=x.end||null,eta=goal?goal.at:mins>0&&known(bat)&&bat<100?x.now+mins*6e4:null,from=live&&known(live.from)?Math.min(live.from,bat):null,target=x.target?.pct;
     h+='<div class="en-st"><span class="s">'+ico("bolt")+esc(T("Charging"))+'</span><small>'+esc([kind,amps>0?f(amps)+" A":""].filter(Boolean).join(" · "))+'</small></div>'
-      +'<div class="td-chg"><b>'+pct(bat)+'</b><span>'+(eta?'<strong>'+esc(T("Full at {0}",x.fmt.hm(eta)))+'</strong><small>'+esc(T("{0} left",todayLeft(mins)))+'</small>':'<small>'+esc(T("Finish time not reported yet"))+'</small>')+'</span></div>'
+      +'<div class="td-chg"><b>'+pct(bat)+'</b><span>'+(eta?'<strong>'+esc(goal?T("{0}% at ~{1}",goal.pct,x.fmt.hm(eta)):T("Full at {0}",x.fmt.hm(eta)))+'</strong><small>'+esc(T("{0} left",todayLeft(goal?goal.minutes:mins)))+'</small>':'<small>'+esc(T("Finish time not reported yet"))+'</small>')+'</span></div>'
       +(known(bat)?'<div class="td-bar" role="img" aria-label="'+esc(T("Battery")+" "+f(bat)+"%")+'"><i style="width:'+Math.max(0,Math.min(100,bat))+'%"></i>'+(from!==null?'<u style="width:'+Math.max(0,Math.min(100,from))+'%"></u>':'')+(target>0&&target<100?'<em style="left:'+target+'%"></em>':'')+'</div>':'')
-      +(live||x.target?.text?'<p class="td-note">'+[live&&known(live.from)?esc(T("From {0}% at {1}",f(live.from),x.fmt.hm(live.s))):"",live?.kwh>0?'<i class="ok">+'+esc(f(live.kwh,1))+' kWh</i>':"",x.target?.text?esc(x.target.text):""].filter(Boolean).join(" · ")+'</p>':'');
-  }else h+='<div class="en-st"><span class="s">'+(v("pow")==="on"?ico("engine")+esc(T("Vehicle on")):ico("info")+esc(T("Parked")))+'</span></div>';
+      +(live||(!goal&&x.target?.text)?'<p class="td-note">'+[live&&known(live.from)?esc(T("From {0}% at {1}",f(live.from),x.fmt.hm(live.s))):"",live?.kwh>0?'<i class="ok">+'+esc(f(live.kwh,1))+' kWh</i>':"",!goal&&x.target?.text?esc(x.target.text):""].filter(Boolean).join(" · ")+'</p>':'');
+  }else h+='<div class="en-st"><span class="s">'+(v("pow")==="on"?ico("engine")+esc(T("Vehicle on")):ico("info")+esc(T("Now")))+'</span></div>';
   const U=x.U||KM_UNITS,days=x.usual>0&&known(range)&&range>0?range/x.usual:null;
   h+='<div class="en-metrics">'+(charging?"":metric(T("Battery"),pct(bat)))+(x.hasFuel?metric(T("Petrol"),pct(fuel)):"")
     +metric(x.hasFuel?T("Electric range"):T("Range"),known(range)?esc(f(range)):"–",unit("range"))
@@ -1784,7 +1784,7 @@ function todayPrices(x){
     const g=item.row,charge=item.kind==="charge",energy=charge?(Number.isFinite(g.pricing?.energy)?g.pricing.energy:g.kwh):g.litres;
     const what=[energy>0?"≈ "+f(energy,1)+(charge?" kWh":" L"):"",charge&&g.assignment?.profile?profileName(g.assignment.profile):""].filter(Boolean).join(" · ");
     const chips=!x.admin?"":'<div class="td-chips">'
-      +(charge&&!g.assignment?.profile?.id?(x.profiles||[]).filter(p=>p.free||cn(p.price)!==null).slice(0,4).map(p=>'<button type="button" class="td-chip" data-td-assign="'+esc(p.id)+'" data-id="'+esc(g.id)+'">'+esc(profileName(p))+'<small>'+esc(p.free?T("Free"):x.rate(p.price))+'</small></button>').join(""):"")
+      +(charge&&!g.assignment?.profile?.id?(x.profiles||[]).filter(p=>p.free||cn(p.price)!==null).slice(0,4).map(p=>'<button type="button" class="td-chip" data-td-assign="'+esc(p.id)+'" data-id="'+esc(g.id)+'">'+esc(profileName(p))+(p.free&&profileName(p)===T("Free")?'':'<small>'+esc(p.free?T("Free"):x.rate(p.price))+'</small>')+'</button>').join(""):"")
       +'<button type="button" class="td-chip own" data-td-price="'+(charge?"charge":"refuel")+'" data-id="'+esc(charge?String(g.s):g.id)+'" data-t="'+esc(String(item.t))+'">'+ico("pen")+esc(T("Enter cost"))+'</button></div>';
     return '<li class="td-item'+(charge?"":" fuel")+'"><div class="td-it"><i aria-hidden="true">'+ico(charge?"bolt":"fuel")+'</i><span><b>'+esc(charge?T("Charging"):T("Refuelling"))+'</b><small>'+esc(todayDay(x,item.t)+" · "+x.fmt.hm(item.t)+(what?" · "+what:""))+'</small></span></div>'+chips+'</li>';
   };
@@ -1934,7 +1934,7 @@ EN.panel = (d, card, options = {}) => {
   const vehKey = card._c?.prefix || "s05";
   const DR = () => window.__DEEPAL_COMPANION_DATE_RANGE;
   const customActive = () => !!custom && !drOpen;
-  const drReady = window.__DEEPAL_COMPANION_DATE_RANGE ? Promise.resolve() : import("/deepal_companion/frontend/date-range.js?v=2.1.5&rev=20261226-15").catch(() => null);
+  const drReady = window.__DEEPAL_COMPANION_DATE_RANGE ? Promise.resolve() : import("/deepal_companion/frontend/date-range.js?v=2.2.0&rev=20261229-23").catch(() => null);
   drReady.then(() => { const M = DR(); if (!stop && M && d.isConnected && !d.querySelector("style[data-dr]")) { const s = document.createElement("style"); s.dataset.dr = "1"; s.textContent = M.CSS; d.append(s); } });
   const zone=()=>K.haFmt(get()).timeZone;
   /* calendar weeks and months in the Home Assistant time zone; `o` steps back (0 = the running one) */
@@ -2001,9 +2001,8 @@ EN.panel = (d, card, options = {}) => {
     const dates = shown || rolling
       ? M ? M.row({ t: T, text: rolling ? esc(T("Last 30 days")) : range }) + `<p class="hint en-custom-note">${esc(rolling ? fm.format(t0) + " – " + fm.format(t1) : T("{0} days selected", custom.days))}</p>` : `<div class="en-dates"><div class="en-wk"><b>${esc(T("Last 30 days"))}</b></div></div>`
       : `<div class="en-dates"><button class="btn" data-wk="-1" aria-label="${esc(T(month ? "Previous month" : "Previous period"))}"${noPrev ? " disabled" : ""}>${ico("chevl")}</button><div class="en-wk"><b>${esc(title)}</b><small>${esc(sub)}</small></div><button class="btn" data-wk="1" aria-label="${esc(T(month ? "Next month" : "Next period"))}"${off >= 0 ? " disabled" : ""}>${ico("chevr")}</button></div>`;
-    const pillSnap = window.__DEEPAL_COMPANION_UI?.pillSnap?.(n); n.innerHTML = `<div class="seg" role="group" aria-label="${esc(T("Period"))}">${segBtn("week", esc(T("Week")))}${segBtn("month", esc(T("Month")))}${segBtn("custom", (M ? M.ICON : "") + "<span>" + esc(T("Custom")) + "</span>")}</div>${drOpen ? '<div class="en-custom" data-dr-host></div>' : dates}${noPrev && !shown ? `<p class="hint en-lim">${esc(T(limitNote, days))}</p>` : ""}`;
+    n.innerHTML = `<div class="seg" role="group" aria-label="${esc(T("Period"))}">${segBtn("week", esc(T("Week")))}${segBtn("month", esc(T("Month")))}${segBtn("custom", (M ? M.ICON : "") + "<span>" + esc(T("Custom")) + "</span>")}</div>${drOpen ? '<div class="en-custom" data-dr-host></div>' : dates}${noPrev && !shown ? `<p class="hint en-lim">${esc(T(limitNote, days))}</p>` : ""}`;
     if (drOpen) mountCustomEditor(lang);
-    window.__DEEPAL_COMPANION_UI?.pillApply?.(n,pillSnap);
 
   };
   const startPeriodLoading = () => {
@@ -2046,10 +2045,10 @@ EN.panel = (d, card, options = {}) => {
       const nDS = shownDays(real);
       if(todayView&&hass.companionRequest&&st[id.batt]){
         const F=K.haFmt(hass),lang=hass.locale?.language||hass.language||"en",fuelOn=card._hasFuel?card._hasFuel():cfg.powertrain!=="ev",hasFuel=fuelOn&&!!st[id.fuel];
-        const old=costs.today,goal=window.__DEEPAL_COMPANION_UI?.chargeTarget?.(st[id.batt]?.state,true,st[id.left]?.state,cfg.charge_target);
+        const old=costs.today,goal=window.__DEEPAL_COMPANION_UI?.chargeTarget?.(st[id.batt]?.state,true,st[id.left]?.state,cfg.charge_target),end=window.__DEEPAL_COMPANION_UI?.chargeEnd?.(st[id.batt]?.state,true,st[id.left]?.state,cfg.charge_target,real);
         /* the values of the last reading stay while the next one loads; the first time each block waits on its own */
         const x=costs.today={...(old||{}),fmt:F,U:unitsOf(hass,st[id.odo]),lang,now:real,hasFuel,admin:hass.user?.is_admin!==false,symbol:costs.unit(),money:v=>costs.money(v),rate:v=>costs.rate(v),profiles:costs.data.profiles,
-          st:shownStates(hass,st,id),left:window.__DEEPAL_COMPANION_UI?.leftHm?.(st[id.left]?.state)??st[id.left]?.state,target:goal&&goal.goal<100?{pct:goal.goal,text:goal.reached?T("Target {0}% reached",goal.goal):T("Target {0}%",goal.goal)+(goal.eta?" ≈ "+F.hm(goal.eta.getTime()):"")}:null};
+          st:shownStates(hass,st,id),left:window.__DEEPAL_COMPANION_UI?.leftHm?.(st[id.left]?.state)??st[id.left]?.state,target:goal&&goal.goal<100?{pct:goal.goal,text:goal.reached?T("Target {0}% reached",goal.goal):T("Target {0}%",goal.goal)}:null,end:end?.pct<100?{pct:end.pct,minutes:end.minutes,at:end.eta.getTime()}:null};
         const mine=()=>my===reqId&&!stop&&d.isConnected&&todayView,paint=()=>{if(mine()){costs.today=x;paintToday(body(),x);}};
         paint();
         const iso=t=>new Date(t).toISOString(),month=monthOf(real),since=energyDayStart(1-TODAY_PRICE_DAYS,zone(),real),t28=energyDayStart(-TODAY_USUAL_DAYS,zone(),real);
@@ -2173,7 +2172,7 @@ EN.panel = (d, card, options = {}) => {
       }
 m.curveRaw=raw;
       if (!m.hasData) { empty("info", T("No battery history yet. The Home Assistant recorder must record it.")); return; }
-      const ctx = { zoomRange:chartRange,yMode:chartAxis,hidden:chartHidden,chartWidth: chartW(), fmt: K.haFmt(hass), U: unitsOf(hass, st[id.odo]), lang, cap, cur, st: shownStates(hass, st, id), hasFuel: fuelOn && !!st[id.fuel], now: real, tabs: !!d.querySelector(".en-cost-tabs") };
+      const ctx = { zoomRange:chartRange,yMode:chartAxis,hidden:chartHidden,chartWidth: chartW(), fmt: K.haFmt(hass), U: unitsOf(hass, st[id.odo]), lang, cap, cur, st: shownStates(hass, st, id), hasFuel: fuelOn && !!st[id.fuel], now: real, target: cfg.charge_target, tabs: !!d.querySelector(".en-cost-tabs") };
       if (stop || !d.isConnected) return; /* detached or dismissed while the history loaded: no session request */
       const fresh = await costs.history(m);
       if (my !== reqId || stop) return;

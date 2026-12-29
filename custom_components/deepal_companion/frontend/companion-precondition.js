@@ -5,7 +5,7 @@
  * Every place reads and writes the same backend settings (precondition_get / precondition_set), so a toggle changed
  * in one place is what the others show. Commands go only to the backend controller: no retries or timers here
  * decide anything about the vehicle. */
-import { WHEEL, temperatureRing, temperatureChoice, durationChoice, paintClimate, climateStep, bindHold, comfortControls, comfortSummary, intelligentMark, CLIMATE_CSS, SPARK_CSS } from "./precondition-controls.js?v=2.1.5&rev=20261226-15";
+import { WHEEL, temperatureRing, temperatureChoice, durationChoice, paintClimate, climateStep, bindHold, comfortControls, comfortSummary, intelligentMark, CLIMATE_CSS, SPARK_CSS } from "./precondition-controls.js?v=2.2.0&rev=20261229-23";
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 /* The card popup's own seat and steering wheel icons (source/card.js, ICONS), so both places look the same. */
@@ -245,8 +245,6 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
   const tempBar=(attr,val,dis)=>slider(attr,18,32,.5,val,'°C',dis),durBar=(attr,val,dis)=>slider(attr,1,15,1,val,'min',dis);
   const stepper=(attr,min,max,step,val,unit,dis)=>'<div class="stp"><button type="button" data-stp="-1" aria-label="'+esc(T('Less'))+'"'+(dis?' disabled':'')+'>−</button><output>'+esc(fmt().num(val,0,0))+' '+esc(T(unit))+'</output><button type="button" data-stp="1" aria-label="'+esc(T('More'))+'"'+(dis?' disabled':'')+'>+</button><input type="hidden" '+attr+' value="'+val+'" min="'+min+'" max="'+max+'" step="'+step+'" data-unit="'+esc(T(unit))+'"></div>';
   const box=(cls,icon,text)=>'<div class="info-box '+cls+'"><ha-icon icon="'+icon+'"></ha-icon><span>'+esc(T(text))+'</span></div>';
-  const tempOpts=sel=>{let o='';for(let v=18;v<=32;v+=.5)o+='<option value="'+v+'"'+(Math.abs(v-sel)<.01?' selected':'')+'>'+esc(fmt().num(v,1,1))+' °C</option>';return o;};
-  const durOpts=sel=>Array.from({length:15},(_,i)=>i+1).map(v=>'<option value="'+v+'"'+(v===sel?' selected':'')+'>'+v+' '+T('min')+'</option>').join('');
   const describe=s=>{const f=fmt(),when=s.repeat==='once'?(f.dateLabel(s.date,{month:'short'})||'—'):s.repeat==='daily'?T('Every day'):s.repeat==='weekdays'?T('Mon–Fri'):s.days.map(d=>T(DAYS[d])).join(' ');return when+' · '+(s.mode==='ready_by'?T('Ready by')+' ':T('Start')+' ')+(f.clock(s.time)||'—')+' · '+s.duration+' '+T('min')+' · '+f.num(s.temperature,rawDigits(s.temperature),0)+' °C'+(s.comfort&&Object.keys(s.comfort).length?' · '+T('Seats & steering wheel'):'');};
 
   async function load(){
@@ -484,10 +482,6 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     if(parts)return {btn,body};
     return '<section><div class="row"><h4><ha-icon icon="mdi:calendar-clock"></ha-icon>'+esc(T('Schedules'))+'</h4>'+btn+'</div>'+body+'</section>';
   }
-  function quickSchedule(){
-    const f=fmt(),next=data.upcoming.filter(u=>u.next_start).sort((a,b)=>a.next_start-b.next_start)[0];
-    return '<section><h4><ha-icon icon="mdi:calendar-clock"></ha-icon>'+esc(T('Schedules'))+'</h4>'+(!data.config.scheduling_enabled?'<p class="note">'+esc(T('Scheduled preconditioning is off.'))+'</p>':next?'<p class="note">'+esc(T('Next start'))+': <b>'+esc(f.dt(next.next_start))+'</b></p>':'<p class="note">'+esc(T('No upcoming run.'))+'</p>')+'</section>';
-  }
   function notifySection(full){
     const n=data.config.notify,recips=data.recipients||[],dis=busy||!admin;
     const pills=recips.length?'<div class="pills" role="group" aria-label="'+esc(T('Phones'))+'">'+recips.map(r=>{const on=n.devices.includes(r.svc);return '<button type="button" class="pill" data-dev="'+esc(r.svc)+'" aria-pressed="'+on+'"'+(dis?' disabled':'')+'><ha-icon icon="mdi:'+(on?'cellphone-check':'cellphone')+'"></ha-icon>'+esc(r.name)+'</button>';}).join('')+'</div>':'<p class="note">'+esc(T('No Mobile App phones found.'))+'</p>';
@@ -600,12 +594,10 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     lastHtml=html;
     const keepHeight=root.offsetHeight;root.style.minHeight=keepHeight+'px';  // no collapse, so the page cannot jump
     const sp=scrollParent(),top=sp?sp.scrollTop:0;
-    const pillSnap=window.__DEEPAL_COMPANION_UI?.pillSnap?.(root);  /* the Settings .seg pill: snapshot before the redraw */
     root.innerHTML=html;lit=-1;
     if(sp)sp.scrollTop=top;  // iPhone Safari may scroll when the focused control is replaced: put it back
     requestAnimationFrame(()=>{root.style.minHeight='';if(sp&&Math.abs(sp.scrollTop-top)>1)sp.scrollTop=top;});
     bind();tickClock();
-    window.__DEEPAL_COMPANION_UI?.pillApply?.(root,pillSnap);
     if(scrollTo&&!scrolled){const t=root.querySelector('[data-pc="'+scrollTo+'"]');if(t){scrolled=true;setTimeout(()=>{if(!dead)t.scrollIntoView({block:'start',behavior:'smooth'});},150);}}
     if(keepFocus){const k=Object.entries(keepFocus)[0];if(k)[...root.querySelectorAll('*')].find(n=>n.dataset&&n.dataset[k[0]]===k[1])?.focus?.({preventScroll:true});}
   }
@@ -689,5 +681,3 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
   return {refresh:load,destroy(){dead=true;unhold?.();clearInterval(connPoll);conn?.removeEventListener?.('disconnected',onDown);conn?.removeEventListener?.('ready',onUp);clearTimeout(settleTimer);window.removeEventListener('deepal-companion-master',onMaster);clearTimeout(timer);clearTimeout(saveTimer);clearInterval(clockTimer);}};
 }
 
-/* the same stylesheet is reused by the charge plan window on the card */
-export const PC_STYLE=STYLE;

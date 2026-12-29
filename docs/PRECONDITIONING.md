@@ -25,8 +25,7 @@ Everything is saved in one place. A choice you change on the card, in the Contro
 ## Start and stop by hand
 
 1. Open **Preconditioning** on the card.
-2. Move the **Temperature** bar (18–32 °C, in 0.5 °C steps) and the **Duration** bar (1–15 minutes).
-   In the card popup you can also use the temperature slider, the **Cool**, **Comfort** and **Warm** quick choices, and the **5**, **10** and **15** minute buttons. The refresh button asks the car for fresh data and keeps spinning until the new report arrives. The sliders icon at the top opens the Preconditioning page of the Companion dashboard, and tapping the notifications text opens it at the link to Notifications (administrators only).
+2. Choose the temperature on the ring (18–32 °C, in 0.5 °C steps) or press **Cool**, **Comfort** or **Warm**, then choose the **Duration** (**5**, **10** or **15** minutes). The refresh button asks the car for fresh data and keeps spinning until the new report arrives. The sliders icon at the top opens the Preconditioning page of the Companion dashboard, and tapping the notifications text opens it at the link to Notifications (administrators only).
 3. Press **Start preconditioning**. While it runs, the button is replaced by a countdown with a **Stop** button.
 4. Watch the status chip: **Starting**, **Verifying**, then **Active**. Press **Stop preconditioning** at any time to end it early.
 
@@ -46,9 +45,9 @@ If the car does not confirm, Companion tries again, up to the number of attempts
 
 ## Schedules
 
-Open **Preconditioning → Schedules → Create schedule**.
+Open **Settings → Quick access → Schedules** in the Control Center and press **New schedule**.
 
-- **Repeat:** Once, Daily, Mon–Fri or Custom days.
+- **Repeat:** Every week, on the days you tap, or Once, on a date.
 - **Mode:**
   - **Start at** turns the climate on exactly at the time you choose.
   - **Intelligent Climate** (optional, off by default): precondition only when needed. Set the **Cabin target** (18–32 °C) and drag the two handles of the **Activation temperature** range: the orange handle is the **Heat below** temperature, the blue handle the **Cool above** temperature (5–40 °C). Orange means heating, green means no activation, blue means cooling. The car always receives the same temperature command and decides itself whether to heat or cool. The lower handle always stays below the upper one and the target stays between them; a handle stops at its limit and no other temperature is changed for you. A small marker shows the current cabin temperature when the reading is recent. The preview below the range says what the schedule would do if it ran now, for example **Heating needed 15°C → 24°C**, **Cooling needed 30°C → 24°C** or **No activation needed**; it never means that the climate is running. At the scheduled start Companion reads the cabin temperature (never the outside temperature): it starts below Heat below or above Cool above and skips otherwise (both limits count as comfortable). If the reading is older than 30 minutes (or missing), Companion asks the car for fresh data once with the normal **Refresh vehicle data**, waits up to 45 seconds and decides again; if there is still no recent reading the run is skipped. **How Companion knows the cabin temperature is current:** a value that changed within the last 30 minutes is current. Otherwise Companion asks the car for fresh data once and waits (at most 45 seconds) for a newer report from the car. The first newer report does not always contain the cabin temperature, so Companion then waits 15 seconds more for the rest of the report (in recorded data it always followed within 12 seconds); a value that changes earlier is used at once. After that the cabin temperature counts as measured even when it is unchanged (for example 12 °C before and 12 °C after), and stays current for 30 minutes. If the car does not answer in time, or the temperature is unknown, the run is skipped as **temperature not current**. A value restored after the integration reloads or Home Assistant restarts, or an older report from before the refresh, never counts as new by itself. Nothing is refreshed while you edit a schedule. A skip is not an error: it is shown in Recent runs, the schedule stays on, and the run is never retried or started later. Duration, comfort functions, Battery protection and manual Start are unchanged. Switching it off keeps your values. A small Sparkles icon after the schedule name (vehicle card, Overview, schedule list) shows an Intelligent schedule: green while it and the main schedule switch are on, grey when either is off. Schedules created earlier as **Heat only** or **Cool only** keep exactly that behaviour; the editor shows one handle and a **Switch to automatic** button, and nothing changes until you tap it.
@@ -89,14 +88,14 @@ The 15 seconds are an estimate based on recorded car reports. Home Assistant can
 
 ## Battery protection
 
-Open **Preconditioning → Battery protection**. It is off by default.
+Open **Settings → Automation protection** and turn on **Battery protection**. It is off by default.
 
-- **Minimum battery:** 10–50 % in 5 % steps. This is your own choice, not a manufacturer recommendation. It uses the traction battery level, not fuel or the 12 V battery.
-- **Block START at or below the minimum:** Start is refused at or below the minimum, and also when the battery level is unavailable or still not current after the refresh.
-- **Request STOP at the minimum:** a running session is stopped when the battery drops to the minimum. It can act later than the exact moment if reports are delayed.
-- **Apply while charging:** on by default and recommended. Turn it off to let a plugged-in, charging car run below the minimum.
+- **Minimum level:** 10–50 % in 5 % steps. This is your own choice, not a manufacturer recommendation. It uses the traction battery level, not fuel or the 12 V battery.
+- **Don’t start at … or below:** Start is refused at or below the minimum, and also when the battery level is unavailable or still not current after the refresh.
+- **Stop at …:** a running session is stopped when the battery drops to the minimum. It can act later than the exact moment if reports are delayed.
+- **Also while charging:** on by default and recommended. Turn it off to let a plugged-in, charging car run below the minimum.
 
-The car often sleeps deeply, so its last battery reading may be 30–60 minutes old. That is normal: before every Start, manual or scheduled, Companion asks the car for fresh data and checks the new reading. With **Block START at or below the minimum** on, the battery level is checked like the cabin temperature above: after that refresh and its settling time an unchanged level (for example 85 % before and after) is accepted, and a level at or below the minimum blocks the Start. If the car does not answer in time, the Start is blocked as **battery level not current**. The automatic stop during preconditioning is not affected and works as before.
+The car often sleeps deeply, so its last battery reading may be 30–60 minutes old. That is normal: before every Start, manual or scheduled, Companion asks the car for fresh data and checks the new reading. With **Don’t start at … or below** on, the battery level is checked like the cabin temperature above: after that refresh and its settling time an unchanged level (for example 85 % before and after) is accepted, and a level at or below the minimum blocks the Start. If the car does not answer in time, the Start is blocked as **battery level not current**. The automatic stop during preconditioning is not affected and works as before.
 
 _Limit:_ Home Assistant cannot see which fields a single car report contained. The 15-second settling time rests on the recorded reports, not on a signal from the Deepal integration; if the car ever sends the rest of a report later than that, an unchanged value could be read before it arrives.
 
@@ -108,15 +107,15 @@ Preconditioning notifications and the notification language are set only in the 
 
 If the car is switched on or driven, Deepal does not allow remote climate and answers with an error. Companion explains this in plain words, does **not** retry, and hands the climate over to the driver: it stops managing the session and sends no more commands. It also hands over when the odometer shows the car has moved.
 
-## Advanced: retries and checks
+## Retries and checks
 
-Open **General → Advanced: retries and checks**.
+Open **Settings → Automation protection → Retries and checks**.
 
 | Setting | Range | Default | What it does |
 | --- | --- | --- | --- |
-| Attempts | 1–3 | 3 | How many times a Start or Stop is sent in total. The car is checked again before each retry. |
-| Wait between attempts | 10–120 s | 30 s | Pause before trying again, to respect the Deepal limit. |
-| Wait for the car to answer | 30–180 s | 90 s | If the car does not report the change within this time, the attempt counts as not confirmed. |
+| Start attempts | 1–3 | 3 | How many times a Start or Stop is sent in total. The car is checked again before each retry. |
+| Retry delay | 10–120 s | 30 s | Pause before trying again, to respect the Deepal limit. |
+| Verification time | 30–180 s | 90 s | If the car does not report the change within this time, the attempt counts as not confirmed. |
 
 ## Activity and diagnostics
 

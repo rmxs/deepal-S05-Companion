@@ -8,13 +8,11 @@ Integration notifications are set in the **Alert Center** (**Deepal Companion �
 
 1. Install the **Home Assistant Companion App** on the phone and connect it to this Home Assistant server.
 2. Allow notifications in the phone’s system settings.
-3. Open **Deepal Companion → Notifications**.
-4. Under **Devices to notify**, select the phones that should receive alerts.
-5. Enable the notification master switch.
-6. Choose **Basic**, **Recommended** or **All**, then review the individual switches.
-7. Send a test notification and check the phone.
-8. Set quiet hours if needed.
-9. Choose **Save Changes**.
+3. Open **Settings → Alert Center** in the Control Center and turn on **Notifications**.
+4. Open **Delivery**, press **Add a phone**, choose the phones that should receive alerts and press **Save**.
+5. Open **Rules**, choose **Basic**, **Recommended** or **All**, then review the individual switches.
+6. Under **Delivery → Test** press **Send** and check the phone.
+7. Set quiet hours under **Quiet** if needed.
 
 The device list comes from the Home Assistant Mobile App integration. Recheck your selection after replacing or registering a phone.
 
@@ -43,7 +41,7 @@ Only settings relevant to the selected alert are shown. Some alerts need vehicle
 
 ## Preconditioning messages
 
-Messages about remote climate preconditioning have their own switch and event list in the **Alert Center** under Climate, and this is the only place to change them. Preconditioning in the Control Center links here instead of repeating them. The vehicle card’s Preconditioning panel shows the same switch, so changing it in either place changes it everywhere.
+Messages about remote climate preconditioning have their own switch and event list in **Alert Center → Rules → Preconditioning messages**, and this is the only place to change them. Preconditioning in the Control Center links here instead of repeating them. The vehicle card’s Preconditioning panel shows the same switch, so changing it in either place changes it everywhere.
 
 - **Phones:** chosen as pills, like the rest of this page, and shared with **Live climate**. Changing the phones in either place changes both.
 - **Events:** confirmed on and off, failures, unknown state, schedule results, a session ended by the car and battery protection are on by default. Requested starts and stops and retry warnings are off.
@@ -116,11 +114,11 @@ The preview shows the actions selected for that alert. Lock sends a real vehicle
 4. Select **Silent** or **No notification**.
 5. Save your changes.
 
-Critical alerts are exempt from quiet hours. Under the overview’s **Advanced** section, **Ignore old data** can suppress checks based on stale vehicle readings. Set 0 to turn that check off.
+Critical alerts are exempt from quiet hours.
 
 ## Test a notification
 
-1. Select at least one phone under **Devices to notify**.
+1. Select at least one phone under **Delivery**.
 2. Open an alert and choose **Send test**, or use the overview test (**Send test notification**).
 3. Check the result message in Companion.
 4. Confirm receipt on the selected phone.
@@ -133,7 +131,7 @@ A test does not turn the alert on or operate the car. Quiet alerts use sound for
 > [!IMPORTANT]
 > **Live notifications stay visible on your phone while the dashboard is closed.** Companion supports iPhone **Live Activities** and Android **Live Updates**. They are listed in the **Alert Center** under **Rules**, separate from the other alerts, and every one is **off by default**.
 >
-> Updates use the car’s last reported readings. A faster setting does not make the vehicle integration poll the car faster, and without the live connection the car’s cloud is read about every 5 minutes, so very short events can be missed. **Data update rate** (Card Settings → Vehicle) can only make updates slower, never faster than the car reports.
+> Updates use the car’s last reported readings. A faster setting does not make the vehicle integration poll the car faster, and without the live connection the car’s cloud is read about every 5 minutes, so very short events can be missed. **Data update rate** (Card & appearance → Advanced → App) can only make updates slower, never faster than the car reports.
 
 There are three Live notifications. Each opens its own page, so you only see the options that belong to it.
 
@@ -156,7 +154,7 @@ Every page also has an **Alert enabled** switch, a **Title**, an **Icon**, a **S
 - Colours follow the card palette on the progress bar, the timer and the icon. In **Card & appearance → Advanced → Look → Colours** (Notification colours) you choose Red, Orange, Yellow or Green for each state: Left open or unlocked (red by default), Closed and locked, Climate and Charging (green by default).
 - When you lock the car, the notification ends on iPhone and Android. On iPhone the end command is sent again if iOS misses it.
 - The **Turn off** and **Lock vehicle** buttons are marked **Android only**, because iPhone Live Activities cannot show action buttons.
-- **When you tap a notification** sits in the same box as **Old data protection**. Choose the dashboard page the phone opens, or leave it empty to open the page the Home Assistant app shows by default. To open Companion, choose its page here. The **Card only page** button opens just the card (press it again to clear it). New installations use this page by default; an existing choice, including empty, is kept. The page works even when its sidebar entry is hidden. To show it in the sidebar, use **Card & appearance → Vehicle → Sidebar**.
+- **When you tap a notification** sits in the same box as **Old data protection**. Choose the dashboard page the phone opens, or leave it empty to open the page the Home Assistant app shows by default. To open Companion, choose its page here. The **Card only page** button opens just the card (press it again to clear it). New installations use this page by default; an existing choice, including empty, is kept. The page works even when its sidebar entry is hidden. To show it in the sidebar, use **Card & appearance → Advanced → App**.
 
 ### Requirements
 
@@ -170,11 +168,11 @@ Check the [official Home Assistant Live Activity guide](https://companion.home-a
 
 ### Enable a Live notification
 
-1. Open **Deepal Companion → Notifications**.
-2. Select the receiving phone under **Devices to notify**.
-3. In the **Live notifications** box, open the one you want.
-4. Turn on **Alert enabled** and adjust the options.
-5. Save notification settings.
+1. Open **Settings → Alert Center** and select the receiving phone under **Delivery**.
+2. Open **Rules → Live notifications**.
+3. Switch on the one you want.
+4. Tap it to adjust its options.
+5. Save the changes.
 6. Start charging, turn on the climate or leave a door open, and check the phone’s Lock Screen.
 
 The **LIVE** tag next to each name is yellow while that notification is on and grey while it is off.

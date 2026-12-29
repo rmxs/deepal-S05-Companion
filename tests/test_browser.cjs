@@ -8,6 +8,11 @@ const base=process.env.FRONTEND_DIR?path.resolve(process.env.FRONTEND_DIR):path.
 /* Only the default run compares the bundle with its source, once and before any browser starts: an old build is then one clear
    failure and not one in every *_ONLY run. "Generated files match the source" (scripts/validate.py, CI) stays the full check. */
 const defaultRun=!Object.keys(process.env).some(name=>/_ONLY$/.test(name)&&process.env[name])&&!process.env.PREVIEW_MODULE&&!process.env.AUDIT_SCRIPT;
+/* BROWSER_PART=<name> runs one part of the default run on a browser and a page of its own; validate.py runs the parts side by side.
+   Without it every part runs, in this order. The names are checked below, so a wrong one fails instead of testing nothing. */
+const PARTS=["start","tiles","charging","notify","settings","panel","chargers","seats","miles"],PART=process.env.BROWSER_PART||"";
+if(PART&&(!defaultRun||!PARTS.includes(PART)))throw Error("Unknown BROWSER_PART or used with an *_ONLY switch: "+PART);
+const part=name=>{if(!PARTS.includes(name))throw Error("Part not listed: "+name);return !PART||PART===name;};
 if(defaultRun&&!process.env.RUNNER_SELFTEST_FAIL)compareWithSource();
 function compareWithSource(){
  const original=fs.readFileSync(path.resolve(__dirname,"../source/card.js"),"utf8").replace(/\r\n/g,"\n").replace(/\/\*@include ui\/road-scene\.js\*\//,()=>fs.readFileSync(path.resolve(__dirname,"../source/ui/road-scene.js"),"utf8").replace(/\r\n/g,"\n").replace(/\n$/,"")),built=fs.readFileSync(base+"/companion-card.js","utf8");
@@ -200,7 +205,7 @@ const server=http.createServer((req,res)=>{
   const page=await openCards();
   if(process.env.STALE_ONLY){await require('./test_stale_last_update.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.ENERGY_COST_ONLY){await page.addScriptTag({url:'/deepal_companion/frontend/energy/energy.js'});await require('./test_energy_cost_regressions.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
-  if(defaultRun)await runModule(page,"test_card_basics.cjs");
+  if(defaultRun&&part("start"))await runModule(page,"test_card_basics.cjs");
   await mountPanel(page);
   const p=page.locator("deepal-companion-panel");
   if(process.env.PREVIEW_MODULE){await require(path.resolve(process.env.PREVIEW_MODULE))(page);assert.equal(errors.length,0,errors.join(', '));return;} /* design previews: a throwaway module renders the real card and saves screenshots; nothing is asserted about the UI */
@@ -254,10 +259,14 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   if(process.env.CHART_ONLY){await runModule(page,"test_charging_dashboard.cjs");return;}
   if(process.env.FILTER_ONLY){await runModule(page,"test_session_filters.cjs");return;}
   if(process.env.FIELD_ONLY){await runModule(page,"test_field_choices.cjs");return;}
-  await require("./settings_menus.cjs")(page);
+  const freshPanel=async()=>{await page.evaluate(()=>{document.querySelector("deepal-companion-panel")?.remove();location.hash="card";const panel=document.createElement("deepal-companion-panel");document.querySelector("#panel").append(panel);panel.hass=window.testHass;});await page.waitForFunction(()=>!!document.querySelector("deepal-companion-panel")?.settings);};
+  if(part("start"))await require("./settings_menus.cjs")(page);
+  if(part("tiles")){
   await runModule(page,"test_tile_settings.cjs");
   await runModule(page,"test_accent_colour.cjs");
   await runModule(page,"test_preview_controls.cjs");
+  }
+  if(part("start")){
   await require("./cc_core.cjs")(page);
   await p.evaluate(()=>document.querySelector("deepal-companion-panel").navigateMode("chargers"));
   await p.locator(".cc-profile").first().waitFor({state:"attached"});
@@ -356,6 +365,8 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   await page.waitForFunction(()=>!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('.stage').classList.contains('is-loading'));
   assert.deepEqual(await page.evaluate(()=>[...document.querySelector("deepal-companion-panel").shadowRoot.querySelector("main").children].map(n=>n.className)),["stage"],"The Control Center is the only page on the panel");
   assert.equal(await page.evaluate(()=>window.serviceCalls.length),0);
+  }
+  if(part("charging")){
   await runModule(page,"test_charging_dashboard.cjs");
   await runModule(page,"test_charging_edits.cjs");
   await runModule(page,"test_charging_blocks.cjs");
@@ -364,6 +375,8 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   await runModule(page,"test_charge_reminder.cjs");
   await runModule(page,"test_charge_cost_live.cjs");
   await runModule(page,"test_refuelling_card.cjs");
+  }
+  if(part("notify")){
   await runModule(page,"test_dashboard_add.cjs");
   await runModule(page,"test_supplied_notifications.cjs");
   await runModule(page,"test_notification_persistence.cjs");
@@ -373,6 +386,8 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   await runModule(page,"test_notification_language.cjs");
   await runModule(page,"test_update_rate_box.cjs");
   await runModule(page,"test_stat_history.cjs");
+  }
+  if(part("settings")){
   await runModule(page,"test_field_choices.cjs");
   await runModule(page,"test_energy_loading.cjs");
   await runModule(page,"test_end_user_qa.cjs");
@@ -380,6 +395,8 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   await runModule(page,"test_session_filters.cjs");
   await require("./settings_roundtrip.cjs")(page);
   await require("./layout_validation.cjs")(page);
+  }
+  if(part("panel")){
   await runModule(page,"test_mobile_shell.cjs");
   await runModule(page,"test_tab_navigation.cjs");await runModule(page,"test_panel_mobile.cjs");
   runStandalone("test_car_log_page.cjs");
@@ -397,7 +414,6 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   }
   assert.deepEqual(await page.evaluate(()=>({subscriptions:subscribers.length,intervals:activeIntervals.size})),baseline,"Repeated panel openings must release timers and subscriptions");
   /* These pages change the open page and the mocked backend, so they run after the checks above. */
-  const freshPanel=async()=>{await page.evaluate(()=>{document.querySelector("deepal-companion-panel")?.remove();location.hash="card";const panel=document.createElement("deepal-companion-panel");document.querySelector("#panel").append(panel);panel.hass=window.testHass;});await page.waitForFunction(()=>!!document.querySelector("deepal-companion-panel")?.settings);};
   await freshPanel();await runModule(page,"test_precondition_hero.cjs");
   await freshPanel();await runModule(page,"test_panel_recovery.cjs");
   await freshPanel();await runModule(page,"test_page_headers.cjs");
@@ -405,16 +421,22 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   await runModule(page,"test_tyre_top_view.cjs");
   await runModule(page,"test_charger_card_row.cjs");
   await runModule(page,"test_energy_axis.cjs");
+  }
+  if(part("chargers")){
   await freshPanel();await runModule(page,"test_charger_page.cjs");
   await freshPanel();await runModule(page,"test_charging_page_layout.cjs");
   await freshPanel();await runModule(page,"test_boot_loading.cjs");
   await runOnOwnPage("test_curve_scroll.cjs"); /* a live charge that an earlier module left on the shared page ends during this one and moves the page */
+  }
   await page.close();
+  if(part("seats")){
   await runOnOwnPage("test_seat_indicators.cjs");
   await runOnOwnPage("test_energy_liquid.cjs");
-  await runOnOwnPage("test_miles_car.cjs");
+  }
+  if(part("miles"))await runOnOwnPage("test_miles_car.cjs");
   assert.equal(errors.length,0,errors.join("\n"));
-  console.log("PASS: retained card and 5 organized settings menus; 3 independent cards; visual card profile picker and native preview events; application settings without a card/modal; direct charger settings, profile duplication and archive.");
+  if(PART)console.log("PASS: part "+PART+" of the default run.");
+  else console.log("PASS: retained card and 5 organized settings menus; 3 independent cards; visual card profile picker and native preview events; application settings without a card/modal; direct charger settings, profile duplication and archive.");
  } finally {
   /* A stuck browser close or a keep-alive socket must not keep the runner alive, but it must fail the run. */
   const closed=await Promise.race([process.env.RUNNER_SELFTEST_CLOSE==="fail"?Promise.resolve(false):browser.close().then(()=>true,()=>false),new Promise(resolve=>setTimeout(()=>resolve(false),10000))]);

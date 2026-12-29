@@ -59,7 +59,9 @@ You can also use **Dashboard → Edit → Add card → Deepal Companion**, then 
 The card is bundled and registered by Companion. A separate frontend download or Lovelace resource entry is not required.
 
 ## Update Companion
-**Updating from 2.1.4 to 2.1.5:** install the update, restart Home Assistant and reload the page (steps below). Everything you saved is kept and the database does not change. If the odometer of your car counts miles in Home Assistant, Companion now shows miles by itself.
+**Updating from 2.1.5 to 2.2.0:** install the update, restart Home Assistant and reload the page (steps below). Everything you saved is kept, and the database keeps its format. The car picture now wears a costume for the season; to turn it off, choose **No costume** under **Card & appearance → Appearance → Costume (Car View)**.
+
+**Updating from 2.1.4:** install the update, restart Home Assistant and reload the page (steps below). Everything you saved is kept and the database keeps its format. Since 2.1.5, if the odometer of your car counts miles in Home Assistant, Companion shows miles by itself.
 
 **Updating from 2.1.3 or earlier:** install the update, restart Home Assistant and reload the page (steps below). Your card profiles, settings, charging sessions, history, maintenance records and notification rules are kept, and so are choices you saved earlier, such as Card margins and Popup margins. Since 2.1.4 the Companion database is upgraded, and an older version cannot open it: make a Home Assistant backup first if you may want to go back. A card that used the **Modern Cockpit** design now shows the usual layout of its profile. You do not need to remove the integration, clear all browser data or touch the database.
 

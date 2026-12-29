@@ -266,6 +266,11 @@ class DeploySyncTest(unittest.TestCase):
         code, out = self.run_sync("--verify")
         self.assertEqual(sorted(self.files_to_copy(out)), ["frontend/images/car.webp", "frontend/support/font.woff2"])
 
+    def test_frame_packs_are_copied_byte_exact(self):
+        self.put("frontend/images/lift.bin", b"\x00\r\n\x01")
+        self.deploy()
+        self.assertEqual(self.read("frontend/images/lift.bin", self.dst), b"\x00\r\n\x01")
+
     def test_text_line_endings_stay_equivalent(self):
         self.add_assets()
         self.deploy()
@@ -275,21 +280,24 @@ class DeploySyncTest(unittest.TestCase):
         self.assertIn("already matches", out)
 
     def test_unknown_types_and_destination_only_reported_not_touched(self):
-        self.put("frontend/data.bin", b"\x00")
+        self.put("frontend/data.xyz", b"\x00")
         self.put("debug.log", "x")
         self.put("notes.bak", "x")
         self.put("frontend/old.js.deploying", "x")
         code, out = self.run_sync()
-        self.assertIn("UNKNOWN TYPE (not compared, not copied; check whether it is a runtime file): frontend/data.bin", out)
+        self.assertIn("UNKNOWN TYPE (not compared, not copied; check whether it is a runtime file): frontend/data.xyz", out)
         todo = self.files_to_copy(out)
-        for rel in ("frontend/data.bin", "debug.log", "notes.bak", "frontend/old.js.deploying", "data.sqlite"):
+        for rel in ("frontend/data.xyz", "debug.log", "notes.bak", "frontend/old.js.deploying", "data.sqlite"):
             self.assertNotIn(rel, todo)
         self.assertFalse(any(".storage" in r for r in todo))
-        self.deploy()
-        self.assertFalse(os.path.exists(os.path.join(self.dst, "frontend", "data.bin")))
+        code, out = self.run_sync("--apply")
+        self.assertEqual(code, 9, out)  # known files copied, the run still fails
+        self.assertFalse(os.path.exists(os.path.join(self.dst, "frontend", "data.xyz")))
         self.put("frontend/images/old.png", b"\x89PNG", root=self.dst)
         self.put("home-assistant.log", "x", root=self.dst)
         code, out = self.run_sync()
+        self.assertEqual(code, 9, out)
+        self.assertNotIn("already matches", out)
         self.assertIn("destination only (kept, never deleted): 1", out)
         self.assertIn("  frontend/images/old.png", out)
         self.assertNotIn("  home-assistant.log", out)

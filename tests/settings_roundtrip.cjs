@@ -36,12 +36,14 @@ module.exports=async function settingsRoundtrip(page){
     fuel_max:940,battery_kwh:24,image_scale:1.1,tire_min:2.2,tire_max:3.4,air_t1:21,air_t2:25,button_primary:4,toast_duration:8,
     bat_t1:25,bat_t2:55,bat_t3:75,fuel_t1:12,fuel_t2:28,fuel_t3:45,
     confirm:["unlock"],order:[...defaults.order].reverse(),hidden:["stats"],buttons:[...defaults.buttons].reverse(),buttons_hidden:["honk"],top_buttons:[...defaults.top_buttons].reverse(),top_buttons_hidden:["diag"],
-    info_order:[...defaults.info_order].reverse(),diag:[],diag_ignore:["binary_sensor.s05_engine_warning"],hero_show:["name","range","cloud","updated"],info:["humidity"],
+    info_order:[...defaults.info_order].reverse(),target_style:"bar",diag:[],diag_ignore:["binary_sensor.s05_engine_warning"],hero_show:["name","range","cloud","updated"],info:["humidity"],
     info_custom:[{entity:"sensor.s05_inside_temperature",label:"Validation temperature",icon:"thermo"}],
     entities:{...base.entities,"sensor.inside_temperature":"sensor.s05_inside_temperature"},images:{off:"/deepal_companion/frontend/images/car/hero_off.jpg"},
     climate_on_mode:"cool",companion_design:"tablet",companion_width:820,refuel_source:"level",
     /* Vehicle location: a tracker from the validation vehicle's states, so the setting crosses every path as a real value. */
-    location_entity:"device_tracker.s05_location",location_mode:"embed"
+    location_entity:"device_tracker.s05_location",location_mode:"popup",
+    /* The phone that gives the position: chosen by hand here, there is no phone in the validation vehicle. */
+    phone_tracker:"device_tracker.phone",phone_car_sensor:"sensor.phone_audio_output",phone_car_value:"CarPlay"
   };
   let cases=keys.map(key=>{
     const control=catalog[key];let value=fixed[key];

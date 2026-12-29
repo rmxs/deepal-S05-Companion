@@ -1,4 +1,4 @@
-import {costHtml,costCss} from './cost-design.js?v=2.1.5&rev=20261226-15';
+import {costHtml,costCss} from './cost-design.js?v=2.2.0&rev=20261229-23';
 let templates;
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const iconNames={'bolt-lightning':'mdi:lightning-bolt',bolt:'mdi:lightning-bolt','charging-station':'mdi:ev-station',coins:'mdi:cash-multiple','grip-vertical':'mdi:view-grid-outline',list:'mdi:format-list-bulleted','chevron-down':'mdi:chevron-down',pen:'mdi:pencil-outline','location-dot':'mdi:map-marker-outline'};
@@ -61,7 +61,7 @@ const css=`
 @media(min-width:800px){.supplied-costs .cc-chart-grid:has(.is-sparse){grid-template-columns:minmax(0,2fr) minmax(0,1fr)}}
 @media(min-width:601px){.supplied-costs .cost-data-table :is(th,td):is(:nth-child(2),:nth-child(3)){text-align:right}.supplied-costs .cost-data-table td{padding:9px 12px}.supplied-costs .cost-data-table tr.charge-session:hover td{background:color-mix(in srgb,var(--card-background-color) 94%,#fff)}}
 @media(max-width:700px){.supplied-costs .cost-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.supplied-costs .cost-kpis b{font-size:18px}.supplied-costs .charge-session-footer button{height:40px;min-height:40px}.supplied-costs .charge-session-footer .session-curve-button{width:40px;min-width:40px}}
-@media(prefers-reduced-motion:no-preference){.supplied-costs .charge-session,.supplied-costs .charge-session-footer button{transition:scale .32s var(--cp-spring),border-color .18s,background-color .18s,color .18s}}
+@media(prefers-reduced-motion:no-preference){.supplied-costs .charge-session,.supplied-costs .charge-session-footer button{transition:border-color .18s,background-color .18s,color .18s}}
 
 .supplied-costs :is(#view-grid-btn,#view-list-btn){height:36px!important;min-height:36px!important;border-radius:11px!important;font-size:12.5px!important;font-weight:600!important}.supplied-costs :has(>#view-grid-btn){border-radius:14px!important;padding:3px!important;gap:3px!important}
 .supplied-costs .energy-chart{display:grid;gap:14px;border:1px solid var(--cp-off-line);border-radius:var(--cp-block-r);padding:var(--cp-block-p);background:var(--cp-block-bg);margin:0}
@@ -189,7 +189,7 @@ export function updateCostHeader(panel){
  set('energy',Number.isFinite(main)?(p.battery_estimated>0||p.energy_sources?.charger_estimated?.sessions>0?'≈ ':'')+f.number.format(main)+' kWh':'—',[p.sessions==null?'':plural(p.sessions,'session'),panel.t(days===1?'{0} day':'{0} days',days),extra?'+ '+panel.t('{0} kWh added to battery (estimated)',f.number.format(extra)):''].filter(Boolean).join(' · '));
  root.querySelector('[data-kpi=energy]').title=p.energy_mixed?panel.t('Sessions without a charger reading are shown as added to the battery (estimated), not merged with the charger energy.'):panel.t('Energy may be estimated');}
  {const state=periodState(p);set('cost',costStateText(panel,f.money,state),[known?panel.t('{0} paid',p.paid_sessions):'',costStateNote(panel,state)].filter(Boolean).join(' · '));}
- set('rate',known&&p.paid_energy>0?f.money.format(p.cost/p.paid_energy)+' /kWh':'—',known?(p.paid_energy>0?panel.t('From {0} kWh paid',f.number.format(p.paid_energy)):panel.t('No paid charging')):'');
+ set('rate',known&&p.paid_energy>0?f.money.format(p.cost/p.paid_energy)+'/kWh':'—',known?(p.paid_energy>0?panel.t('From {0} kWh paid',f.number.format(p.paid_energy)):panel.t('No paid charging')):'');
  set('free',known&&eligible>0?Math.round(p.free_energy/eligible*100)+'%':'—',known&&eligible>0?panel.t('{0} kWh free',f.number.format(p.free_energy)):'');
 }
 export function renderSessionList(panel){

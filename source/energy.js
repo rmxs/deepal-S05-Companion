@@ -1437,14 +1437,14 @@ function view(m, ctx) {
   const chgNow = !!liveSeg || curA > CHG_A, on = v("pow") === "on";
   /* 1. current state */
   let h = "";
-  const eta = (() => { const mm = /^(\d+):(\d{2})/.exec(String(v("left") || "")); return mm && Number.isFinite(bat) && bat < 100 ? now + (Number(mm[1]) * 60 + Number(mm[2])) * 60e3 : null; })();
+  const end = chgNow ? window.__DEEPAL_COMPANION_UI?.chargeEnd?.(Number.isFinite(bat) ? bat : null, true, v("left"), ctx.target, now) : null;
   /* 1. vehicle status: one shared surface (state, then Battery · Petrol · Range), then the last charge */
   const last = m.chg.filter((g) => !g.live).slice(-1)[0], okSoc = !!last && Number.isFinite(last.from) && Number.isFinite(last.to);
   const rangeLabel = hasFuel ? T("Electric range") : T("Range"); /* a car with fuel has an electric range and, where reported, a fuel range */
   const metric = (label, value, unit, extra) => `<div class="en-m"><small>${esc(label)}</small><b>${value}${unit ? `<i>${esc(unit)}</i>` : ""}</b>${extra ? `<em>${esc(extra)}</em>` : ""}</div>`;
   if (!ctx.cur || ctx.tabs) { /* another period: the status describes now, so it stays out; with the Today tab it lives there */ } else {
     const state = chgNow ? [ico("bolt"), T("Charging")] : on ? [ico("engine"), T("Vehicle on")] : [ico("info"), T("Parked")];
-    const meta = chgNow ? [liveSeg && liveSeg.dc ? "DC" : "AC", curA > 0 ? `${f(curA, 0)} A` : "", eta ? T("Full at {0}", hm(eta)) : ""].filter(Boolean).join(" · ") : "";
+    const meta = chgNow ? [liveSeg && liveSeg.dc ? "DC" : "AC", curA > 0 ? `${f(curA, 0)} A` : "", end?.eta ? (end.pct < 100 ? T("{0}% at ~{1}", end.pct, hm(end.eta.getTime())) : T("Full at {0}", hm(end.eta.getTime()))) : ""].filter(Boolean).join(" · ") : "";
     h += `<section class="en-now${chgNow ? " chg" : ""}" aria-label="${esc(T("Vehicle status"))}"><div class="en-st"><span class="s">${state[0]}${esc(state[1])}</span><small>${esc(meta)}</small></div><div class="en-metrics">`
       + metric(T("Battery"), Number.isFinite(bat) ? esc(f(bat, 0)) + "%" : "–")
       + (hasFuel ? metric(T("Petrol"), Number.isFinite(fuelPct) ? esc(f(fuelPct, 0)) + "%" : "–") : "")
@@ -1660,9 +1660,8 @@ EN.panel = (d, card, options = {}) => {
     const dates = shown || rolling
       ? M ? M.row({ t: T, text: rolling ? esc(T("Last 30 days")) : range }) + `<p class="hint en-custom-note">${esc(rolling ? fm.format(t0) + " – " + fm.format(t1) : T("{0} days selected", custom.days))}</p>` : `<div class="en-dates"><div class="en-wk"><b>${esc(T("Last 30 days"))}</b></div></div>`
       : `<div class="en-dates"><button class="btn" data-wk="-1" aria-label="${esc(T(month ? "Previous month" : "Previous period"))}"${noPrev ? " disabled" : ""}>${ico("chevl")}</button><div class="en-wk"><b>${esc(title)}</b><small>${esc(sub)}</small></div><button class="btn" data-wk="1" aria-label="${esc(T(month ? "Next month" : "Next period"))}"${off >= 0 ? " disabled" : ""}>${ico("chevr")}</button></div>`;
-    const pillSnap = window.__DEEPAL_COMPANION_UI?.pillSnap?.(n); n.innerHTML = `<div class="seg" role="group" aria-label="${esc(T("Period"))}">${segBtn("week", esc(T("Week")))}${segBtn("month", esc(T("Month")))}${segBtn("custom", (M ? M.ICON : "") + "<span>" + esc(T("Custom")) + "</span>")}</div>${drOpen ? '<div class="en-custom" data-dr-host></div>' : dates}${noPrev && !shown ? `<p class="hint en-lim">${esc(T(limitNote, days))}</p>` : ""}`;
+    n.innerHTML = `<div class="seg" role="group" aria-label="${esc(T("Period"))}">${segBtn("week", esc(T("Week")))}${segBtn("month", esc(T("Month")))}${segBtn("custom", (M ? M.ICON : "") + "<span>" + esc(T("Custom")) + "</span>")}</div>${drOpen ? '<div class="en-custom" data-dr-host></div>' : dates}${noPrev && !shown ? `<p class="hint en-lim">${esc(T(limitNote, days))}</p>` : ""}`;
     if (drOpen) mountCustomEditor(lang);
-    window.__DEEPAL_COMPANION_UI?.pillApply?.(n,pillSnap);
 
   };
   const startPeriodLoading = () => {
@@ -1731,7 +1730,7 @@ EN.panel = (d, card, options = {}) => {
       paintNav(lang);
       const m = model(raw, tEnd, cap, t0, nDS, cur, K.haFmt(hass).timeZone);m.curveRaw=raw;
       if (!m.hasData) { empty("info", T("No battery history yet. The Home Assistant recorder must record it.")); return; }
-      const ctx = { zoomRange:chartRange,yMode:chartAxis,hidden:chartHidden,chartWidth: chartW(), fmt: K.haFmt(hass), U: unitsOf(hass, st[id.odo]), lang, cap, cur, st: shownStates(hass, st, id), hasFuel: fuelOn && !!st[id.fuel], now: real, tabs: !!d.querySelector(".en-cost-tabs") };
+      const ctx = { zoomRange:chartRange,yMode:chartAxis,hidden:chartHidden,chartWidth: chartW(), fmt: K.haFmt(hass), U: unitsOf(hass, st[id.odo]), lang, cap, cur, st: shownStates(hass, st, id), hasFuel: fuelOn && !!st[id.fuel], now: real, target: cfg.charge_target, tabs: !!d.querySelector(".en-cost-tabs") };
       if (stop || !d.isConnected) return; /* detached or dismissed while the history loaded: no session request */
       const fresh = await costs.history(m);
       if (my !== reqId || stop) return;

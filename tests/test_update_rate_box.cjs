@@ -21,6 +21,7 @@ module.exports=async page=>{
   await page.waitForFunction(()=>window.updateRate===600,null,{timeout:4000});
   assert(await page.evaluate(()=>window.calls.some(m=>m.op==='update_rate_set'&&m.data?.seconds===600)),'The change must send update_rate_set');
   assert.deepEqual((await state()).map(r=>r.on),[false,false,true],'The chosen rate is highlighted');
+  assert(await widget.evaluate(w=>{const b=w.shadowRoot.querySelector('[data-update-rate="600"]'),p=b.parentElement.querySelector(':scope > .vpill');return b.offsetWidth>0&&p?.style.transform===`translate(${b.offsetLeft}px, ${b.offsetTop}px)`;}),'The pill moves to the chosen rate without a redraw');
   await panel.evaluate(p=>p.navigateMode('notifications'));await openAdvanced();
   assert.deepEqual((await state()).map(r=>r.on),[false,false,true],'The saved rate is shown again after reopening');
   assert.equal(await page.evaluate(()=>window.testHass.callWS({type:'deepal_companion/request',op:'update_rate_set',data:{seconds:123}}).then(()=>false,()=>true)),true,'An unknown rate must be rejected');

@@ -9,6 +9,8 @@ class CompanionCharging {
   constructor(deps) { this.deps = deps; this.planEl = null; this.draft = null; this.seen = null; this.busy = false; this.clInfo = undefined; this.clAt = undefined; this.clBusy = false; }
   /* The plan sheet opened in this box: paint it (the draft starts from the car's values). */
   showPlan(d) { this.planEl = d; this.access = undefined; this.planAccessFetch(); this.planRead(); this.planPaint(); }
+  /* The person changed something that is not saved. Compared with what the car said last, not with now: a car that went away changes nothing here. */
+  planUnsaved() { const q = this.draft, car = this.seen?.car; return !!q && !!car && !this.busy && !this.planReadOnly() && (q.on !== car.on || q.start !== car.start || !!q.full !== !!car.full || (!q.full && q.end !== car.end)); }
   closePlan() { this.planEl = null; this.draft = null; this.seen = null; }
   /* Ask the backend to read the car's plan list now, so a change made in the Deepal app or in the car shows within seconds instead of
      with the next update (up to 5 minutes). It sends no command and does not wake the car; the new values arrive as entity states. */

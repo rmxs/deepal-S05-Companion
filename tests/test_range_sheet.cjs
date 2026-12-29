@@ -55,10 +55,25 @@ const assert=require("assert"),{openSheetPage}=require("./sheet_page.cjs");
   const history=(mode)=>page.evaluate(async(mode)=>{const keep=window.__keepWS||=window.testHass.callWS;
     window.testHass.callWS=async m=>{if(m.type==="recorder/statistics_during_period"||/^history\//.test(m.type)){const id=m.statistic_ids?.[0]||m.entity_ids?.[0]||"";if(mode==="fail"||(mode==="range"&&/remaining_range/.test(id)))throw Error("recorder down");if(mode==="empty")return {};}return keep(m);};
     const c=document.getElementById("tablet");c._stCache=null;await c._statLoad(c._stEl,"__range");await new Promise(r=>setTimeout(r,400));
-    const p=c._el.box.querySelector(".stpanel");return {text:p.textContent,periods:p.querySelectorAll("[data-strange]").length,tiles:p.querySelectorAll(".stk").length};},mode);
+    const p=c._el.box.querySelector(".stpanel");return {info:c._el.box.querySelector("[data-rginfo]")?.hidden===false,note:p.querySelector(".rginfo")?.hidden===false,text:p.textContent,periods:p.querySelectorAll("[data-strange]").length,tiles:p.querySelectorAll(".stk").length};},mode);
   let hs=await history("fail");assert.ok(/Could not load the statistics\./.test(hs.text)&&!/No readings yet|Not enough driving/.test(hs.text)&&hs.periods===3,"a failed recorder is told, with the periods to try again "+JSON.stringify(hs));
   hs=await history("range");assert.ok(/Could not load the statistics\./.test(hs.text)&&!/No readings yet/.test(hs.text)&&hs.tiles>=2,"only the chart is missing: the other figures stay "+JSON.stringify(hs));
-  hs=await history("empty");assert.ok(/No readings yet/.test(hs.text)&&!/Could not load/.test(hs.text),"an empty history is not a fault "+JSON.stringify(hs));
+  hs=await history("empty");assert.ok(hs.note&&!hs.info,"without a figure the explanation is open and has no button "+JSON.stringify(hs));assert.ok(/No readings yet/.test(hs.text)&&!/Could not load/.test(hs.text),"an empty history is not a fault "+JSON.stringify(hs));
+  /* Power window: a restart (unknown between two equal states) is no change, a real one is, a long gap is drawn as missing, and a failure is told. */
+  const power=(mode)=>page.evaluate(async(mode)=>{const M=60000,now=Date.now(),c=document.getElementById("tablet"),id=c._id("sensor.power_status"),R=(min,s)=>({lu:(now-min*M)/1000,s});
+    window.testHass.states[id]={...window.testHass.states[id],state:"off",last_changed:new Date(now-5*M).toISOString()};
+    const base=window.__keepWS;window.testHass.callWS=async m=>{if(!/^history\//.test(m.type)||m.entity_ids[0]!==id)return base(m);if(mode==="fail")throw Error("recorder down");
+      return {[id]:mode==="empty"?[]:[R(7000,"off"),R(4000,"unavailable"),R(3700,"off"),R(3000,"on"),R(2990,"unknown"),R(2989,"on"),R(2960,"off"),R(5,"unknown"),R(5,"off")]};};
+    c._closeSheet();c._power().close();const t=document.createElement("div");t.className="tile";t.dataset.ent=id;c._tap(t);
+    await new Promise(r=>setTimeout(r,500));const p=c._el.box.querySelector(".pw"),f=[...p.querySelectorAll(".pwd")];
+    return {sheet:c._stSheet,text:p.textContent,days:f.length,on:p.querySelectorAll(".pwt>.on").length,gap:p.querySelectorAll(".pwt>.gap").length,since:p.querySelector(".pws b")?.textContent};},mode);
+  let pw=await power("ok");assert.equal(pw.sheet,"__power");assert.equal(pw.days,7);assert.equal(pw.since,"for 2 d 1 h","the restart five minutes ago is not when it went off "+JSON.stringify(pw));
+  assert.ok(pw.on===1||pw.on===2,"one period, in two rows only over midnight "+JSON.stringify(pw));assert.ok(pw.gap>=1,"five hours without readings are shown as missing "+JSON.stringify(pw));assert.ok(!/unknown|unavailable/i.test(pw.text));
+  pw=await power("fail");assert.ok(/Could not load the history\./.test(pw.text)&&pw.days===0,JSON.stringify(pw));
+  pw=await power("empty");assert.ok(pw.on===0&&pw.since===""&&/No readings yet/.test(pw.text),"an empty history claims nothing "+JSON.stringify(pw));
+  /* a tap on the tile opens our window, a long press keeps the one of Home Assistant */
+  const held=await page.evaluate(()=>{const c=document.getElementById("tablet"),id=c._id("sensor.power_status"),t=document.createElement("div");t.className="tile";t.dataset.ent=id;c._closeSheet();let asked=null;c.addEventListener("hass-more-info",e=>{asked=e.detail.entityId;},{once:true});c._hold(t);return {asked,sheet:c._stSheet,id};});
+  assert.equal(held.asked,held.id);assert.ok(!held.sheet,JSON.stringify(held));
   assert.equal(errors.length,0,errors.join("\n"));
   console.log("PASS range");
  } finally {await close();}

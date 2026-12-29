@@ -13,7 +13,7 @@ function loadModel() {
     effPrefix: () => "s05",
   };
   vm.createContext(ctx);
-  vm.runInContext(code + "\nthis.api={LOCATION_MODES,locMode,locNum,locCoord,locEntityAuto,locEntity,locZones,locHome,locZoneAt,locZoneNamed,locDistance,locRead,locView,locAction,locActionView,locSig,locAgo,locHeading,locBearing,locStep,locHistoryHeading};", ctx, { filename: "location-model.js" });
+  vm.runInContext(code + "\nthis.api={LOCATION_MODES,locMode,locHero,locShown,locNum,locCoord,locEntityAuto,locEntity,locTracker,locPhone,locOffered,phoneState,phoneInUse,phoneOff,phoneCarDefault,phoneCarSetup,phoneCarKind,locZones,locHome,locZoneAt,locZoneNamed,locDistance,locRead,locView,locAction,locActionView,locSig,locAgo,locHeading,locBearing,locStep,locHistoryHeading};", ctx, { filename: "location-model.js" });
   return ctx.api;
 }
 const M = loadModel();
@@ -58,6 +58,72 @@ const otherTracker = { "lock.s05_doors": carEntities["lock.s05_doors"], "device_
 assert.strictEqual(M.locEntityAuto(hassFixture({}, otherTracker), base), "device_tracker.s05_location", "another vehicle's tracker is not used");
 assert.strictEqual(M.locEntityAuto(hassFixture({}, { "lock.s05_doors": carEntities["lock.s05_doors"] }), base), "", "no tracker at all gives no guess");
 assert.strictEqual(M.locEntity(hassFixture({}, carEntities), { ...base, location_entity: "device_tracker.my_car" }), "device_tracker.my_car", "manual selection wins, even when the entity is unknown");
+const units = hassFixture({ "device_tracker.phone": tracker("home", { source_type: "gps" }), "device_tracker.router": tracker("home", { source_type: "router" }), "device_tracker.tag": tracker("home", { source_type: "bluetooth_le" }) }, {});
+for (const id of ["device_tracker.phone", "device_tracker.not_reporting_yet"]) assert.strictEqual(M.locTracker(units, id), true, id + " can be chosen");
+for (const id of ["device_tracker.router", "device_tracker.tag", "sensor.phone_geocoded_location", "person.me", ""]) assert.strictEqual(M.locTracker(units, id), false, id + " is not a GPS tracker");
+
+/* The position kept from the phone: only with all three settings, and never the phone itself in its place. */
+{
+  const reg = { "device_tracker.kept": { platform: "deepal_companion" }, "device_tracker.car": { platform: "deepal" }, "device_tracker.phone": { platform: "mobile_app" } };
+  const hass = { entities: reg, states: {} }, set = { phone_car_sensor: "sensor.audio", phone_car_value: "CarPlay", phone_tracker: "device_tracker.phone" };
+  for (const chosen of ["", "device_tracker.car", "device_tracker.phone"]) assert.strictEqual(M.locEntity(hass, { ...set, location_entity: chosen }), "device_tracker.kept", chosen || "automatic");
+  assert.strictEqual(M.locEntity(hass, { ...set, location_entity: "device_tracker.other_gps" }), "device_tracker.other_gps", "another tracker the user chose stays");
+  /* An incomplete setup never shows the phone itself: it follows the person. The car's own tracker is used, or nothing. */
+  const mine = { location_on: true, location_entity: "device_tracker.phone" }, bare = { entities: { "device_tracker.phone": reg["device_tracker.phone"] }, states: { "device_tracker.phone": tracker("home", { latitude: 1, longitude: 2 }) } };
+  for (const missing of ["phone_car_sensor", "phone_car_value", "phone_tracker"]) assert.strictEqual(M.locEntity(bare, { ...set, ...mine, [missing]: "" }), "", missing + " is missing");
+  assert.strictEqual(M.locEntity({ entities: carEntities, states: {} }, { ...set, location_entity: "device_tracker.gone" }), "device_tracker.gone");
+  assert.strictEqual(M.locEntity({ entities: { ...carEntities, "device_tracker.phone": reg["device_tracker.phone"] }, states: {} }, mine), "device_tracker.s05_location", "the car's own tracker instead");
+  assert.strictEqual(M.locEntity(hass, { ...set, location_entity: "device_tracker.phone", phone_tracker: "device_tracker.second" }), "device_tracker.kept", "another profile chose the other phone");
+  for (const [config, state, text] of [[{ ...mine }, "setup", "Finish the phone choice in the settings"], [{ ...set, ...mine }, "wait", "Appears after the next drive"]]) {
+    const read = M.locRead(bare, config);
+    assert.deepStrictEqual([read.phone, read.coord, M.locView(read).sub], [state, null, text]);
+  }
+  assert.strictEqual(M.phoneState(hass, { ...set, location_entity: "device_tracker.other_gps" }), "", "another tracker needs no phone");
+  /* Automatic keeps the phone chosen under it for as long as the car gives no position; only the car's own tracker switches it off. */
+  for (const own of ["", "device_tracker.car", "device_tracker.phone"]) assert.strictEqual(M.phoneInUse(hass, { ...set, location_entity: own }), "device_tracker.phone", "the phone is in use: " + (own || "automatic"));
+  assert.strictEqual(M.phoneInUse(hass, { location_entity: "device_tracker.phone" }), "device_tracker.phone", "just chosen");
+  for (const own of ["", "device_tracker.car", "device_tracker.other_gps"]) assert.strictEqual(M.phoneInUse(hass, { location_entity: own }), "", "no phone, no phone settings: " + (own || "automatic"));
+  assert.strictEqual(M.phoneInUse(hass, { ...set, location_entity: "device_tracker.other_gps" }), "", "another GPS unit needs no phone settings");
+  assert.strictEqual(Object.keys(M.phoneOff(hass, set, "")).length, 0, "Automatic keeps the phone");
+  for (const missing of ["phone_car_sensor", "phone_car_value"]) assert.strictEqual(M.phoneState(hass, { ...set, location_entity: "", [missing]: "" }), "setup", "Automatic says what is missing: " + missing);
+  for (const own of ["device_tracker.car"]) {
+    const after = { ...set, location_entity: own, ...M.phoneOff(hass, set, own) };
+    assert.deepStrictEqual([after.phone_tracker, after.phone_car_sensor, after.phone_car_value, M.phoneInUse(hass, after), M.phoneState(hass, after)], ["", "", "", "", ""], "the car is chosen, the phone is off: " + own);
+    assert.strictEqual(Object.keys(M.phoneOff(hass, {}, own)).length, 0, "without a phone nothing extra is saved");
+  }
+  assert.strictEqual(Object.keys(M.phoneOff(hass, set, "device_tracker.other_gps")).length, 0, "another GPS unit is the choice of one profile");
+  /* Two cars: the device of the tracker says whose it is. */
+  const two = { states: {}, entities: { "device_tracker.a": { platform: "deepal_companion", device_id: "da" }, "device_tracker.b": { platform: "deepal_companion", device_id: "db" } },
+    devices: { da: { identifiers: [["deepal_companion", "car-a"]] }, db: { identifiers: [["deepal_companion", "car-b"]] } } };
+  assert.strictEqual(M.locEntity(two, { ...set, location_entity: "", capability: { vehicle: "car-b" } }), "device_tracker.b");
+  assert.strictEqual(M.locEntity(two, { ...set, location_entity: "", capability: { vehicle: "car-c" } }), "", "never the position of another car");
+  assert.strictEqual(M.locEntity(two, { ...set, location_entity: "" }), "", "unknown whose: nothing is guessed");
+  /* The lists offer what gives a position, whatever the device is; the car's own tracker also without one. */
+  const at = { source_type: "gps", latitude: 0, longitude: 23 }, gives = { states: {}, entities: {} };
+  for (const [id, platform, attributes] of [["tablet", "mobile_app", at], ["watch", "mobile_app", at], ["unit", "owntracks", at], ["phone", "mobile_app", { source_type: "gps" }], ["car", "deepal", { source_type: "gps" }], ["router", "fritz", { ...at, source_type: "router" }], ["kept", "deepal_companion", at]]) {
+    gives.states["device_tracker." + id] = tracker("home", attributes); gives.entities["device_tracker." + id] = { platform };
+  }
+  assert.deepStrictEqual(Object.keys(gives.states).filter((id) => M.locOffered(gives, id)).map((id) => id.slice(15)), ["tablet", "watch", "unit", "car"]);
+  assert.strictEqual(M.locPhone({ entities: { "device_tracker.unit": { platform: "owntracks" } } }, "device_tracker.unit"), false, "a GPS unit is used as it is");
+  assert.strictEqual(M.locPhone(hass, "device_tracker.phone"), true);
+  assert.strictEqual(M.locPhone(hass, "device_tracker.car"), false, "a car tracker opens no phone settings");
+  assert.deepStrictEqual(["audio", "auto", "", ""].map(M.phoneCarDefault), ["CarPlay", "on", "", ""]);
+  {
+    // Android translates names and entity ids, so the app's own sensor id decides; without it the entity id does.
+    assert.strictEqual(M.phoneCarKind("sensor.handy_bluetooth_verbindung", "w_bluetooth_connection"), "bluetooth");
+    assert.strictEqual(M.phoneCarKind("sensor.anything", "w_iphone-audio-output"), "audio");
+    assert.strictEqual(M.phoneCarKind("sensor.p_audio_output", "w_audio_sensor"), "", "another sensor with a similar name");
+    assert.strictEqual(M.phoneCarKind("sensor.p_ssid", "w_connectivity_ssid"), "wifi");
+    assert.strictEqual(M.phoneCarKind("sensor.p_ssid"), "wifi");
+    const own = (ids) => ({ states: Object.fromEntries(ids.map((id) => [id, {}])), entities: Object.fromEntries(["device_tracker.p", ...ids].map((id) => [id, { device_id: "p", platform: "mobile_app" }])) });
+    const plain = (value) => JSON.parse(JSON.stringify(value)), setup = (ids, c, uids) => plain(M.phoneCarSetup(own(ids), "device_tracker.p", c, uids));
+    assert.deepStrictEqual(setup(["sensor.p_ssid", "sensor.p_audio_output"]), { phone_tracker: "device_tracker.p", phone_car_sensor: "sensor.p_audio_output", phone_car_value: "CarPlay" }, "one choice is enough");
+    assert.deepStrictEqual(setup(["binary_sensor.renamed"], null, { "binary_sensor.renamed": "w_android_auto" }), { phone_tracker: "device_tracker.p", phone_car_sensor: "binary_sensor.renamed", phone_car_value: "on" });
+    assert.deepStrictEqual(setup(["sensor.p_ssid"], { phone_car_sensor: "sensor.p_ssid" }), { phone_tracker: "device_tracker.p" }, "a chosen sensor of this phone stays");
+    assert.deepStrictEqual(setup(["sensor.p_audio_output"], { phone_car_sensor: "sensor.p_audio_output", phone_car_value: "" }), { phone_tracker: "device_tracker.p", phone_car_value: "CarPlay" }, "an emptied value is filled again");
+    assert.deepStrictEqual(setup(["sensor.p_ssid"]), { phone_tracker: "device_tracker.p", phone_car_sensor: "", phone_car_value: "" }, "nothing is guessed");
+  }
+}
 
 // ── Home Assistant zones ────────────────────────────────────────────────────
 const zoneStates = {
@@ -191,13 +257,15 @@ assert.strictEqual(M.locAction(hassFixture({ "device_tracker.s05_location": trac
 assert.strictEqual(M.locAction(hassFixture({}, {}), { ...base, location_mode: "popup" }), false, "hiding on removes the Quick Action");
 assert.strictEqual(M.locAction(hassFixture({}, {}), { ...base, location_mode: "popup", location_hide: false }), true, "hiding off keeps a compact Quick Action");
 assert.strictEqual(M.locAction(hassFixture({ "device_tracker.s05_location": tracker("home", { latitude: 1, longitude: 2 }) }, {}), base), true, "the button follows its own switch in every display mode");
-assert.strictEqual(M.locAction(hassFixture({}, {}), { ...base, location_mode: "trips" }), true, "Trips: the button opens the trips also without a position");
-assert.strictEqual(M.locAction(hassFixture({}, {}), { ...base, location_on: false }), false, "no button while Map and trips is off");
+for (const location_hide of [true, false]) assert.strictEqual(M.locAction(hassFixture({}, {}), { ...base, location_mode: "trips", location_hide }), !location_hide, "the Summary follows the same hide switch");
+assert.strictEqual(M.locAction(hassFixture({}, {}), { ...base, location_on: false }), false, "no button while Map & Trips is off");
 assert.strictEqual(M.locActionView(hassFixture({ "device_tracker.s05_location": tracker("work", { latitude: 37.99, longitude: 23.73 }), ...zoneStates }, {}), { ...base, location_mode: "popup" }).text, "Work", "the Quick Action follows the current zone");
 assert.strictEqual(M.locMode({}), "expand", "Expandable is the default");
 assert.strictEqual(M.locMode({ location_mode: "nonsense" }), "expand", "an unknown mode falls back to Expandable");
-assert.deepEqual(M.LOCATION_MODES, ["embed", "expand", "popup", "hero", "trips"], "five display modes; trips is drawn by companion-trips.js");
-assert.strictEqual(M.locMode({ location_mode: "hero" }), "hero", "Hero Map is its own display mode");
+assert.strictEqual(M.locMode({ location_mode: "embed" }), "trips", "the retired Embedded shows the Summary");
+for (const [c, on] of [[{ location_mode: "hero" }, true], [{ location_mode: "trips" }, false], [{ location_mode: "trips", location_hero: true }, true], [{ location_mode: "expand", location_hero: true }, true], [{ location_mode: "popup", location_hero: true }, true], [{ location_hero: true, hidden: ["location"] }, true], [{ location_mode: "hero", hidden: ["location"] }, false], [{ location_mode: "expand" }, false]]) assert.strictEqual(M.locHero(c), on, "map button in the vehicle image: " + JSON.stringify(c));
+assert.deepEqual(M.LOCATION_MODES, ["expand", "popup", "trips"], "three display modes; trips is drawn by companion-trips.js");
+assert.strictEqual(M.locMode({ location_mode: "hero" }), "popup", "the retired Hero map leaves nothing but the button on the card");
 assert.strictEqual(M.locView(ok).sub, "GPS available", "a real fix says GPS available");
 assert.strictEqual(M.locView(noFix).sub, "Waiting for vehicle GPS data", "no fix waits, and names no position");
 assert.strictEqual(M.locAction(hassFixture({ "device_tracker.s05_location": tracker("home", { latitude: 1, longitude: 2 }) }, {}), { ...base, location_mode: "hero" }), true, "Hero Map keeps the button too");
@@ -304,12 +372,12 @@ assert.strictEqual(placeName.zone.name, "Work", "a state that names no Home Assi
   const bundle = fs.readFileSync(path.join(ROOT, "custom_components/deepal_companion/frontend/companion-card.js"), "utf8");
 assert.ok(/registerCardComponent\(\{\s*id:\s*"location"/.test(bundle), "the card registers the location component");
 assert.ok(/const CARD_COMPONENT_ORDER = \[[^\]]*"location"/.test(bundle), "the component order includes location");
-assert.ok(bundle.split('location: "Map and trips"').length === 3 && !/Vehicle location"|Location section|Location map/.test(bundle), "the section and the button carry one label");
+assert.ok(bundle.split('location: "Map & Trips"').length === 3 && !/location: "Vehicle location"|Location section|Location map/.test(bundle), "the section and the button carry one label");
 assert.ok(bundle.includes('location_mode: "expand"'), "Expandable is the default mode in the built card");
 assert.ok(bundle.includes("locMapBuild") && bundle.includes("loadCardHelpers"), "the native map adapter is inside the card bundle");
 assert.ok(bundle.includes("this._heroMap") && bundle.includes("data-hmap") && bundle.includes("id=\"locbtn\""), "the hero switches between the vehicle and the map through its own toolbar button");
 assert.ok(bundle.includes('"Show vehicle location"') && bundle.includes('"Show vehicle"'), "the hero toggle is labelled for both views");
-assert.ok(bundle.includes('T("Hero map")'), "the Appearance Studio offers Hero Map");
+assert.ok(/this\._tg\("location_hero"/.test(bundle), "the Appearance Studio offers the map button");
 assert.ok(!/locbtn[\s\S]{0,80}_onAction/.test(bundle), "the hero toggle never sends a vehicle command");
 assert.ok(bundle.includes('LOCATION_MAP_ENGINE = "ha-map"') && bundle.includes('"entities" in el'), "the bundle drives the native map engine itself");
 assert.ok(bundle.includes("--ha-card-border-width:0"), "the fallback card loses its frame with Home Assistant's own variables");
@@ -317,9 +385,10 @@ assert.ok(bundle.includes('T("Map shows your home zone")') && bundle.includes("d
 assert.ok(/want\(m\) \{ return m\.mapped \? m\.entity : m\.home \? "zone\.home" : ""; \}/.test(bundle), "the home map is drawn for zone.home, never for the car");
 assert.ok(bundle.includes('theme_mode: "auto"'), "the bundle asks the native map to follow the theme");
 assert.ok(!/locMapBuild[\s\S]{0,200}googleapis/.test(bundle), "no external map provider is called");
-assert.ok(!bundle.includes("LOCATION_WINDOW_CSS") && !bundle.includes("_locSheet"), "there is one window, Map and trips: the older map window is gone");
+assert.ok(!bundle.includes("LOCATION_WINDOW_CSS") && !bundle.includes("_locSheet"), "there is one window, Map & Trips: the older map window is gone");
 assert.ok(bundle.includes("data-loc-kicker") && bundle.includes('T("GPS available")'), "the window states the GPS status once");
-assert.ok(bundle.includes("locamb-b") && bundle.includes("loc-strip") && bundle.includes("loc-map-demo"), "the ambient map and the location strip are the two card surfaces");
+assert.ok(bundle.includes("trstrip") && bundle.includes("loc-strip") && bundle.includes("loc-map-demo"), "the Summary and the location strip are the two card surfaces");
+assert.ok(!bundle.includes("locamb"), "nothing is left of the retired ambient map");
 assert.ok(bundle.includes('T("Last GPS fix")') && bundle.includes('T("Last tracker update")'), "each time row says what it measures");
 assert.ok(!bundle.includes('T("Last location update")'), "the tracker entity update is never called a location update");
 assert.ok(bundle.includes("previewLocation") && bundle.includes("companion_preview_location"), "the Appearance Studio has synthetic location states");
@@ -342,7 +411,7 @@ assert.ok(bundle.includes('node.style.order = String(Math.max(0, (c.order || [])
 assert.ok(bundle.includes("location_hide: false"), "hiding is off by default: the car stays on the map");
 assert.ok(bundle.includes("editableLocations") && bundle.includes("images/marker/"), "the car is drawn with its own top view");
 /* Settings Accessibility: the window's gear opens the one editor, only for an administrator, never in the preview; the section list never writes location_on. */
-assert.ok(bundle.includes('"data-tr": "settings"') && bundle.includes("canSettings:") && bundle.includes("#control-center/location-setup"), "the window has a line that opens the Map and trips settings");
+assert.ok(bundle.includes('"data-tr": "settings"') && bundle.includes("canSettings:") && bundle.includes("#control-center/location-setup"), "the window has a line that opens the Map & Trips settings");
 assert.ok(/canSettings: \(\) => !!\(this\._rawHass \|\| this\._hass\)\?\.user\?\.is_admin/.test(bundle), "the gear is for administrators, like the card's Settings button");
 assert.ok(!/hidden:[^;]*location_on/.test(bundle.slice(bundle.indexOf("if (d.vis)"), bundle.indexOf("if (d.vis)") + 900)), "showing or hiding a section never changes location_on");
 
@@ -356,7 +425,7 @@ assert.ok(!/locZoneAt|locMapBuild|locRead\(/.test(cc), "the Control Center holds
 assert.ok(/this\.UI\?\.location\?\.mount/.test(cc), "the Control Center shows the card's own window");
 for (const code of ["de", "el", "es", "it"]) {
   const dict = front("lang/" + code + ".js");
-  for (const key of ["Map preview", "From your Home Assistant zones", "Location: Custom zone", "Location: Unknown", "Map shows your home zone", "Last GPS fix", "Last tracker update", "Hero map", "GPS available", "Show vehicle location"]) assert.ok(dict.includes('"' + key + '"'), code + " translates " + key);
+  for (const key of ["Map preview", "From your Home Assistant zones", "Location: Custom zone", "Location: Unknown", "Map shows your home zone", "Last GPS fix", "Last tracker update", "Map button on vehicle image", "GPS available", "Show vehicle location"]) assert.ok(dict.includes('"' + key + '"'), code + " translates " + key);
 }
 
 /* ── Hero Map refinement (LOC-01…LOC-13): one overlay system, one action slot, one header ── */
@@ -366,7 +435,7 @@ assert.ok(locCss.includes('.hero[data-hmap="1"] .foot { display:none; }'), "Map 
 assert.ok(locCss.includes('.hero[data-hmap="1"] .title'), "Map View leaves the top-left corner to the native zoom control");
 assert.ok(/\.hmap-info \{[^}]*z-index:4/.test(locCss), "the location text sits above the map and its fade");
 assert.ok(/\.hmap-open \{[^}]*z-index:4/.test(locCss), "the Expand Map action sits above the fade too");
-assert.ok(/\.hmap-veil \{[^}]*pointer-events:none/.test(locCss) && /\.locamb-g \{[^}]*pointer-events:none/.test(locCss), "decorative overlays never take a pointer event");
+assert.ok(/\.hmap-veil \{[^}]*pointer-events:none/.test(locCss), "decorative overlays never take a pointer event");
 assert.ok(!/\.hmap[^,{]*\{[^}]*(brightness|contrast|saturate|hue-rotate)\(/.test(locCss) && !/\.loc-map[^,{]*\{[^}]*(brightness|contrast|saturate)\(/.test(locCss), "no brightness, contrast or saturation filter on map tiles");
 assert.ok(locCss.includes(".hmap.muted .hmap-info b"), "a missing GPS reading gets a smaller, neutral heading");
 assert.ok(/linear-gradient\(to top[^;]*transparent 52%\)/.test(locCss) && !/linear-gradient\(90deg/.test(locCss.slice(locCss.indexOf(".hmap-veil"), locCss.indexOf(".hmap-info"))), "the fade is local to the bottom text, with no side gradients and no vignette");

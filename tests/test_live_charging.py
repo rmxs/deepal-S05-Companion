@@ -127,6 +127,20 @@ class LiveCharging(unittest.IsolatedAsyncioTestCase):
         await self.activity.tick()
         self.assertTrue(self.calls[-1][1]["message"].startswith("Est. 1h 13m remaining"))
 
+    async def test_the_time_left_runs_to_the_charging_target_like_the_card(self):
+        self.state("sensor.s05_remaining_charge_time_h_mm", "01:20", age=0)
+        level = self.activity.snapshot(self.now, self.activity.options())["battery"]
+        target = level + 10
+        self.owner.runtime.config = {**self.owner.runtime.config, "charge_target": target}
+        snap = self.activity.snapshot(self.now, self.activity.options())
+        self.assertEqual((snap["goal"], snap["end"]), (target, round(self.now + 4800 * 10 / (100 - level))))
+        message = self.activity.payload(snap, self.activity.options(), "tag", now=self.now)["message"]
+        self.assertRegex(message, rf"^Est\. .+ to {target}% · ")
+        for reached in (0, 100, level, level - 5):
+            self.owner.runtime.config["charge_target"] = reached
+            snap = self.activity.snapshot(self.now, self.activity.options())
+            self.assertEqual((snap["goal"], snap["end"]), (100, self.now + 4800), "no target ahead: to full")
+
     async def test_no_invented_timer_for_expired_or_invalid_duration(self):
         for value in ("00:01", "invalid", "00:99"):
             self.state("sensor.s05_remaining_charge_time_h_mm", value, age=300)

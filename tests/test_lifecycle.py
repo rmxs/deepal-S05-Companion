@@ -17,7 +17,7 @@ from test_api import module, identity, ROOT
 
 clock = [datetime.now(timezone.utc)]
 listeners = []
-module("homeassistant.const", Platform=types.SimpleNamespace(SENSOR="sensor"), EVENT_HOMEASSISTANT_STOP="stop",
+module("homeassistant.const", Platform=types.SimpleNamespace(SENSOR="sensor", DEVICE_TRACKER="device_tracker"), EVENT_HOMEASSISTANT_STOP="stop",
        EVENT_CALL_SERVICE="call_service",
        EntityCategory=types.SimpleNamespace(DIAGNOSTIC="diagnostic"))
 def remove_panel(hass, url_path, warn_if_unknown=True):
@@ -207,7 +207,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse((await hub.db("position_switch", "vehicle"))["on"])
             self.assertEqual(len(await hub.db("list_vehicles")), 1, "the archive of the vehicle stays, as before")
             await hub.db("put", "vehicle", "trip_positions", {"on": True})
-            await hub.db("add_positions", "vehicle", [(1.0, 41.0, 23.5)])
+            await hub.db("add_positions", "vehicle", [(1.0, 41.0, 23.5, "car")])
             self.hass.data.pop("deepal_companion")
             await integration.async_remove_entry(self.hass, self.entry)  # removed while it was not loaded
             self.assertFalse(await hub.db("has_positions", "vehicle"))

@@ -2,8 +2,8 @@
  * The window "I leave at 7:30": the car charged and the cabin ready at that time, once. The backend (departure.py) works out
  * every time, level and plan, sends the commands and puts the normal charge plan back; here its answers are only asked for,
  * shown and formatted.
- * Commands: only a press on Prepare, Cancel, Put my normal plan back or Keep the car's plan sends one request, straight away,
- * as Save in the charge plan and Start in Preconditioning do. Opening, changing, closing, reconnecting and rendering send
+ * Commands: only a press on Prepare, Put my normal plan back or Keep the car's plan sends one request, straight away, as Save in
+ * the charge plan and Start in Preconditioning do. Cancel asks first and sends its one request after Yes. Opening, changing, closing, reconnecting and rendering send
  * nothing to the car; a lost answer is never sent again, the state is read instead.
  * Requests: departure_preview shortly after a change and once a minute while the window plans; departure_get every 15 s while
  * the window is open, else when the backend reports a change or, while something shows the departure, once a minute.
@@ -164,7 +164,15 @@ class CompanionDeparture {
       w.target = c.on && c.target && UI.chargeTargetValid(c.target, this.policy()) ? c.target : undefined;
       w.temperature = (b.on && b.temperature) || undefined; w.level = b.seat || undefined;
     }
-    this.ask(0);
+    w.base = this.mark(w); this.ask(0);
+  }
+  /* What the person can choose here, to tell whether something was changed since the window offered it. */
+  mark(w) { return JSON.stringify([w.time, w.on.charge, w.on.cabin, w.on.seat, w.target ?? null, w.temperature ?? null, w.level ?? null]); }
+  unsaved() { const w = this.win; return !!w?.base && !w.busy && !this.planned() && this.mark(w) !== w.base; }
+  /* Cancelling asks first. The answer counts for the departure the question was about, and only while it is still the one that runs. */
+  cancel(s) {
+    this.d.ask({ key: "departure_cancel", show: { icon: "timer", head: "Departure", text: this.moment(s), sub: this.back(s.restore) || "", rgb: "var(--ds-warn)", noText: "No", yesText: "Yes" },
+      run: () => { const now = this.state; if (now?.active && now.id === s.id) this.send("departure_cancel", { revision: now.revision }); } });
   }
   policy() { return this.d.config().constraints?.charge_target; }
   wanted(w) {
@@ -205,7 +213,7 @@ class CompanionDeparture {
     else {
       const { accepted, reason, view, ...state } = answer;
       this.state = state; this.known = true; this.error = ""; this.at = Date.now();
-      if (accepted) w.edit = false; else w.note = this.reason(reason);
+      if (accepted) { w.edit = false; w.base = this.mark(w); } else w.note = this.reason(reason);
     }
     if (w.gone) { if (w.note) this.d.toast(w.note, "error"); this.show(); return; }
     if (error) this.load(); /* what was really done is read, never sent again */
@@ -216,7 +224,7 @@ class CompanionDeparture {
 
   /* ── painting ── */
   paint() {
-    const w = this.win, box = this.box, s = this.state; if (!w || !box || !this.d.isOpen() || !this.d.connected()) return;
+    const w = this.win, box = this.box, s = this.state; if (!w || !box || !this.d.isOpen() || this.d.covered() || !this.d.connected()) return; /* covered: a question uses the box now */
     if (!w.time && s && !this.active()) { this.begin(false); return; }
     const shape = !s ? (this.error ? "error" : "wait") : this.planned() ? "set" : "plan";
     if (w.shape !== shape || !box.querySelector("[data-dp-body]")) {
@@ -329,8 +337,8 @@ class CompanionDeparture {
     /* the driver's seat, only for a car that has it */
     if (seat.reason === "no_seat_heating") { this.put("seat", ""); this.put("seat-set", ""); return; }
     const top = seat.max_level || 3, level = Math.min(w.level ?? seat.level ?? 1, top);
-    const seatOpen = this.part("seat", { icon: "seatheat", tone: seat.available ? "heat" : "neutral", title: T("Driver seat"), set: !w.off.seat, lines: [seat.available ? T("Heating {0}", this.num(level)) : this.reason(seat.reason, "seat")] });
-    this.put("seat-set", seatOpen ? `<div class="dk-fold">${KIT.seg({ label: T("Driver seat heating"), value: level, items: Array.from({ length: top }, (_, i) => [i + 1, this.num(i + 1)]), extra: { "data-dp": "level" } })}</div>` : "");
+    const seatOpen = this.part("seat", { icon: "seatheat", tone: seat.available ? "heat" : "neutral", title: T("Driver seat"), set: !w.off.seat, lines: [!seat.available ? this.reason(seat.reason, "seat") : w.on.seat ? T("Heating {0}", this.num(level)) : T("Off")] });
+    this.put("seat-set", seatOpen ? `<div class="dk-fold">${KIT.seg({ label: T("Driver seat heating"), value: w.on.seat ? level : null, items: Array.from({ length: top }, (_, i) => [i + 1, this.num(i + 1)]), extra: { "data-dp": "level" } })}</div>` : "");
   }
   /* What the charge will do, how long it takes, and what that figure comes from. */
   chargeLines(c, on, short, cabin, warned) {
@@ -407,7 +415,7 @@ class CompanionDeparture {
     if (s.active || !s.ended) return "";
     const r = s.restore, open = ["pending", "sending", "sent", "failed"].includes(r.status);
     if (!open && (s.status === "cancelled" || s.now - s.ended > DEP_RESULT_S)) return "";
-    const tone = r.status === "failed" || s.status === "failed" ? "bad" : s.status === "done" ? "ok" : "warn";
+    const tone = s.status === "failed" ? "bad" : s.status === "done" && r.status !== "failed" ? "ok" : "warn"; /* a plan that did not come back does not make a prepared departure a failed one */
     return KIT.list([this.step(tone, T(DEP_RESULT[s.status] || "The departure at {0} is over", this.F().clock(s.time)), this.back(r))]) + (r.can_restore ? this.decide(!!w.busy) : "");
   }
 
@@ -422,12 +430,12 @@ class CompanionDeparture {
     else if (kind.startsWith("open-")) { const part = kind.slice(5); w.open = w.open === part ? "" : part; this.paint(); }
     else if (kind === "charge-step") { const p = this.policy(); w.target = Math.max(UI.chargeTargetPolicy(p).min, UI.chargeTargetStep(w.target ?? v.charge.target_asked, dir, p)); this.ask(); }
     else if (kind === "cabin-step") { w.temperature = w.ctl.climateStep("temperature", w.temperature ?? v.cabin.temperature, dir * w.ctl.TEMP_STEP); this.ask(); }
-    else if (kind === "level") { w.level = dir; this.ask(); }
+    else if (kind === "level") { w.level = dir; w.on.seat = true; this.ask(); } /* choosing a level means heating */
     else if (kind === "retry") { this.error = ""; w.error = ""; this.load(); if (w.time) this.ask(0); else this.paint(); }
     else if (kind === "edit") { w.edit = true; w.note = ""; w.view = null; this.begin(true); }
     else if (kind === "back") { w.edit = false; w.note = ""; w.seq++; clearTimeout(w.wait); this.paint(); }
     else if (kind === "prepare") { if (v?.ok && !w.dirty) this.send("departure_prepare", { ...w.sent, revision: v.revision, departure: v.departure }); }
-    else if (kind === "cancel") this.send("departure_cancel", { revision: s.revision });
+    else if (kind === "cancel") this.cancel(s);
     else if (kind === "restore") this.send("departure_restore", { revision: s.revision });
     else if (kind === "keep") this.send("departure_restore", { revision: s.revision, keep: true });
   }
@@ -439,6 +447,7 @@ DeepalS05Card.prototype._departurePart = function () {
     el: () => this._el, config: () => this._c, hass: () => this._hass, connected: () => this.isConnected, preview: () => !!this._isCompanionPreview,
     ready: () => !!this._companion?.vehicle_id && !!this._rawHass, vehicleId: () => this._companion?.vehicle_id || "", revision: () => this._compSeenRevision,
     request: (op, data) => companionRequest(this._rawHass, this._companion, op, data), toast: (text, kind) => this._toast(text, kind), force: () => this._force(), controls: () => this._climateControls(),
+    ask: (question) => this._ask(question), covered: () => !!this._confirm,
     isOpen: () => !!this._depSheet, open: () => { this._depSheet = true; this._force(); }, hosts: () => this.shadowRoot.querySelectorAll("[data-dep-entry]"),
     shown: () => this._planSheet || this._view === "climate" || !(this._c.buttons_hidden || []).includes("departure"),
   }));

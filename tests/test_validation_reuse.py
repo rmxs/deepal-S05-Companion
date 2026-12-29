@@ -106,6 +106,34 @@ class Reuse(unittest.TestCase):
         self.assertEqual(reusable, {})
         self.assertEqual(list(why), [self.PY], "internal and build checks are outside the ledger")
 
+    def test_a_new_revision_number_alone_invalidates_only_the_revision_check(self):
+        rel = "custom_components/deepal_companion/frontend/companion-control-center.js"
+        earlier, ids = dict(TREE, **{rel: "0" * 64}), [self.BROWSER, "test_asset_revision"]
+        ledger = ledger_for(ids, tree=earlier)
+        ledger["neutral"] = {V.files_id(earlier): V.neutral_hashes(ROOT, [rel])}
+        reusable, why = V.reusable_results(ROOT, REGISTRY, entries(*ids), ledger, dict(TREE))
+        self.assertEqual((sorted(reusable), sorted(why)), ([self.BROWSER], ["test_asset_revision"]))
+        ledger["neutral"][V.files_id(earlier)][rel] = "1" * 64  # any other difference is a real change
+        self.assertIn(self.BROWSER, V.reusable_results(ROOT, REGISTRY, entries(*ids), ledger, dict(TREE))[1])
+
+    def test_the_stamp_is_neutral_and_other_text_is_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, rel = pathlib.Path(tmp), V.FRONT_REL + "/a.js"
+            (repo / rel).parent.mkdir(parents=True)
+            seen = []
+            for text in ('import "./b.js?v=2.1.5&rev=20261227-30"', 'import "./b.js?v=2.1.5&rev=20261227-31"', 'import "./c.js?v=2.1.5&rev=20261227-31"'):
+                (repo / rel).write_text(text, encoding="utf-8")
+                seen.append(V.neutral_hashes(repo, [rel])[rel])
+            self.assertEqual(seen[0], seen[1])
+            self.assertNotEqual(seen[1], seen[2])
+
+    def test_a_frontend_change_reruns_the_python_tests_that_read_it_not_the_whole_suite(self):
+        changed = dict(TREE, **{"custom_components/deepal_companion/frontend/companion-control-center.js": "0" * 64})
+        ids = ["py_backend", "py:test_currency_symbol"]
+        reusable, why = V.reusable_results(ROOT, REGISTRY, entries(*ids), ledger_for(ids), changed)
+        self.assertIn("py:test_currency_symbol", why)
+        self.assertIn("py:test_currency_symbol", reusable["py_backend"]["rerun"])
+
     def test_an_unclear_selection_is_never_evidence(self):
         changed = dict(TREE)
         changed["custom_components/deepal_companion/frontend/companion-control-center.js"] = "0" * 64
@@ -130,6 +158,8 @@ class Recording(unittest.TestCase):
         self.assertIsNone(note)
         self.assertEqual(sorted(ledger["passed"]), ["py:test_storage"])
         self.assertEqual(ledger["passed"]["py:test_storage"]["run_id"], "run-1")
+        V.record_passes(ROOT, REGISTRY, [], [{"id": "py:test_storage", "status": "PENDING"}], ledger, dict(TREE), dict(TREE), "run-2")
+        self.assertIn("py:test_storage", ledger["passed"], "a check that was put off did not fail")
 
     def test_a_tree_that_moved_during_the_run_stores_nothing(self):
         moved = dict(TREE, **{"tests/test_storage.py": "9" * 64})

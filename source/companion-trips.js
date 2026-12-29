@@ -1,4 +1,4 @@
-/* ───────────────────────── Map and trips ─────────────────────────
+/* ───────────────────────── Map & Trips ─────────────────────────
  * The strip on the card (location_mode "trips"), the window "Now / Trips" and the window of one trip.
  * The backend works the trips out (trips.py); here they are only asked for, shown and formatted. The maps are the ones of
  * companion-location.js, so there is no second map code. Nothing here sends a command to the car.
@@ -11,6 +11,9 @@ const TRIP_SOON_MS = 15000, TRIP_AGAIN_MS = 60000, TRIP_RUN_MS = 120000, TRIP_SE
 const TRIP_MAX_DAYS = 366, TRIP_STEP_DAYS = 30; /* the backend answers at most one year; a long list grows by this many days */
 const TRIP_LINE_POINTS = 500; /* enough for a phone; the line keeps its first and last point */
 const TRIP_DRAWING = '<svg viewBox="0 0 92 64" aria-hidden="true"><path class="rail" d="M12 52h68M12 12h68"/><path class="run" d="M18 46C36 46 32 32 46 32S58 18 74 18"/><circle class="stop" cx="18" cy="46" r="5"/><circle class="end" cx="74" cy="18" r="6"/></svg>';
+
+/* whose positions a line holds (line_from): name, icon and tone. A line saved before the source was kept has none. */
+const TRIP_FROM = { car: ["Car GPS", "carside", "ok"], phone: ["Phone GPS", "phone", "info"], both: ["Car and phone GPS", "pin", "info"] };
 
 const TRIP_EVENTS = ["click", "change", "keydown"];
 
@@ -40,7 +43,8 @@ function tripText(hass, unit) {
     F, U,
     dist(km) { if (!tripKnown(km)) return dash; const v = km * U.k; return F.num(v, v < 100 ? 1 : 0, 0) + "\u00a0" + U.d; },
     speed: (kmh) => (tripKnown(kmh) ? F.num(kmh * U.k, 0) + " " + U.t("km/h") : dash),
-    use: (per100, name) => (tripKnown(per100) ? "≈ " + F.num(per100 / U.k, 1) + " " + name + "/" + U.per : dash),
+    /* the averages the backend gave this trip, as [figure, unit]: electricity, petrol, both or none */
+    averages: (trip) => [[trip.kwh_per_100km, "kWh"], [trip.l_per_100km, "L"]].filter(([v]) => tripKnown(v)).map(([v, name]) => ["≈ " + F.num(v / U.k, 1, 1), name + "/" + U.per]),
     span(seconds) {
       if (!tripKnown(seconds) || seconds < 0) return dash;
       const min = Math.max(1, Math.round(seconds / 60));
@@ -87,7 +91,7 @@ function tripText(hass, unit) {
   };
   return x;
 }
-/* One month to choose days from, for Map and trips (from and to) and Car logs (one day). It is the window's own and not a native
+/* One month to choose days from, for Map & Trips (from and to) and Car logs (one day). It is the window's own and not a native
    date field, because an iPhone or iPad turns that into a full-screen calendar when the window repaints, and it takes one day only. */
 function tripCalendar(x, { month: first, at, from, to = from, today, min = "", hint = "", bad = false, end = "" }) {
   const row = x.week(first), lead = tripDays(row, first), here = Array.from({ length: tripDays(first, tripMonth(first, 1)) }, (_, i) => tripShift(first, i)), off = (iso) => iso > today || iso < min;
@@ -120,7 +124,7 @@ class CompanionTrips {
     this.onBox = (event) => (event.type === "keydown" ? this.keys(event) : this.act(event));
   }
   /* A choice in the card's location settings; nobody's card gets it by itself. */
-  on() { const c = this.d.config(); return this.d.strip !== false && !!c && !!c.location_on && locMode(c) === "trips" && !(c.hidden || []).includes("location"); }
+  on() { const c = this.d.config(); return this.d.strip !== false && !!c && !!c.location_on && locMode(c) === "trips" && !(c.hidden || []).includes("location") && locShown(this.place()); }
   /* The control button "Trips": the distance of today. It needs no position and no display mode, only the Companion backend. */
   offered() { return this.d.preview() || this.d.ready(); }
   shown() { const c = this.d.config(); return this.d.strip !== false && !!c && (c.buttons || []).includes("trips") && !(c.buttons_hidden || []).includes("trips"); }
@@ -189,13 +193,13 @@ class CompanionTrips {
     const order = String(Math.max(0, (c.order || []).indexOf("location"))); if (this.node.style.order !== order) this.node.style.order = order;
     const lines = this.stripText(m, demo ? this.demo() : this.today);
     ["a", "b", "c"].forEach((key, i) => this.map.text(this.node, `[data-${key}]`, lines[i]));
-    const hit = this.node.querySelector(".tr-hit"), label = [T("Map and trips"), ...lines].filter(Boolean).join(", ");
+    const hit = this.node.querySelector(".tr-hit"), label = [T("Map & Trips"), ...lines].filter(Boolean).join(", ");
     if (hit.getAttribute("aria-label") !== label) hit.setAttribute("aria-label", label);
     /* the picture: the real map, small, when the car reports a place; otherwise a drawing that is clearly not a map */
     const box = this.node.querySelector(".tr-thumb"), kind = m.mapped && !demo ? "map" : "drawing";
     if (box.dataset.kind !== kind) {
       const old = box.querySelector("[data-loc-map]"); if (old) this.map.drop(old);
-      box.dataset.kind = kind; this.thumbAt = ""; box.innerHTML = kind === "map" ? '<div class="loc-map" data-loc-map></div>' : TRIP_DRAWING;
+      box.dataset.kind = box.parentNode.dataset.kind = kind; this.thumbAt = ""; box.innerHTML = kind === "map" ? '<div class="loc-map" data-loc-map></div>' : TRIP_DRAWING;
     }
     if (kind === "map") {
       const host = box.querySelector("[data-loc-map]"), at = m.coord.lat + "," + m.coord.lon;
@@ -223,7 +227,7 @@ class CompanionTrips {
     if (!this.d.connected()) return; /* a detached card asks nothing; update() opens the window again when it is back */
     if (this.box !== box) { this.box = box; for (const type of TRIP_EVENTS) box.addEventListener(type, this.onBox); }
     if (!this.win) {
-      this.win = { tab: this.d.tab() || (this.place().mapped ? "now" : "trips"), day: this.x().today(), sel: "", pick: null, cal: null, more: 1, list: null, error: "", pos: null, id: null, trip: null, tripError: "", lines: new Map(), full: false, seq: 0, tripSeq: 0, reading: 0, shape: "" };
+      this.win = { tab: this.d.tab() || (this.place().mapped ? "now" : "trips"), day: this.x().today(), sel: "", pick: null, cal: null, step: "", more: 1, list: null, error: "", pos: null, id: null, trip: null, tripError: "", lines: new Map(), full: false, seq: 0, tripSeq: 0, reading: 0, shape: "" };
       this.loadList(false); this.loadPositions();
     }
     const w = this.win, id = this.d.trip();
@@ -235,7 +239,7 @@ class CompanionTrips {
   row(id) { return (this.win.list?.rows || []).find((r) => r.id === id) || (this.today?.last?.id === id ? this.today.last : null); }
   /* A map belongs to a car that shows its place, or that has saved lines. Every other car gets the week without a map. */
   mapped(m) { const w = this.win; return m.mapped || !!(w.pos && (w.pos.reports || w.pos.saved)) || !!this.today?.last?.has_line || !!w.list?.rows.some((r) => r.has_line); }
-  /* Now and Trips: for a car with a map, and for everyone who turned Map and trips on. The Trips button also works without it. */
+  /* Now and Trips: for a car with a map, and for everyone who turned Map & Trips on. The Trips button also works without it. */
   tabs(m) { return m.configured || this.mapped(m); }
   range() {
     const x = this.x(), w = this.win;
@@ -245,7 +249,7 @@ class CompanionTrips {
   }
   async loadList(quiet) {
     const w = this.win, r = this.range(), seq = ++w.seq;
-    w.span = r.key; if (!quiet) { w.list = null; w.error = ""; this.paint(); }
+    w.span = r.key; if (!quiet) { w.list = null; w.step = ""; w.error = ""; this.paint(); }
     try {
       const list = await this.d.request("trips_list", { start_time: r.start, end_time: r.end });
       if (w.gone || seq !== w.seq) return;
@@ -295,12 +299,12 @@ class CompanionTrips {
       if (body && seen && seen !== "one") w.scroll = { shape: seen, top: body.scrollTop };
       this.dropMap(); this.view = null; w.shape = shape;
       /* a host with its own header (the Control Center) gets the title there */
-      const head = this.d.head ? "" : w.id ? sheetHd("trip", T("Trip"), " ") : sheetHd(tabs ? "pin" : "trip", T(tabs ? "Map and trips" : "Trips"), this.d.vehicle());
+      const head = this.d.head ? "" : w.id ? sheetHd("trip", T("Trip"), " ") : sheetHd(tabs ? "pin" : "trip", T(tabs ? "Map & Trips" : "Trips"), this.d.vehicle());
       box.innerHTML = `${this.d.head ? `<style>${TRIP_HOST_CSS}</style>` : head}<div class="msbody dk" data-tr-body data-ha-name><div data-s="top"></div><div data-s="map"></div><div data-s="rows"></div></div>`;
     }
     const part = shape === "one" ? this.oneParts(m, x) : shape === "now" ? this.nowParts(m, x) : this.dayParts(m, x, shape === "week");
     if (w.id) { const sub = w.trip ? x.day(x.dayOf(w.trip)) + ", " + tripLower(x.when(w.trip)) : ""; if (this.d.head) this.d.head(sub); else this.map.text(box, ".hd .ver", sub); }
-    this.put("top", (tabs && !w.id ? KIT.seg({ items: [["now", T("Now")], ["trips", T("Trips")]], value: w.tab, tabs: true, label: T("Map and trips"), extra: { "data-tr": "tab" } }) : "") + (part.top || ""));
+    this.put("top", (tabs && !w.id ? KIT.seg({ items: [["now", T("Now")], ["trips", T("Trips")]], value: w.tab, tabs: true, label: T("Map & Trips"), extra: { "data-tr": "tab" } }) : "") + (part.top || ""));
     this.put("rows", part.rows);
     this.paintMap(m, part.map);
     if (seen !== shape && w.scroll?.shape === shape) box.querySelector("[data-tr-body]").scrollTop = w.scroll.top;
@@ -311,9 +315,12 @@ class CompanionTrips {
     const active = this.box.getRootNode().activeElement;
     const keep = active && slot.contains(active) ? ["tr", "v", "id"].map((k) => (active.dataset[k] === undefined ? "" : `[data-${k}=${JSON.stringify(active.dataset[k])}]`)).join("") : "";
     slot._html = html; slot.innerHTML = html;
-    if (keep) (slot.querySelector(keep) || slot.querySelector("[data-tr=cal]"))?.focus({ preventScroll: true }); /* the calendar closed: back to its button */
+    if (!keep) return;
+    let back = slot.querySelector(keep) || slot.querySelector("[data-tr=cal]"); /* the calendar closed: back to its button */
+    if (back?.disabled) back = back.closest(".dk-period")?.querySelector("button:not(:disabled)"); /* the last arrow that way: on to the other one */
+    back?.focus({ preventScroll: true });
   }
-  /* part: null = no map, "wait" = a line is on its way, { view } = lines, {} = the car */
+  /* part: null = no map, "wait" = a line is on its way, { note } = words in its place, { view } = lines, {} = the car */
   paintMap(m, part) {
     const slot = this.box.querySelector("[data-s=map]"), big = this.win.full;
     if (!part) { if (slot.firstChild) { this.dropMap(); slot.innerHTML = ""; } return; }
@@ -321,7 +328,7 @@ class CompanionTrips {
     const frame = slot.firstChild, host = frame.querySelector("[data-loc-map]"), full = frame.querySelector("[data-tr=full]"), label = T(big ? "Smaller map" : "Larger map");
     frame.toggleAttribute("data-full", big);
     if (full.title !== label) { full.title = label; full.setAttribute("aria-label", label); full.innerHTML = ico(big ? "close" : "expand"); }
-    if (part === "wait") { this.map.note(host, T("Loading…")); return; }
+    if (part === "wait" || part.note) { this.dropMap(); this.view = null; this.map.note(host, part.note || T("Loading…")); return; }
     this.map.track(m);
     this.map.mountHost(host, m, part.view && this.lines(part.view, host));
   }
@@ -345,7 +352,36 @@ class CompanionTrips {
   middle(text) { return KIT.note(text, { "data-center": true }); }
   fault(text) { return KIT.box(text, { icon: ico("alert"), attrs: { role: "status" } }) + KIT.go(T("Try again"), { quiet: true, attrs: { "data-tr": "retry" } }); }
   wait() { return `<div class="tr-wait">${loaderHtml("trip")}</div>`; }
-  openRow(trip, x, tone) { return `<button type="button" class="dk-row" data-tr="trip" data-id="${esc(trip.id)}"><span class="tr-ln" style="--t:var(${tone})" aria-hidden="true"></span><span class="dk-x">${esc(x.when(trip))}<small>${esc(x.line(trip))}</small></span>${KIT.chev()}</button>`; }
+  openRow(trip, x, tone) {
+    const [use] = x.averages(trip), from = TRIP_FROM[trip.line_from];
+    return `<button type="button" class="dk-row" data-tr="trip" data-id="${esc(trip.id)}"><span class="tr-ln" style="--t:var(${tone})" aria-hidden="true"></span><span class="dk-x">${esc(x.when(trip))}<small>${esc(x.line(trip))}</small></span>`
+      + `<span class="tr-avg">${use ? `<b>${esc(use[0])}</b> <small>${esc(use[1])}</small>` : "<b>—</b>"}</span>${from ? KIT.icon(ico(from[1]), from[2]) + `<span class="dk-sr">${esc(T(from[0]))}</span>` : ""}${KIT.chev()}</button>`;
+  }
+  /* Whose GPS drew the line of this trip. */
+  from(trip) { const from = TRIP_FROM[trip.line_from]; return from ? KIT.chips([KIT.chip(T(from[0]), { icon: ico(from[1]), tone: from[2], strong: true })]) : ""; }
+  /* What a trip used and its figures, the same under the map of the day and in the window of one trip. Every value is the backend's. */
+  detail(t, x, hasFuel) {
+    const a = t.battery_start, b = t.battery_end, uses = x.averages(t), level = (v) => (tripKnown(v) ? x.F.num(v, 0) + "%" : "—"), notes = [];
+    const line = (icon, tone, name, value, more = "") => `<div class="tr-lv" data-dk="${tone}"><span>${ico(icon)}${esc(T(name))}</span><b>${esc(value)}</b>${more}</div>`;
+    const bar = tripKnown(a) && tripKnown(b) ? `<div class="tr-lvbar" aria-hidden="true"><i style="width:${Math.min(a, b)}%"></i><i data-used style="width:${Math.abs(a - b)}%"></i></div>` : "";
+    if (!uses.length && !t.running) notes.push(T("No average for this trip: it was too short, or a reading is missing."));
+    if (t.gap) notes.push(T("A part of this trip was not recorded."));
+    if (!t.running && !tripKnown(t.duration)) notes.push(T("The exact times are not known, so there is no duration."));
+    return `<div class="dk-card tr-use"><div class="dk-hl"><h4 class="dk-title">${esc(T("Consumption"))}</h4>${uses.length ? `<small class="dk-note">${esc(T("Estimate"))}</small>` : ""}</div>`
+      + (uses.length ? `<div class="tr-bigs">${uses.map(([value, unit]) => `<b class="dk-big">${esc(value)}<i> ${esc(unit)}</i></b>`).join("")}</div>` : "")
+      + line("battery", "ok", "Battery", !tripKnown(a) && !tripKnown(b) ? "—" : level(a) === level(b) ? level(a) : level(a) + " → " + level(b), bar)
+      + (hasFuel ? line("fuel", "fuel", "Petrol", !tripKnown(t.fuel_used) ? "—" : t.fuel_used > 0 ? x.F.num(t.fuel_used, 1) + " L" : T("None used")) : "")
+      + `</div><div class="tr-three">${KIT.tile({ label: T("Distance"), text: x.dist(t.km) })}${KIT.tile({ label: T("Duration"), text: x.tile(t.duration) })}${KIT.tile({ label: T("Average speed"), text: x.speed(t.avg_speed_kmh) })}</div>`
+      + (notes.length ? this.middle(notes.join(" ")) : "");
+  }
+  /* The line under the map: the whole day first, then its trips one by one, in the order they were driven. */
+  walk(list, at, x) {
+    const n = list.rows.length, trip = list.rows[at - 1];
+    return `<div class="dk-card tr-walk">${KIT.period({ title: trip ? T("Trip {0} of {1}", x.F.num(at), x.F.num(n)) : T("Whole day"), sub: trip ? x.when(trip) : T("One by one with the arrows"), labels: { prev: T("Previous trip"), next: T("Next trip") },
+      prev: { "data-tr": "walk", "data-v": "-1", disabled: !at }, next: { "data-tr": "walk", "data-v": "1", disabled: at === n } })}${trip ? this.from(trip) : ""}</div>`;
+  }
+  /* 0 = the whole day, else the place of the chosen trip. A trip that is gone from the list is the whole day again. */
+  walked() { const w = this.win; return w.step && w.list ? w.list.rows.findIndex((r) => r.id === w.step) + 1 : 0; }
 
   nowParts(m, x) {
     const t = this.today, last = t?.last, rows = [], zone = m.status === "ok" && m.zone, moving = !!t?.running && !!last;
@@ -357,8 +393,8 @@ class CompanionTrips {
       const day = x.dayOf(last) === x.today() ? "" : x.day(x.dayOf(last)), text = moving ? x.line(last) : tripKnown(last.duration) ? T("{0} in {1}", x.dist(last.km), x.span(last.duration)) : x.dist(last.km);
       rows.push(KIT.row({ icon: ico("trip"), title: T(moving ? "This trip" : "Last trip"), sub: [day, text].filter(Boolean).join(", "), tag: "button", end: KIT.chev(), attrs: { "data-tr": "trip", "data-id": last.id } }));
     }
-    if (this.d.canSettings?.()) rows.push(KIT.row({ icon: ico("sliders"), title: T("Map and trips settings"), tag: "button", end: KIT.chev(), attrs: { "data-tr": "settings" } }));
-    const fix = m.mapped ? locFix(m) : T(m.home ? "Map shows your home zone" : m.status === "none" ? "Choose a location entity" : "Location not available"), note = fix ? this.middle(fix) : "";
+    if (this.d.canSettings?.()) rows.push(KIT.row({ icon: ico("sliders"), title: T("Map & Trips settings"), tag: "button", end: KIT.chev(), attrs: { "data-tr": "settings" } }));
+    const fix = m.mapped ? locFix(m) : m.phone && m.status !== "ok" ? locWhy(m) : T(m.home ? "Map shows your home zone" : m.status === "none" ? "Choose a location entity" : "Location not available"), note = fix ? this.middle(fix) : "";
     return { map: m.mapped || m.home ? {} : null, rows: note + KIT.list(rows) + (this.error ? this.fault(this.error) : t && !t.available ? this.middle(x.U.t("The car does not report its kilometres, so there are no trips.")) : "") };
   }
 
@@ -376,8 +412,12 @@ class CompanionTrips {
     if (week) return { top, map: null, rows: this.week(x, list, first, today) + settings };
     const tone = (i) => TRIP_TONES[i % TRIP_TONES.length], waiting = list.rows.some((r) => r.has_line && !w.lines.has(r.id));
     const drawn = list.rows.map((trip, i) => ({ trip, tone: tone(i), points: w.lines.get(trip.id) || [] })).filter((l) => l.trip.has_line && l.points.length > 1);
-    const car = first === today && m.mapped, map = drawn.length ? { view: { lines: drawn, car, ends: !car } } : waiting ? "wait" : null;
-    const rows = list.rows.length ? KIT.list(list.rows.map((trip, i) => this.openRow(trip, x, tone(i)))) + (map ? "" : this.middle(T("No line was saved for these trips."))) : this.middle(T("No trips on this day"));
+    const at = this.walked(), one = list.rows[at - 1], shown = one ? drawn.filter((l) => l.trip === one) : drawn, car = m.mapped && (one ? !!one.running : first === today);
+    /* a trip without a line keeps the frame of the map, so the arrows stay under the finger */
+    const map = !drawn.length ? (waiting ? "wait" : null) : shown.length ? { view: { lines: shown, car, ends: !car } } : one.has_line && !w.lines.has(one.id) ? "wait" : { note: T("No line was saved for this trip.") };
+    if (one) return { top, map, rows: this.walk(list, at, x) + this.detail(one, x, list.has_fuel) };
+    /* the list comes oldest first, which is also the order of the line colours; every list shows the latest trip on top */
+    const rows = list.rows.length ? this.walk(list, 0, x) + KIT.list(list.rows.map((trip, i) => this.openRow(trip, x, tone(i))).reverse()) + (map ? "" : this.middle(T("No line was saved for these trips."))) : this.middle(T("No trips on this day"));
     return { top, map, rows: rows + settings };
   }
   /* The chosen dates: the newest day first, each with its trips. */
@@ -385,7 +425,7 @@ class CompanionTrips {
     const by = new Map(); for (const trip of list.rows) { const iso = x.dayOf(trip); if (!by.has(iso)) by.set(iso, []); by.get(iso).push(trip); }
     const all = [...by.keys()].sort().reverse(), show = all.slice(0, this.win.more * TRIP_STEP_DAYS);
     if (!all.length) return this.middle(T("No trips in this period"));
-    return show.map((iso) => KIT.label(x.day(iso), KIT.value(x.dist(list.day_totals?.[iso]?.km))) + KIT.list(by.get(iso).map((trip) => this.openRow(trip, x, "--cp-accent")))).join("")
+    return show.map((iso) => KIT.label(x.day(iso), KIT.value(x.dist(list.day_totals?.[iso]?.km))) + KIT.list(by.get(iso).map((trip) => this.openRow(trip, x, "--cp-accent")).reverse())).join("")
       + (all.length > show.length ? KIT.go(T("Show more"), { quiet: true, attrs: { "data-tr": "more" } }) : "");
   }
   calendar(x, today) {
@@ -404,7 +444,7 @@ class CompanionTrips {
     }).join("");
     const rows = list.rows.filter((trip) => x.dayOf(trip) === sel);
     return `<div class="dk-card"><div class="tr-bars" role="group" aria-label="${esc(T("Distance per day"))}">${bars}</div></div>` + KIT.label(x.weekday(sel, true), rows.length ? KIT.value(x.dist(of(sel).km)) : "")
-      + (rows.length ? KIT.list(rows.map((trip) => this.openRow(trip, x, "--cp-accent"))) : this.middle(T("No trips on this day")))
+      + (rows.length ? KIT.list(rows.map((trip) => this.openRow(trip, x, "--cp-accent")).reverse()) : this.middle(T("No trips on this day")))
       + this.middle(x.U.t("Without a position only time, distance and use are kept. A line on the map needs a position."));
   }
 
@@ -425,13 +465,7 @@ class CompanionTrips {
     if (!t) return { map: null, rows: this.wait() };
     const points = w.lines.get(w.id), at = Math.max(0, (w.list?.rows || []).findIndex((r) => r.id === t.id)), tone = TRIP_TONES[this.mapped(m) ? at % TRIP_TONES.length : 0], car = !!t.running && m.mapped;
     const map = points?.length > 1 ? { view: { lines: [{ trip: t, tone, points }], car, ends: !car } } : t.has_line && !points ? "wait" : null;
-    const level = x.levels(t), strong = (text) => KIT.value(text, { strong: true }), notes = [];
-    const rows = [KIT.row({ icon: ico("battery"), tone: "ok", title: T("Battery"), end: strong(level ? level + "%" : "—") })];
-    if (w.hasFuel ?? this.today?.has_fuel) rows.push(KIT.row({ icon: ico("fuel"), tone: "warn", title: T("Petrol"), end: strong(!tripKnown(t.fuel_used) ? "—" : t.fuel_used > 0 ? x.F.num(t.fuel_used, 1) + " L" : T("None used")) }));
-    for (const [value, unit] of [[t.kwh_per_100km, "kWh"], [t.l_per_100km, "L"]]) if (tripKnown(value)) rows.push(KIT.row({ icon: ico("pulse"), tone: "info", title: T("Average use"), sub: T("Estimate"), end: strong(x.use(value, unit)) }));
-    if (t.gap) notes.push(T("A part of this trip was not recorded."));
-    if (!t.running && !tripKnown(t.duration)) notes.push(T("The exact times are not known, so there is no duration."));
-    return { map, rows: `<div class="tr-three">${KIT.tile({ label: T("Distance"), text: x.dist(t.km) })}${KIT.tile({ label: T("Duration"), text: x.tile(t.duration) })}${KIT.tile({ label: T("Average speed"), text: x.speed(t.avg_speed_kmh) })}</div>` + KIT.list(rows) + (notes.length ? this.middle(notes.join(" ")) : "") };
+    return { map, rows: this.from(t) + this.detail(t, x, w.hasFuel ?? this.today?.has_fuel) };
   }
 
   /* ── touches ── */
@@ -442,6 +476,7 @@ class CompanionTrips {
     if (kind === "tab") { if (w.tab !== hit.dataset.v) { w.tab = hit.dataset.v; w.full = false; this.paint(); this.loadLines(); } }
     else if (kind === "step" && w.pick) this.move(Number(hit.dataset.v));
     else if (kind === "step") this.go(tripShift(w.day, Number(hit.dataset.v) * (this.mapped(this.place()) ? 1 : 7)), "");
+    else if (kind === "walk") { const rows = w.list?.rows || []; w.step = rows[this.walked() + Number(hit.dataset.v) - 1]?.id || ""; this.paint(); }
     else if (kind === "cal") { w.cal = w.cal ? null : { month: tripMonth(w.pick?.to || w.sel || w.day), from: "" }; this.paint(); }
     else if (kind === "month") { w.cal.month = tripMonth(w.cal.month, Number(hit.dataset.v)); this.paint(); }
     else if (kind === "pick") this.pick(hit.dataset.v);
@@ -489,7 +524,7 @@ class CompanionTrips {
   }
   go(day, sel) {
     const w = this.win, today = this.x().today(), next = day > today ? today : day, before = w.span;
-    w.pick = null; w.day = next; w.sel = sel > today ? today : sel;
+    w.pick = null; w.step = ""; w.day = next; w.sel = sel > today ? today : sel;
     if (this.range().key === before && w.list) this.paint(); else this.loadList(false);
   }
   directions() {

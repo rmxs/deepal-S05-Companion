@@ -4,10 +4,10 @@
    read and saved by exactly one controller. This is the only application: the old page addresses (#card, #sessions,
    #notifications ...) are routes into its workspaces (#control-center/<workspace>), handled by the panel's openRoute.
    Widget figures come from the existing backend operations; nothing is priced, aggregated over currencies or rounded here. */
-import { preconditionStatus as canonicalPreconditionStatus } from "./companion-precondition.js?v=2.1.5&rev=20261226-15";
-import { carLogGroup } from "./companion-car-log.js?v=2.1.5&rev=20261226-15";
-import { buildRegistry, searchRegistry, fold as foldText } from "./settings-search.js?v=2.1.5&rev=20261226-15";
-import { temperatureRing, temperatureChoice, durationChoice, minuteStepper, paintClimate, climateStep, bindHold, comfortControls, comfortRows, comfortSummary, CLIMATE_CSS, INTELLIGENT_CSS, intelligentControls, intelligentPreview, intelligentStart, intelligentProblem, intelligentSet, intelligentTargetLimits, intelligentMark, bindIntelligentRange, decideIntelligent } from "./precondition-controls.js?v=2.1.5&rev=20261226-15";
+import { preconditionStatus as canonicalPreconditionStatus } from "./companion-precondition.js?v=2.2.0&rev=20261229-23";
+import { carLogGroup } from "./companion-car-log.js?v=2.2.0&rev=20261229-23";
+import { buildRegistry, searchRegistry, fold as foldText } from "./settings-search.js?v=2.2.0&rev=20261229-23";
+import { temperatureRing, temperatureChoice, durationChoice, minuteStepper, paintClimate, climateStep, bindHold, comfortControls, comfortRows, comfortSummary, CLIMATE_CSS, INTELLIGENT_CSS, intelligentControls, intelligentPreview, intelligentStart, intelligentProblem, intelligentSet, intelligentMark, bindIntelligentRange } from "./precondition-controls.js?v=2.2.0&rev=20261229-23";
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DAY = 86400000;
 /* Accent table and feature tones: generated from source/colour-tokens.json by scripts/build-tokens.cjs.
@@ -38,7 +38,7 @@ const DAY = 86400000;
 /* The Overview's movable widget groups in factory order. The ids are stable: they never come from a translated name, a DOM
    index or a position, so a saved layout survives languages, updates and re-renders. */
 const WIDGET_IDS = ["kpis", "agenda", "energy", "precondition", "charging", "sessions", "activity", "alerts", "maintenance", "location"];
-const WIDGET_LABELS = { kpis: "Total expenses", agenda: "Upcoming", energy: "Energy Insights", precondition: "Preconditioning", charging: "Charging control", sessions: "Charging Sessions", activity: "Recent activity", alerts: "Quick alerts", maintenance: "Maintenance", location: "Map and trips" };
+const WIDGET_LABELS = { kpis: "Total expenses", agenda: "Upcoming", energy: "Energy Insights", precondition: "Preconditioning", charging: "Charging control", sessions: "Charging Sessions", activity: "Recent activity", alerts: "Quick alerts", maintenance: "Maintenance", location: "Map & Trips" };
 /* what one Intelligent Climate decision says in the recent runs (the backend's reason codes) */
 const INTEL_LABEL = { heating_needed: "Intelligent heating activated", cooling_needed: "Intelligent cooling activated", within_comfort_interval: "Skipped: cabin temperature within comfort interval", heating_not_needed: "Skipped: heating condition not met", cooling_not_needed: "Skipped: cooling condition not met", temperature_unavailable: "Skipped: cabin temperature unavailable", temperature_stale: "Skipped: cabin temperature stale" };
 const FLEXIBLE_WIDGETS = ["energy", "precondition", "charging", "sessions", "activity"];
@@ -95,7 +95,6 @@ const STYLE = `
 .cc-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .cc-tabs{display:flex;padding:3px;gap:3px;border-radius:12px;border:1px solid var(--divider-color);background:rgba(var(--rgb-primary-text-color,255,255,255),.04)}
 .cc-tabs button{border:0;background:transparent;padding:7px 13px;border-radius:9px;font-size:12.5px;font-weight:600;color:var(--secondary-text-color);min-height:34px}
-.cc-tabs button[aria-pressed=true]{background:rgba(var(--cc-ac-rgb),.16);color:var(--cc-ac)}
 .chip-health{display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border-radius:999px;border:1px solid var(--divider-color);background:rgba(var(--rgb-primary-text-color,255,255,255),.04);font-size:12px;font-weight:600;min-height:34px;color:var(--secondary-text-color)}
 .chip-health[data-tone=ok]{color:rgb(var(--ds-ok,52,211,153));border-color:rgba(var(--ds-ok,52,211,153),.35);background:rgba(var(--ds-ok,52,211,153),.1)}
 .chip-health[data-tone=warn]{color:rgb(var(--ds-warn,250,204,21));border-color:rgba(var(--ds-warn,250,204,21),.4);background:rgba(var(--ds-warn,250,204,21),.1)}
@@ -156,12 +155,8 @@ const STYLE = `
 .dist-key{display:flex;flex-wrap:wrap;gap:10px;font-size:11px;color:var(--secondary-text-color)}
 .dist-key span{display:inline-flex;align-items:center;gap:5px}
 .dist-key i{width:7px;height:7px;border-radius:2px}
-.gauge-btn{border:0;background:transparent;padding:0;border-radius:50%;flex:none;display:block}
-.gauge-btn:hover .g-arc{filter:brightness(1.12)}
-.gauge-btn:focus-visible{outline:2px solid var(--cc-ac);outline-offset:4px}
 .seg{display:flex;padding:3px;gap:3px;border-radius:11px;border:1px solid var(--divider-color);background:rgba(var(--rgb-primary-text-color,255,255,255),.04)}
 .seg button{border:0;background:transparent;padding:6px 11px;border-radius:8px;font-size:12px;font-weight:600;color:var(--secondary-text-color);min-height:30px}
-.seg button[aria-pressed=true]{background:rgba(var(--cc-ac-rgb),.16);color:var(--cc-ac)}
 .kpis{grid-column:1/-1;display:grid;grid-template-columns:repeat(var(--kpi-cols,4),minmax(0,1fr));gap:var(--gap)}
 .kpi{display:grid;gap:4px;text-align:left;border:1px solid var(--divider-color);border-radius:var(--wr);padding:var(--wpad);background:var(--card-background-color);min-width:0;box-shadow:0 1px 2px rgba(0,0,0,.12)}
 .kpi:hover{border-color:rgba(var(--cc-ac-rgb),.4)}
@@ -203,31 +198,13 @@ const STYLE = `
 .rw-lab small{display:block;font-size:10.5px;color:var(--secondary-text-color);margin-top:1px}
 .rw-val{flex:none;max-width:52%;text-align:right;font-size:12px;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .rw-val strong{display:block;font-size:13px;color:var(--primary-text-color);font-variant-numeric:tabular-nums}
-/* The Companion switch: the same track/thumb construction and tokens as the rest of the panel (--cp-sw-*), so both
-   interfaces look and behave alike. The track is always visible, the checked track is the configured accent. */
-.ccsw{position:relative;display:block;flex:none;width:var(--cp-sw-w,44px);height:var(--cp-sw-h,24px);cursor:pointer;touch-action:manipulation}
+/* The switch itself is the shared one (source/companion-shared.css); this is only its touch area and the invisible checkbox. */
+.ccsw{position:relative;display:grid;align-items:center;flex:none;width:44px;height:44px;cursor:pointer;touch-action:manipulation}
 .ccsw input{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer;z-index:1}
-.ccsw .sw{--k:var(--cp-sw-k,20px);position:absolute;inset:0;display:block;border-radius:999px;background:var(--cc-track);box-shadow:inset 0 0 0 1px var(--cc-line);transition:background-color .22s ease,box-shadow .22s ease}
-.ccsw .sw::after{content:"";position:absolute;top:calc((var(--cp-sw-h,24px) - var(--k)) / 2);left:calc((var(--cp-sw-h,24px) - var(--k)) / 2);width:var(--k);height:var(--k);border-radius:999px;background:var(--cp-sw-knob,var(--primary-text-color,#fff));box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .38s cubic-bezier(.3,1.3,.5,1),width .16s ease}
-.ccsw input:checked+.sw{background:var(--cp-sw-on,var(--cc-ac));box-shadow:inset 0 0 0 1px var(--cp-sw-edge,var(--cp-on-edge,transparent))}
-.ccsw input:checked+.sw::after{transform:translateX(calc(var(--cp-sw-w,44px) - var(--k) - var(--cp-sw-h,24px) + var(--cp-sw-k,20px)));background:var(--cp-sw-knob-on,var(--cp-ink))}
-.ccsw:active .sw{--k:calc(var(--cp-sw-k,20px) + 5px)}
-.ccsw input:disabled+.sw{opacity:.45}
-.ccsw input:focus-visible+.sw{outline:2px solid var(--cc-ac);outline-offset:2px}
-@media(prefers-reduced-motion:reduce){.ccsw .sw,.ccsw .sw::after{transition:none}}
 .banner{display:flex;align-items:center;gap:9px;padding:9px 11px;border-radius:11px;font-size:11.5px;line-height:1.45;border:1px solid rgba(var(--ds-warn,250,204,21),.4);background:rgba(var(--ds-warn,250,204,21),.1);color:rgb(var(--ds-warn,250,204,21));overflow-wrap:anywhere}
 .banner ha-icon{--mdc-icon-size:16px;flex:none}
 .banner[data-tone=bad]{border-color:rgba(var(--ds-bad,248,113,113),.4);background:rgba(var(--ds-bad,248,113,113),.1);color:rgb(var(--ds-bad,248,113,113))}
 .banner[data-tone=info]{border-color:var(--divider-color);background:rgba(var(--rgb-primary-text-color,255,255,255),.04);color:var(--secondary-text-color)}
-.gauge{position:relative;width:132px;height:132px;flex:none}
-.gauge svg{display:block;width:100%;height:100%;overflow:visible}
-.gauge .g-track{fill:none;stroke:rgba(var(--rgb-primary-text-color,255,255,255),.13);stroke-width:9}
-.gauge .g-arc{fill:none;stroke:var(--cc-ac);stroke-width:9;stroke-linecap:round;transition:stroke-dasharray .4s cubic-bezier(.2,.8,.2,1)}
-.gauge-centre{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:1px;text-align:center;pointer-events:none}
-.gauge-centre b{font-size:27px;font-weight:750;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
-.gauge-centre span{font-size:10px;color:var(--secondary-text-color)}
-.charge-top{display:flex;align-items:center;gap:14px;min-width:0}
-.charge-facts{display:grid;gap:5px;min-width:0;font-size:12px}
 .chip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(var(--rgb-primary-text-color,255,255,255),.07);border:1px solid var(--divider-color);color:var(--secondary-text-color);width:max-content;max-width:100%}
 .chip[data-tone=ok]{color:rgb(var(--ds-ok,52,211,153));background:rgba(var(--ds-ok,52,211,153),.12);border-color:rgba(var(--ds-ok,52,211,153),.35)}
 .chip[data-tone=warn]{color:rgb(var(--ds-warn,250,204,21));background:rgba(var(--ds-warn,250,204,21),.12);border-color:rgba(var(--ds-warn,250,204,21),.35)}
@@ -268,7 +245,7 @@ const STYLE = `
 /* One sheet layer for every window. Its entrance, exit, drag, backdrop colour and blur are the shared popup lifecycle
    (popupCss and drawer in source/ui/ui-tools.js), the same as the card's sheets. The layer is kept mounted (and blocking)
    until the exit has finished. */
-.cc-veil{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:16px}
+.cc-veil{position:fixed;inset:0;inset-inline-start:var(--ha-sidebar-width,var(--mdc-drawer-width,0px));z-index:80;display:grid;place-items:center;padding:16px}
 .cc-veil[data-closing]{pointer-events:auto}
 .cc-veil[hidden]{display:none}
 .cc-sheet{display:flex;flex-direction:column;width:min(720px,100%);max-height:min(92dvh,1040px);min-height:0;border:1px solid var(--divider-color);border-radius:20px;background:var(--card-background-color);color:var(--primary-text-color);box-shadow:var(--cp-shadow);overflow:hidden}
@@ -308,7 +285,7 @@ const STYLE = `
 .st-foot{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px;margin:18px 0 4px}.st-foot .ghost{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;opacity:.85;color:inherit;text-decoration:none;background:transparent;border:0;cursor:pointer}
 .hz-when{min-height:1.4em}.hz-run[aria-busy=true]{cursor:progress}
 .canon[hidden]{display:none!important}
-.cc-toast{position:fixed;left:50%;bottom:calc(24px + var(--safe-bottom,env(safe-area-inset-bottom,0px)));transform:translateX(-50%);z-index:120;display:flex;align-items:center;gap:9px;max-width:min(560px,calc(100vw - 32px));padding:11px 16px;border-radius:14px;border:1px solid var(--cc-line);background:var(--card-background-color,#222);color:var(--primary-text-color);box-shadow:0 12px 32px rgba(0,0,0,.35);font-size:13px;font-weight:600}
+.cc-toast{position:fixed;left:calc(50% + var(--ha-sidebar-width,var(--mdc-drawer-width,0px)) / 2);bottom:calc(24px + var(--safe-bottom,env(safe-area-inset-bottom,0px)));transform:translateX(-50%);z-index:120;display:flex;align-items:center;gap:9px;max-width:min(560px,calc(100vw - 32px));padding:11px 16px;border-radius:14px;border:1px solid var(--cc-line);background:var(--card-background-color,#222);color:var(--primary-text-color);box-shadow:0 12px 32px rgba(0,0,0,.35);font-size:13px;font-weight:600}
 .cc-toast button{margin:-7px -8px -7px 4px;min-height:36px;padding:0 10px;border:0;border-radius:10px;background:transparent;color:rgb(var(--ds-ac));font:inherit;font-weight:700;white-space:nowrap;cursor:pointer}
 .cc-toast .cc-toast-x{flex:none;display:grid;place-items:center;width:36px;padding:0;color:var(--secondary-text-color)}
 .cc-toast[hidden]{display:none}
@@ -396,7 +373,6 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 }
 @media(prefers-reduced-motion:reduce){
   .sk{animation:none}
-  .gauge   .g-arc{transition:none}
 }
 /* ===== Control Center 2: bento composition, widget families, quick editors (scoped to this element) ===== */
 :host{--c-free:var(--series-free);--c-paid:var(--series-paid);--c-unpriced:var(--series-unpriced);--cc-soft:rgba(var(--rgb-primary-text-color,255,255,255),.045);--cc-soft2:rgba(var(--rgb-primary-text-color,255,255,255),.07);--safe-top:max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px));--safe-bottom:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px));--dock-h:64px}
@@ -451,7 +427,6 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 /* segmented choices: equal-width cells that never move when one is selected */
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(max-content,1fr);border-radius:12px;border-color:var(--cc-line);background:var(--cc-soft)}
 .seg button{min-height:36px;padding:6px 12px;border-radius:9px;font-size:12.5px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.seg button[aria-pressed=true]{background:rgba(var(--cc-ac-rgb),.18);color:var(--cc-ac);box-shadow:inset 0 0 0 1px rgba(var(--cc-ac-rgb),.25)}
 /* Energy Insights */
 .en-ctl{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 /* The applied custom range keeps the shared date-range look even before that module's own stylesheet is in this root
@@ -497,21 +472,38 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .wd span{display:grid;place-items:center;height:28px;border-radius:8px;font-size:11.5px;font-weight:700;color:var(--cp-muted-text,var(--secondary-text-color));background:var(--cc-soft)}
 .wd span[data-on=true]{background:rgba(var(--ds-info,121,173,255),.32);color:var(--primary-text-color)}
 /* Charging control: segmented target gauge */
-.gauge-btn{align-self:center;border-radius:50%}
-.gauge{width:var(--gs,210px);height:var(--gs,210px)}
-.gauge svg{overflow:visible}
-.gauge .g-face{fill:rgba(var(--cc-ac-rgb),.07);stroke:none}
-.gauge .g-track{fill:none;stroke:var(--cc-soft2);stroke-width:2.2;stroke-linecap:round}
-.gauge .g-arc{fill:none;stroke:var(--cc-ac);stroke-width:2.2;stroke-linecap:round;opacity:.9}
-.gauge .g-tick{stroke:var(--cc-soft2);stroke-width:3.1;stroke-linecap:round}
-.gauge .g-tick.on{stroke:var(--cc-ac);opacity:var(--o,1)}
-.gauge[data-on=false] .g-face{fill:var(--cc-soft)}
-.gauge-centre{gap:0}
-.gauge-centre .eyebrow{font-size:12px}
-.gauge-centre b{font-size:36px;line-height:1.05}
-.gauge-centre b i{font-style:normal;font-size:20px;margin-left:1px}
-.gauge[data-on=false] .gauge-centre b{font-size:26px;color:var(--secondary-text-color)}
-.charge-facts{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.chg{display:grid;gap:14px;min-width:0;flex:1 1 auto;align-content:center}
+.chg-ring{position:relative;justify-self:center;width:min(100%,296px);padding:0;border:0;border-radius:24px;font:inherit;color:inherit;cursor:pointer;background:radial-gradient(circle,rgba(var(--pc-charge),.10),transparent 62%)}
+.chg-ring:disabled{cursor:default}
+.chg-ring:focus-visible,.chg-row:focus-visible{outline:2px solid var(--cc-ac);outline-offset:3px}
+.chg-ring svg{display:block;width:100%;height:auto;overflow:visible}
+.chg-ring line{stroke-width:2.7;stroke-linecap:round}
+.chg-ring .g-tick{stroke:var(--cc-soft2)}
+.chg-ring .g-tick.on{stroke:rgb(var(--pc-charge));opacity:var(--o,1)}
+.chg-ring .g-tick.to{stroke:rgba(var(--pc-charge),.3)}
+.chg-ring .g-mark{stroke:var(--primary-text-color);stroke-width:3.1}
+.chg-mid{position:absolute;inset:19% 0 0;display:grid;place-content:center;justify-items:center;pointer-events:none}
+.chg-mid .eyebrow{font-size:14px}
+.chg-mid b{font-size:72px;font-weight:760;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}
+.chg-mid b i{font-style:normal;font-size:.5em;margin-left:2px;color:var(--secondary-text-color)}
+.chg-ring[data-on=false] .chg-mid b{font-size:46px;color:var(--secondary-text-color)}
+.chg-mid em{display:inline-flex;align-items:center;gap:5px;margin-top:12px;font-style:normal;font-size:13.5px;font-weight:650;white-space:nowrap;color:color-mix(in srgb,var(--cc-ac) var(--cp-accent-keep,100%),var(--primary-text-color))}
+.chg-mid em ha-icon{--mdc-icon-size:16px}
+.chg-side{display:grid;gap:10px;min-width:0}
+.chg-row{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:58px;box-sizing:border-box;padding:9px 12px;border-radius:14px;border:1px solid var(--cc-line);background:var(--cc-soft);font:inherit;color:inherit;text-align:start}
+.chg-row .lead{--mdc-icon-size:20px;display:grid!important;place-items:center;flex:none;width:36px;height:36px;border-radius:11px;background:var(--cc-soft2);color:var(--secondary-text-color)}
+.chg-row>span{display:grid;gap:1px;flex:1;min-width:0}
+.chg-row strong{font-size:14px;font-weight:650;line-height:1.25;overflow-wrap:anywhere}
+.chg-row small{font-size:12.5px;color:var(--secondary-text-color);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.chg-row .chev{--mdc-icon-size:19px;flex:none;color:var(--secondary-text-color)}
+.chg-row{--row-rgb:var(--pc-neutral)}
+.chg-row[data-tone=charge]{--row-rgb:var(--pc-charge)}.chg-row[data-tone=ok]{--row-rgb:var(--ds-ok,52,211,153)}
+.chg-row[data-tone=warn]{--row-rgb:var(--ds-warn,250,204,21)}.chg-row[data-tone=bad]{--row-rgb:var(--ds-bad,248,113,113)}
+.chg-row:not([data-tone=off]) .lead{background:rgba(var(--row-rgb),.15);color:rgb(var(--row-rgb))}
+.chg-st:is([data-tone=warn],[data-tone=bad]){border-color:rgba(var(--row-rgb),.35)}
+.chg-st:is([data-tone=warn],[data-tone=bad]) strong{color:color-mix(in srgb,rgb(var(--row-rgb)) var(--cp-ink-keep,100%),var(--primary-text-color))}
+@container chg (max-width:259px){.chg-mid b{font-size:58px}.chg-ring[data-on=false] .chg-mid b{font-size:38px}.chg-mid em{gap:3px;margin-top:8px;font-size:12px}.chg-mid em ha-icon{--mdc-icon-size:13px}}
+@container chg (min-width:540px){.chg{grid-template-columns:296px minmax(0,1fr);align-items:center;column-gap:32px}.chg .banner{grid-column:1/-1}}
 /* Quick alerts */
 .qa-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .qa{display:grid;gap:3px;align-content:start;padding:11px 12px;border-radius:13px;border:1px solid var(--cc-line);background:var(--cc-soft);min-width:0}
@@ -520,8 +512,6 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .qa[data-on=true] .qa-top>ha-icon{background:rgba(var(--pc-security),.15);color:rgb(var(--pc-security))}
 .qa strong{font-size:13px;font-weight:650;line-height:1.25;overflow-wrap:anywhere}
 .qa small{font-size:11px;color:var(--secondary-text-color);overflow-wrap:anywhere}
-.ccsw{width:44px;height:44px;display:grid;align-items:center}
-.ccsw .sw{inset:10px 0}
 /* Recent activity */
 .dist{height:9px}
 .ev-row{padding:9px 0}
@@ -576,9 +566,6 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   .nr-time{font-size:32px}
   .clock{display:none}
   .nr-facts{font-size:17px}
-  .gauge{--gs:148px!important}
-  .gauge-centre .eyebrow{font-size:11px}
-  .gauge-centre b{font-size:30px}
   .hero2{flex-wrap:nowrap;align-items:flex-start}
   .hero b{font-size:34px}
   .hero-cost b{font-size:22px}
@@ -619,7 +606,6 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   .dock button[aria-pressed=true]{background:rgba(var(--cc-ac-rgb),.15)}
 }
 @media(max-width:360px){.cc-page{gap:8px}.cc-page h2{font-size:24px}}
-@media(prefers-reduced-motion:reduce){.gauge .g-arc{transition:none}}
 /* ===== Overlay host ===== */
 .cc-veil{padding:16px}
 .cc-sheet .sh{min-height:56px}
@@ -672,7 +658,6 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .rng.ct-rng::-moz-range-thumb{background:#fff;border:0;box-shadow:0 0 0 4px rgba(var(--pc-charge),.45)}
 .ct-presets{grid-template-columns:minmax(max-content,1fr);padding:5px;gap:5px;border-radius:16px}
 .ct-presets button{min-height:46px;border-radius:12px;font-size:15px;font-weight:650}
-.ct-presets button[aria-pressed=true]{background:rgba(var(--cc-ac-rgb),.16);color:var(--primary-text-color);box-shadow:inset 0 0 0 2px var(--cc-ac)}
 .ct-info{display:flex;align-items:flex-start;gap:12px;margin:0;padding:14px 16px;border-radius:16px;border:1px solid var(--cc-line);background:rgba(var(--rgb-primary-text-color,255,255,255),.03);font-size:13.5px;line-height:1.5}
 .ct-info ha-icon{--mdc-icon-size:22px;color:rgb(var(--pc-charge))}
 .ct-info[data-tone=warn]{border-color:rgba(var(--ds-warn,250,204,21),.35);background:rgba(var(--ds-warn,250,204,21),.07)}
@@ -767,7 +752,6 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .en.en2>*{min-width:0;max-width:100%}.en-cmb{grid-template-columns:minmax(0,1fr);min-width:0;width:100%}.en-cmb>*{min-width:0}
 .cc-sheet[data-kind=energy] .sh-body,.cc-sheet[data-kind=fuel] .sh-body{scrollbar-gutter:stable;overflow-x:hidden}
 .en-metric{margin-left:auto}.en-metric button{padding:5px 12px;font-size:12px}.en-card>header .en-metric+.en-key{flex-basis:100%}
-.en-metric button[aria-pressed=true]{background:var(--cc-ac);color:var(--cc-ink);box-shadow:none}
 .en-kpis2{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 /* Combined: the charts keep a readable size on a wide window: two side by side, one alone centred */
 .en-plots{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
@@ -954,7 +938,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cat b{font-size:14.5px}
 .cat em{margin:0!important;white-space:nowrap;font-size:11px}
 .cat-go{--mdc-icon-size:20px;color:var(--secondary-text-color);grid-column:4}
-.st-quick{display:grid;gap:12px}
+.st-quick{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .w-agenda{grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:14px 18px;padding:12px 16px!important}
 .ag-head h3{margin:0;font-size:13px;font-weight:650;color:var(--secondary-text-color);}
 .ag-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;min-width:0}
@@ -973,15 +957,15 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .ag-t em{font-style:normal;font-size:11px;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .ag-t .sk{height:14px}
 .ag-qa{display:grid;grid-template-columns:repeat(4,minmax(78px,1fr));gap:8px;min-width:0}
-.ag-qa .qa{--qt:var(--pc-neutral);position:relative;display:grid;justify-items:center;align-content:center;gap:5px;box-sizing:border-box;width:auto;min-width:0;min-height:72px;padding:10px 6px;border:1px solid rgba(var(--qt),.3);border-radius:14px;background:rgba(var(--qt),.1);color:var(--primary-text-color);font:inherit;text-align:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:background-color .18s ease,border-color .18s ease,scale .2s ease}
+.ag-qa .qa{--qt:var(--pc-neutral);position:relative;display:grid;justify-items:center;align-content:center;gap:5px;box-sizing:border-box;width:auto;min-width:0;min-height:72px;padding:10px 6px;border:1px solid rgba(var(--qt),.3);border-radius:14px;background:rgba(var(--qt),.1);color:var(--primary-text-color);font:inherit;text-align:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:background-color .18s ease,border-color .18s ease}
 .ag-qa .qa[data-tone=climate]{--qt:var(--pc-climate)}.ag-qa .qa[data-tone=schedule]{--qt:var(--pc-finance)}.ag-qa .qa[data-tone=charge]{--qt:var(--pc-charge)}.ag-qa .qa[data-tone=service]{--qt:var(--pc-service)}
 .ag-qa .qa ha-icon{--mdc-icon-size:24px;color:rgb(var(--qt))}
 .ag-qa .qa span{position:static;width:auto;height:auto;overflow:visible;clip:auto;white-space:normal;font-size:12.5px;font-weight:600;line-height:1.2;overflow-wrap:anywhere}
 .ag-qa .qa:hover{border-color:rgba(var(--qt),.55);background:rgba(var(--qt),.16)}
-.ag-qa .qa:active{scale:.97;background:rgba(var(--qt),.22)}
+.ag-qa .qa:active{background:rgba(var(--qt),.22)}
 .ag-qa .qa:focus-visible{outline:2px solid var(--cc-ac);outline-offset:2px}
 .ag-qa .qa .qa-s{display:none}
-@media (prefers-reduced-motion:reduce){.ag-qa .qa{transition:none}.ag-qa .qa:active{scale:none}}
+@media (prefers-reduced-motion:reduce){.ag-qa .qa{transition:none}}
 /* between a tablet and a wide desktop the heading goes above, so a long word (Preacondicionamiento) is never broken */
 @container cc (min-width:1200px) and (max-width:1399px){.w-agenda{grid-template-columns:minmax(0,1fr) auto;row-gap:10px}.ag-head{grid-column:1/-1}.ag-item{padding:8px;gap:8px}.ag-qa .qa span{font-size:12px}}
 @container cc (max-width:1199px){.w-agenda{grid-template-columns:minmax(0,1fr) auto}.ag-head{grid-column:1/-1}.ag-list{grid-column:1/-1;grid-row:2}.ag-qa{grid-column:1/-1;grid-row:3}}
@@ -1006,7 +990,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .st-empty{display:grid;justify-items:center;gap:6px;padding:28px 12px;text-align:center;color:var(--secondary-text-color)}
 .st-empty ha-icon{--mdc-icon-size:28px}.st-empty p{margin:0}
 @container cc (max-width:999px){.cat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@container cc (max-width:719px){.cat-grid{grid-template-columns:1fr;gap:8px}.cat{min-height:64px!important;padding:12px 14px!important}.qchip{flex:1 1 auto;justify-content:flex-start;white-space:nowrap}.st-search{flex:1 1 100%}}
+@container cc (max-width:719px){.cat-grid{grid-template-columns:1fr;gap:8px}.cat{min-height:64px!important;padding:12px 14px!important}.qchip{flex:1 1 auto;justify-content:flex-start;max-width:100%;text-align:left}.st-search{flex:1 1 100%}}
 /* ===== Overview layout (real-device round): 12-column bento on a wide container, shared row edges, natural heights on
    a phone. Placement follows the container width (container cc), never only the viewport. ===== */
 .cc-grid{align-items:stretch}
@@ -1038,7 +1022,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .w-energy .en-plot>.chart>svg{flex:none}
 .w-energy .en-plot>.empty{flex:1 1 auto;justify-content:center}
 .w-energy .cmb-alt{margin:0}
-.w-pre .foot,.w-charge .foot,.w-notify .foot,.w-activity .foot,.w-sess .foot{margin-top:auto}
+.w-pre .foot,.w-notify .foot,.w-activity .foot,.w-sess .foot{margin-top:auto}
 .w-sess{display:flex;flex-direction:column;gap:12px;--tone-rgb:var(--pc-charge)}
 .w-sess .w-ico{color:rgb(var(--pc-charge));background:rgba(var(--pc-charge),.15)}
 .w-sess .ss-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -1057,9 +1041,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .w-sess .ss-socl{display:flex;justify-content:space-between;font-size:11.5px;color:var(--secondary-text-color);font-variant-numeric:tabular-nums}
 .w-sess .foot{display:flex;justify-content:space-between;gap:8px}
 /* Charging graphics are the fixed charging mint in every theme; the theme accent stays on the controls. */
-.w-charge .gauge .g-face{fill:rgba(var(--pc-charge),.07)}
-.w-charge .gauge .g-arc,.w-charge .gauge .g-tick.on{stroke:rgb(var(--pc-charge))}
-.w-charge .gauge-btn{margin-block:auto}
+.w-charge{container:chg/inline-size}
 /* §31: inside the shared row the Energy card is about 42 % wide, so its own blocks are tightened (the Energy workspace is
    unchanged): a slightly smaller hero, the two summary cards closer together, and the chart left at its natural aspect.
    No information is removed — the expense note, the legend and the unpriced/free wording all stay. */
@@ -1079,20 +1061,30 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .w-energy .en-legend .note{font-size:10.5px}
 @container cc (min-width:1000px){
   /* §31: in the shared row the total sits beside the two summary cards instead of stacking three tall blocks; the
-     "fuel bought, not consumed" note keeps its own line under the total, so nothing is hidden. */
+     "fuel bought, not consumed" note keeps its own line under both, so nothing is hidden. */
   .w-energy .cmb{grid-template-columns:minmax(0,.95fr) minmax(0,1.15fr);align-items:center;column-gap:10px;row-gap:2px}
   .w-energy .cmb>.cmb-top{grid-column:1;grid-row:1}
-  .w-energy .cmb>.cmb-split{grid-column:2;grid-row:1/span 2}
-  .w-energy .cmb>.cmb-note{grid-column:1;grid-row:2}
+  .w-energy .cmb>.cmb-split{grid-column:2;grid-row:1}
+  .w-energy .cmb>.cmb-note{grid-column:1/-1;grid-row:2}
   /* the three widgets' inner blocks lose a few pixels so the shared row lands in the compact band (no content removed) */
   .w-energy,.w-pre,.w-charge{padding:13px}
   .w-energy .w-head,.w-pre .w-head,.w-charge .w-head{padding-bottom:1px}
   .w-energy .en-ctl{padding-bottom:0}
-  .w-charge .gauge{--gs:156px!important}
+  /* the view and the period share one line in every language: each choice is as wide as its word, not as the longest one */
+  .w-energy .en-ctl .seg{grid-auto-columns:auto;gap:2px;padding:2px}
+  .w-energy .en-ctl .seg button{padding-inline:clamp(4px,calc(2.2cqi - 23px),11px);font-size:clamp(11.5px,.9cqi,12.5px)}
+  /* electricity and litres side by side, each on its own axis: two stacked charts made the row a whole chart taller */
+  .w-energy .en-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
   .w-pre .banner,.w-charge .banner{padding:6px 9px;line-height:1.35}
-  .w-charge .gauge-centre .eyebrow{font-size:11px;white-space:nowrap}
-  .w-charge .gauge-centre b{font-size:27px}.w-charge .gauge-centre b i{font-size:15px}
+  /* the ring keeps its size in the shared row because the two rows stand side by side under it */
+  .chg{gap:10px}.chg-ring{width:min(100%,266px)}
 }
+@container cc (min-width:1000px){@container chg (min-width:340px) and (max-width:539px){
+  .chg-side{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .chg-row{gap:8px;min-height:62px;padding:8px 9px}
+  .chg-row .lead{--mdc-icon-size:18px;width:30px;height:30px;border-radius:9px}
+  .chg-row strong{font-size:13px}.chg-row small{font-size:12px}.chg-row .chev{display:none!important}
+}}
 /* a laptop with the Home Assistant sidebar open: the climate card gets the wider place, its words are the longest */
 @container cc (min-width:1000px) and (max-width:1199px){
   .w-pre{grid-column:span var(--dspan,4)}.w-charge{grid-column:span var(--dspan,3)}
@@ -1100,8 +1092,6 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   .cc-grid[data-mid=swap]>.w-charge{grid-column:span 3}
   .w-energy .cmb{grid-template-columns:minmax(0,.8fr) minmax(0,1.3fr)}
   .w-energy .cmb-part{padding:8px}.w-energy .cmb-part b{font-size:14.5px}
-  .w-charge .foot .lnk:first-child>ha-icon{display:none}
-  .w-charge .line-btn{gap:6px;font-size:12px;letter-spacing:-.01em}
 }
 @container cc (min-width:1000px) and (max-width:1299px){.w-pre .w-title h3,.w-charge .w-title h3{font-size:14px;letter-spacing:-.015em}.w-energy .cmb-part{padding-inline:8px}.w-energy .cmb-part b{font-size:15px}.w-pre .nr-k{font-size:11px}.w-pre .nr2-top,.w-pre .pp-top{gap:5px}.w-pre .pp-lab{font-size:12px}}
 @container cc (max-width:999px){
@@ -1143,8 +1133,6 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .w-notify .foot .lnk{text-align:start}
 
 /* the selected Energy mode and period: the interaction accent, filled, with a ring so it reads on any surface */
-.w-energy .en-ctl .seg button[aria-pressed=true]{background:var(--cc-ac)!important;color:var(--cc-ink)!important;box-shadow:0 0 0 1px var(--cc-ac)!important;font-weight:700}
-.w-energy .en-ctl .seg button[aria-pressed=false]{background:transparent;color:var(--secondary-text-color)}
 /* Combined (PHEV) */
 .cmb{display:grid;gap:10px}
 .cmb .hero b{font-size:34px}
@@ -1177,7 +1165,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 /* ===== Customize dashboard: inline editing, drag handles, lift and drop placeholder =====
    Every editing colour follows the Companion accent (--cc-ac) and each widget keeps its own tone, so the placeholder,
    the active handle and the lift follow the selected accent in dark and light themes; no fixed green is written here. */
-.cc-customize{color:var(--secondary-text-color)}
+.cc-customize{color:var(--secondary-text-color)}.cc-customize[hidden]{display:none!important}
 .cc-customize:hover,.cc-customize:focus-visible{color:var(--cc-ac);background:rgba(var(--cc-ac-rgb),.12)}
 .cc-editbar{position:sticky;top:var(--cc-edit-top,0px);z-index:22;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 2px 12px;padding:7px 9px;border-radius:13px;border:1px solid rgba(var(--cc-ac-rgb),.42);background:color-mix(in srgb,var(--card-background-color) 90%,transparent);box-shadow:0 10px 24px -16px rgba(0,0,0,.6)}
 .cc-editbar[hidden]{display:none}
@@ -1205,6 +1193,8 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 /* The widget stays in the grid as the one destination: its own size and place, tinted in the accent, contents hidden. */
 .cc-drag-slot{background:rgba(var(--cc-ac-rgb),.1)!important;box-shadow:inset 0 0 0 2px rgba(var(--cc-ac-rgb),.5)!important}
 .cc-drag-slot>*{visibility:hidden}
+/* The widgets that will share the row with the one being dragged: the same accent, lighter than the destination. */
+.cc-grid>[data-drag-mate]{background-color:color-mix(in srgb,rgb(var(--cc-ac-rgb)) 9%,var(--card-background-color))!important;border-color:rgba(var(--cc-ac-rgb),.45)!important}
 /* Phone: the destination is a compact accent line, so the list stays readable around the finger. The floating copy
    already shows the widget; the empty card would only hide its neighbours. */
 .cc-grid[data-drag-compact] .cc-drag-slot{position:relative;height:36px!important;min-height:36px!important;max-height:36px!important;padding:0!important;overflow:hidden;border-color:transparent!important;background:transparent!important;box-shadow:none!important}
@@ -1254,7 +1244,6 @@ const STUDIO_CSS = ".stage{container-type:inline-size}.studio{display:grid;grid-
   + ".studio-bar{position:sticky;top:0;z-index:40;min-width:0;padding:12px 0 8px;margin-bottom:-8px;background:var(--card-background-color)}"
   + ".studio-switch{display:flex;gap:4px;padding:4px;border-radius:999px;background:var(--secondary-background-color,rgba(127,127,127,.14))}"
   + ".studio-switch button{flex:1;min-height:40px;border:0;border-radius:999px;background:transparent;color:var(--primary-text-color);font:inherit;font-weight:600;cursor:pointer}"
-  + ".studio-switch [aria-selected=true]{background:var(--cc-ac,var(--primary-color));color:var(--cc-ink,var(--text-primary-color,#fff))}"
   + ".studio-switch button:focus-visible{outline:2px solid var(--cc-ac,var(--primary-color));outline-offset:2px}"
   + ".studio[data-view=edit] .studio-preview{display:none}.studio[data-view=preview] .studio-edit{display:none}"
   + ".studio-edit{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0;align-content:start}.studio-edit .app-settings-editor{margin:0;min-width:0}"
@@ -1315,10 +1304,10 @@ class ControlCenter extends HTMLElement {
     this.build();
     this.watchConnection(); clearInterval(this.connPoll); this.connPoll = setInterval(() => this.watchConnection(), 5000);
     if (!this.resizer && !this.embedded && typeof ResizeObserver === "function") {
-      this.resizer = new ResizeObserver(() => { const narrow = this.narrow(), changed = this.lastNarrow !== undefined && narrow !== this.lastNarrow;
+      this.resizer = new ResizeObserver(() => { const narrow = this.narrow(), band = this.layoutBand(), changed = this.lastBand !== undefined && band !== this.lastBand;
         /* Record the width before any branch returns: an editing change used to leave the old width behind, so every later
            notification looked like a new width and repainted the Overview again (a resize-notification loop). */
-        this.lastNarrow = narrow;
+        this.lastBand = band;
         /* While customizing, a width change switches the active layout (mobile or desktop) unless a drag is running: the
            active category is frozen during a drag, and the gesture finishes before the other layout is shown. */
         if (this.edit?.active) { if (changed && !this.drag) { this.edit.category = narrow ? "mobile" : "desktop"; this.scheduleResizePaint(true); } else this.syncEditTop(); return; }
@@ -1351,11 +1340,12 @@ class ControlCenter extends HTMLElement {
   ink(css) { return this.dark() ? css : lightInk(css); }
   paintStyle() {
     const style = this.shadowRoot.querySelector("style[data-cc-style]"), dark = this.dark();
-    if (style && this.styleInk !== dark) { this.styleInk = dark; style.textContent = (this.UI?.controlsCss || "") + (this.UI?.kit?.css || "") + this.ink(STYLE + CLIMATE_CSS + INTELLIGENT_CSS) + (this.UI?.popupCss || ""); }
+    if (style && this.styleInk !== dark) { this.styleInk = dark; style.textContent = (this.UI?.sharedCss || "") + (this.UI?.controlsCss || "") + (this.UI?.kit?.css || "") + this.ink(STYLE + CLIMATE_CSS + INTELLIGENT_CSS) + (this.UI?.popupCss || ""); }
   }
   build() {
     if (this.built || this.destroyed || !this.page) return;
     this.built = true;
+    this.UI?.slide?.(this.shadowRoot);
     if (this.embedded) return this.buildEmbedded();
     /* The panel's status line sits under the sheets, so while the Control Center is shown every status message (saving,
        saved, failed) is shown as a toast above them instead of the panel's own line (which keeps its state but is not shown,
@@ -1446,7 +1436,7 @@ class ControlCenter extends HTMLElement {
       : '';
     return '<div class="cc-page"><div><h2 data-page-title>' + escape(this.t(this.view === "settings" ? "Settings" : "Overview")) + '</h2><p data-page-sub>' + escape(this.view === "settings" ? this.t("One configuration, shared across every entry point.") : this.t("Manage your schedules, energy and alerts.")) + '</p></div>'
       + '<div class="cc-actions">' + vehicleField
-      + (this.view === "overview" ? '<button type="button" class="ghost icon-only cc-customize" data-act="customize" aria-label="' + escape(this.t("Customize dashboard")) + '" title="' + escape(this.t("Customize dashboard")) + '">' + this.icon("mdi:view-dashboard-edit-outline") + '</button>' : '')
+      + '<button type="button" class="ghost icon-only cc-customize" data-act="customize"' + (this.view === "overview" ? '' : ' hidden') + ' aria-label="' + escape(this.t("Customize dashboard")) + '" title="' + escape(this.t("Customize dashboard")) + '">' + this.icon("mdi:view-dashboard-edit-outline") + '</button>'
       + '<button type="button" class="chip-attn" data-attn data-act="open:attention" hidden><ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon><span></span></button>'
       + '<button type="button" class="chip-health" data-health data-act="open:diagnostics" aria-label="' + escape(this.t("Health")) + '" data-tone="off"><ha-icon icon="mdi:heart-pulse" aria-hidden="true"></ha-icon><span>' + escape(this.t("Health")) + '</span></button>'
       + '<div class="cc-tabs" role="tablist"><button type="button" role="tab" data-act="view:overview" data-view="overview">' + escape(this.t("Overview")) + '</button><button type="button" role="tab" data-act="view:settings" data-view="settings">' + escape(this.t("Settings")) + '</button><button type="button" role="tab" data-act="open:diagnostics" data-nav-health>' + escape(this.t("Health")) + '</button></div>'
@@ -1460,6 +1450,7 @@ class ControlCenter extends HTMLElement {
       const car = this.page?.vehicles?.find(v => v.id === this.page.selected?.vehicle_id);
       sub.textContent = this.view === "settings" ? this.t("One configuration, shared across every entry point.") : this.t("Manage your schedules, energy and alerts.");
     }
+    const customize = this.shadowRoot.querySelector(".cc-customize"); if (customize) customize.hidden = this.view !== "overview";
     const attn = this.shadowRoot.querySelector("[data-attn]");
     if (attn) {
       const issues = this.attentionIssues();
@@ -1718,7 +1709,7 @@ class ControlCenter extends HTMLElement {
   DR() { return window.__DEEPAL_COMPANION_DATE_RANGE; }
   drReady() {
     if (window.__DEEPAL_COMPANION_DATE_RANGE) return Promise.resolve();
-    this.drLoad = this.drLoad || import("./date-range.js?v=2.1.5&rev=20261226-15").catch(() => null);
+    this.drLoad = this.drLoad || import("./date-range.js?v=2.2.0&rev=20261229-23").catch(() => null);
     return this.drLoad;
   }
   vehicleKey() { return this.page?.selected?.vehicle_id || "default"; }
@@ -1943,7 +1934,8 @@ class ControlCenter extends HTMLElement {
     const down = () => { if (this.destroyed || this.offline) return; this.offline = true; this.connectionState(); };
     const up = () => { if (this.destroyed || !this.offline) return; this.offline = false; this.connectionState(); this.toastShow(this.t("Connection restored. The data is read again."), "success"); this.load({ silent: true }); };
     c.addEventListener?.("disconnected", down); c.addEventListener?.("ready", up);
-    this.conn = c; this.unwatchConnection = () => { c.removeEventListener?.("disconnected", down); c.removeEventListener?.("ready", up); this.conn = null; };
+    const unwatchPlan = this.watchPlan(c);
+    this.conn = c; this.unwatchConnection = () => { unwatchPlan(); c.removeEventListener?.("disconnected", down); c.removeEventListener?.("ready", up); this.conn = null; };
     if (c.connected === false) down();
   }
   connectionState() {
@@ -1959,7 +1951,7 @@ class ControlCenter extends HTMLElement {
     this.unwatchLanguage?.(); this.unwatchLanguage = null;
     this.unwatchConnection?.(); clearInterval(this.connPoll);
     if (this.statusOrig && this.page) { this.page.status = this.statusOrig; this.statusOrig = null; }
-    clearTimeout(this.toastTimer);
+    clearTimeout(this.toastTimer); clearTimeout(this.chargerTimer);
     this.resizer?.disconnect(); this.resizer = null;
     if (this.resizeFrame) cancelAnimationFrame(this.resizeFrame); this.resizeFrame = 0;
     this.destroyed = true; this.generation = (this.generation || 0) + 1;
@@ -1999,9 +1991,45 @@ class ControlCenter extends HTMLElement {
   /* The rendered order is the saved order, not a visual CSS order: the same markup is placed by the grid's own spans. */
   widgetOrder() {
     const category = this.edit ? this.edit.category : this.category();
-    return this.edit ? this.edit.draft[category] : this.layout[category + "_order"];
+    return this.packRows(this.edit ? this.edit.draft[category] : this.layout[category + "_order"]);
   }
-  /* Map and trips is an optional widget: it is in every saved order (so its place survives a switch off and on),
+  /* The four grids of the Overview (the container widths of the style sheet): one column, then two widgets that can share
+     a row, then four, then the wide 12-column rows. */
+  layoutBand() { const width = this.getBoundingClientRect?.().width || 0; return !width || width >= 1000 ? 3 : width >= 860 ? 2 : width >= 720 ? 1 : 0; }
+  /* Columns (of 12) each widget takes at this width; a widget that is not shown takes none. */
+  rowSpans(order) {
+    const band = this.layoutBand(), wide = band === 3 ? this.desktopSpans(order) : {};
+    const half = band === 1 ? ["precondition", "charging"] : band === 2 ? ["precondition", "charging", "sessions", "activity"] : [];
+    return Object.fromEntries(order.map(id => [id, !this.widgetShown(id) ? 0 : wide[id] || (half.includes(id) ? 6 : 12)]));
+  }
+  /* Whole rows only: while a row has room, the next widget that fits is brought into it, so a full-width widget never
+     leaves an empty half beside a small one. "up" fills from the end instead: the earlier widgets come down to a small
+     widget that was moved down. An order without gaps is returned as it is. */
+  packRows(order, up = false) {
+    const spans = this.rowSpans(order), left = up ? order.slice().reverse() : order.slice(), out = [];
+    let room = 12;
+    while (left.length) {
+      const fits = spans[left[0]] ? left.findIndex(id => spans[id] && spans[id] <= room) : 0;
+      if (fits < 0) room = 12;
+      const id = left.splice(Math.max(0, fits), 1)[0];
+      room -= spans[id]; if (room <= 0) room = 12;
+      out.push(id);
+    }
+    return up ? out.reverse() : out;
+  }
+  /* The order after a move: what follows a small widget to its new row depends on the direction it went. */
+  packMoved(order, id, down) { return this.packRows(order, down && this.rowSpans(order)[id] < 12); }
+  /* The widgets in the same row as this one, itself included, in order. */
+  rowOf(order, id) {
+    const spans = this.rowSpans(order); let row = [], room = 12;
+    for (const next of order) {
+      if (!spans[next]) continue;
+      if (spans[next] > room) { if (row.includes(id)) break; row = []; room = 12; }
+      row.push(next); room -= spans[next];
+    }
+    return row.includes(id) ? row : [id];
+  }
+  /* Map & Trips is an optional widget: it is in every saved order (so its place survives a switch off and on),
      but it renders only when the saved card configuration enables the feature. A profile that never turned it on keeps
      exactly its old Overview, and nothing is rendered behind it. */
   widgetShown(id) {
@@ -2010,11 +2038,11 @@ class ControlCenter extends HTMLElement {
   }
   /* The compact settings gear of the location surfaces: it opens the one canonical editor (open:location-setup). */
   locationGear() {
-    return '<button type="button" class="loc-gear" data-act="open:location-setup" aria-label="' + escape(this.t("Map and trips settings")) + '" title="' + escape(this.t("Map and trips settings")) + '">' + this.icon("mdi:cog-outline") + '</button>';
+    return '<button type="button" class="loc-gear" data-act="open:location-setup" aria-label="' + escape(this.t("Map & Trips settings")) + '" title="' + escape(this.t("Map & Trips settings")) + '">' + this.icon("mdi:cog-outline") + '</button>';
   }
   /* The vehicle's zone at a glance, on the card's own model: same zone name, same zone icon, same window. */
   locationMarkup() {
-    const head = this.head("mdi:map-marker-radius", this.t("Map and trips"), this.t("From your Home Assistant zones"), this.locationGear());
+    const head = this.head("mdi:map-marker-radius", this.t("Map & Trips"), this.t("From your Home Assistant zones"), this.locationGear());
     const model = this.UI?.location, hass = this.hass, config = this.page?.config;
     if (!model || !hass || !config) return '<section class="w w-loc">' + head + '<div class="sk" style="height:52px"></div></section>';
     const read = model.read(hass, config), view = model.view(read);
@@ -2286,7 +2314,13 @@ class ControlCenter extends HTMLElement {
     const charged = this.chargeRows(this.data.charging).length > 0;
     const refuelled = (this.data.fuel?.rows || []).some(row => { if (!row || row.deleted || row.status === "dismissed") return false; const time = Number(row.t ?? row.time); return Number.isFinite(time) && time >= range.start && time <= range.end; });
     if (!charged && !refuelled) return '<div class="empty">' + this.icon("mdi:chart-bar") + '<span>' + escape(this.t("No charges or refuelling")) + '</span></div>';
-    return (charged ? this.chargeChart(this.data.charging, range) : "") + (refuelled ? this.fuelChart(this.data.fuel, range) : "");
+    /* the shared desktop row of the Overview: the two charts stand side by side, each half as wide */
+    const pair = charged && refuelled && this.chartCompact && this.layoutBand() === 3;
+    this.chartHalf = pair;
+    try {
+      const charts = (charged ? this.chargeChart(this.data.charging, range) : "") + (refuelled ? this.fuelChart(this.data.fuel, range) : "");
+      return pair ? '<div class="en-pair">' + charts + '</div>' : charts;
+    } finally { this.chartHalf = false; }
   }
   /* The one daily expense model (BF-23), computed by the backend (expenses_get): every Home Assistant calendar day of the period
      with the priced electricity and fuel amounts, the record counts and the records whose price is unknown (never counted as
@@ -2488,15 +2522,30 @@ class ControlCenter extends HTMLElement {
   /* Rounded, date-labelled bars with a unit on the value axis. Every day with data is a focusable mark whose details show
      on tap, hover or keyboard focus (no hover-only information). */
   barChart(rows, unit, opts = {}) {
-    const narrow = this.narrow(), W = narrow ? 340 : 640, H = !narrow && this.chartFitH ? this.chartFitH : narrow ? 170 : this.chartCompact ? 100 : 196, left = narrow ? 24 : 30, right = 4, top = 18, bottom = 22;
-    const plotW = W - left - right, plotH = H - top - bottom;
+    const narrow = this.narrow(), half = this.chartHalf === true, W = narrow ? 340 : half ? 320 : 640, H = !narrow && this.chartFitH ? this.chartFitH : narrow ? 170 : this.chartCompact ? 100 : 196, left = narrow ? 24 : 30, right = 4, bottom = 22;
+    let top = 18, plotH = H - top - bottom; const plotW = W - left - right;
     const raw = Math.max(...rows.map(row => row.value), 0);
     const nice = value => { if (value <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(value))); const m = value / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p; };
     const stepTick = nice(raw / 3), max = Math.max(stepTick * Math.ceil(raw / stepTick || 1), stepTick);
     const n = rows.length, step = plotW / Math.max(n, 1), barW = Math.max(4, Math.min(30, step * 0.62));
     const y = value => top + plotH - (value / max) * plotH;
-    const labelEvery = Math.max(1, Math.ceil(n / (narrow ? 5 : 7)));
+    const labelEvery = Math.max(1, Math.ceil(n / (half ? 4 : narrow ? 5 : 7)));
     const valued = rows.filter(row => row.value > 0).length;
+    const peakText = row => row.peak !== undefined ? row.peak : this.n(row.value, 1);
+    /* half-width chart: the bars of neighbouring days are closer than their figures, so a figure that would touch another
+       one moves above it, and the bars give up the height this needs */
+    const placePeaks = () => {
+      const placed = [];
+      rows.forEach((row, index) => {
+        if (!(row.value > 0)) return;
+        const x = left + step * index + step / 2, w = String(peakText(row)).length * 6.5 + 2; let at = y(row.value) - 5, hit;
+        while ((hit = placed.find(other => Math.abs(other.x - x) < (other.w + w) / 2 && Math.abs(other.at - at) < 11))) at = hit.at - 11;
+        placed.push({ index, x, w, at });
+      });
+      return placed;
+    };
+    let peaks = half && valued <= 8 ? placePeaks() : null;
+    if (peaks?.length) { const over = 13 - Math.min(...peaks.map(peak => peak.at)); if (over > 0) { top += Math.min(over, 30); plotH = H - top - bottom; peaks = placePeaks(); } }
     let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="group" aria-label="' + escape(this.t("Energy Insights") + " · " + unit) + '">';
     svg += '<text class="c-lab c-unit" x="2" y="9">' + escape(unit) + '</text>';
     for (let value = 0; value <= max + 1e-9; value += stepTick) {
@@ -2520,11 +2569,13 @@ class ControlCenter extends HTMLElement {
           svg += '<path d="' + d + '" style="fill:' + colour + '"></path>';
         });
         svg += '</g>';
-        if (valued <= 8) svg += '<text class="c-lab c-peak" x="' + cx.toFixed(1) + '" y="' + (base - 5).toFixed(1) + '" text-anchor="middle">' + escape(row.peak !== undefined ? row.peak : this.n(row.value, 1)) + '</text>';
+        if (valued <= 8 && !peaks) svg += '<text class="c-lab c-peak" x="' + cx.toFixed(1) + '" y="' + (base - 5).toFixed(1) + '" text-anchor="middle">' + escape(peakText(row)) + '</text>';
       }
       if (row.flag) svg += '<circle class="c-flag" cx="' + cx.toFixed(1) + '" cy="' + (top + plotH - 4).toFixed(1) + '" r="3.2"><title>' + escape(row.tip) + '</title></circle>';
       if (index % labelEvery === 0) svg += '<text class="c-lab" x="' + cx.toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + escape(row.label || this.shortDay(row.s)) + '</text>';
     });
+    /* over the bars, so a taller neighbour never covers a figure */
+    for (const peak of peaks || []) svg += '<text class="c-lab c-peak" x="' + peak.x.toFixed(1) + '" y="' + peak.at.toFixed(1) + '" text-anchor="middle">' + escape(peakText(rows[peak.index])) + '</text>';
     svg += '</svg>';
     return '<div class="chart">' + svg + '<p class="c-tip" aria-live="polite"></p></div>';
   }
@@ -2634,23 +2685,18 @@ class ControlCenter extends HTMLElement {
   }
 
   /* ---------- Charging control ---------- */
-  /* The configured target as a segmented 270° gauge: lit segments up to the target (proportional, 0–100 %), a fine
-     progress arc under them, a static interior tint. It shows a setting, never the current battery or a live charge. */
-  gaugeMarkup(target, size = 160) {
-    const on = Number.isFinite(target) && target > 0;
-    const value = on ? Math.max(0, Math.min(100, target)) : 0;
-    const N = 44, sweep = 270, start = 135, r1 = 41, r2 = 48;
+  /* The configured target as a segmented 270° ring with a mark at the target. During a charge the lit part is the battery
+     and the pale part is what is left up to the target; at any other time the ring shows the setting only. */
+  ringMarkup(target, soc) {
+    const on = target > 0, value = on ? Math.min(100, target) : 0, live = Number.isFinite(soc), N = 54;
+    const at = (percent, r) => { const a = (135 + percent * 2.7) * Math.PI / 180; return [(60 + Math.cos(a) * r).toFixed(2), (60 + Math.sin(a) * r).toFixed(2)]; };
+    const line = (cls, percent, r1, r2, style = "") => { const [x1, y1] = at(percent, r1), [x2, y2] = at(percent, r2); return '<line class="' + cls + '"' + style + ' x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '"></line>'; };
     let ticks = "";
     for (let i = 0; i < N; i++) {
-      const frac = i / (N - 1), a = (start + frac * sweep) * Math.PI / 180;
-      const lit = on && frac <= value / 100 + 1e-9;
-      ticks += '<line class="g-tick' + (lit ? ' on' : '') + '" style="--o:' + (lit ? (0.45 + 0.55 * frac).toFixed(2) : '1') + '" x1="' + (60 + Math.cos(a) * r1).toFixed(2) + '" y1="' + (60 + Math.sin(a) * r1).toFixed(2) + '" x2="' + (60 + Math.cos(a) * r2).toFixed(2) + '" y2="' + (60 + Math.sin(a) * r2).toFixed(2) + '"></line>';
+      const p = i / (N - 1) * 100, goal = on && p <= value + 1e-6, lit = live ? p <= soc + 1e-6 : goal;
+      ticks += line("g-tick" + (lit ? " on" : goal ? " to" : ""), p, 42, 49, lit && !live ? ' style="--o:' + (0.45 + 0.0055 * p).toFixed(2) + '"' : "");
     }
-    const arc = (r) => { const a0 = start * Math.PI / 180, a1 = (start + sweep) * Math.PI / 180; return 'M' + (60 + Math.cos(a0) * r).toFixed(2) + ',' + (60 + Math.sin(a0) * r).toFixed(2) + ' A' + r + ',' + r + ' 0 1 1 ' + (60 + Math.cos(a1) * r).toFixed(2) + ',' + (60 + Math.sin(a1) * r).toFixed(2); };
-    /* inside the ring only "Target" and the number fit in every language; the full sentence is read aloud */
-    return '<div class="gauge" style="--gs:' + size + 'px" data-on="' + on + '" role="img" aria-label="' + escape(on ? this.t("Configured target") + " " + this.n(value, 0) + "%" : this.t("No charging target set")) + '"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="g-face" cx="60" cy="60" r="36"></circle>'
-      + '<path class="g-track" d="' + arc(36.5) + '" pathLength="100"></path><path class="g-arc" d="' + arc(36.5) + '" pathLength="100" stroke-dasharray="' + (on ? value : 0) + ' 100"></path>' + ticks + '</svg>'
-      + '<div class="gauge-centre"><span class="eyebrow">' + escape(this.t("Target")) + '</span><b>' + (on ? this.n(value, 0) + '<i>%</i>' : escape(this.t("None"))) + '</b></div></div>';
+    return '<svg viewBox="9 9 102 88" aria-hidden="true">' + ticks + (on ? line("g-mark", value, 39.5, 51) : "") + '</svg>';
   }
   /* The canonical Charge Target policy comes from the backend (const.SETTING_CONSTRAINTS through config_get); the
      built-in copy in ui-tools.js is only the fallback for an older backend. Every rule is read from this one object. */
@@ -2686,14 +2732,20 @@ class ControlCenter extends HTMLElement {
     const plans = plan?.plans || [];
     const active = plans.filter(item => (plan?.active || []).includes(item.id));
     const planText = !plan ? "–" : plan.available === false ? this.t("Not reported") : active.length ? active.map(item => (this.clockValue(item.start) || "?") + "–" + (item.end ? this.clockValue(item.end) : (plan.plan?.full_supported ? this.t("Until full") : "?"))).join(", ") : plan.plan?.enabled === true && plan.plan.start ? (plan.plan.until_full === true ? this.t("Charging from {0} until full", this.clockValue(plan.plan.start)) : plan.plan.end ? this.clockValue(plan.plan.start) + "–" + this.clockValue(plan.plan.end) : this.t("From {0}", this.clockValue(plan.plan.start))) : this.t("Off");
+    /* The battery and the power belong to a charge that runs now; they are kept current by watchCharger. */
+    const charging = snapshot?.charging === true, soc = charging && Number.isFinite(snapshot.soc) ? snapshot.soc : null, admin = this.admin();
+    const issue = phase === "unavailable" || phase === "failed", running = charging && (phase === "waiting" || phase === "off");
+    const facts = [soc === null ? "" : this.n(soc, 0) + "%", charging && Number.isFinite(snapshot.power_w) ? this.n(snapshot.power_w / 1000, 1) + " kW" : "", this.t("{0} mode", modeText)].filter(Boolean).join(" · ");
+    const row = (cls, tone, icon, title, sub, act, hint = "") => { const tag = act ? "button" : "div"; return '<' + tag + (act ? ' type="button" data-act="' + act + '"' : '') + ' class="chg-row ' + cls + '" data-tone="' + tone + '"' + (hint ? ' title="' + escape(hint) + '"' : '') + '>' + this.icon(icon, "lead") + '<span><strong>' + escape(title) + '</strong><small>' + escape(sub) + '</small></span>' + (act ? this.icon("mdi:chevron-right", "chev") : "") + '</' + tag + '>'; };
+    const planOn = active.length > 0 || plan?.plan?.enabled === true;
     return '<section class="w w-charge">' + this.head("mdi:power-plug-outline", this.t("Charging Control"), "")
       + this.errorMarkup("charger")
-      + '<button type="button" class="gauge-btn" data-act="open:charge"' + (this.admin() ? "" : " disabled") + ' aria-label="' + escape(this.t("Edit target") + ": " + (target ? this.n(target, 0) + "%" : this.t("Off"))) + '">' + this.gaugeMarkup(target, 204) + '</button>'
-      + '<div class="charge-facts">' + (phase === "unavailable" || phase === "failed" ? '<button type="button" class="chip chip-btn" data-tone="' + phaseTone + '" data-act="open:attention" title="' + escape(this.chargerName()) + '">' + this.icon(phase === "failed" ? "mdi:alert-circle-outline" : "mdi:alert-outline") + escape(phaseText) + this.icon("mdi:chevron-right") + '</button>' : '<span class="chip" data-tone="' + phaseTone + '" title="' + escape(this.chargerName()) + '">' + escape(phaseText) + '</span>') + '<span class="note">' + escape(this.t("{0} mode", modeText)) + '</span></div>'
+      + '<div class="chg"><button type="button" class="chg-ring" data-on="' + (target > 0) + '" data-act="open:charge"' + (admin ? "" : " disabled") + ' aria-label="' + escape(this.t("Edit target") + ": " + (target ? this.n(target, 0) + "%" : this.t("Off"))) + '">' + this.ringMarkup(target, soc)
+      + '<span class="chg-mid"><span class="eyebrow">' + escape(this.t("Target")) + '</span><b>' + (target > 0 ? this.n(target, 0) + '<i>%</i>' : escape(this.t("None"))) + '</b>' + (admin ? '<em>' + this.icon("mdi:pencil-outline") + escape(this.t("Edit target")) + '</em>' : "") + '</span></button>'
+      + '<div class="chg-side">' + row("chg-st", running ? "charge" : phaseTone, phase === "failed" ? "mdi:alert-circle-outline" : phaseTone === "warn" ? "mdi:alert-outline" : running ? "mdi:lightning-bolt" : "mdi:ev-station", running ? this.t("Charging now") : phaseText, facts, issue ? "open:attention" : "", this.chargerName())
+      + row("chg-pl", plan?.mismatch ? "warn" : planOn ? "charge" : "off", plan?.mismatch ? "mdi:calendar-alert" : "mdi:calendar-clock-outline", this.t("Charge plan"), planText, "open:plan") + '</div>'
       + (target >= 100 ? '<div class="banner" data-tone="info">' + this.icon("mdi:information-outline") + '<span>' + escape(this.t("A target of 100% means full: the charger is not stopped early.")) + '</span></div>' : "")
-      + '<button type="button" class="line line-btn" data-act="open:plan"><span>' + escape(this.t("Charge plan") + " · " + planText) + '</span>' + this.icon(plan?.mismatch ? "mdi:calendar-alert" : "mdi:calendar-clock-outline", plan?.mismatch ? "sh-ico warn" : "sh-ico") + '</button>'
-      + '<div class="foot">' + (this.admin() ? this.link("open:charge", this.t("Edit target")) : '<span></span>') + this.link("open:plan", this.t("Plan"), "mdi:chevron-right") + '</div>'
-      + '</section>';
+      + '</div></section>';
   }
   /* Needs attention: only facts the Control Center already has (charger phase, health counts, maintenance status, the
      plan check). Each issue opens the existing place where it is fixed; nothing here writes or sends a command. */
@@ -2813,6 +2865,7 @@ class ControlCenter extends HTMLElement {
     const href = this.page?.shadowRoot?.querySelector('link[rel=stylesheet]')?.href || "/deepal_companion/frontend/companion-panel.css" + new URL(import.meta.url).search;
     const root = box.attachShadow({ mode: "open" });
     root.innerHTML = '<link rel="stylesheet" href="' + escape(href) + '"><style>:host{display:block;min-width:0;background:transparent!important;padding:0!important;min-height:0!important;scrollbar-gutter:auto!important}[hidden]{display:none!important}.design-history{display:block;background:transparent}.design-history .activity-list{grid-template-columns:minmax(0,1fr)!important}</style>';
+    this.UI?.slide?.(root);
     return root;
   }
   async mountHealthArea(area, box) {
@@ -2838,7 +2891,7 @@ class ControlCenter extends HTMLElement {
           + '<p class="hz-fn">' + escape(this.t("“Sent” means Home Assistant accepted the alert; it does not confirm that the phone received it. A failed send shows its error below.")) + '</p>'
           + '<button type="button" class="hz-link" data-act="open:alerts">' + this.icon("mdi:help-circle-outline", "lead") + '<span><strong>' + escape(this.t("Why isn’t an alert sending?")) + '</strong><small>' + escape(this.t("Open the alert in the Alert Center and choose “Why isn’t it sending?”")) + '</small></span>' + this.icon("mdi:chevron-right") + '</button></div><div class="hz-embed"></div>';
         const holder = document.createElement("section"); holder.className = "design-history"; this.healthShadow(box.querySelector(".hz-embed")).append(holder);
-        const { mountActivity } = await import("./notification-activity.js?v=2.1.5&rev=20261226-15");
+        const { mountActivity } = await import("./notification-activity.js?v=2.2.0&rev=20261229-23");
         if (!alive()) return;
         const activity = mountActivity(holder, (op, data) => this.req(op, data), this.UI, (message, error) => this.page.status?.(message, error ? "error" : "success"), () => this.hass);
         activity.set(res.activity || { rows: (res.history || []).slice(0, 5), total: (res.history || []).length, has_more: false, readonly: true });
@@ -2865,7 +2918,7 @@ class ControlCenter extends HTMLElement {
       if (area === "climate") {
         box.innerHTML = '<div class="hz-embed"></div>';
         const inner = document.createElement("div"); this.healthShadow(box.querySelector(".hz-embed")).append(inner);
-        const module = await import("./companion-precondition.js?v=2.1.5&rev=20261226-15");
+        const module = await import("./companion-precondition.js?v=2.2.0&rev=20261229-23");
         if (!alive()) return;
         const UI = this.UI, handle = box.__handle = module.mountPrecondition(inner, { request: (op, data) => this.req(op, data), t: UI.t, loaderHtml: UI.loaderHtml, loaderCss: sheetLoaderCss(), mode: "diagnostics", admin: this.admin(), notify: (message, error) => this.page.status?.(message, error ? "error" : "success"), getHass: () => this.hass, onMore: null });
         (this.healthHandles ||= []).push(handle);
@@ -3081,7 +3134,7 @@ class ControlCenter extends HTMLElement {
     const pre = this.data.precondition?.config?.battery;
     const categories = [
       ["card", "mdi:card-text-outline", "Card & appearance", "Layout, controls and preview", "open:card", ""],
-      ["location-setup", "mdi:map-marker-radius", "Map and trips", "Turn it on, choose the tracker and the map", "open:location-setup", this.UI?.location?.enabled?.(this.page?.config) ? this.t("Active") : this.t("Off")],
+      ["location-setup", "mdi:map-marker-radius", "Map & Trips", "Turn it on, choose the tracker and the map", "open:location-setup", this.UI?.location?.enabled?.(this.page?.config) ? this.t("Active") : this.t("Off")],
       ["charger", "mdi:ev-plug-type2", "Charger setup", "Device mapping and safety", "open:charger-setup", this.chargerName()],
       ["tariffs", "mdi:ev-station", "Charging profiles & tariffs", "Locations and prices", "open:tariffs", ""],
       ["alerts", "mdi:bell-outline", "Alert Center", "Rules, recipients, live notifications and quiet hours", "open:alerts", ""],
@@ -3091,7 +3144,7 @@ class ControlCenter extends HTMLElement {
       ["data", "mdi:database-outline", "Data management", "History and backups", "open:data", ""],
       ["system", "mdi:heart-pulse", "Health", "Checks, diagnostics and reports", "open:diagnostics", ""],
     ];
-    const quick = [["mdi:bell-outline", "Alerts", "open:alerts"], ["mdi:map-marker-radius", "Map and trips", "open:location-setup"], ["mdi:calendar-clock", "Schedules", "open:schedules"], ["mdi:power-plug-outline", "Charge target", "open:charge"], ["mdi:clock-outline", "Charge plan", "open:plan"]];
+    const quick = [["mdi:bell-outline", "Alerts", "open:alerts"], ["mdi:map-marker-radius", "Map & Trips", "open:location-setup"], ["mdi:calendar-clock", "Schedules", "open:schedules"], ["mdi:power-plug-outline", "Charge target", "open:charge"], ["mdi:clock-outline", "Charge plan", "open:plan"]];
     this.settingsIndex = categories;
     const query = this.settingsQuery || "";
     return '<section class="w st-quick"><div class="st-top"><h3>' + escape(this.t("Quick access")) + '</h3><label class="st-search">' + this.icon("mdi:magnify") + '<input type="search" data-st-search data-focus-key="st-search" placeholder="' + escape(this.t("Search settings")) + '" aria-label="' + escape(this.t("Search settings")) + '" value="' + escape(query) + '" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button type="button" class="st-clear" data-st-clear aria-label="' + escape(this.t("Clear search")) + '"' + (query ? '' : ' hidden') + '>' + this.icon("mdi:close-circle") + '</button></label></div><div class="qchips">'
@@ -3112,7 +3165,7 @@ class ControlCenter extends HTMLElement {
       ["plan", "mdi:clock-outline", "Charge Plan", "Scheduled charging (vehicle)", "open:plan", ""],
       ["energy", "mdi:lightning-bolt", "Energy", "Charging, costs and session history", "open:energy", ""],
       ["activity", "mdi:history", "Car logs", "Vehicle activity timeline", "open:activity", ""],
-      ["location", "mdi:map", "Map and trips", "Where the car is now, and its trips", "open:location", ""],
+      ["location", "mdi:map", "Map & Trips", "Where the car is now, and its trips", "open:location", ""],
       ["fuel", "mdi:gas-station-outline", "Fuel & Refuelling", "Refuelling, costs and consumption", "open:fuel", ""],
       ["sessions", "mdi:ev-station", "Charging Sessions", "All charges, prices and costs", "open:sessions", ""],
       ["battery-history", "mdi:chart-line", "Battery history", "Battery level and activity over time", "open:battery-history", ""],
@@ -3128,7 +3181,7 @@ class ControlCenter extends HTMLElement {
     let studio = [];
     try {
       const editor = document.createElement(UI.settingsTag);
-      editor.mode = "card"; editor._hass = this.hass; editor._cfg = UI.normalize(config);
+      editor.mode = "app"; /* as the Studio draws it, with the settings of the whole app */ editor._hass = this.hass; editor._cfg = UI.normalize(config);
       studio = editor.catalog(editor._cfg);
     } catch (error) { studio = []; this.searchError = String(error?.stack || error).slice(0, 600); }
     this._registryStamp = stamp;
@@ -3180,22 +3233,44 @@ class ControlCenter extends HTMLElement {
     const entry = this.pendingReveal; this.pendingReveal = null;
     if (!entry || (!entry.focus && !entry.find)) return;
     if (entry.focus) { const widget = this.sheetHandle?.widget; if (widget?.reveal) widget.reveal(entry.focus); return; }
-    const want = [foldText(this.t(entry.find)), foldText(entry.find)].filter(Boolean), calm = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const wants = [entry.find].flat().map(label => [foldText(this.t(label)), foldText(label)].filter(Boolean)), calm = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     const roots = () => { const out = [], walk = node => { out.push(node); node.querySelectorAll?.("*").forEach(el => { if (el.shadowRoot) walk(el.shadowRoot); }); }; const sheet = this.shadowRoot.querySelector(".cc-sheet"); if (sheet) walk(sheet); return out; };
-    for (let attempt = 0; attempt < 24 && this.sheetOpen; attempt++) {
+    const shown = el => el.getClientRects().length > 0;
+    /* the elements that carry the label, those on screen first; a step's own number ("2. ") is not part of its label */
+    const matches = want => {
+      const out = [];
       for (const root of roots()) {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          const text = foldText(node.nodeValue).replace(/\s+/g, " ").trim();
-          if (!text || !want.some(item => text === item || text.startsWith(item))) continue;
-          const el = node.parentElement?.closest("label,.row,.opt,.field,.f,.box,.cat,section,details,li") || node.parentElement;
-          if (!el) continue;
-          for (let box = el.closest("details"); box; box = box.parentElement?.closest("details")) box.open = true;
-          el.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
-          if (el.animate && !calm) el.animate([{ boxShadow: "0 0 0 2px var(--cc-ac)", background: "rgba(var(--cc-ac-rgb),.14)" }, { boxShadow: "0 0 0 2px var(--cc-ac)", background: "rgba(var(--cc-ac-rgb),.14)", offset: .7 }, { boxShadow: "0 0 0 0 transparent", background: "transparent" }], { duration: 2400 });
-          else el.animate?.([{ outline: "2px solid var(--cc-ac)" }, { outline: "2px solid var(--cc-ac)" }], { duration: 2400 });
-          return;
+          const text = foldText(node.nodeValue).replace(/\s+/g, " ").trim().replace(/^\d+\. /, "");
+          if (text && node.parentElement && want.some(item => text === item || text.startsWith(item))) out.push(node.parentElement);
         }
+      }
+      return out.sort((a, b) => shown(b) - shown(a));
+    };
+    const mark = el => {
+      el.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+      if (el.animate && !calm) el.animate([{ boxShadow: "0 0 0 2px var(--cc-ac)", background: "rgba(var(--cc-ac-rgb),.14)" }, { boxShadow: "0 0 0 2px var(--cc-ac)", background: "rgba(var(--cc-ac-rgb),.14)", offset: .7 }, { boxShadow: "0 0 0 0 transparent", background: "transparent" }], { duration: 2400 });
+      else el.animate?.([{ outline: "2px solid var(--cc-ac)" }, { outline: "2px solid var(--cc-ac)" }], { duration: 2400 });
+    };
+    let hidden = 0;
+    for (let attempt = 0; attempt < 24 && this.sheetOpen; attempt++) {
+      if (entry.fold) this.shadowRoot.querySelector('.cc-sheet [data-act="' + entry.fold + '"][aria-expanded="false"]')?.click();
+      const label = wants.map(want => matches(want)[0]).filter(Boolean).sort((a, b) => shown(b) - shown(a))[0];
+      if (label) {
+        for (let box = label.closest("details"); box; box = box.parentElement?.closest("details")) box.open = true;
+        /* a closed step: its own button opens it, whether the label is that button's text or stands inside the step */
+        const shut = shown(label) ? null : label.closest("[hidden]"), root = label.getRootNode();
+        const head = shut ? (shut.id ? root.querySelector('[aria-controls="' + shut.id + '"]') : null) : label.closest('button[aria-controls][aria-expanded="false"]');
+        if (head && !head.disabled && head.getAttribute("aria-expanded") === "false") { head.click(); if (shut) continue; }
+        let el = label;
+        if (!shown(label)) {
+          /* not offered yet (nothing chosen before it): mark the step it belongs to, once the window had time to draw */
+          if (++hidden < 5) { await new Promise(resolve => setTimeout(resolve, 100)); continue; }
+          el = head || label; while (el && !shown(el)) el = el.parentElement;
+          if (!el) return;
+        }
+        return mark(el.closest("label,.row,.dk-row,.cl-row,.opt,.field,.f,.box,.cat,section,details,li") || el);
       }
       await new Promise(resolve => setTimeout(resolve, 100));
     }
@@ -3212,10 +3287,10 @@ class ControlCenter extends HTMLElement {
       quiet: ["Quiet hours", "compact", null, "mdi:weather-night", "Alerts wait until these hours end", "security"],
       comfort: ["Comfort defaults", "standard", null, "mdi:car-seat-heater", "For Start and for new schedules", "climate"],
       charge: ["Charge target", "standard", null, "mdi:ev-plug-type2", "Target for the card and the Charger limit", "charge"],
-      "charger-setup": ["Charger Setup", "task", async body => (await import("./companion-charger.js?v=2.1.5&rev=20261226-15")).mountCharger(this.page, body), "mdi:ev-station", "Charger, sensors and stop control", "charge"],
-      maintenance: ["Maintenance", "task", async (body, options = {}) => (await import("./companion-maintenance.js?v=2.1.5&rev=20261226-15")).mountMaintenance(this.page, body, { embedded: true, open: kind => this.open(kind), head: over => this.sheetHead(over), view: options.record ? "record" : options.fresh ? "new" : options.view }), "mdi:wrench-outline", "Service, history and configuration", "service"],
-      activity: ["Car logs", "wide", async body => (await import("./companion-car-log.js?v=2.1.5&rev=20261226-15")).mountCarLog(this.page, body), "mdi:timer-outline", "Vehicle activity timeline", "security"],
-      diagnostics: ["Health", "task", async (body, options = {}) => (await import("./companion-health.js?v=2.1.5&rev=20261226-15")).mountHealth(this.page, body, { focus: options.focus }), "mdi:heart-pulse", "System checks, diagnostics and reports", "health"],
+      "charger-setup": ["Charger Setup", "task", async body => (await import("./companion-charger.js?v=2.2.0&rev=20261229-23")).mountCharger(this.page, body), "mdi:ev-station", "Charger, sensors and stop control", "charge"],
+      maintenance: ["Maintenance", "task", async (body, options = {}) => (await import("./companion-maintenance.js?v=2.2.0&rev=20261229-23")).mountMaintenance(this.page, body, { embedded: true, open: kind => this.open(kind), head: over => this.sheetHead(over), view: options.record ? "record" : options.fresh ? "new" : options.view }), "mdi:wrench-outline", "Service, history and configuration", "service"],
+      activity: ["Car logs", "wide", async body => (await import("./companion-car-log.js?v=2.2.0&rev=20261229-23")).mountCarLog(this.page, body), "mdi:timer-outline", "Vehicle activity timeline", "security"],
+      diagnostics: ["Health", "task", async (body, options = {}) => (await import("./companion-health.js?v=2.2.0&rev=20261229-23")).mountHealth(this.page, body, { focus: options.focus }), "mdi:heart-pulse", "System checks, diagnostics and reports", "health"],
       energy: ["Energy", "full", null, "mdi:lightning-bolt", "Charging, costs and session history", "charge"],
       fuel: ["Fuel & Refuelling", "full", null, "mdi:gas-station-outline", "Refuelling, costs and consumption", "neutral"],
       plan: ["Charge Plan", "standard", null, "mdi:clock-outline", "Scheduled charging (vehicle)", "charge"],
@@ -3249,8 +3324,8 @@ class ControlCenter extends HTMLElement {
         const studio = this.page.mountCardStudio(body, { onProfile: () => { this.resume = { kind: "card", at: Date.now() }; } });
         return { get dirty() { return false; }, widget: studio.widget, preview: studio.preview, destroy: () => studio.destroy() };
       }, "mdi:card-text-outline", "Layout, controls and preview", "neutral"],
-      /* Map and trips: the card's own window, mounted here without its own header (the sheet has one). */
-      location: ["Map and trips", "standard", async (body) => this.UI?.location?.mount(body, { hass: () => this.hass, config: () => this.page?.config || {}, vehicle: () => this.vehicleName(), vehicleId: () => this.owner().vehicle_id || "",
+      /* Map & Trips: the card's own window, mounted here without its own header (the sheet has one). */
+      location: ["Map & Trips", "standard", async (body) => this.UI?.location?.mount(body, { hass: () => this.hass, config: () => this.page?.config || {}, vehicle: () => this.vehicleName(), vehicleId: () => this.owner().vehicle_id || "",
         request: (op, data) => this.req(op, data), toast: (text, kind) => this.page?.status?.(text, kind), head: (over) => { if (this.sheetOpen && this.sheetKind === "location") this.sheetHead(over); } }) || null, "mdi:map-marker-radius", "Where the car is now, and its trips", "neutral"],
     };
     const spec = modules[kind];
@@ -3290,11 +3365,11 @@ class ControlCenter extends HTMLElement {
     header.closest(".cc-sheet").setAttribute("aria-label", head.title);
   }
   open(kind) {
-    /* Map and trips settings: the ONE editor is the Card & appearance Studio (Layout, Map and trips), on the vehicle
+    /* Map & Trips settings: the ONE editor is the Card & appearance Studio (Layout, Map & Trips), on the vehicle
        and card profile already selected. Every entry point (Settings page, search, the map window, the Overview widget,
        the card's own window) comes here; nothing else edits the location settings. */
-    if (kind === "location-setup") { this.pendingReveal = { focus: { tab: "layout", section: "Map and trips", keys: ["location_on"], label: "Enable Map and trips", head: false } }; return this.openSheet("card"); }
-    if (kind === "entity-map") { this.pendingReveal = { focus: { tab: "vehicle", section: "Entity mapping", keys: [], label: "Change a sensor", head: true } }; return this.openSheet("card"); }
+    if (kind === "location-setup") { this.pendingReveal = { focus: { tab: "layout", section: "Map & Trips", keys: ["location_on"], label: "Enable Map & Trips", head: false } }; return this.openSheet("card"); }
+    if (kind === "entity-map") { this.pendingReveal = { focus: { tab: "advanced", section: "Entity mapping", keys: [], label: "Change a sensor", head: true } }; return this.openSheet("card"); }
     if (kind === "alerts-rules") return this.openSheet("alerts", { tab: "rules" });
     if (kind === "alerts-delivery") return this.openSheet("alerts", { tab: "delivery" });
     if (kind === "alerts" || kind === "quiet" || kind === "comfort" || kind === "schedules" || kind === "protection" || kind === "charge" || kind === "charger-setup" || kind === "maintenance" || kind === "activity" || kind === "diagnostics" || kind === "energy" || kind === "fuel" || kind === "plan" || kind === "attention" || kind === "tariffs" || kind === "data" || kind === "card" || kind === "sessions" || kind === "battery-history" || kind === "location") return this.openSheet(kind);
@@ -3358,7 +3433,7 @@ class ControlCenter extends HTMLElement {
        is the same Alert Center limited to its Quiet hours section: one model, one draft, one validation and one save. */
     if (kind === "alerts" || kind === "quiet") {
       try {
-        const handle = await (await import("./companion-alert-center.js?v=2.1.5&rev=20261226-15")).mountAlertCenter(this, body, sheet, kind === "quiet" ? { ...options, only: "quiet", onSaved: () => { if (this.sheetOpen && this.sheetKind === "quiet") this.closeSheet(); } } : options);
+        const handle = await (await import("./companion-alert-center.js?v=2.2.0&rev=20261229-23")).mountAlertCenter(this, body, sheet, kind === "quiet" ? { ...options, only: "quiet", onSaved: () => { if (this.sheetOpen && this.sheetKind === "quiet") this.closeSheet(); } } : options);
         if (!this.sheetOpen || this.sheetKind !== kind) { handle?.destroy?.(); return; }
         this.sheetHandle = handle;
       } catch (error) { body.innerHTML = '<p role="alert">' + escape(this.UI?.tError?.(error?.message) || error?.message || String(error)) + '</p>'; }
@@ -3378,7 +3453,7 @@ class ControlCenter extends HTMLElement {
     const croot = holder.attachShadow({ mode: "open" });
     const href = this.page?.shadowRoot?.querySelector('link[rel=stylesheet]')?.href || "/deepal_companion/frontend/companion-panel.css" + new URL(import.meta.url).search;
     croot.innerHTML = '<link rel="stylesheet" href="' + escape(href) + '"><style>' + sheetLoaderCss() + (this.UI?.kit?.css || "") + '.stage{display:block;min-width:0;border:0;background:transparent;padding:0}' + (kind === "maintenance" ? '.stage,.mt:has(.ed),.mt-root:has(>.ed){display:flex;flex-direction:column;flex:1 0 auto}.mt .ed{display:flex;flex-direction:column;flex:1 0 auto}.mt .ed>*{flex:none}.mt .ed>.ed-foot{margin-top:auto;box-shadow:none}' : '') + (kind === "diagnostics" ? '.health-verdict,.health-tiles,.health-actions{display:none!important}' : '') + (kind === "card" ? STUDIO_CSS : '') + (kind === "sessions" ? '.archive>.page-head{display:none}.archive{margin:0}' : '') + (kind === "battery-history" ? '.history-line-card{margin:0}' : '') + (kind === "data" ? '.data-mgmt>.dk-lab:first-child{margin-top:0}' : '') + '</style>';
-    const stage = document.createElement("section"); stage.className = "stage"; croot.append(stage);
+    const stage = document.createElement("section"); stage.className = "stage"; croot.append(stage); this.UI?.slide?.(croot);
     this.canonRoot = croot;
     try {
       const handle = await spec.mount(stage, options);
@@ -3515,26 +3590,63 @@ class ControlCenter extends HTMLElement {
     try { view = await this.req(op, {}); } catch (_) { return; } /* an older backend: what was loaded before stays */
     if (this.destroyed || !view || this.editor !== ed) return;
     this.data.plan = view; if (this.planCtl) this.planCtl.access = view.access;
-    if (!ed.busy && !this.planTyping()) this.paintEditor();
+    if (ed?.kind !== "plan" || ed.busy) return;
+    ed.late = this.planTyping(); /* an open time field is never replaced: painted when it is left */
+    if (!ed.late) this.paintEditor();
+  }
+  /* The backend says when the plan or the car's list changed: about 40 seconds after a save it has read the car's answer, and no
+     entity changes then. So "Waiting for the car" goes away by itself, on the Overview and in an open plan window. */
+  watchPlan(connection) {
+    let stop = null, gone = false;
+    Promise.resolve().then(() => connection.subscribeMessage(message => {
+      if (gone || (message.vehicle_id && message.vehicle_id !== this.owner().vehicle_id)) return;
+      clearTimeout(this.planTimer); this.planTimer = setTimeout(async () => { await this.planReload("plan_debug_get"); if (!gone && !this.embedded) this.paint(); }, 300);
+    }, { type: "deepal_companion/subscribe_plan" })).then(end => { if (gone) end?.(); else stop = end; }).catch(() => {}); /* an older backend: the next load brings it */
+    return () => { gone = true; clearTimeout(this.planTimer); try { stop?.(); } catch (_) { /* the connection is gone */ } };
+  }
+  /* The charger's figures follow its entities: when one of them changes, the snapshot is read again, at most every 5 seconds.
+     Nothing is asked while they stand still or the page is hidden, and only this widget is painted. */
+  watchCharger() {
+    const hass = this.hass, config = this.data.charger?.config;
+    if (!config || !hass?.states || this.destroyed || this.embedded || document.hidden) return;
+    const ids = [config.control, config.power, ...["sensor.battery_level", "binary_sensor.charging", "binary_sensor.charger_plugged"].map(key => this.UI?.resolveId?.(hass, this.page?.config || {}, key))];
+    const mark = ids.map(id => (id && hass.states[id]?.state) ?? "").join("|"), known = this.chargerMark !== undefined;
+    if (mark === this.chargerMark) return;
+    this.chargerMark = mark;
+    if (!known || this.chargerTimer) return;
+    this.chargerTimer = setTimeout(async () => {
+      this.chargerTimer = null; this.chargerRead = Date.now();
+      const value = await this.req("charger_limit_get", {}).catch(() => null); /* the next change asks again */
+      if (!value || this.destroyed) return;
+      const phase = this.data.charger?.phase; this.data.charger = value; delete this.errors.charger;
+      if (this.view === "overview" && value.phase !== phase) this.paint(); else this.paintWidgets(["charging"]);
+    }, Math.max(300, 5000 - (Date.now() - (this.chargerRead || 0))));
   }
   planTyping() { return !!this.shadowRoot.querySelector('.cc-sheet input[type="time"]:focus'); }
   /* The panel calls this with every Home Assistant update: an open plan editor follows the car until the person changes something
      (the same rule as the vehicle card: CompanionCharging.planNews). */
   hassChanged() {
+    this.watchCharger();
     const ed = this.editor; if (ed?.kind !== "plan" || ed.busy || !this.sheetOpen || !this.planCtl) return;
     const news = this.planCtl.planNews(ed.draft, ed.seen, this.planTyping()); if (!news) return;
     ed.start = ed.seen.car; /* unsaved is what differs from the car as it is now */
     if (news === "paint") { ed.error = ""; this.paintEditor(); } else this.applyState();
     this.planReload("plan_debug_get");
   }
-  /* What the car itself reports, as one line per plan, and the way to its diagnostics. Shared by the editor and the read-only view. */
+  /* What the car itself reports, and the way to its diagnostics. Shared by the editor and the read-only view. The car follows only
+     the first plan of its list, so that one has the line and the check. Older records are folded, but one that is still on stays
+     in sight. On and Off come from the record itself: every plan saved in the Deepal app or the car has the same id. */
   planReport() {
     const K = this.UI.kit, plan = this.data.plan || {}, plans = plan.plans || [], active = plan.active || [], view = plan.plan || null;
     const word = plan.pending ? "Waiting for the car" : plan.mismatch ? "Differs" : plans.length ? "Verified" : "Not reported";
     const pill = on => K.pill(this.t(on ? "On" : "Off"), { tag: "span", tone: on ? "ok" : "" });
-    const line = item => [(this.clockValue(item.start) || "?") + " – " + (item.end ? this.clockValue(item.end) : (view?.full_supported ? this.t("Until full") : this.t("No end reported"))), (item.days || []).map(day => this.t(DOW[day] || "")).filter(Boolean).join(", "), this.t(word)].filter(Boolean).join(" · ");
-    const rows = plan.available === false || !this.data.plan ? [] : plans.length
-      ? plans.map((item, i) => K.row({ icon: this.icon("mdi:car-electric-outline"), tone: plan.mismatch ? "warn" : "charge", title: this.t("The car's plan") + (plans.length > 1 ? " " + (i + 1) : ""), sub: line(item), end: pill(active.includes(item.id)), attrs: { "data-plan-report": true } }))
+    const line = item => [(this.clockValue(item.start) || "?") + " – " + (item.end ? this.clockValue(item.end) : (view?.full_supported ? this.t("Until full") : this.t("No end reported"))), (item.days || []).map(day => this.t(DOW[day] || "")).filter(Boolean).join(", ")].filter(Boolean).join(" · ");
+    const on = item => item.active ?? active.includes(item.id), [first, ...rest] = plans, left = rest.filter(on), old = rest.filter(item => !on(item));
+    const rows = plan.available === false || !this.data.plan ? [] : first
+      ? [K.row({ icon: this.icon("mdi:car-electric-outline"), tone: plan.mismatch ? "warn" : on(first) ? "charge" : "neutral", title: this.t("The car's plan"), sub: line(first) + " · " + this.t(word), end: pill(on(first)), attrs: { "data-plan-report": true } }),
+        ...left.map(item => K.row({ icon: this.icon("mdi:alert-outline"), tone: "warn", title: this.t("An older plan is still on"), sub: line(item), end: pill(true), attrs: { "data-plan-left": true } })),
+        old.length ? K.row({ tag: "button", icon: this.icon("mdi:history"), tone: "neutral", title: this.t("Older records"), sub: this.t("The car does not follow these."), end: K.value(String(old.length), { chev: true }), attrs: { "data-act": "plan-old", "aria-expanded": String(!!this.planOld) } }) : "",
+        ...(this.planOld ? old.map(item => K.row({ title: line(item), end: pill(false), attrs: { "data-plan-old": true } })) : [])]
       : [K.row({ icon: this.icon("mdi:car-electric-outline"), tone: "neutral", title: this.t("The car's plan"), sub: this.t(plan.pending ? "Waiting for the car" : "The car reports no plan."), end: plan.pending ? "" : K.value(this.t("Not reported")), attrs: { "data-plan-report": true } })];
     const warn = text => K.row({ icon: this.icon("mdi:alert-outline"), tone: "warn", title: this.t(text), attrs: { role: "note" } });
     return [...rows, plan.mismatch ? warn("The car and Companion disagree whether the plan is on or off.") : "",
@@ -3568,6 +3680,7 @@ class ControlCenter extends HTMLElement {
   async mountNative(kind, body, sheet, options) {
     if (kind === "attention") return this.paintAttention();
     if (kind === "plan") {
+      this.planOld = false; /* the older records start folded */
       /* The plan editor is the vehicle card's own plan logic (CompanionCharging: state, checks and the
          deepal.set_charge_schedule / Until full commands), resolved to this vehicle's entities like the card does. */
       const ctl = this.planControls();
@@ -3575,7 +3688,7 @@ class ControlCenter extends HTMLElement {
       this.planCtl = ctl; ctl.access = this.data.plan?.access;
       const seen = ctl.planSeen();
       this.editor = { kind, draft: { ...seen.car }, start: seen.car, seen, error: "" };
-      body.addEventListener("focusout", event => { if (event.target?.type === "time") setTimeout(() => this.hassChanged(), 300); }); /* what the car sent while the field was open; later than the tap that left it */
+      body.addEventListener("focusout", event => { if (event.target?.type === "time") setTimeout(() => { this.hassChanged(); const ed = this.editor; if (ed?.kind === "plan" && ed.late && !ed.busy && !this.planTyping()) { ed.late = false; this.paintEditor(); } }, 300); }); /* what the car sent while the field was open; later than the tap that left it */
       sheet.insertAdjacentHTML("beforeend", this.sheetFooter(this.t("Save")));
       this.planReload("plan_read");
       return this.paintEditor();
@@ -3612,7 +3725,7 @@ class ControlCenter extends HTMLElement {
       const battery = config.battery || {};
       this.editor = { kind, battery: { ...battery }, adv: { max_attempts: config.max_attempts, retry_delay: config.retry_delay, verify_timeout: config.verify_timeout }, open: !!options.advanced, error: "" };
       this.editor.was = JSON.stringify([this.editor.battery, this.editor.adv]);
-      sheet.insertAdjacentHTML("beforeend", this.sheetFooter(this.t("Apply")));
+      sheet.insertAdjacentHTML("beforeend", this.sheetFooter(this.t("Save")));
       return this.paintEditor();
     }
   }
@@ -3638,6 +3751,7 @@ class ControlCenter extends HTMLElement {
     const ed = this.editor; if (!ed) return;
     const apply = this.shadowRoot.querySelector('.cc-sheet [data-act="sheet:apply"]');
     if (apply) apply.disabled = this.offline || !!ed.busy || (ed.kind === "charge" && ed.target === ed.start) || (ed.kind === "comfort" && JSON.stringify(ed.draft) === JSON.stringify(ed.start)) || (ed.kind === "plan" && (!this.planCtl || this.planCtl.planLocked() || !this.planCtl.planOk(ed.draft) || !this.planCtl.planChanged(ed.draft))) || !(ed.kind === "plan" ? this.planCan() : this.admin());
+    if (apply?.lastChild) { apply.dataset.label ??= apply.lastChild.textContent; apply.lastChild.textContent = ed.busy ? this.t(ed.kind === "plan" ? "Sending…" : "Saving…") : apply.dataset.label; apply.setAttribute("aria-busy", String(!!ed.busy)); }
   }
   /* The quick preconditioning panel of the vehicle card (status, Start/Stop with temperature, duration and comfort),
      in its own shadow root with its own styles. One instance per sheet: a repaint moves it into the new slot. */
@@ -3645,11 +3759,11 @@ class ControlCenter extends HTMLElement {
     const slot = body.querySelector("[data-pc-now]"); if (!slot) return;
     if (this.pcNow) { slot.replaceWith(this.pcNow.host); return; }
     const host = document.createElement("div"); host.className = "cl-now"; host.dataset.pcNow = "";
-    const inner = document.createElement("div"), hide = document.createElement("style"); hide.textContent = ".pc.q .q-row2,.pc.q .q-flush:has(>[data-act=sched-toggle]){display:none!important}"; /* schedules and notifications have their own places in the Control Center */ host.attachShadow({ mode: "open" }).append(hide, inner);
+    const inner = document.createElement("div"), hide = document.createElement("style"); hide.textContent = (this.UI?.sharedCss || "") + ".pc.q .q-row2,.pc.q .q-flush:has(>[data-act=sched-toggle]){display:none!important}"; /* schedules and notifications have their own places in the Control Center */ host.attachShadow({ mode: "open" }).append(hide, inner); this.UI?.slide?.(host.shadowRoot);
     const sheetKind = this.sheetKind, record = this.pcNow = { host, handle: null };
     slot.replaceWith(host);
     try {
-      const module = await import("./companion-precondition.js?v=2.1.5&rev=20261226-15");
+      const module = await import("./companion-precondition.js?v=2.2.0&rev=20261229-23");
       if (this.pcNow !== record || !this.sheetOpen || this.sheetKind !== sheetKind) return;
       const UI = this.UI;
       record.handle = module.mountPrecondition(inner, { request: (op, data) => this.req(op, data), t: UI.t, loaderHtml: UI.loaderHtml, loaderCss: sheetLoaderCss(), mode: "quick", admin: this.admin(), notify: (message, error) => this.page.status?.(message, error ? "error" : "success"), getHass: () => this.hass, onMore: null });
@@ -3742,7 +3856,7 @@ class ControlCenter extends HTMLElement {
   }
   async loadComfort() {
     if (this.comfortIcons) return;
-    try { const mod = await import("./companion-precondition.js?v=2.1.5&rev=20261226-15"); this.comfortIcons = mod.COMFORT_ICON_SVG; this.cycleComfort = mod.cycleComfortLevel; }
+    try { const mod = await import("./companion-precondition.js?v=2.2.0&rev=20261229-23"); this.comfortIcons = mod.COMFORT_ICON_SVG; this.cycleComfort = mod.cycleComfortLevel; }
     catch (_) { this.comfortIcons = {}; } /* without the module the editor still works, the buttons only lose their glyphs */
   }
   openSchedule(item) {
@@ -4035,7 +4149,7 @@ class ControlCenter extends HTMLElement {
         this.page.status?.(this.t("Charge plan sent to the car"), "success"); this.closeSheet(); return;
       }
       if (ed.kind === "charge") {
-        if (ed.target !== ed.start) { this.page.patch({ charge_target: ed.target }); await this.page.queue; }
+        if (ed.target !== ed.start) { const saved = await this.page.patch({ charge_target: ed.target }); if (saved?.ok === false) throw saved.error; }
         this.page.status?.(this.t("Saved"), "success"); this.closeSheet(); return;
       }
       if (ed.kind === "schedule-edit") {
@@ -4517,7 +4631,7 @@ class ControlCenter extends HTMLElement {
   async mountSessionCurve(row) {
     const state = this.energy;
     try {
-      const [module, data] = await Promise.all([import("./charging-curve.js?v=2.1.5&rev=20261226-15"), this.req("session_curve", { session_id: row.id })]);
+      const [module, data] = await Promise.all([import("./charging-curve.js?v=2.2.0&rev=20261229-23"), this.req("session_curve", { session_id: row.id })]);
       if (!this.energy || this.energy.detail !== row) return;
       const box = this.shadowRoot.querySelector(".cc-sheet [data-curve]"); if (!box) return;
       box.replaceChildren();
@@ -4685,7 +4799,7 @@ class ControlCenter extends HTMLElement {
     if (!this.sortableLoad) {
       this.sortableLoad = new Promise((resolve, reject) => {
         const script = document.createElement("script");
-        script.src = "/deepal_companion/frontend/sortable.min.js?v=2.1.5&rev=20261226-15";
+        script.src = "/deepal_companion/frontend/sortable.min.js?v=2.2.0&rev=20261229-23";
         script.onload = () => window.Sortable ? resolve(window.Sortable) : reject(Error("The drag engine did not start"));
         script.onerror = () => reject(Error("The drag engine could not be loaded"));
         document.head.append(script);
@@ -4713,6 +4827,8 @@ class ControlCenter extends HTMLElement {
       /* The panel's own scroll container is outside this shadow root, where the library cannot reach it: scrolled below. */
       scroll: false, emptyInsertThreshold: 12,
       onStart: event => this.sortStart(event),
+      onMove: event => this.sortMove(event),
+      onChange: () => this.markMates(),
       onEnd: event => this.sortEnd(event),
     });
   }
@@ -4724,6 +4840,7 @@ class ControlCenter extends HTMLElement {
     window.removeEventListener("pointercancel", this.onSortUp, true);
     document.removeEventListener("keydown", this.onSortKey, true);
     this.restoreOverlays();
+    this.clearMates();
     this.sortHandle?.removeAttribute?.("data-active");
     this.sortHandle = null;
     try { this.sortable?.destroy(); } catch (_) { /* already gone */ }
@@ -4738,7 +4855,8 @@ class ControlCenter extends HTMLElement {
     const start = touch && typeof touch.clientX === "number" ? { x: touch.clientX, y: touch.clientY } : null;
     /* The sticky panel header floats over the list: the preview stops below it, never under it. */
     const header = this.page?.shadowRoot?.querySelector(".companion-surface>header");
-    this.drag = { id, pointer: start, ghostRect: null, ghost: null, visual: null, lastT: 0,
+    this.drag = { id, pointer: start, ghostRect: null, ghost: null, visual: null, lastT: 0, from: this.gridOrder().indexOf(id),
+      touch: source?.pointerType ? source.pointerType !== "mouse" : !!(source?.touches || source?.changedTouches),
       topInset: Math.max(8, Math.round(header?.getBoundingClientRect?.().bottom || 0) + 6) };
     this.sortHandle = this.shadowRoot.querySelector('.drag-handle[data-drag="' + id + '"]');
     this.sortHandle?.setAttribute("data-active", "");
@@ -4752,6 +4870,7 @@ class ControlCenter extends HTMLElement {
     this.onSortPointer = move => { if (this.drag) this.drag.pointer = { x: move.clientX, y: move.clientY }; };
     window.addEventListener("pointermove", this.onSortPointer, { passive: true });
     this.suspendOverlays();
+    this.markMates();
     /* Escape must reach the page's own handler even when the engine has taken the pointer: the focus can be anywhere. */
     this.onSortKey = key => this.onKey(key);
     document.addEventListener("keydown", this.onSortKey, true);
@@ -4762,6 +4881,39 @@ class ControlCenter extends HTMLElement {
     window.addEventListener("pointercancel", this.onSortUp, true);
     this.sortFrame = requestAnimationFrame(time => this.sortAutoScroll(time));
   }
+  gridOrder() { return [...(this.shadowRoot?.querySelectorAll(".cc-grid>[data-widget]:not(.cc-drag-ghost)") || [])].map(node => node.dataset.widget).filter(id => WIDGET_IDS.includes(id)); }
+  /* A full-width widget over a row that widgets share goes above or below the whole row, never between them. It changes
+     side once the pointer is inside the place it would take there, so the row does not jump back under a still finger.
+     Places come from the layout, not from what is on screen: a widget still sliding to its new place is drawn at the old
+     one, and a finger already inside the widget's own place never moves it. */
+  sortMove(event) {
+    const id = event.dragged?.dataset?.widget, over = event.related?.dataset?.widget, y = this.drag?.pointer?.y;
+    if (!id || !over || id === over || y === undefined) return true;
+    const order = this.gridOrder(), spans = this.rowSpans(order);
+    if (spans[id] < 12 || !(spans[over] < 12)) return true;
+    const row = this.rowOf(order.filter(other => other !== id), over);
+    if (row.length < 2) return true;
+    const grid = event.dragged.parentNode, nodes = row.map(other => grid.querySelector('[data-widget="' + other + '"]:not(.cc-drag-ghost)'));
+    const first = nodes[0], last = nodes[nodes.length - 1], height = event.dragged.offsetHeight;
+    const origin = grid.getBoundingClientRect().top + (event.dragged.offsetParent === grid ? grid.clientTop : -grid.offsetTop);
+    const place = node => ({ top: origin + node.offsetTop, bottom: origin + node.offsetTop + node.offsetHeight });
+    const own = place(event.dragged);
+    if (y >= own.top && y <= own.bottom) return false;
+    const above = order.indexOf(id) < order.indexOf(row[0]), box = place(above ? last : first);
+    if (above ? y < box.bottom - height : y > box.top + height) return false;
+    this.sortable?.captureAnimationState?.();
+    grid.insertBefore(event.dragged, above ? last.nextSibling : first);
+    this.sortable?.animateAll?.();
+    this.markMates();
+    return false;
+  }
+  /* Tint the widgets that will stand beside the dragged one if it is dropped now. */
+  markMates() {
+    const drag = this.drag; if (!drag) return;
+    const order = this.gridOrder(), row = this.rowOf(this.packMoved(order, drag.id, order.indexOf(drag.id) > drag.from), drag.id);
+    for (const node of this.shadowRoot.querySelectorAll(".cc-grid>[data-widget]")) node.toggleAttribute("data-drag-mate", node.dataset.widget !== drag.id && row.includes(node.dataset.widget));
+  }
+  clearMates() { for (const node of this.shadowRoot?.querySelectorAll("[data-drag-mate]") || []) node.removeAttribute("data-drag-mate"); }
   /* The height the preview must fit in: the visual viewport, not the layout viewport (iOS toolbars and zoom). */
   usableHeight() {
     const view = window.visualViewport?.height || Infinity;
@@ -4798,9 +4950,10 @@ class ControlCenter extends HTMLElement {
     const point = drag.pointer || { x: box.left + box.width / 2, y: box.top + box.height / 2 };
     const ox = Math.min(box.width, Math.max(0, point.x - box.left));
     const oy = Math.min(box.height, Math.max(0, point.y - box.top));
-    const narrow = this.narrow(), vw = window.innerWidth, vh = this.usableHeight();
-    const maxW = narrow ? vw * .75 : vw * .92;
-    const maxH = narrow ? vh * .28 : vh * .86;
+    /* a finger, on a phone or a tablet, needs the widgets around it in sight; a mouse keeps the widget's own size */
+    const small = this.narrow() || drag.touch, vw = window.innerWidth, vh = this.usableHeight();
+    const maxW = small ? vw * .75 : vw * .92;
+    const maxH = small ? vh * .28 : vh * .86;
     const scale = Math.min(1, maxW / box.width, maxH / box.height);
     ghost.style.transformOrigin = ox + "px " + oy + "px";
     ghost.style.scale = scale < 1 ? String(Math.round(scale * 10000) / 10000) : "";
@@ -4890,12 +5043,18 @@ class ControlCenter extends HTMLElement {
     window.removeEventListener("pointercancel", this.onSortUp, true);
     document.removeEventListener("keydown", this.onSortKey, true);
     this.restoreOverlays();
+    this.clearMates();
     this.sortHandle?.removeAttribute("data-active");
     this.sortHandle = null; this.drag = null;
     const grid = this.shadowRoot?.querySelector(".cc-grid");
     grid?.removeAttribute("data-editing-drag");
     if (grid && this.edit) {
-      const order = [...grid.querySelectorAll("[data-widget]")].map(node => node.dataset.widget).filter(id => WIDGET_IDS.includes(id));
+      const dropped = this.gridOrder(), order = drag ? this.packMoved(dropped, drag.id, dropped.indexOf(drag.id) > drag.from) : dropped;
+      if (order.join() !== dropped.join()) {
+        const focused = this.shadowRoot.activeElement;
+        for (const id of order) grid.append(grid.querySelector('[data-widget="' + id + '"]'));
+        focused?.focus?.({ preventScroll: true });
+      }
       this.edit.draft[this.edit.category] = order;
       if (this.edit.category === "desktop") {
         const spans = this.desktopSpans(order);
@@ -4922,11 +5081,16 @@ class ControlCenter extends HTMLElement {
   /* Keyboard: the same handle moves the widget, with the new order announced by the toolbar's live hint. */
   moveWidget(id, key) {
     if (!this.edit?.active) return;
-    const order = this.edit.draft[this.edit.category].slice(), from = order.indexOf(id);
+    const before = this.widgetOrder(), from = before.indexOf(id), step = key === "ArrowUp" || key === "ArrowLeft" || key === "Home" ? -1 : 1;
     if (from < 0) return;
-    const to = key === "Home" ? 0 : key === "End" ? order.length - 1 : Math.max(0, Math.min(order.length - 1, from + (key === "ArrowUp" || key === "ArrowLeft" ? -1 : 1)));
-    if (to === from) return;
-    order.splice(from, 1); order.splice(to, 0, id);
+    /* A place that would split a row packs back to the same order: the arrow goes on to the next place that counts. */
+    let order = null;
+    for (let to = key === "Home" ? 0 : key === "End" ? before.length - 1 : from + step; to >= 0 && to < before.length && to !== from; to += step) {
+      const next = before.slice(); next.splice(from, 1); next.splice(to, 0, id);
+      const packed = this.packMoved(next, id, step > 0);
+      if (packed.join() !== before.join()) { order = packed; break; }
+    }
+    if (!order) return;
     this.edit.draft[this.edit.category] = order;
     this.paint(true);
     this.shadowRoot.querySelector('[data-drag="' + id + '"]')?.focus?.({ preventScroll: true });
@@ -4968,7 +5132,7 @@ class ControlCenter extends HTMLElement {
     this.pendingReveal = button.dataset.sr ? this.searchById?.get(button.dataset.sr) || null : null;
     try {
       if (action === "customize") { this.beginEdit(); return; }
-      if (action === "add-dashboard") { import("./companion-dashboard.js?v=2.1.5&rev=20261226-15").then(module => module.showDashboardAdd(this.page)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
+      if (action === "add-dashboard") { import("./companion-dashboard.js?v=2.2.0&rev=20261229-23").then(module => module.showDashboardAdd(this.page)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
       if (action.startsWith("view:")) { this.go(action.slice(5)); return; }
       if (action === "close" || action === "sheet:cancel") { this.closeSheet(); return; }
       if (action === "dismiss") { this.closeSheet(false, false, true); return; }
@@ -4983,6 +5147,12 @@ class ControlCenter extends HTMLElement {
       if (action === "sched-delete") { this.deleteSchedule(); return; }
       if (action === "attn-ack") { this.acknowledge(button.dataset.id, button.dataset.key); return; }
       if (action.startsWith("ed-fold:")) { if (this.editor) { const key = action.slice(8); this.editor.fold = this.editor.fold === key ? "" : key; this.paintEditor(); } return; }
+      if (action === "plan-old") {
+        this.planOld = !this.planOld;
+        if (this.editor?.kind === "plan") this.paintEditor();
+        else { const body = this.shadowRoot.querySelector(".cc-sheet .sh-body"); body.innerHTML = this.planMarkup(); body.querySelector('[data-act="plan-old"]')?.focus({ preventScroll: true }); }
+        return;
+      }
       if (action === "adv-toggle") { if (this.editor) { this.editor.open = !this.editor.open; this.paintEditor(); } return; }
       if (action.startsWith("retry:")) {
         const key = action.slice(6);

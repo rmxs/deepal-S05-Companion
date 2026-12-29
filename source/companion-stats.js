@@ -1,7 +1,8 @@
 /* Statistics sheet for one card: chart of a sensor from the Home Assistant long-term statistics (raw history when a sensor has none), and the range window.
    One instance per card. It owns the open panel, the chosen period, the request cache (5 minutes, at most 24 entries) and the chart readout.
    The card passes its dependencies in (deps) and keeps only which sheet is open (_stSheet); stale answers are dropped when the panel has changed. */
-function statsAvailable(id, o) { return !!o && /^sensor\./.test(id) && o.state !== "" && Number.isFinite(Number(o.state)) && !!o.attributes?.unit_of_measurement; }
+/* A sensor with a unit has this window also while it has no reading (unknown, unavailable): its history is still there. */
+function statsAvailable(id, o) { return !!o && /^sensor\./.test(id) && (BAD.includes(o.state) || (o.state !== "" && Number.isFinite(Number(o.state)))) && !!o.attributes?.unit_of_measurement; }
 class CompanionStats {
   constructor(deps) { this.deps = deps; this.id = null; this.el = null; this.range = undefined; this.seen = undefined; this.cache = null; this.data = null; this.y = null; this.rgInfo = false; this.rgTemp = false; }
   /* Called by the card render while this sheet is open: build the panel once per sensor, refresh it in place on a new reading. */
@@ -79,7 +80,7 @@ class CompanionStats {
     const range = this.range, f = haFmt(this.deps.rawHass() || this.deps.hass()), day = 86400000, now = Date.now();
     const dec = Number.isInteger(Number(o?.state)) ? 0 : 1, nf = (n, x = dec) => n == null || !Number.isFinite(n) ? "—" : this.deps.fmtNum(n, x);
     const ms = new Date(); ms.setDate(1); ms.setHours(0, 0, 0, 0);
-    const at = o?.last_changed ? new Date(o.last_changed).getTime() : NaN, when = !Number.isFinite(at) ? "" : at >= f.dayStart(now) ? T("Today") + ", " + f.hm(at) : at >= f.dayStart(now, -1) ? T("Yesterday") + ", " + f.hm(at) : f.wdh(at);
+    const at = o?.last_changed ? new Date(o.last_changed).getTime() : NaN, when = !Number.isFinite(at) || BAD.includes(o.state) ? "" : at >= f.dayStart(now) ? T("Today") + ", " + f.hm(at) : at >= f.dayStart(now, -1) ? T("Yesterday") + ", " + f.hm(at) : f.wdh(at);
     const head = this.head(o?.state, unit, when ? `<span class="sr">${esc(T("Updated"))} </span>${esc(when)}` : "");
     try {
       const period = range === "365" ? "month" : range === "7" && kind !== "dist" ? "hour" : "day";
@@ -211,7 +212,7 @@ class CompanionStats {
         <p class="stread" aria-live="polite">${chartTapHint()}</p>`}
         <div class="stg rg${kv.length}">${kv.join("")}</div>${bars}
         <div class="rginfo"${per == null ? ' data-keep="1"' : this.rgInfo ? "" : " hidden"}><span>${esc(note)}</span>${tips.map(([l, tp]) => `<span><b>${esc(U.t(l))}</b> · ${esc(U.t(tp))}</span>`).join("")}</div>`);
-      d.closest?.(".box")?.querySelector("[data-rginfo]")?.setAttribute("aria-pressed", String(!!this.rgInfo));
+      const ib = d.closest?.(".box")?.querySelector("[data-rginfo]"); if (ib) { ib.hidden = per == null; ib.setAttribute("aria-pressed", String(!!this.rgInfo)); } /* without a figure the explanation is always open: no button that does nothing */
     } catch (e) { this.fail(d, e, ""); }
   }
   chart(kind, bars, pts, range, unit, f, extra) {

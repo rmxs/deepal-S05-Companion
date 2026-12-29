@@ -11,7 +11,7 @@
       },
       "confirm": {
         "title": "Confirm your vehicle",
-        "description": "Found **{vehicle}**. Check the detected vehicle type and confirm it below. Choose your paint colour and wheels once; these can be changed later in Advanced → Vehicle. Sensors are configured automatically.",
+        "description": "Found **{vehicle}**. Check the detected vehicle type and confirm it below. Choose your paint colour and wheels once; these can be changed later in Card & appearance → Vehicle. Sensors are configured automatically.",
         "data": {
           "name": "Vehicle name",
           "powertrain": "Vehicle type",
@@ -55,6 +55,11 @@
     }
   },
   "entity": {
+    "device_tracker": {
+      "car_position": {
+        "name": "Car position"
+      }
+    },
     "sensor": {
       "sessions": {
         "name": "Completed charges"

@@ -30,6 +30,7 @@ const SYNONYMS = [
   ["backup", "export", "import", "restore", "database", "json"],
   ["diagnostics", "health", "errors", "problem", "check", "υγεια", "salud", "salute", "gesundheit"],
   ["tyre", "tire", "pressure", "ελαστικα", "neumatico", "pneumatico", "reifen"],
+  ["costume", "outfit", "holiday", "season", "calendar", "christmas", "xmas", "halloween", "ghost", "easter", "bunny", "summer", "carnival", "tron", "ντυσιμο", "στολη", "γιορτη", "εποχη", "ημερολογιο", "χριστουγεννα", "πρωτοχρονια", "πασχα", "καλοκαιρι", "φαντασμα", "αποκριες", "kostum", "weihnachten", "neujahr", "ostern", "sommer", "gespenst", "karneval", "disfraz", "navidad", "pascua", "verano", "fantasma", "carnaval", "natale", "capodanno", "pasqua", "estate", "carnevale"],
   ["language", "locale", "translation", "γλωσσα", "idioma", "lingua", "sprache"],
   ["fuel", "petrol", "gas", "refuel", "καυσιμο", "combustible", "carburante", "kraftstoff"],
   ["intelligent", "smart", "automatic", "conditional", "έξυπνο", "εξυπνο", "inteligente", "intelligente", "intelligent", "klug"],
@@ -37,6 +38,8 @@ const SYNONYMS = [
 ];
 
 /* Settings that live inside another workspace. `title`/`text`/`find` are the strings the app translates already.
+   label: the text the window shows (or a list: the first one that is there); fold: the data-act of the button that opens
+   the folded part holding it, when that part is not drawn while closed.
    needs: "fuel" (plug-in hybrid) or "ev"; admin: hidden from non-administrators like the page that holds it. */
 const NESTED = [
   ["tariffs", "mdi:map-marker-outline", "Locations", "Name, price and energy source of each charging place", "open:tariffs", "Add location", "gps map place home work", ["Charging profiles & tariffs"]],
@@ -47,7 +50,7 @@ const NESTED = [
   ["charger-stop", "mdi:hand-back-left-outline", "Stop control", "The lock or switch that stops charging", "open:charger-setup", "Stop control", "lock switch stop", ["Charger setup"]],
   ["charger-power", "mdi:flash", "Power sensor (optional)", "A power sensor from any device", "open:charger-setup", "Power sensor (optional)", "kw watt sensor", ["Charger setup"]],
   ["charger-energy", "mdi:lightning-bolt-outline", "Energy sensor (optional)", "An energy sensor from any device", "open:charger-setup", "Energy sensor (optional)", "kwh meter sensor", ["Charger setup"]],
-  ["charger-position", "mdi:swap-horizontal", "Stops charging when it is", "Locked or Unlocked for a lock, On or Off for a switch", "open:charger-setup", "Stops charging when it is", "locked unlocked on off", ["Charger setup"]],
+  ["charger-position", "mdi:swap-horizontal", "How does charging stop?", "Locked or Unlocked for a lock, On or Off for a switch", "open:charger-setup", "How does charging stop?", "stops charging when it is locked unlocked on off position", ["Charger setup"]],
   ["charger-mode", "mdi:play-circle-outline", "Dry run", "Off, Dry run or Live for the Charger limit", "open:charger-setup", "Dry run", "mode live off limit", ["Charger setup"]],
   ["charge-limit", "mdi:ev-plug-type2", "Charge target", "The charging target: None, or 50 to 100 %", "open:charge", "Charge target", "charge limit goal percent soc stop full legacy", ["Charge target"], "", ["charge_target"]],
   ["plan-full", "mdi:battery-charging-100", "Until full", "Charge plan with no end time", "open:plan", "Until full", "start only end time scheduled", ["Charge Plan"]],
@@ -59,10 +62,12 @@ const NESTED = [
   ["alerts-severity", "mdi:alert-circle-outline", "Severity", "Information, Important or Critical", "open:alerts-rules", "Custom alerts", "important critical information custom alerts", ["Alert Center"]],
   ["alerts-quick", "mdi:bell-badge-outline", "Quick alerts", "The alert shortcuts on the Overview", "open:alerts-rules", "Quick setup", "overview widget shortcuts tiles notifications", ["Alert Center"]],
   ["protection-battery", "mdi:battery-heart-outline", "Battery protection", "Minimum battery for preconditioning", "open:protection", "Battery protection", "minimum soc block start stop", ["Automation protection"]],
-  ["protection-min", "mdi:battery-low", "Minimum battery", "Do not start preconditioning at or below this level", "open:protection", "Minimum battery", "soc percent protect", ["Automation protection"]],
-  ["protection-wait", "mdi:timer-sand", "Wait between attempts", "Retry rules for a command the car did not confirm", "open:protection", "Wait between attempts", "retry attempts seconds", ["Automation protection"]],
-  ["protection-answer", "mdi:timer-outline", "Wait for the car to answer", "How long a command waits for the car", "open:protection", "Wait for the car to answer", "retry timeout seconds", ["Automation protection"]],
-  ["comfort-seat", "mdi:car-seat-heater", "Seat heating", "Default seat heating for preconditioning", "open:comfort", "Seat heating", "seats heater comfort", ["Comfort defaults"]],
+  ["protection-min", "mdi:battery-low", "Minimum battery", "Do not start preconditioning at or below this level", "open:protection", ["Minimum battery", "Battery protection"], "soc percent protect", ["Automation protection"]],
+  ["protection-attempts", "mdi:repeat", "Start attempts", "Retry rules for a command the car did not confirm", "open:protection", "Start attempts", "retry attempts", ["Automation protection"], "", [], "adv-toggle"],
+  ["protection-wait", "mdi:timer-sand", "Retry delay", "Retry rules for a command the car did not confirm", "open:protection", "Retry delay", "wait between attempts seconds", ["Automation protection"], "", [], "adv-toggle"],
+  ["protection-answer", "mdi:timer-outline", "Verification time", "How long a command waits for the car", "open:protection", "Verification time", "wait for the car to answer retry timeout seconds", ["Automation protection"], "", [], "adv-toggle"],
+  ["protection-age", "mdi:battery-clock-outline", "Battery reading age", "Battery and retry policies", "open:protection", "Battery reading age", "old stale soc seconds", ["Automation protection"], "", [], "adv-toggle"],
+  ["comfort-seat", "mdi:car-seat-heater", "Seat heating", "Default seat heating for preconditioning", "open:comfort", ["Driver seat", "Passenger seat"], "seats heater comfort", ["Comfort defaults"]],
   ["comfort-wheel", "mdi:steering", "Steering wheel", "Default steering wheel heating", "open:comfort", "Steering wheel", "heater comfort", ["Comfort defaults"]],
   ["schedules-main", "mdi:calendar-clock", "Scheduled preconditioning", "Main switch for all schedules", "open:schedules", "Scheduled preconditioning", "timer climate heat cool schedule", ["Preconditioning"]],
   ["schedules-intelligent", "mdi:creation-outline", "Intelligent Climate", "Precondition only when needed", "open:schedules", "Scheduled preconditioning", "smart climate intelligent cabin temperature heating cooling heat cool auto conditional preconditioning schedule edit schedule", ["Preconditioning"]],
@@ -94,16 +99,23 @@ const WORDS = {
   plan: "scheduled charging timer until full start time",
   energy: "charging costs sessions history kwh electricity",
   activity: "log timeline events history security",
-  "location-setup": "vehicle location trips gps map position zone where tracker device tracker enable disable display mode embedded expandable popup hero configure settings vehicle car parked",
-  location: "vehicle location trips gps map position zone where parked home address vehicle car live read only",
+  "location-setup": "map and trips vehicle location gps position zone where tracker device tracker enable disable display mode expandable popup hero summary configure settings vehicle car parked",
+  location: "map and trips vehicle location gps position zone where parked home address vehicle car live read only",
   fuel: "petrol refuel refuelling fuel cost consumption litres",
   sessions: "charges history cost price kwh table grid",
   "battery-history": "battery level history graph soc petrol",
   record: "service garage maintenance history",
 };
 
+/* Earlier names of Card & appearance settings, by setting key: the old words still find them. */
+const FORMER = {
+  location_on: "map and trips", location_entity: "location entity", phone_tracker: "phone or tablet in the car",
+  phone_car_sensor: "phone sensor that shows you are in the car", phone_car_value: "its value while you are in the car",
+  location_mode: "expandable popup summary", location_hero: "hero map button in the vehicle image", location_hide: "hide when the location is unavailable",
+};
+
 /* Destinations that must outrank a read-only twin for the same words: the setting you can change comes before the page
-   that only shows (Map and trips settings before the Map and trips window). */
+   that only shows (Map & Trips settings before the Map & Trips window). */
 const BOOST = { "location-setup": 600 };
 
 /* All entries for the current user and vehicle.
@@ -116,10 +128,10 @@ function buildRegistry({ dest = [], studio = [], admin = false, fuel = true, t =
     if (id === "fuel" && !fuel) continue;
     add({ id: "ws:" + id, kind: "workspace", icon, title, text, path: ["Settings"], act, words: WORDS[id] || "", boost: BOOST[id] || 0 });
   }
-  for (const [id, icon, title, text, act, find, words, via, flag, keys] of NESTED) {
+  for (const [id, icon, title, text, act, find, words, via, flag, keys, fold] of NESTED) {
     if (flag === "admin" && !admin) continue;
     const parent = via.map(x => x);
-    add({ id: "nested:" + id, kind: "setting", icon, title, text, path: ["Settings", ...parent], act, find, words: words || "", keys: keys || [] });
+    add({ id: "nested:" + id, kind: "setting", icon, title, text, path: ["Settings", ...parent], act, find, fold: fold || "", words: words || "", keys: keys || [] });
   }
   const tabIcon = { layout: "mdi:view-dashboard-outline", look: "mdi:palette-outline", controls: "mdi:gesture-tap-button", charge: "mdi:ev-plug-type2", vehicle: "mdi:car-side", advanced: "mdi:cog-outline" };
   const tabWords = { layout: "layout order sections arrange", look: "appearance theme colour color style", controls: "buttons controls", charge: "charging battery energy tile", vehicle: "vehicle car sensors", advanced: "advanced technical" };
@@ -127,7 +139,7 @@ function buildRegistry({ dest = [], studio = [], admin = false, fuel = true, t =
     const path = ["Settings", "Card & appearance", row.tabName, ...(row.head ? [] : [row.section])];
     add({
       id: "card:" + row.tab + ":" + row.section + ":" + (row.head ? "" : row.label), kind: row.head ? "section" : "setting", icon: tabIcon[row.tab] || "mdi:card-text-outline",
-      title: row.label, text: row.note || "", path, act: "open:card", words: tabWords[row.tab] + " " + row.group + " " + (row.keys || []).join(" ").replace(/_/g, " "),
+      title: row.label, text: row.note || "", path, act: "open:card", words: tabWords[row.tab] + " " + row.group + " " + (row.keys || []).join(" ").replace(/_/g, " ") + " " + (row.keys || []).map(key => FORMER[key] || "").join(" "),
       keys: row.keys || [],
       focus: { tab: row.tab, section: row.section, keys: row.keys || [], label: row.label, head: !!row.head },
     });

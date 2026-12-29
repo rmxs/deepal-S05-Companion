@@ -1,6 +1,6 @@
 # Feature showcase images
 
-Banners are 1920 × 1080 WebP files in `docs/images/`, generated from the built 2.1.4 frontend (revision `20261224-03`) with synthetic data. All of them were remade for 2.1.4; `header.webp` was made again for 2.1.5. Every screen in them is taken at the size of a phone (390 × 844).
+Banners are 1920 × 1080 WebP files in `docs/images/`, generated from the built 2.2.0 frontend (revision `20261229-23`) with synthetic data. All of them were remade for 2.2.0, without a costume on the car, so they fit every season. Every screen in them is taken at the size of a phone (390 × 844).
 
 ## Rebuild
 
@@ -54,6 +54,10 @@ New subjects with no old image: feature-card-energy, feature-maintenance, featur
 ## Not shown any more
 
 The old iPhone and Android lock-screen pictures were drawings, not screenshots, so they were not remade. The saved charging curve, the charge-cost reminder and custom sensors and buttons have their own banners (feature-charging-curve, feature-cost-reminder and feature-custom-tiles).
+
+## Costumes
+
+`costume-*.webp` are short animations (420 × 280, 8 frames a second) cut from the videos in `docs/videos/`, because GitHub does not play a video file of the repository inside a README. Each one links to its video.
 
 ## New in 2.1.4
 

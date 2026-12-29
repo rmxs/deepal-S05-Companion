@@ -1,12 +1,13 @@
-/* Xmas mode (companion-xmas.js): a winter picture that moves and scales with the car, like the lock ring. Its floor circle has its centre at .93945 of its width. */
+/* The Christmas costume (companion-xmas.js): a winter picture that moves and scales with the car, like the lock ring. Its floor circle has its centre at .93945 of its width. */
 .sky[data-p="xmas"] { --sk: 8,18,44; --sw: max(100cqw, var(--ds-cvs, 1.08) * 92.593cqw); --st: calc(var(--cy) + var(--ds-cvs, 1.08) * 12.15cqw - var(--sw) * .93945); background: linear-gradient(rgb(9,20,48) 0 55%, rgb(24,28,48) 100%); }
 .sky > img.xms, .sky > canvas.xml { position:absolute; left: calc(50% - var(--sw) * .5); top: var(--st); width: var(--sw); height: calc(var(--sw) * 1.13864); }
 .sky > img.xms { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 8%, #000 94%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 8%, #000 94%, transparent 100%); }
 .sky > canvas.xml { top: calc(var(--st) + var(--sw) * .45455); height: calc(var(--sw) * .36364); }
 .xmf { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; } .xmn { z-index:1; }
 .xmc { position:absolute; left:13.753%; top:21.163%; width:77.16%; height:50.506%; pointer-events:none; transition: opacity .35s ease; } .xmc.open { opacity:0; } .xmc canvas { position:absolute; inset:0; width:100%; height:100%; }
-.xmb { position:absolute; right:46px; bottom:12px; z-index:9; display:grid; place-items:center; width:26px; height:26px; padding:0; border-radius:50%; border:1px solid rgba(255,255,255,.16); background: rgba(10,11,15,.55); cursor:pointer; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-.xmb::after { content:""; position:absolute; inset:-10px -5px -10px -15px; } /* 44px touch area that stays clear of the Settings gear */
-.xmb svg { width:17px; height:17px; } .xmb .t { fill: rgba(255,255,255,.55); } .xmb .o { fill: rgba(255,255,255,.85); }
-.xmb[aria-pressed="true"] { background: rgba(12,58,36,.85); border-color: rgba(255,206,110,.75); } .xmb[aria-pressed="true"] .t { fill: rgb(64,184,108); } .xmb[aria-pressed="true"] .o { fill: rgb(255,214,110); } .xmb[aria-pressed="true"] .o.r { fill: rgb(255,92,80); }
-.xmb.solo { right:12px; } .xmb.up { bottom:58px; right:12px; } .hero[data-hmap="1"] .xmb { display:none; }
+/* from above: the snowy ground in the place of the parking bay's picture, at the car's scale */
+.xmg { position:absolute; left:0; right:0; top: calc(50% + 50cqw * (var(--ds-hx,0) - var(--ds-fx,0))); height:0; --fw: calc(var(--ds-tvs,.96) * 108.93cqw); }
+.xmg > * { position:absolute; left:50%; width: var(--fw); height: calc(var(--fw) * 1.1371); transform: translate(-50%,-50%); }
+.xmg > img { -webkit-mask-image: linear-gradient(transparent, #000 9%, #000 91%, transparent); mask-image: linear-gradient(transparent, #000 9%, #000 91%, transparent); }
+.sky.snowy { background: linear-gradient(rgb(118,118,158), rgb(92,106,152) 45%, rgb(84,100,146)); } .sky.snowy > svg { display:none; }
+.cos > canvas.xmt { inset:auto; left:28.6667%; top:8%; width:42.6667%; height:85.3333%; }

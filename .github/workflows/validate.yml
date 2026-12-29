@@ -67,21 +67,6 @@ jobs:
       - run: npm run test:colours
       - run: npm run test:language
       - run: npm run test:settings-search
-      - run: npx playwright-core install --with-deps chromium
-      - run: npm run test:plan
-      - run: npm run test:neon
-      - run: npm run test:xmas
-      - run: npm run test:turn
-      - run: npm run test:range
-      - run: npm run test:nfpopup
-      - run: npm run test:ensheet
-      - run: npm run test:browser
-      - run: npm run test:browser
-        env:
-          MEMORY_ONLY: '1'
-      - run: npm run test:browser
-        env:
-          LANG_ONLY: '1'
       - name: Frontend checks that need no browser
         run: |
           node tests/test_advanced_conditions.cjs
@@ -89,6 +74,27 @@ jobs:
           node tests/test_card_components.cjs
           node tests/test_vehicle_location.cjs
           npm run test:formatters
+  # The browser tests run in jobs of their own, at the same time.
+  browser-pages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm run test:plan
+      - run: npm run test:neon
+      - run: npm run test:xmas
+      - run: npm run test:costumes
+      - run: npm run test:turn
+      - run: npm run test:range
+      - run: npm run test:nfpopup
+      - run: npm run test:ensheet
       - name: Frontend pages that start their own browser
         run: |
           node tests/test_charge_plan_full.cjs
@@ -101,6 +107,24 @@ jobs:
           node tests/test_departure_window.cjs
           node tests/test_hero_map.cjs
           node tests/test_runner_exit.cjs
+  browser-modes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm run test:browser
+        env:
+          MEMORY_ONLY: '1'
+      - run: npm run test:browser
+        env:
+          LANG_ONLY: '1'
       - name: Open settings sections (SECTIONS_ONLY)
         run: npm run test:browser
         env:
@@ -141,8 +165,12 @@ jobs:
         run: npm run test:browser
         env:
           LAYOUT_ONLY: '1'
-  # The longest browser check has a job of its own, so it does not hold up the others.
-  control-center:
+  # The main browser test, cut into the parts of scripts/test-registry.json. --check-registry refuses a missing part.
+  main-browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        parts: [miles, seats start, panel chargers, tiles charging, notify settings]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -154,8 +182,27 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build
       - run: npx playwright-core install --with-deps chromium
-      - name: Control Center (CONTROL_CENTER_ONLY)
-        run: npm run test:browser
+      - name: Main browser test (BROWSER_PART)
+        run: for part in ${{ matrix.parts }}; do BROWSER_PART=$part npm run test:browser || exit 1; done
+  # The Control Center check, cut in the same way.
+  control-center:
+    strategy:
+      fail-fast: false
+      matrix:
+        parts: [pending, main visual, ios, device moving]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npx playwright-core install --with-deps chromium
+      - name: Control Center (CC_PART)
+        run: for part in ${{ matrix.parts }}; do CC_PART=$part npm run test:browser || exit 1; done
         env:
           CONTROL_CENTER_ONLY: '1'
   hassfest:

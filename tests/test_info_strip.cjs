@@ -10,6 +10,8 @@ module.exports=async page=>{
   const build=async(o)=>{
     await page.setViewportSize({width:Math.max(o.width+60,380),height:o.height||900});
     return page.evaluate(async o=>{
+      /* every build is a first visit: the strip of the old card is taken back to its start, or the new one would stand where that one stood */
+      const oldTrack=document.getElementById('isCard')?.shadowRoot.querySelector('#itrack');if(oldTrack){oldTrack.scrollTo({left:0,behavior:'instant'});await new Promise(r=>setTimeout(r,80));}
       document.getElementById('isWrap')?.remove();
       const st=window.testHass.states,set=(id,state,attrs={})=>{st[id]={entity_id:id,state:String(state),attributes:{friendly_name:id,...attrs},last_updated:new Date().toISOString(),last_changed:new Date().toISOString()};};
       set('sensor.s05_total_odometer',3396,{unit_of_measurement:'km'});set('sensor.s05_cabin_humidity',68,{unit_of_measurement:'%'});set('sensor.s05_outside_temperature',12,{unit_of_measurement:'°C'});set('sensor.s05_inside_temperature',21.5,{unit_of_measurement:'°C'});set('sensor.s05_power_status','Off');
@@ -151,6 +153,16 @@ module.exports=async page=>{
     await q(async()=>{const c=document.getElementById('isCard'),p=c.parentNode;c.remove();await new Promise(r=>setTimeout(r,60));p.append(c);});await page.waitForTimeout(1000);
     assert.equal((await mqInfo()).anims.length,1,'after a reconnect the long label moves again');assert((await geo()).peek);
     await q(()=>{document.getElementById('isWrap').style.width='300px';});await page.waitForTimeout(500);g=await geo();assert(g.marked&&g.r&&g.peek,'after a reconnect a narrower strip still lets the next item show '+JSON.stringify(g));
+    /* the strip keeps its place: at its end while values get longer and shorter, after the card left the page, and in a new card that the dashboard puts in its place */
+    await build({width:390,items:IDS,custom:CUS});const toEnd=(left)=>q(left=>document.getElementById('isCard').shadowRoot.querySelector('#itrack').scrollTo({left,behavior:'instant'}),left);
+    await toEnd(99999);await page.waitForTimeout(300);
+    for(const v of [123456,7,123456]){await q(v=>{const s=window.testHass.states;for(const id of ['sensor.is_12v','sensor.is_tyre'])s[id]={...s[id],state:String(v)};document.getElementById('isCard').hass={...window.testHass};},v);await page.waitForTimeout(250);g=await geo();assert(g.max>20&&g.left>=g.max-2,'at its end the strip stays there with the value '+v+' '+JSON.stringify([g.left,g.max]));}
+    await q(async()=>{const c=document.getElementById('isCard'),p=c.parentNode;c.remove();await new Promise(r=>setTimeout(r,60));p.append(c);});await page.waitForTimeout(500);g=await geo();
+    assert(g.left>=g.max-2,'a card that returns to the page keeps the end of its strip '+JSON.stringify([g.left,g.max]));
+    const swap=()=>q(async()=>{const c=document.getElementById('isCard'),n=document.createElement('deepal-companion-card');n.id='isCard';n.setConfig({type:'custom:deepal-companion-card',vehicle_id:'car',view_id:'is'});c.replaceWith(n);n.hass=window.testHass;for(let i=0;i<80&&!n._built;i++)await new Promise(r=>setTimeout(r,50));await new Promise(r=>setTimeout(r,400));});
+    await swap();g=await geo();assert(g.left>=g.max-2,'a new card in its place starts where the strip was '+JSON.stringify([g.left,g.max]));
+    await toEnd(150);await page.waitForTimeout(300);const mid=(await geo()).left;await swap();g=await geo();assert(mid>20&&Math.abs(g.left-mid)<=2,'also in the middle '+JSON.stringify([g.left,mid]));
+    await toEnd(0);await page.waitForTimeout(300);await swap();assert.equal((await geo()).left,0,'and at the start when the user went back there');
     /* reduced motion: ellipsis and the full label, no animation */
     await page.emulateMedia({reducedMotion:'reduce'});await build({width:390,items:['odometer','humidity','outside_temp'],custom:['long']});
     const rm=await q(()=>{const t=document.getElementById('isCard').shadowRoot.querySelector('#itrack'),l=[...t.querySelectorAll('.l')].find(e=>e.textContent.startsWith('Home energy'));return {n:t.getAnimations({subtree:true}).length,mq:l.hasAttribute('data-mq'),clipped:l.scrollWidth>l.clientWidth,title:l.title,ell:getComputedStyle(l).textOverflow}});
@@ -200,6 +212,17 @@ module.exports=async page=>{
     await build({width:390,items:IDS,custom:CUS});
     const reach=await q(async()=>{const t=document.getElementById('isCard').shadowRoot.querySelector('#itrack'),out=[];for(const x of [...t.children]){x.scrollIntoView({inline:'center',block:'nearest',behavior:'instant'});await new Promise(r=>setTimeout(r,30));const a=x.getBoundingClientRect(),b=t.getBoundingClientRect();out.push({ok:a.left>=b.left-2&&a.right<=b.right+2,role:x.getAttribute('role'),tab:x.tabIndex,l:!!x.querySelector('.l').textContent,v:!!x.querySelector('.v').textContent})}t.scrollTo({left:0,behavior:'instant'});return out});
     assert.equal(reach.length,10);assert(reach.every(x=>x.ok&&x.role==='button'&&x.tab===0&&x.l&&x.v),'all ten items can be reached, focused and read: '+JSON.stringify(reach.filter(x=>!(x.ok&&x.role==='button'&&x.tab===0&&x.l&&x.v))));
+    /* opening an item and closing it: a sensor without a reading still opens our window, the strip stays where it was, the focus returns to the same item */
+    await build({width:390,items:IDS,custom:['v12','tyre']});
+    await q(()=>{const s=window.testHass.states;s['sensor.s05_cabin_humidity']={...s['sensor.s05_cabin_humidity'],state:'unknown'};const c=document.getElementById('isCard');c.hass={...window.testHass};window.__more=[];c.addEventListener('hass-more-info',e=>window.__more.push(e.detail.entityId));});await page.waitForTimeout(300);
+    await q(()=>{const t=document.getElementById('isCard').shadowRoot.querySelector('#itrack'),x=[...t.children].find(e=>e.dataset.ent==='sensor.s05_cabin_humidity');t.scrollTo({left:x.offsetLeft-t.children[0].offsetLeft,behavior:'instant'});});await page.waitForTimeout(400);
+    const kept=(await geo()).left,hi=await q(()=>[...document.getElementById('isCard').shadowRoot.querySelector('#itrack').children].findIndex(e=>e.dataset.ent==='sensor.s05_cabin_humidity')),hb=await tileBox(hi);assert(kept>24,'the strip is scrolled ('+kept+')');
+    await page.mouse.click(hb.x+30,hb.y+hb.h/2);await page.waitForTimeout(700);
+    assert.deepEqual(await q(()=>[document.getElementById('isCard')._stSheet,window.__more]),['sensor.s05_cabin_humidity',[]],'an unknown humidity opens our window, not the Home Assistant one');
+    await q(()=>{const c=document.getElementById('isCard');c._closeTop();c.shadowRoot.querySelector('#itrack').scrollLeft=0;});await page.waitForTimeout(900); /* the jump to the start of an iPhone */
+    assert(Math.abs((await geo()).left-kept)<=2,'the strip stays where it was after the window closes');
+    assert.equal(await q(()=>document.getElementById('isCard').shadowRoot.activeElement?.dataset.ent),'sensor.s05_cabin_humidity','the focus returns to the item that was opened');
+    const wb=await box();await page.mouse.move(wb.x+wb.w/2,wb.y+wb.h/2);await page.mouse.wheel(-900,0);await page.waitForTimeout(600);assert((await geo()).left<=2,'the user can still scroll back to the start');
     /* theme: dark and light, card margins */
     for(const pad of ['none','half','normal']){await build({width:390,items:IDS,custom:CUS,pad});const gg=await geo();assert.equal(gg.overflow,false,'margin '+pad+': no clipping');
       const edge=await q(()=>{const r=document.getElementById('isCard').shadowRoot,a=r.querySelector('#info').getBoundingClientRect(),s=r.querySelector('#stats').getBoundingClientRect();return Math.abs(a.left-s.left)<1&&Math.abs(a.right-s.right)<1});assert(edge,'margin '+pad+': the strip lines up with Temperature and Energy');}

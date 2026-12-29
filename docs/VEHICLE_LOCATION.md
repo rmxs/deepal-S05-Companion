@@ -1,4 +1,4 @@
-# Map and trips
+# Map & Trips
 
 Optional. Off by default: an existing card does not change.
 
@@ -7,43 +7,44 @@ Optional. Off by default: an existing card does not change.
 The card reads **one** Home Assistant `device_tracker` and shows where the car is on Home Assistant's own map.
 No API key, no subscription, no second map library and no external geocoding.
 
-Settings live in **Card & appearance → Layout → Map and trips**:
+Settings live in **Card & appearance → Layout → Map & Trips**, in three groups: **Location source**, **Phone fallback** (**Phone position** when you chose the phone itself as the Vehicle location) and **Display**. The **?** next to a setting explains it and changes nothing.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| Enable Map and trips | off | Adds the feature to the card. |
-| Location entity | empty | Empty = automatic discovery of the vehicle's own tracker. A tracker that is unknown or unavailable today can still be chosen. |
-| Display mode | Expandable | *Embedded*: a compact ambient map in the card. *Expandable*: a compact location strip that opens the map. *Popup*: one Quick Action that opens the window. *Hero map*: a button in the vehicle image switches that area between the vehicle and the map. |
-| Hide when the location is unavailable | off | Off: the map stays, with the car at Home and a red mark. On: no empty place and no map. |
+| Enable Map & Trips | off | Adds the feature to the card. |
+| Vehicle location | Automatic | Automatic uses the vehicle's own tracker and, while that gives no position, the phone you choose under it. The list shows the car and every device that gives a position. Only a GPS `device_tracker` is accepted (the car, a phone, a tablet or another GPS unit): not a sensor, a person, or a router or Bluetooth tracker. |
+| Display mode | Expandable | What the card shows. *Expandable*: a compact location strip that opens the map. *Popup*: only the button that opens the window. *Summary*: the place, the time parked and the trips of the day, over the map. |
+| Map button on vehicle image | off | A button in the vehicle image that switches it between the vehicle and the map. It works with every display mode. To have only this button, choose Popup and turn the Map & Trips button off under Control buttons. |
+| Hide unavailable location | off | Off: the part on the card and the buttons stay. On: without a position there is no part on the card, no button and no map. The same with every display mode. |
 
 Automatic discovery only looks at trackers of the same Home Assistant device as the car, or a tracker with the
 vehicle prefix. Phone, person and other cars' trackers are skipped; when two candidates are equally good the card
 chooses nothing and asks you to pick one.
 
-## The four display modes
+## The three display modes
 
 Exactly one mode is active at a time; the modes are presentation choices of the same reading.
 
-- **Embedded — ambient map.** A full-width map, about 140 px high, with the zone name, the GPS status and a small
-  fade into the card. There is no border, no title bar and no second card: the map is part of the card's surface.
-  Tapping the text opens the shared window.
 - **Expandable — location strip.** A compact row, about 68 px high, with the zone icon, the zone name and one short
   status line. It creates no map while it is closed. Opening it shows the map on the same surface, with an **Open map**
   row for the shared window.
 - **Popup — location control button.** Only the button described below, nothing else on the card.
-- **Hero map — the vehicle image area.** A new button in the hero's own toolbar switches that area between the vehicle
+- **Map button on vehicle image — a switch of its own, next to any mode.** A button in the hero's own toolbar switches that area between the vehicle
   view and the map. It is read-only and never sends a command. The card keeps its height, the control buttons, the
   tiles and every other section do not move, and the view returns to the map only while the page is open (it is not
   saved). With the location hidden the button is hidden too and no map is created.
 
 **The location control button** is available in every display mode: one read-only button in the Control Buttons, with the
-zone icon and name. It opens the **Map and trips** window at **Now** and never sends a command.
-Turn it on or off and move it in **Card & appearance > Layout > Control buttons**. While Map and trips is off it is greyed
+zone icon and name. It opens the **Map & Trips** window at **Now** and never sends a command.
+Turn it on or off and move it in **Card & appearance > Layout > Control buttons**. While Map & Trips is off it is greyed
 out there.
 
 The selected view is kept during ordinary state updates. Two cards on the same page keep their own view.
 
-A fifth choice, **Summary**, shows the place, the time parked and the trips of the day, also for a car without a position. See [Map and trips](USAGE.md#21-see-the-car-on-the-map).
+- **Summary.** The place, the time parked and the trips of the day. The map fills the whole tile and fades out under the
+  text; a car without a position gets a small drawing instead.
+
+The earlier *Embedded* mode was removed; a card that used it now shows the Summary. *Hero map* became the switch **Map button on vehicle image**; a card that used it keeps the button. See [Map & Trips](USAGE.md#see-the-car-on-the-map).
 
 ## What it shows
 
@@ -153,11 +154,44 @@ closes or the card is removed; the drop empties the entity list first, then remo
 accuracy circle and the tile listeners go with it. Normal status updates only write text: they do not touch the map
 element, so zoom and pan you set by hand are kept.
 
-Every surface uses this one adapter: the Ambient map, the Location strip, the Hero map, the shared window and the
+Every surface uses this one adapter: the Summary, the Location strip, the Hero map, the shared window and the
 Control Center sheet. The map fills its box and keeps its attribution and its controls. In the shared window the map
 is the whole surface: one compact header floats at the top, one line of information at the bottom, and the bottom
 edge stays free for the map's own controls and required attribution. The gradients use the card's own surface colour,
 so a light theme gets a light fade and a dark theme a dark one, never a fixed black band.
+
+## Position from the phone
+
+**This is a workaround** until the car's GPS is activated. The car's own position is used as soon as it gives one.
+
+1. In the phone's Home Assistant app, switch on the sensor: **Audio Output** (iPhone) or **Android Auto** (Android).
+2. Give the app permission for Location **Always** and **Precise Location**.
+3. In Companion, **Settings, Map & Trips**, leave **Vehicle location** on **Automatic** and choose your phone under **Phone fallback → Device**. A device that is missing there gives no position to Home Assistant yet (step 2).
+4. Drive with CarPlay or Android Auto. The position appears during the drive; before that it is empty.
+
+For a car whose own tracker gives no position. Choosing the phone directly as the **Vehicle location** does the same. For an iPhone with Audio Output, or an Android phone with Android Auto, that is all: the two choices below fill themselves. The sensors are recognised by the id the app gives them, so this works in every language and after renaming. Android phones without Android Auto can use Bluetooth Connection (choose the car's name there) or Wi-Fi connection. You can change them:
+
+| Setting | What to choose |
+|---|---|
+| In-car detection sensor | Only that phone's sensors that can tell: Audio Output or SSID (iPhone), Android Auto or Bluetooth (Android). Switch the sensor on in the Companion app first. |
+| Connected state | Chosen for you for Audio Output (`CarPlay`) and Android Auto (`on`). Values that never mean a car (built-in speaker, headphones, not connected) are not offered. |
+
+The integration then keeps one tracker, **Car position**, on the car's Companion device:
+
+- the car's own tracker always wins while it gives a position;
+- the phone counts only while **this car's odometer moves** (it moved within the last 7 minutes) and the car is not switched off, so CarPlay or Android Auto in another car changes nothing;
+- otherwise the phone is copied only while the sensor shows the chosen value, plus the one position that arrives within 30 seconds after the car is switched off or the sensor stops (the parking spot);
+- a phone often reports CarPlay some minutes late. The positions it sent since the drive began are kept in memory and used once it does;
+- after that the marker stays, wherever the phone goes, also when the phone keeps saying it is in the car. It survives a restart, with its real age.
+
+The map and the trip lines follow this tracker. To stop, choose **No device**, or the car's own tracker as the **Vehicle location** (this also hides the phone settings): the phone is switched off and the tracker is removed with its position. The phone is one choice for the car, shared by every profile, so every profile shows it while it is in use. Another GPS unit chosen in one profile counts for that profile only. The phone's own tracker is never shown on the map, because it follows the person: until the setup is complete the map says what is missing. The lists offer every device that gives a position, whatever it is, and leave out the ones that give none. Home Assistant's recorder keeps its history unless you exclude it.
+
+On the iPhone set **Location** for Home Assistant to **Always** with **Precise Location** on. The phone decides how often it sends its position while driving, so a trip line can be rough or have long straight parts. Trip lines and the marker need the car's odometer to report during the drive. If someone else drives this car while your phone is in another one, your position can be taken for it.
+
+On Android choose one of the Companion app's sensors (switch it on first):
+
+- **Android Auto** (`binary_sensor`): value `on`;
+- **Bluetooth connection**: the car's Bluetooth name or address; it is found in the list of connected devices. This also works for a car without Android Auto.
 
 ## Appearance Studio preview
 
@@ -172,7 +206,7 @@ the window, the light and dark theme — is the real card.
 
 ## Control Center widget
 
-The Control Center has an optional **Map and trips** widget: the zone name and icon, whether the car is inside a
+The Control Center has an optional **Map & Trips** widget: the zone name and icon, whether the car is inside a
 Home Assistant zone, the last reported location and a row that opens the same Vehicle Location window (the shared
 window is mounted in the Control Center's own sheet, without its own header). It is on the shared model and the
 shared map adapter — there is no second model, no second map and no separate settings page.
@@ -195,13 +229,13 @@ it on shows exactly the Overview it had before.
 
 ## Known limitations
 
-- The Embedded map and the window both exist at the same time only while the window is open; the map instance in the
+- The map on the card and the window both exist at the same time only while the window is open; the map instance in the
   window is separate from the section's map.
 - **Center vehicle** rebuilds the map at the default zoom: the native element offers no stable "fit to the marker"
   call. Zoom and pan you set by hand are kept during normal status updates.
 - In the Appearance Studio preview the map is a labelled placeholder, not a live map (see above).
 - The Control Center widget shows the zone and opens the map; it does not embed a second map.
-- No trip history, geofence or parking detection.
+- No geofence or parking detection.
 - Long translated labels wrap; the section header and the window never truncate a zone name.
 
 ## Evidence

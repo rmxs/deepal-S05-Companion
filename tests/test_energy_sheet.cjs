@@ -1,7 +1,8 @@
-const assert=require("assert"),fs=require("fs"),path=require("path"),{openSheetPage}=require("./sheet_page.cjs");
+const assert=require("assert"),fs=require("fs"),path=require("path"),{openSheetPage}=require("./sheet_page.cjs"),calendar=require("./date_range_pick.cjs");
 (async()=>{
  const {page,errors,close}=await openSheetPage({energy:true});
  try {
+  await calendar.install(page);
   await page.setViewportSize({width:420,height:900});
   await page.evaluate(()=>{const c=document.getElementById("tablet");c._enSheet=true;c._force();});
   await page.waitForFunction(()=>!!document.getElementById("tablet")._el.box.querySelector(".tdy .td-live"),null,{timeout:15000});
@@ -20,9 +21,10 @@ const assert=require("assert"),fs=require("fs"),path=require("path"),{openSheetP
   await page.evaluate(()=>document.getElementById("tablet")._el.box.querySelector('[data-period="custom"]').click());
   await page.waitForFunction(()=>!!document.getElementById("tablet")._el.box.querySelector('.dr-editor'),null,{timeout:5000});
   if(process.env.DR_SHOTS){fs.mkdirSync(path.resolve(__dirname,"../screenshots/date-range"),{recursive:true});await page.screenshot({path:path.resolve(__dirname,"../screenshots/date-range/01-editor-mobile-420.png")});}
-  const empty=await page.evaluate(()=>{const e=document.getElementById("tablet")._el.box.querySelector('.dr-editor');return {fields:e.querySelectorAll('input[type=date]').length,apply:e.querySelector('[data-apply]').disabled,order:[...e.children].map(n=>n.className||n.tagName),labs:[...e.querySelectorAll('.dr-lab')].map(n=>n.textContent),actions:[...e.querySelectorAll('.dr-btn')].map(n=>[n.getAttribute('aria-label'),n.getAttribute('title'),n.textContent.trim()])};});
-  assert.equal(empty.fields,2,"From and To are date fields");assert.ok(empty.apply,"Apply is off until both dates are valid");
-  assert.deepEqual(empty.order,["dr-field dr-from","dr-field dr-to","dr-btn","dr-btn","dr-quick","dr-note"],"the editor is one row of From, To, check and cross, then Last 30 days and the supporting line");
+  assert.ok(await page.evaluate(()=>document.getElementById("tablet")._el.box.querySelector('.dr-pick').matches(':popover-open')),"Custom opens the calendar at once");
+  const empty=await page.evaluate(()=>{const e=document.getElementById("tablet")._el.box.querySelector('.dr-editor');return {native:e.querySelectorAll('input[type=date]').length,calendars:e.querySelectorAll('.dr-days').length,apply:e.querySelector('[data-apply]').disabled,order:[...e.children].map(n=>n.className||n.tagName),labs:[...e.querySelectorAll('.dr-lab')].map(n=>n.textContent),actions:[...e.querySelectorAll('.dr-btn')].map(n=>[n.getAttribute('aria-label'),n.getAttribute('title'),n.textContent.trim()])};});
+  assert.deepEqual([empty.native,empty.calendars],[0,1],"one calendar chooses both dates, without a system date field");assert.ok(empty.apply,"Apply is off until both dates are valid");
+  assert.deepEqual(empty.order,["dr-field dr-from","dr-field dr-to","dr-btn","dr-btn","dr-pick","dr-quick","dr-note"],"the editor is one row of From, To, check and cross, then the calendar, Last 30 days and the supporting line");
   assert.deepEqual(empty.labs,["From","To"],"each field keeps its small label");
   assert.deepEqual(empty.actions,[["Apply","Apply",""],["Cancel","Cancel",""]],"both actions are icon buttons with a spoken name and a tooltip");
   /* Compact, locale-aware field text: the month name follows the language, and a range that crosses a year carries it. */
@@ -30,24 +32,49 @@ const assert=require("assert"),fs=require("fs"),path=require("path"),{openSheetP
   assert.ok(/\b7\b/.test(locale.en)&&locale.en.length<=6,"the field text is a short day and month "+JSON.stringify(locale));
   assert.ok(/2026/.test(locale.de)&&locale.ja.length>0&&/2025/.test(locale.cross),"the language and a cross-year range are followed "+JSON.stringify(locale));
   /* A range across New Year carries both years in the fields and shows them on the line; a same-year range keeps them out of the fields. */
-  const years=await page.evaluate(()=>{const e=document.getElementById("tablet")._el.box.querySelector('.dr-editor'),put=(sel,v)=>{const n=e.querySelector(sel);n.value=v;n.dispatchEvent(new Event('input',{bubbles:true}));};
+  const years=await page.evaluate(()=>{const e=document.getElementById("tablet")._el.box.querySelector('.dr-editor');
     const read=()=>({from:e.querySelector('[data-from-txt]').textContent,to:e.querySelector('[data-to-txt]').textContent,line:e.querySelector('[data-year]').textContent,ready:!e.querySelector('[data-apply]').disabled});
-    put('[data-from]','2025-12-28');put('[data-to]','2026-01-03');const cross=read();
-    put('[data-from]','2026-01-05');put('[data-to]','2026-01-09');const same=read();
-    put('[data-from]','2026-01-09');put('[data-to]','2026-01-05');const backwards=read();
+    pickRange(e,'2025-12-28','2026-01-03');const cross=read();
+    pickRange(e,'2026-01-05','2026-01-09');const same=read();
+    pickRange(e,'2026-01-09','2026-01-05');const backwards=read();
     return {cross,same,backwards};});
   assert.ok(/2025/.test(years.cross.from)&&/2026/.test(years.cross.to)&&/2025/.test(years.cross.line)&&/2026/.test(years.cross.line)&&years.cross.ready,"a range across New Year carries the year in both fields "+JSON.stringify(years.cross));
   assert.ok(!/20\d\d/.test(years.same.from)&&years.same.line==="2026"&&years.same.ready,"a same-year range keeps the year on the line only "+JSON.stringify(years.same));
-  assert.equal(years.backwards.to,years.backwards.from,"an end before the start is moved up to the start "+JSON.stringify(years.backwards));
+  assert.deepEqual(years.backwards,years.same,"an earlier day tapped second becomes the start "+JSON.stringify(years.backwards));
+  /* The calendar itself: a third tap starts over, one day can be the whole range, the days between are marked, the future is closed. */
+  const taps=await page.evaluate(()=>{const e=document.getElementById("tablet")._el.box.querySelector('.dr-editor'),read=()=>[e.querySelector('[data-from]').value,e.querySelector('[data-to]').value,!e.querySelector('[data-apply]').disabled,[...e.querySelectorAll('[data-in]')].map(n=>n.dataset.in).join(' ')];
+    pickRange(e,'2026-01-05','2026-01-08');const range=read();pickRange(e,'2026-01-20');const third=read();pickRange(e,'2026-01-20');const one=read();
+    const title=e.querySelector('[data-title]').textContent,lead=e.querySelector('[data-day="2026-01-01"]').style.gridColumnStart;
+    e.querySelector('[data-title]').click();const months=e.querySelectorAll('[data-month]').length;e.querySelector('[data-month="0"]').click();
+    const today=new Date().toISOString().slice(0,10),day=new Date(Date.now()-864e5).toISOString().slice(0,10);pickRange(e,day,today);
+    return {range,third,one,title,lead,months,future:[...e.querySelectorAll('[data-day]')].filter(n=>n.dataset.day>today).every(n=>n.disabled),next:e.querySelector('[data-step="1"]').disabled};});
+  assert.deepEqual(taps.range,['2026-01-05','2026-01-08',true,'start mid mid end'],"two taps make a range "+JSON.stringify(taps));
+  assert.deepEqual(taps.third,['2026-01-20','',false,'one'],"a third tap starts a new range "+JSON.stringify(taps));
+  assert.deepEqual(taps.one,['2026-01-20','2026-01-20',true,'one'],"the same day twice is a range of one day "+JSON.stringify(taps));
+  assert.ok(/January 2026/.test(taps.title)&&taps.lead==='4'&&taps.months===12,"the month is named, starts on its own weekday and can be chosen "+JSON.stringify(taps));
+  assert.ok(taps.future&&taps.next,"future days and months stay closed "+JSON.stringify(taps));
+  /* The calendar floats inside the screen at every width, closes with a tap outside and opens again from either field. */
+  const calendarBox=()=>page.evaluate(()=>{const e=document.getElementById("tablet")._el.box.querySelector('.dr-editor'),p=e.querySelector('.dr-pick'),b=p.getBoundingClientRect();return {open:p.matches(':popover-open'),l:b.left,t:b.top,r:innerWidth-b.right,b:innerHeight-b.bottom,editor:!!e,day:Math.min(...[...e.querySelectorAll('.dr-day')].map(n=>n.getBoundingClientRect().height)),from:e.querySelector('[data-from]').value};});
+  for(const [width,height] of [[320,568],[390,844],[744,1133],[1280,800]]){
+    await page.setViewportSize({width,height});await page.waitForTimeout(150);
+    await page.evaluate(()=>{const e=document.getElementById("tablet")._el.box.querySelector('.dr-editor');e.querySelector('.dr-pick').hidePopover();e.querySelector('[data-box="to"]').click();});
+    const c=await calendarBox();
+    assert.ok(c.open&&c.l>=7&&c.r>=7&&c.t>=7&&c.b>=7&&c.day>=44,"the calendar floats inside the screen at "+width+" px "+JSON.stringify(c));
+  }
+  await page.evaluate(()=>document.getElementById("tablet")._el.box.querySelector('.dr-pick [data-reset]').click());
+  assert.equal((await calendarBox()).from,"","Reset clears the dates and keeps the calendar open");
+  await page.keyboard.press("Escape");
+  const escaped=await calendarBox();assert.ok(!escaped.open&&escaped.editor,"Escape closes the calendar and keeps the editor "+JSON.stringify(escaped));
+  await page.setViewportSize({width:420,height:900});await page.waitForTimeout(150);
   /* Geometry: the two fields and the two buttons never overlap, never leave the row and never scroll sideways; the
      supporting line carries the year. Checked at the widths the phone and the desktop use. */
   const geom=[];
   for(const width of [320,375,390,430,1280]){
     await page.setViewportSize({width,height:900});
     await page.waitForTimeout(150);
-    geom.push(await page.evaluate(w=>{const e=document.getElementById("tablet")._el.box.querySelector('.dr-editor'),put=(sel,v)=>{const n=e.querySelector(sel);n.value=v;n.dispatchEvent(new Event('input',{bubbles:true}));};
+    geom.push(await page.evaluate(w=>{const e=document.getElementById("tablet")._el.box.querySelector('.dr-editor');
       const day=n=>new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),new Date().getUTCDate()-n)).toISOString().slice(0,10);
-      put('[data-from]',day(6));put('[data-to]',day(0));
+      pickRange(e,day(6),day(0));
       const r=e.getBoundingClientRect(),rect=n=>{const b=n.getBoundingClientRect();return {l:b.left,r:b.right,t:b.top,b:b.bottom,w:b.width,h:b.height};},
         parts={from:rect(e.querySelector('[data-box="from"]')),to:rect(e.querySelector('[data-box="to"]')),apply:rect(e.querySelector('[data-apply]')),cancel:rect(e.querySelector('[data-cancel]'))};
       const pairs=[["from","to"],["from","apply"],["from","cancel"],["to","apply"],["to","cancel"],["apply","cancel"]],overlap=pairs.filter(([a,b])=>{const x=parts[a],y=parts[b];return x.l<y.r-0.5&&y.l<x.r-0.5&&x.t<y.b-0.5&&y.t<x.b-0.5;}).map(p=>p.join('/'));
@@ -64,7 +91,7 @@ const assert=require("assert"),fs=require("fs"),path=require("path"),{openSheetP
     for(const key of ["from","to","apply","cancel"])assert.ok(g.parts[key].h>=40&&g.parts[key].h<=44,"the "+key+" control keeps a 40-44 px touch height at "+g.w+" px "+JSON.stringify(g));
     assert.ok(g.text.length>=4&&g.text2.length>=4&&/\d{4}/.test(g.year)&&/7/.test(g.days),"the fields show compact dates, the line the year and the day count at "+g.w+" px "+JSON.stringify(g));
   }
-  const applies=await page.evaluate(async days=>{const b=document.getElementById("tablet")._el.box,e=b.querySelector('.dr-editor'),put=(sel,v)=>{const n=e.querySelector(sel);n.value=v;n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));};put('[data-from]',days.from);put('[data-to]',days.to);const ready=!e.querySelector('[data-apply]').disabled,note=e.querySelector('[data-days]').textContent;window.__req=window.calls.length;e.querySelector('[data-apply]').click();return {ready,note};},days);
+  const applies=await page.evaluate(async days=>{const b=document.getElementById("tablet")._el.box,e=b.querySelector('.dr-editor');pickRange(e,days.from,days.to);const ready=!e.querySelector('[data-apply]').disabled,note=e.querySelector('[data-days]').textContent;window.__req=window.calls.length;e.querySelector('.dr-pick [data-done]').click();return {ready,note};},days);
   assert.ok(applies.ready,"a valid range enables Apply");assert.match(applies.note,/2/,"the day count is shown "+applies.note);
   await page.waitForFunction(days=>{const r=document.getElementById("tablet")._el.box.querySelector('.dr-row b');return r&&r.textContent.length>0;},days,{timeout:10000});
   const applied=await page.evaluate(days=>{const b=document.getElementById("tablet")._el.box;const win=window.calls.filter(c=>c.type==='history/history_during_period').map(c=>[c.start_time,c.end_time]).at(-1);return {row:b.querySelector('.dr-row b').textContent,pressed:b.querySelector('[data-period="custom"]').getAttribute('aria-pressed'),hasEditor:!!b.querySelector('.dr-editor'),win,saved:window.userData?.deepal_period?.byVehicle?.s05?.energy};},days);
@@ -147,12 +174,12 @@ const assert=require("assert"),fs=require("fs"),path=require("path"),{openSheetP
   const costDays={from:(()=>{const d=new Date();return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()-3)).toISOString().slice(0,10);})(),to:(()=>{const d=new Date();return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate())).toISOString().slice(0,10);})()};
   await page.evaluate(()=>document.querySelector("#mobile").shadowRoot.querySelector('.enpanel [data-period="custom"]').click());
   await page.waitForFunction(()=>!!document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor"),null,{timeout:10000});
-  const costEditor=await page.evaluate(()=>{const e=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor");return {fields:e.querySelectorAll("input[type=date]").length,apply:e.querySelector("[data-apply]").disabled,order:[...e.children].map(n=>n.className||n.tagName)};});
-  assert.equal(costEditor.fields,2,"the same calendar opens in the Costs tab");assert.ok(costEditor.apply,"Apply waits for both dates");
-  assert.deepEqual(costEditor.order,["dr-field dr-from","dr-field dr-to","dr-btn","dr-btn","dr-quick","dr-note"],"the shared editor markup is reused");
+  const costEditor=await page.evaluate(()=>{const e=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor");return {calendars:e.querySelectorAll(".dr-days").length,apply:e.querySelector("[data-apply]").disabled,order:[...e.children].map(n=>n.className||n.tagName)};});
+  assert.equal(costEditor.calendars,1,"the same calendar opens in the Costs tab");assert.ok(costEditor.apply,"Apply waits for both dates");
+  assert.deepEqual(costEditor.order,["dr-field dr-from","dr-field dr-to","dr-btn","dr-btn","dr-pick","dr-quick","dr-note"],"the shared editor markup is reused");
   const costApplied=await page.evaluate(async days=>{
-    const e=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor"),put=(sel,v)=>{const n=e.querySelector(sel);n.value=v;n.dispatchEvent(new Event("input",{bubbles:true}));n.dispatchEvent(new Event("change",{bubbles:true}));};
-    put("[data-from]",days.from);put("[data-to]",days.to);const ready=!e.querySelector("[data-apply]").disabled;e.querySelector("[data-apply]").click();return ready;
+    const e=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor");
+    pickRange(e,days.from,days.to);const ready=!e.querySelector("[data-apply]").disabled;e.querySelector("[data-apply]").click();return ready;
   },costDays);
   assert.ok(costApplied,"a valid range enables Apply");
   await page.waitForFunction(()=>{const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel");return !!p.querySelector(".dr-row")&&!p.querySelector(".dr-editor")&&!p.querySelector(".is-period-loading");},null,{timeout:20000});

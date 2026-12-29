@@ -14,8 +14,8 @@ The rules, in one place:
 - the archive keeps readings by entity id; those from before a rename are found through the names of the sensor (names.py).
 
 The line on the map is separate and optional: while its switch is on, the positions the car's own tracker reports during a
-drive are saved, thinned, for POSITION_DAYS. They are private: no log line, error text, export, diagnostics or notification
-may carry one.
+drive are saved, thinned, for POSITION_DAYS, each with where it came from (the car or the phone in it). They are private: no
+log line, error text, export, diagnostics or notification may carry one.
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ import time
 
 from .refuel import HOLE_LEVEL, PROVISIONAL_DROP, SUPPORT_TOLERANCE
 
-STOP = 5 * 60          # seconds: a stop up to this long is part of the trip
+STOP = 10 * 60         # seconds: a stop up to this long is part of the trip (owner decision, 2026-12-27; 5 minutes before)
 STOP_ON = 20 * 60      # seconds: the same while the car stays switched on
 CRAWL_KMH = 20.0       # between two readings the car is taken to have driven at least this fast; the rest of the time it stood
 MIN_KM = 0.5           # shorter moves (parking, washing the car) are not trips
@@ -46,6 +46,7 @@ MAX_KMH = 250.0        # an odometer step faster than this is not driving
 JUMP_KM = 2.0          # smaller steps are never a jump (two readings can arrive in the same second)
 REFUEL_STOP = 90       # seconds the car must have stood for a refuelling to split a trip there
 REFUEL_BEFORE, REFUEL_AFTER = 10 * 60, 2 * 60  # the fuel level often rises only once the car reports again
+LEVEL_OLD = 5 * 60     # seconds before the end of a trip a last battery or fuel reading still counts for it
 LATE = 2 * 60          # seconds: the last metres can be reported just after charging started
 SETTLE = 60            # seconds the battery and fuel readings get to follow the last metres
 PAD = 24 * 3600        # readings around a period that are read too, so a trip across its edge is seen whole
@@ -57,6 +58,7 @@ KEEP = 8               # periods kept in memory per vehicle
 LAST_TRIP_DAYS = (1, 14, 90)  # how far back the latest trip is looked for, the nearest first
 
 POSITION_DAYS = 90     # saved positions are removed after this many days
+POSITION_FROM = ("car", "phone")  # what a saved position can come from; a line with both is "both"
 POSITION_KEY = "trip_positions"  # kv: {"on": bool, "entity": the tracker the saved positions came from}
 ACCURACY_M = 200.0     # a fix less certain than this is not a place
 STALE = 7 * 60         # seconds: an older fix is not where the car is now
@@ -223,13 +225,13 @@ class Levels:
         return None
 
     def after(self, t, start):
-        """The level that held at t. When the car stopped reporting: its last reading of the STOP seconds before, since start."""
+        """The level that held at t. When the car stopped reporting: its last reading of the LEVEL_OLD seconds before, since start."""
         index = bisect_right(self.times, t) - 1
         if index >= 0 and self.rows[index][1] is not None:
             return self.rows[index][1]
         for index in range(index - 1, -1, -1):
             when, value = self.rows[index]
-            if when < max(start, t - STOP - SETTLE):
+            if when < max(start, t - LEVEL_OLD - SETTLE):
                 break
             if value is not None:
                 return value
@@ -304,13 +306,14 @@ def _round(value, digits):
 
 
 def _averages(trip, capacity, has_fuel):
-    """Average use, only where one source did the work and the reading is not mostly its own rounding."""
+    """Average use: what the battery and the tank gave, each divided by all kilometres of the trip, as everywhere else. A figure
+    that would mostly be the rounding of its own reading stays out, and so does everything while the petrol is unknown."""
     used, litres, km = trip["battery_used"], trip["fuel_used"], trip["km"]
-    if trip["running"] or trip["gap"] or used is None:
+    if trip["running"] or trip["gap"] or used is None or (has_fuel and litres is None):
         return
-    if capacity and used >= AVERAGE_POINTS and km >= AVERAGE_KM and (not has_fuel or litres == 0):
+    if capacity and used >= AVERAGE_POINTS and km >= AVERAGE_KM:
         trip["kwh_per_100km"] = round(used / 100 * capacity / km * 100, 1)
-    elif has_fuel and litres is not None and litres >= AVERAGE_LITRES and km >= AVERAGE_FUEL_KM and abs(used) < AVERAGE_POINTS:
+    if has_fuel and litres >= AVERAGE_LITRES and km >= AVERAGE_FUEL_KM:
         trip["l_per_100km"] = round(litres / km * 100, 1)
 
 
@@ -429,6 +432,13 @@ def fix(state, now):
     return round(min(seen, now), 1), *where
 
 
+def position_from(state):
+    """"car" or "phone": who gave the place of a tracker state. The tracker of phone_position.py says it; any other one the lines
+    follow is the car's own."""
+    given = state.attributes.get("position_from")
+    return given if given in POSITION_FROM else "car"
+
+
 class Line:
     """Thins the points of one drive as they arrive: a point is kept where the road turns, and at least every FAR_M."""
 
@@ -476,7 +486,8 @@ class Line:
 
 class Positions:
     """Saves the positions of a drive while the switch is on, from the state changes Home Assistant already gets. It asks the
-    car for nothing and reads only the tracker that belongs to the car itself, never a phone or a person."""
+    car for nothing and reads only the tracker of the car itself, or the car's position that phone_position.py keeps when the
+    owner set it up."""
 
     def __init__(self, runtime):
         self.runtime = runtime
@@ -504,6 +515,11 @@ class Positions:
         await self.flush()
 
     def find(self):
+        """The tracker the lines come from: the car's position from the phone when that is set up, else the car's own."""
+        phone = getattr(self.runtime, "phone", None)
+        return (phone.entity_id if phone is not None else "") or self.car_tracker()
+
+    def car_tracker(self):
         """The tracker of the car's own device from the car's own integration; "" when there is none, or several and none is chosen."""
         from homeassistant.helpers import entity_registry as er
         from .const import DEEPAL_PLATFORM
@@ -553,6 +569,7 @@ class Positions:
         if entity == tracker:
             point = fix(state, now)
             if point is not None:
+                point = (*point, position_from(state))
                 if self.driving(now):
                     self.waiting += self.line.add(point)
                 else:
@@ -679,14 +696,15 @@ class TripStorage:
         return {"on": saved.get("on") is True, "entity": saved["entity"] if isinstance(saved.get("entity"), str) else ""}
 
     def add_positions(self, vehicle, points):
-        """Save [(t, lat, lon)]. Checked against the switch in the same transaction, so nothing is written once it is off."""
+        """Save [(t, lat, lon, "car" or "phone")]. Checked against the switch in the same transaction, so nothing is written once
+        it is off."""
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT value FROM kv WHERE vehicle=? AND key=?", (vehicle, POSITION_KEY)).fetchone()
             if row is None or json.loads(row["value"]).get("on") is not True:
                 return 0
-            return db.executemany("INSERT OR IGNORE INTO positions(vehicle,t,lat,lon) VALUES(?,?,?,?)",
-                                  [(vehicle, t, lat, lon) for t, lat, lon in points]).rowcount
+            return db.executemany("INSERT OR IGNORE INTO positions(vehicle,t,lat,lon,source) VALUES(?,?,?,?,?)",
+                                  [(vehicle, t, lat, lon, source) for t, lat, lon, source in points]).rowcount
 
     def line(self, vehicle, start, end, db=None):
         """[[t, lat, lon]] of a period, oldest first."""
@@ -695,13 +713,21 @@ class TripStorage:
                     conn.execute("SELECT t,lat,lon FROM positions WHERE vehicle=? AND t>=? AND t<=? ORDER BY t", (vehicle, start, end))]
 
     def lines_in(self, vehicle, spans, db=None):
-        """The ids of the {id: (start, end)} spans that hold a line, so at least two points."""
+        """{id: source} of the {id: (start, end)} spans that hold a line, so at least two points. The source is "car", "phone" or
+        "both"; None for a line with points from before it was saved, because their source is not known."""
         with self._use(db) as conn:
             known = conn.execute("SELECT MIN(t) AS first,MAX(t) AS last FROM positions WHERE vehicle=?", (vehicle,)).fetchone()
             if known["first"] is None:
-                return set()
-            return {ident for ident, (start, end) in spans.items() if end >= known["first"] and start <= known["last"] and len(conn.execute(
-                "SELECT 1 FROM positions WHERE vehicle=? AND t>=? AND t<=? LIMIT 2", (vehicle, start, end)).fetchall()) == 2}
+                return {}
+            out = {}
+            for ident, (start, end) in spans.items():
+                if end < known["first"] or start > known["last"]:
+                    continue
+                row = conn.execute("SELECT COUNT(*) AS points,COUNT(source) AS told,MIN(source) AS low,MAX(source) AS high FROM positions "
+                                   "WHERE vehicle=? AND t>=? AND t<=?", (vehicle, start, end)).fetchone()
+                if row["points"] > 1:
+                    out[ident] = None if row["told"] < row["points"] else row["low"] if row["low"] == row["high"] else "both"
+            return out
 
     def has_positions(self, vehicle):
         with self.connect() as db:
@@ -821,12 +847,13 @@ class Trips:
         return trip["start"] - SETTLE, (time.time() if trip["end"] is None else trip["end"]) + SETTLE
 
     async def with_lines(self, rows, user):
-        """The same trips, each told whether a line is saved for it. A user who may not see the car's place is told no."""
-        found = set()
+        """The same trips, each told whether a line is saved for it and whose positions it holds (lines_in()). A user who may not
+        see the car's place is told no."""
+        found = {}
         if rows and self.positions.readable(user):
             spans = {trip["id"]: self._span(trip) for trip in rows}
             found = await self.runtime.hub.read_db(lambda snap: snap.lines_in(self.runtime.vehicle, spans))
-        return [{**trip, "has_line": trip["id"] in found} for trip in rows]
+        return [{**trip, "has_line": trip["id"] in found, "line_from": found.get(trip["id"])} for trip in rows]
 
     async def line(self, trip, user):
         """[[t, latitude, longitude]] of one trip, oldest first, or None without a saved line or without access to it."""

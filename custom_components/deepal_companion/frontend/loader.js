@@ -1,6 +1,6 @@
 /* One bundled resource; retries the short period before HA exposes custom integrations. */
 (() => {
-  const path = "/deepal_companion/frontend/companion-card.js?v=2.1.5&rev=20261226-15";
+  const path = "/deepal_companion/frontend/companion-card.js?v=2.2.0&rev=20261229-23";
   if (customElements.get("deepal-companion-card") || window.__deepalCompanionLoading) return;
   window.__deepalCompanionLoading = true;
   let attempts = 0;

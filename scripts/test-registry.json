@@ -79,6 +79,22 @@
       "groups": [
         "python_all"
       ],
+      "parts": {
+        "cmd": [
+          "{python}",
+          "scripts/run_python_tests.py"
+        ],
+        "flag": "--part",
+        "each": {
+          "runner": 170000,
+          "release": 170000,
+          "workflow": 170000,
+          "deploy": 100000,
+          "reuse": 60000,
+          "slow": 170000,
+          "rest": 100000
+        }
+      },
       "id": "py_unittest",
       "kind": "python_suite",
       "category": "python",
@@ -111,6 +127,13 @@
       "groups": [
         "python_backend"
       ],
+      "parts": {
+        "flag": "--part",
+        "each": {
+          "slow": 80000,
+          "rest": 60000
+        }
+      },
       "id": "py_backend",
       "kind": "python_suite",
       "category": "python",
@@ -650,6 +673,36 @@
       "order": 248
     },
     {
+      "name": "test_costumes.cjs",
+      "cmd": [
+        "{node}",
+        "tests/test_costumes.cjs"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": true,
+      "mandatory": true,
+      "ci": true,
+      "scope": "local",
+      "covered_by": null,
+      "npm_script": "test:costumes",
+      "evidence": "(?m)^ok\\s",
+      "contract": "evidence",
+      "count_regex": null,
+      "risk": "medium",
+      "artifacts": [],
+      "parallel_safe_future": false,
+      "timeout_s": 600,
+      "measured_ms": 35000,
+      "groups": [
+        "frontend_all"
+      ],
+      "id": "test_costumes",
+      "kind": "browser_standalone",
+      "category": "node",
+      "order": 250
+    },
+    {
       "name": "test_turn_drl.cjs",
       "cmd": [
         "{node}",
@@ -809,6 +862,21 @@
       "groups": [
         "frontend_all"
       ],
+      "parts": {
+        "env": "BROWSER_PART",
+        "evidence": "PASS: part {part} of the default run",
+        "each": {
+          "start": 36000,
+          "tiles": 70000,
+          "charging": 79000,
+          "notify": 71000,
+          "settings": 77000,
+          "panel": 100000,
+          "chargers": 40000,
+          "seats": 90000,
+          "miles": 120000
+        }
+      },
       "id": "browser_default",
       "kind": "browser_harness",
       "mode": null,
@@ -3108,6 +3176,40 @@
       "order": 11
     },
     {
+      "name": "Python test_phone_position.py",
+      "cmd": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_phone_position.py"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": false,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "py_unittest",
+      "npm_script": null,
+      "evidence": "(?m)^OK\\b",
+      "contract": "evidence",
+      "count_regex": "Ran (\\d+) tests?",
+      "risk": "medium",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 600,
+      "measured_ms": null,
+      "groups": [],
+      "id": "py:test_phone_position",
+      "kind": "python_module",
+      "category": "python",
+      "order": 11
+    },
+    {
       "name": "Python test_phone_text.py",
       "cmd": [
         "{python}",
@@ -4249,6 +4351,17 @@
       "groups": [
         "frontend_all"
       ],
+      "parts": {
+        "env": "CC_PART",
+        "each": {
+          "main": 100000,
+          "moving": 65000,
+          "device": 77000,
+          "ios": 103000,
+          "visual": 57000,
+          "pending": 177000
+        }
+      },
       "id": "browser_CONTROL_CENTER_ONLY",
       "kind": "browser_mode",
       "mode": "CONTROL_CENTER_ONLY",
@@ -5120,13 +5233,17 @@
     "xmas": {
       "sources": [
         "source/companion-xmas.js",
-        "source/styles/card-xmas.css"
+        "source/styles/card-xmas.css",
+        "source/companion-costumes.js",
+        "source/companion-tron.js",
+        "source/styles/card-costumes.css"
       ],
       "generated": [
         "custom_components/deepal_companion/frontend/companion-card.js"
       ],
       "tests": [
         "test_xmas_mode",
+        "test_costumes",
         "card_components"
       ],
       "integration": [
@@ -5139,7 +5256,7 @@
       "backend": [],
       "requires_build": true,
       "broaden_when": "any change outside the sources, a generated bundle not proven to come from these sources, an invalid map, or --full/--release",
-      "note": "CompanionXmas: the temporary holiday look of the 3/4 Car View (1 December - 7 January), its button on the image and its canvases; pictures in frontend/images/xmas."
+      "note": "Costumes of the 3/4 Car View: CompanionCostumes (the calendar of Automatic, the picture costumes), CompanionTron (WebGL2) and CompanionXmas (Christmas canvases); pictures in frontend/images/costumes and frontend/images/xmas."
     },
     "statistics": {
       "sources": [
@@ -5164,7 +5281,30 @@
       "backend": [],
       "requires_build": true,
       "broaden_when": "any change outside the sources, a generated bundle not proven to come from these sources, an invalid map, or --full/--release",
-      "note": "CompanionStats: sheet, requests, history fallback, chart, periods, cache. browser_STAT_ONLY = history fallback; test_range = range window and stats cache adapters; card_components = contract; test_language = T() strings it adds. source/styles/statistics.css holds the Statistics/Range sheet rules (.st*, .rg*), classes used only by companion-stats.js; the sheet frame (.sheet/.box) stays in the shared card-dialogs.css."
+      "note": "CompanionStats: sheet, requests, history fallback, chart, periods, cache. browser_STAT_ONLY = history fallback; test_range = range window and stats cache adapters; card_components = contract; test_language = T() strings it adds. source/styles/statistics.css holds the Statistics/Range sheet rules (.st*, .rg*), classes used by companion-stats.js and, for .pw*, companion-power.js; the sheet frame (.sheet/.box) stays in the shared card-dialogs.css."
+    },
+    "power-window": {
+      "sources": [
+        "source/companion-power.js"
+      ],
+      "generated": [
+        "custom_components/deepal_companion/frontend/companion-card.js"
+      ],
+      "tests": [
+        "test_range",
+        "card_components"
+      ],
+      "integration": [
+        "test_language"
+      ],
+      "shared": [
+        "source/card.js",
+        "scripts/build.cjs"
+      ],
+      "backend": [],
+      "requires_build": true,
+      "broaden_when": "any change outside the sources, a generated bundle not proven to come from these sources, an invalid map, or --full/--release",
+      "note": "CompanionPower: the Power window (state, since when, seven days) from the recorder history; test_range = periods, gaps, empty and failed history, tap and long press. Its rules (.pw*) are in source/styles/statistics.css, owned by the statistics component."
     },
     "charging-controls": {
       "sources": [
@@ -5373,7 +5513,9 @@
     },
     "climate": {
       "sources": [
-        "source/companion-climate.js"
+        "source/companion-airflow.js",
+        "source/companion-climate.js",
+        "source/companion-climate-glow.js"
       ],
       "generated": [
         "custom_components/deepal_companion/frontend/companion-card.js"
@@ -5529,6 +5671,7 @@
       "test_health_plan",
       "test_neon",
       "test_xmas_mode",
+      "test_costumes",
       "test_turn",
       "test_range",
       "test_nfpopup",
@@ -5594,11 +5737,31 @@
     "tests/test_release_engine.py",
     "tests/test_deploy_sync.py"
   ],
-  "parallel_checks": [
-    "py_unittest",
-    "py_backend",
-    "browser_CONTROL_CENTER_ONLY"
-  ],
+  "python_parts": {
+    "runner": [
+      "test_validation_runner"
+    ],
+    "release": [
+      "test_release_engine"
+    ],
+    "workflow": [
+      "test_task_workflow"
+    ],
+    "deploy": [
+      "test_deploy_sync"
+    ],
+    "reuse": [
+      "test_validation_reuse"
+    ],
+    "slow": [
+      "test_departure",
+      "test_lifecycle",
+      "test_sensor_lifecycle",
+      "test_sqlite_concurrency",
+      "test_summary_snapshot",
+      "test_trips_backend"
+    ]
+  },
   "python_tooling_tests": [
     "test_deploy_sync",
     "test_release_engine",

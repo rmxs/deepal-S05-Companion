@@ -438,6 +438,7 @@ class PlanLog:
         self.unsubs = []
         self.tracked = ()
         self._plans = None      # plan list as last seen, to spot plans that appear, change or disappear
+        self._hidden = False    # the car's list was missing at the last look (Deepal Alternative hides it after a command)
         self._watched = None    # the Deepal Alternative coordinator we listen to
         self._watch_unsub = None
         self._store = None
@@ -639,16 +640,17 @@ class PlanLog:
                 self._watch_unsub = coordinator.async_add_listener(self.watch)
         plans = read_plans(coordinator, car_id) if coordinator is not None else None
         if plans is None:
+            self._hidden = True
             return
+        back, self._hidden = self._hidden, False  # an open page still says that it waits for the car
         before, self._plans = self._plans, plans
-        if before is None:  # first look is only the starting point
-            return
-        events = plan_changes(before, plans)
+        events = plan_changes(before, plans) if before is not None else []  # first look is only the starting point
         for event, plan in events:
             self.rows.append({"time": time.time(), "source": "deepal", "event": event, "plan_id": plan["id"],
                               "start": plan["start"], "end": plan["end"], "active": plan["active"]})
         if events:
             self._save_soon()
+        if events or back:
             self._notify()
 
     @callback

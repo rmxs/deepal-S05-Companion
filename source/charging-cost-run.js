@@ -1,9 +1,9 @@
       if(todayView&&hass.companionRequest&&st[id.batt]){
         const F=K.haFmt(hass),lang=hass.locale?.language||hass.language||"en",fuelOn=card._hasFuel?card._hasFuel():cfg.powertrain!=="ev",hasFuel=fuelOn&&!!st[id.fuel];
-        const old=costs.today,goal=window.__DEEPAL_COMPANION_UI?.chargeTarget?.(st[id.batt]?.state,true,st[id.left]?.state,cfg.charge_target);
+        const old=costs.today,goal=window.__DEEPAL_COMPANION_UI?.chargeTarget?.(st[id.batt]?.state,true,st[id.left]?.state,cfg.charge_target),end=window.__DEEPAL_COMPANION_UI?.chargeEnd?.(st[id.batt]?.state,true,st[id.left]?.state,cfg.charge_target,real);
         /* the values of the last reading stay while the next one loads; the first time each block waits on its own */
         const x=costs.today={...(old||{}),fmt:F,U:unitsOf(hass,st[id.odo]),lang,now:real,hasFuel,admin:hass.user?.is_admin!==false,symbol:costs.unit(),money:v=>costs.money(v),rate:v=>costs.rate(v),profiles:costs.data.profiles,
-          st:shownStates(hass,st,id),left:window.__DEEPAL_COMPANION_UI?.leftHm?.(st[id.left]?.state)??st[id.left]?.state,target:goal&&goal.goal<100?{pct:goal.goal,text:goal.reached?T("Target {0}% reached",goal.goal):T("Target {0}%",goal.goal)+(goal.eta?" ≈ "+F.hm(goal.eta.getTime()):"")}:null};
+          st:shownStates(hass,st,id),left:window.__DEEPAL_COMPANION_UI?.leftHm?.(st[id.left]?.state)??st[id.left]?.state,target:goal&&goal.goal<100?{pct:goal.goal,text:goal.reached?T("Target {0}% reached",goal.goal):T("Target {0}%",goal.goal)}:null,end:end?.pct<100?{pct:end.pct,minutes:end.minutes,at:end.eta.getTime()}:null};
         const mine=()=>my===reqId&&!stop&&d.isConnected&&todayView,paint=()=>{if(mine()){costs.today=x;paintToday(body(),x);}};
         paint();
         const iso=t=>new Date(t).toISOString(),month=monthOf(real),since=energyDayStart(1-TODAY_PRICE_DAYS,zone(),real),t28=energyDayStart(-TODAY_USUAL_DAYS,zone(),real);

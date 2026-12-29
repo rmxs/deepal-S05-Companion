@@ -1,4 +1,5 @@
 let curveSequence=0;
+const tr=(key,...args)=>window.__DEEPAL_COMPANION_UI?.t?.(key,...args)??key;
 /* Lazy current-versus-time chart. Dots always represent changed sensor readings. */
 const numeric=value=>value!==null&&value!==undefined&&String(value).trim()!==''&&Number.isFinite(Number(value))&&Number(value)>=0?Number(value):null;
 export function batteryAt(readings,time){let value=null;for(const row of readings){if(row.t>time)break;if(row.battery!==null&&row.battery>=0&&row.battery<=100)value=row.battery;}return value;}
@@ -264,7 +265,7 @@ export function mountCurve(card,history=null,container=null){
       if(card._previewSourceHass&&card._previewMode!=='live'){
         points=[{t:Date.now(),a:Math.max(card._n('sensor.ac_charge_current')||0,card._n('sensor.dc_charge_current')||0),battery:card._n('sensor.battery_level'),segment:0,mode:card._n('sensor.dc_charge_current')>.5?'DC':'AC'}];batteryReadings=points;tail=null;draw();return;
       }
-      if(!points.length)message('Loading charging readings…');
+      if(!points.length)message(tr('Loading charging readings…'));
       const readHass=card._previewSourceHass?window.__DEEPAL_COMPANION_UI.context(card._previewSourceHass,card._companion,card._c)._hass:card._hass;
       let start=Date.now()-24*3600000,activeMode=reportedMode,activeStart=null;
       try{const summary=await readHass.companionRequest('summary');const live=summary.active||summary.held;if(live?.s){activeStart=live.s;if(!activeMode&&typeof live.dc==='boolean')activeMode=live.dc?'DC':'AC';}}catch(_){}
@@ -281,7 +282,7 @@ export function mountCurve(card,history=null,container=null){
       const latest=useDC?states[dc]:states[ac],reported=Date.parse(latest?.last_changed||latest?.last_updated),t=Number.isFinite(reported)?reported:Date.now(),a=activeMode?(card._n(useDC?'sensor.dc_charge_current':'sensor.ac_charge_current')??(useDC?0:card._n('sensor.charge_current'))??0):Math.max(card._n('sensor.ac_charge_current')||0,falseDC?0:card._n('sensor.dc_charge_current')||0);
       if(!loaded.length||loaded.at(-1).a!==a){if(loaded.at(-1)?.t===t)loaded.pop();loaded.push({t,a,battery:card._n('sensor.battery_level'),segment:loaded.at(-1)?.segment||0,mode:useDC?'DC':'AC'});}
       points=chargingWindow(loaded);liveKey=liveNow;setTail();draw();
-    }catch(_){if(!dead){signature='';if(!points.length){message('Charging readings could not be loaded.');const again=document.createElement('button');again.className='curve-retry';again.textContent='Try again';again.onclick=()=>update();plot.append(again);}}}
+    }catch(_){if(!dead){signature='';if(!points.length){message(tr('Charging readings could not be loaded.'));const again=document.createElement('button');again.className='curve-retry';again.textContent=tr('Try again');again.onclick=()=>update();plot.append(again);}}}
     finally{busy=false;if(again&&!dead){again=false;update();}}
   }
   return {update,destroy(){dead=true;clearInterval(timer);zoomControls?.destroy();clearChart();host.remove();}};
@@ -295,7 +296,7 @@ export function mountArchivedCurve(container,hass,data,config){const chart=mount
 export function openCurveDialog(root,hass,load,config={},tools=null){
   const dialog=document.createElement('dialog');let chart,dead=false,selecting=false,range=null;
   window.__DEEPAL_COMPANION_UI.applyPalette(dialog,config);
-  dialog.style.colorScheme=hass?.themes?.darkMode===false?'light':'dark';dialog.className='session-price-dialog archived-curve-dialog';dialog.setAttribute('aria-label','Archived charging curve');
+  dialog.style.colorScheme=hass?.themes?.darkMode===false?'light':'dark';dialog.className='session-price-dialog archived-curve-dialog';dialog.setAttribute('aria-label',tr('Archived charging curve'));
   dialog.innerHTML=`<style>
     .archived-curve-dialog{box-sizing:border-box;width:min(640px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:85dvh;margin:auto;padding:16px;border:1px solid var(--ds-line,var(--divider-color));border-radius:20px;color:var(--ds-fg,var(--primary-text-color));background:var(--ds-card,var(--card-background-color,#222));overflow:auto;font-family:inherit}
     .archived-curve-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0;margin:0 0 12px;position:static;min-height:44px}
@@ -315,17 +316,16 @@ export function openCurveDialog(root,hass,load,config={},tools=null){
     .curve-confirm button.primary{background:rgb(var(--ds-bad,248,113,113));border-color:transparent;color:#fff;font-weight:600}
     .archived-curve-content.is-selecting .curve-chart{cursor:col-resize}
     .curve-select-rect{fill:rgba(var(--ds-bad,248,113,113),.18);stroke:rgb(var(--ds-bad,248,113,113));stroke-width:1;pointer-events:none}
-  </style><header><h2>Charging curve</h2><button type="button" aria-label="Close charging curve"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header><div class="archived-curve-content"></div><p class="note">Saved charging readings · independent of Recorder retention.</p>`;
+  </style><header><h2>${tr('Charging curve')}</h2><button type="button" aria-label="${tr('Close charging curve')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header><div class="archived-curve-content"></div><p class="note">${tr('Saved charging readings · independent of Recorder retention.')}</p>`;
   const content=dialog.querySelector('.archived-curve-content');content.innerHTML=window.__DEEPAL_COMPANION_UI.loaderHtml('bolt');
   const format=window.__DEEPAL_COMPANION_UI.format(hass);
   if(tools){
     const bar=document.createElement('div');bar.className='curve-tools';
-    bar.innerHTML='<div class="seg" role="group" aria-label="Charge type"><button type="button" data-k="mode" data-mode="AC">AC</button><button type="button" data-k="mode" data-mode="DC">DC</button></div><button type="button" data-tool="select" aria-pressed="false">Remove readings</button><button type="button" class="danger" data-tool="delete">Delete charge</button>';
+    bar.innerHTML='<div class="seg" role="group" aria-label="'+tr('Charge type')+'"><button type="button" data-k="mode" data-mode="AC">AC</button><button type="button" data-k="mode" data-mode="DC">DC</button></div><button type="button" data-tool="select" aria-pressed="false">'+tr('Remove readings')+'</button><button type="button" class="danger" data-tool="delete">'+tr('Delete charge')+'</button>';
     const confirm=document.createElement('div');confirm.className='curve-confirm';confirm.hidden=true;confirm.setAttribute('role','status');
     dialog.querySelector('.note').before(bar,confirm);
-    /* the AC / DC group is the Settings .seg: the chosen button is 'on'; the sliding pill is snapshotted before and applied after the repaint */
-    const paintMode=()=>{const snap=window.__DEEPAL_COMPANION_UI?.pillSnap?.(bar);for(const b of bar.querySelectorAll('[data-mode]')){const on=b.dataset.mode===tools.mode;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));}window.__DEEPAL_COMPANION_UI?.pillApply?.(bar,snap);};paintMode();
-    const tr=(key,...args)=>window.__DEEPAL_COMPANION_UI?.t?.(key,...args)??key;
+    /* the AC / DC group is the Settings .seg: the chosen button is 'on'; UI.slide moves the highlight */
+    const paintMode=()=>{for(const b of bar.querySelectorAll('[data-mode]')){const on=b.dataset.mode===tools.mode;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));}};paintMode();
     const ask=(text,label,run)=>{confirm.hidden=false;confirm.innerHTML='<span></span><button type="button" data-no></button><button type="button" class="primary" data-yes></button>';confirm.firstElementChild.textContent=text;confirm.querySelector('[data-no]').textContent=tr('Cancel');confirm.querySelector('[data-yes]').textContent=label;
       confirm.querySelector('[data-no]').onclick=()=>{confirm.hidden=true;clearRange();};
       confirm.querySelector('[data-yes]').onclick=async()=>{for(const b of confirm.querySelectorAll('button'))b.disabled=true;try{await run();}catch(error){confirm.hidden=false;confirm.innerHTML='<span></span>';confirm.firstElementChild.textContent=error.message||tr('The change could not be saved.');}};};
@@ -343,7 +343,7 @@ export function openCurveDialog(root,hass,load,config={},tools=null){
     content.addEventListener('pointermove',event=>{if(!drag)return;event.stopPropagation();const {svg}=drag,t0=timeAt(svg,drag.x0),t1=timeAt(svg,event.clientX);range={start:Math.min(t0,t1),end:Math.max(t0,t1)};
       const W=560,L=36,R=12,s=Number(svg.dataset.start),e=Number(svg.dataset.liveEnd||svg.dataset.end),x=t=>L+(t-s)/(e-s)*(W-L-R);let rect=svg.querySelector('.curve-select-rect');if(!rect){rect=document.createElementNS('http://www.w3.org/2000/svg','rect');rect.setAttribute('class','curve-select-rect');rect.setAttribute('y','0');rect.setAttribute('height','100%');svg.append(rect);}rect.setAttribute('x',String(x(range.start)));rect.setAttribute('width',String(Math.max(1,x(range.end)-x(range.start))));},true);
     const finish=event=>{if(!drag)return;event.stopPropagation();drag=null;if(!range||range.end-range.start<1000){clearRange();return;}
-      ask(`Remove the charging current readings between ${format.hm(range.start,true)} and ${format.hm(range.end,true)}? Battery readings are kept. This cannot be undone.`,'Remove readings',async()=>{const chosen=range;await tools.request('curve_exclude',{start:Math.floor(chosen.start),end:Math.ceil(chosen.end)});confirm.hidden=true;clearRange();tools.onChanged?.('readings');await reload();});};
+      ask(tr('Remove the charging current readings between {0} and {1}? Battery readings are kept. This cannot be undone.',format.hm(range.start,true),format.hm(range.end,true)),tr('Remove readings'),async()=>{const chosen=range;await tools.request('curve_exclude',{start:Math.floor(chosen.start),end:Math.ceil(chosen.end)});confirm.hidden=true;clearRange();tools.onChanged?.('readings');await reload();});};
     content.addEventListener('pointerup',finish,true);content.addEventListener('pointercancel',finish,true);
   }
   const remove=dialog.remove.bind(dialog);dialog.remove=()=>{if(dead)return;dead=true;chart?.destroy();remove();};
@@ -353,6 +353,6 @@ export function openCurveDialog(root,hass,load,config={},tools=null){
      card's text colours. Where the root has no ha-card (the panel's own document), the root itself is used. A top-layer
      dialog is not clipped or moved by its parent. */
   (root.nodeType===9?root.body:(root.querySelector?.('ha-card')||root)).append(dialog);leave=window.__DEEPAL_COMPANION_UI.modal(dialog,close);
-  Promise.resolve().then(load).then(data=>{if(dead)return;content.replaceChildren();chart=mountArchivedCurve(content,hass,data,config);}).catch(error=>{if(!dead)content.textContent=/Unknown.*operation/i.test(error.message||'')?'Restart Home Assistant to load archived charging curves, then refresh.':error.message||'Charging curve could not be loaded.';});
+  Promise.resolve().then(load).then(data=>{if(dead)return;content.replaceChildren();chart=mountArchivedCurve(content,hass,data,config);}).catch(error=>{if(!dead)content.textContent=/Unknown.*operation/i.test(error.message||'')?tr('Restart Home Assistant to load archived charging curves, then refresh.'):error.message||tr('Charging curve could not be loaded.');});
   return dialog;
 }

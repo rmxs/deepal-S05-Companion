@@ -1,4 +1,4 @@
-/* Vehicle location: the Ambient Map (Embedded), the Location Strip (Expandable), the Hero Map view and the card's
+/* Vehicle location: the Location Strip (Expandable), the Hero Map view and the card's
  * framing of the shared window (source/companion-location.js). The window carries its own rules with its markup, so
  * the same window renders in the card and in the Control Center from one source; only the card's own surface is here.
  * No colours of its own: every tone is a design token or a Home Assistant theme colour, so light and dark follow. */
@@ -14,21 +14,6 @@
 .loc-tx b { font-size:16px; font-weight:700; line-height:1.2; overflow-wrap:anywhere; }
 .loc-tx small { font-size:11.5px; color:var(--ds-fg2); overflow-wrap:anywhere; }
 .loc-tx small:empty { display:none; }
-
-/* ── Embedded: the Ambient Map ──
- * The native map is the surface; a soft gradient in the card's own colour makes the text readable on light and on dark
- * tiles. It stays at the top and the bottom edges, so most of the preview is undimmed. There is no border, no shadow
- * and no nested card, so the map blends into the vehicle card. */
-.locamb { position:relative; height:140px; overflow:hidden; border-radius:var(--ds-tr); background:var(--ds-soft); isolation:isolate; }
-.locamb > .loc-map { position:absolute; inset:0; height:auto; border-radius:0; }
-.locamb-g { position:absolute; inset:0; pointer-events:none;
-  background:linear-gradient(to bottom, color-mix(in srgb, var(--card-background-color) 46%, transparent) 0%, transparent 22%),
-    linear-gradient(to top, color-mix(in srgb, var(--card-background-color) 92%, transparent) 0%, color-mix(in srgb, var(--card-background-color) 60%, transparent) 24%, transparent 48%); }
-.locamb-b { position:absolute; left:0; right:0; bottom:0; z-index:2; display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; padding:0 12px 12px; border:0; background:none; color:var(--primary-text-color); font:inherit; text-align:start; cursor:pointer; }
-.locamb-b:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:-2px; }
-.locamb-k { flex-basis:100%; font-size:10.5px; font-weight:800; color:var(--ds-fg2); }
-.locamb-c { flex-basis:100%; margin:0; font-size:11px; color:var(--ds-fg2); }
-.locamb-c:empty, .locamb-c[hidden] { display:none; }
 
 /* ── Expandable: the Location Strip ──
  * A compact row on the card's own surface, about 68 px high. The map is created only when the row opens. */
@@ -102,7 +87,6 @@
 @media (prefers-reduced-motion: reduce) { .hmap { transition:none; } .loc-chev { transition:none; } }
 @media (max-width: 380px) {
   .meta .rfs { width:28px; height:28px; }
-  .locamb { height:124px; }
   .loc-map { height:170px; }
   .hmap-info b { font-size:19px; }
 }

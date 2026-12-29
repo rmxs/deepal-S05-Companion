@@ -77,7 +77,7 @@ export async function mountCharger(panel,stage,options={}){
   }
   /* a choice bar or a pair of choice cards: the buttons stay the same elements, so the one that was pressed keeps the focus */
   function choices(el,options,value,disabled,radio){
-    const now=[...el.children];
+    const now=[...el.querySelectorAll(':scope>'+(radio?'*':'button'))]; /* without the sliding highlight */
     options.forEach(([v,label,sub],i)=>{
       const b=now[i]||el.appendChild(document.createElement('button')),on=String(v)===String(value);b.type='button';b.dataset.v=String(v);
       if(radio){b.className='dk-opt';b.setAttribute('role','radio');b.setAttribute('aria-checked',String(on));const html='<i aria-hidden="true"></i><span>'+esc(label)+(sub?'<small>'+esc(sub)+'</small>':'')+'</span>';if(b.dataset.text!==html){b.innerHTML=html;b.dataset.text=html;}}
@@ -147,7 +147,7 @@ export async function mountCharger(panel,stage,options={}){
     /* one goal for the whole block (status and hint): the panel's charge_target once it is set, else the backend's target */
     const cfg=data.config,goal=Math.max(0,Math.min(100,Number(panel.config?.charge_target??data.target)||0)),phase=PHASES[data.phase==='no_target'&&goal>=100?'target_full':data.phase]||PHASES.off,chip=q('.cl-chip');
     chip.textContent=T(phase[0],goal);chip.dataset.dk=phase[1];chip.toggleAttribute('data-tone',phase[1]==='warn'||phase[1]==='bad');
-    q('label[for=cl-device]').textContent=T('Charger');q('label[for=cl-control]').textContent=T('Stop control');
+    q('label[for=cl-device]').textContent=T('Charger device');q('label[for=cl-control]').textContent=T('Stop control');
     q('label[for=cl-power]').textContent=T('Power sensor (optional)');q('label[for=cl-energy]').textContent=T('Energy sensor (optional)');
     const locked=!admin||saving;
     const devSel=q('#cl-device');fill(devSel,(data.devices||[]).map(d=>[d.id,d.name]),cfg.device_id,T('Choose your charger'));devSel.disabled=locked;

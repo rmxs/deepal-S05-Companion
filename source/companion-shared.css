@@ -1,32 +1,27 @@
 /* Deepal Companion shared interface.
-   One definition of press feedback, switches, selected states, blocks, inner items and buttons.
+   One definition of switches, the sliding choice, selected states, blocks, inner items and buttons.
    scripts/build-tokens.cjs copies this file into every style root (card, card settings, panel, notifications page).
    Edit only here, then run npm run build. Sizes and colours come from the --cp-* tokens. */
 
 /* The line icon (svg.i, ui/icons.js): no fill, a currentColor stroke. Every style root needs it: an icon drawn where this rule was missing (the Fuel history inside the Control Center) was a black fill on a dark surface. Zero specificity, so every size and colour rule of a page still wins. */
 :where(svg.i){width:var(--is,20px);height:var(--is,20px);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
 
-/* Press: everything pressable (buttons, rows, tiles, and the card's tappable values and hotspots) shrinks the moment it is pressed and springs back on release.
-   It uses the scale property, so an element's own transform (centring, rotation) is kept. */
-:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot){-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:scale .32s var(--cp-spring),background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease,opacity .18s ease,transform .2s ease,filter .18s ease}
-:where(summary,.cp-row){--cp-press:.985}
-:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):not(:disabled,[aria-disabled=true]):active{scale:var(--cp-press);transition:scale 70ms ease-out,background-color .18s ease,border-color .18s ease,color .18s ease}
+/* Buttons, rows, tiles and the card's tappable values: colours fade, nothing moves or shrinks when it is pressed (owner decision 2026-12-27). */
+:where(button,[role=button],summary,label.ptile,[data-ent],.t2[data-open],.spot){-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease,opacity .18s ease,transform .2s ease,filter .18s ease}
 
-/* Switch: the same track and knob everywhere. The knob springs across and stretches while pressed. */
-.sw,.pcsw>i,.preview-click-toggle input,.design-root label>input.peer+div{--k:var(--cp-sw-k);position:relative!important;display:block!important;box-sizing:border-box!important;flex:none!important;width:var(--cp-sw-w)!important;min-width:var(--cp-sw-w)!important;height:var(--cp-sw-h)!important;min-height:var(--cp-sw-h)!important;margin:0!important;padding:0!important;border:0!important;border-radius:999px!important;background:var(--cp-track)!important;box-shadow:inset 0 0 0 1px var(--cp-off-line)!important;transition:background-color .22s ease,box-shadow .22s ease!important}
+/* Switch: the same track and knob everywhere. The knob springs across. .ccsw is the Control Center's 44 px touch area around it. */
+.sw,.dk-sw,.pcsw>i,.preview-click-toggle input,.design-root label>input.peer+div{position:relative!important;display:block!important;box-sizing:border-box!important;flex:none!important;width:var(--cp-sw-w)!important;min-width:var(--cp-sw-w)!important;height:var(--cp-sw-h)!important;min-height:var(--cp-sw-h)!important;margin:0!important;padding:0!important;border:0!important;border-radius:999px!important;background:var(--cp-track)!important;box-shadow:inset 0 0 0 1px var(--cp-off-line)!important;transition:background-color .22s ease,box-shadow .22s ease!important}
 .pcsw{position:relative;display:block;flex:none;width:var(--cp-sw-w);height:var(--cp-sw-h);cursor:pointer}
 .pcsw>i{position:absolute!important;inset:0!important;pointer-events:none}
 .pcsw input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}
 .preview-click-toggle input{-webkit-appearance:none;appearance:none;cursor:pointer}
-.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{content:""!important;display:block!important;position:absolute!important;top:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;left:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;right:auto!important;width:var(--k)!important;height:var(--cp-sw-k)!important;margin:0!important;border:0!important;border-radius:999px!important;background:var(--cp-sw-knob,var(--primary-text-color,#fff))!important;box-shadow:0 1px 3px rgba(0,0,0,.35)!important;transform:translateX(0)!important;transition:transform .38s cubic-bezier(.3,1.3,.5,1),width .16s ease!important}
-.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked{background:var(--cp-sw-on,var(--cp-accent))!important;box-shadow:inset 0 0 0 1px var(--cp-sw-edge,var(--cp-on-edge,transparent))!important}
-:is(.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked)::after{transform:translateX(calc(var(--cp-sw-w) - var(--k) - var(--cp-sw-h) + var(--cp-sw-k)))!important;background:var(--cp-sw-knob-on,var(--cp-ink))!important}
-:is(button,label):active>.sw,:is(button,label):active .sw,.pcsw:active>i,.preview-click-toggle:active input,.design-root label:active>input.peer+div{--k:calc(var(--cp-sw-k) + 5px)}
-.pcsw input:disabled+i,.preview-click-toggle input:disabled,.design-root label>input.peer:disabled+div,[disabled]>.sw{opacity:.45}
-.pcsw input:focus-visible+i,.preview-click-toggle input:focus-visible,.design-root label>input.peer:focus-visible+div,:focus-visible>.sw{outline:2px solid var(--cp-accent)!important;outline-offset:2px}
+.sw::after,.dk-sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{content:""!important;display:block!important;position:absolute!important;top:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;left:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;right:auto!important;width:var(--cp-sw-k)!important;height:var(--cp-sw-k)!important;margin:0!important;border:0!important;border-radius:999px!important;background:var(--cp-sw-knob,var(--primary-text-color,#fff))!important;box-shadow:0 1px 3px rgba(0,0,0,.35)!important;transform:translateX(0)!important;transition:transform .38s cubic-bezier(.3,1.3,.5,1)!important}
+.on>.sw,.sw.on,.dk-tg>input:checked~.dk-sw,.dk-row[aria-checked=true]>.dk-sw,.ccsw input:checked+.sw,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked{background:var(--cp-sw-on,var(--cp-accent))!important;box-shadow:inset 0 0 0 1px var(--cp-sw-edge,var(--cp-on-edge,transparent))!important}
+:is(.on>.sw,.sw.on,.dk-tg>input:checked~.dk-sw,.dk-row[aria-checked=true]>.dk-sw,.ccsw input:checked+.sw,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked)::after{transform:translateX(calc(var(--cp-sw-w) - var(--cp-sw-h)))!important;background:var(--cp-sw-knob-on,var(--cp-ink))!important}
+.ccsw input:disabled+.sw,.dk-tg>input:disabled~.dk-sw,.pcsw input:disabled+i,.preview-click-toggle input:disabled,.design-root label>input.peer:disabled+div,[disabled]>.sw{opacity:.45}
+.ccsw input:focus-visible+.sw,.dk-tg>input:focus-visible~.dk-sw,.pcsw input:focus-visible+i,.preview-click-toggle input:focus-visible,.design-root label>input.peer:focus-visible+div,:focus-visible>.sw{outline:2px solid var(--cp-accent)!important;outline-offset:2px}
 /* A real checkbox used as a switch (class sw on the input): the same track and knob; its checked state is in the ON rules above. */
 input.sw{-webkit-appearance:none;appearance:none;cursor:pointer}
-input.sw:active{--k:calc(var(--cp-sw-k) + 5px)}
 input.sw:disabled{opacity:.45;cursor:default}
 input.sw:focus-visible{outline:2px solid var(--cp-accent)!important;outline-offset:2px}
 
@@ -35,14 +30,17 @@ input.sw:focus-visible{outline:2px solid var(--cp-accent)!important;outline-offs
 .seg button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 6px;border-radius:11px;border:0;background:transparent;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--ds-fg2);white-space:nowrap}
 .seg button .i{--is:16px}
 .seg.wide{width:100%;box-sizing:border-box}.seg.wide button{flex:1}
-/* Segmented controls and chips: the chosen option is filled with the theme colour. */
-.seg:not(.hp)>button.on,.seg.hp>.vpill,.pc .pill[aria-pressed=true],.design-root button.live-chip[aria-pressed=true]{background:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}
-.seg.hp>button.on,.seg.hp>button.on .i{color:var(--cp-ink)}
-/* Sliding pill: the chosen option glides under the buttons. UI.pill (card.js, also __DEEPAL_COMPANION_UI.pill) sets the .vpill's width and position; the buttons sit above it. */
-.hp{position:relative}.hp>button{position:relative;z-index:1}.seg.hp>button.on,.tabs.hp>button.on{background:none}.seg.hp>button.bg-emerald-400{background:transparent!important}
-.hp>.vpill{position:absolute;left:0;top:3px;bottom:3px;border-radius:11px;pointer-events:none;transition:transform .32s cubic-bezier(.3,.8,.3,1),width .32s cubic-bezier(.3,.8,.3,1)}
-.tabs.hp>.vpill{top:0;bottom:0;border-radius:999px;border:1px solid transparent;box-sizing:border-box}
-.tabs.hp>button.on{border-color:transparent}
+/* Choice bars: one sliding highlight for every bar. UI.slide (ui/ui-tools.js) watches a page, finds each bar (UI.BARS: keep the lists here
+   and there the same) and lays the .vpill under the chosen button; the bar then has the class hp. .seg and .studio-switch are filled with
+   the theme colour, the others tinted. Before that, or with several chosen buttons, the button itself carries the colour. */
+:is(.seg,.studio-switch)>button:is(.on,[aria-pressed=true],[aria-selected=true]),.pc .pill[aria-pressed=true],.design-root button.live-chip[aria-pressed=true]{background:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}
+:is(.seg,.studio-switch)>button:is(.on,[aria-pressed=true],[aria-selected=true]) .i{color:var(--cp-ink)}
+:is(.tabs,.dk-seg,.health-seg,.cc-tabs,.en-cost-tabs)>button:is(.on,[aria-pressed=true],[aria-selected=true]),.icons button.on,.tile.on{background:var(--cp-on-bg)!important;border-color:var(--cp-on-line)!important;color:var(--cp-accent-text,var(--cp-accent))}
+:where(.hp){position:relative}.hp>button{position:relative;z-index:1;transition:color .18s ease}
+.hp>button:is(.on,[aria-pressed=true],[aria-selected=true]){background:none!important;border-color:transparent!important;box-shadow:none!important}.seg.hp>button.bg-emerald-400{background:transparent!important}
+.hp>.vpill{position:absolute;left:0;top:0;box-sizing:border-box;pointer-events:none;background:var(--cp-on-bg);box-shadow:inset 0 0 0 1px var(--cp-on-line);transition:transform .32s cubic-bezier(.3,.8,.3,1),width .32s cubic-bezier(.3,.8,.3,1),height .32s cubic-bezier(.3,.8,.3,1)}
+:is(.seg,.studio-switch)>.vpill{background:var(--cp-accent);box-shadow:none}
+.hp:has(>button:is(.on,[aria-pressed=true],[aria-selected=true]):disabled)>.vpill{opacity:.5}
 @media (prefers-reduced-motion:reduce){.hp>.vpill{transition:none}}
 
 /* Main actions and picked options in the supplied page designs follow the theme colour, not the fixed status green. */
@@ -50,22 +48,18 @@ input.sw:focus-visible{outline:2px solid var(--cp-accent)!important;outline-offs
 .design-root #master-power-icon.bg-emerald-400{background-color:var(--cp-accent)!important;color:var(--cp-ink)!important}
 .design-root button.bg-emerald-400 :is(span,i,svg,ha-icon),.supplied-costs button.bg-emerald-400 :is(span,i,svg,ha-icon){color:inherit!important}
 
-/* Tabs, picked tiles and picked icons: a light tint of the theme colour. */
-.tabs:not(.hp)>button.on,.tabs.hp>.vpill,.icons button.on,.tile.on{background:var(--cp-on-bg)!important;border-color:var(--cp-on-line)!important;color:var(--cp-accent-text,var(--cp-accent))}
-
-/* Picked-tile tick: the circle fills with the theme colour with a small pop and the tick draws itself. */
-.tile .tk,.pc .ptk{flex:none;position:relative;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--cp-off-line);box-sizing:border-box;transition:background-color .2s ease,border-color .2s ease,transform .38s cubic-bezier(.2,.9,.3,1.5)}
+/* Picked-tile tick: the circle fills with the theme colour and the tick draws itself. */
+.tile .tk,.pc .ptk{flex:none;position:relative;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--cp-off-line);box-sizing:border-box;transition:background-color .2s ease,border-color .2s ease}
 .tile .tk::after,.pc .ptk::after{content:"";position:absolute;left:5.5px;top:2.5px;width:4px;height:8px;border:solid var(--cp-ink);border-width:0 2px 2px 0;transform:rotate(45deg);clip-path:inset(0 100% 100% 0);transition:clip-path .28s ease-out}
-.tile.on .tk,.pc .ptile:has(input:checked) .ptk{background:var(--cp-accent);border-color:transparent;transform:scale(1.08)}
+.tile.on .tk,.pc .ptile:has(input:checked) .ptk{background:var(--cp-accent);border-color:transparent}
 .tile.on .tk::after,.pc .ptile:has(input:checked) .ptk::after{clip-path:inset(0);transition-delay:.06s}
-.tile:active .tk,.pc .ptile:active .ptk{transform:scale(.88)}
 
 /* Blocks: every page section has the same corners, padding, frame and background. */
 .cp-block{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-block-r);padding:var(--cp-block-p);background:var(--cp-block-bg)}
 /* Inner items: rows and cards inside a block. */
 .cp-item{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-item-r);padding:var(--cp-item-p);background:var(--cp-off-bg)}
 
- @media (prefers-reduced-motion:reduce){.tile .tk,.pc .ptk,.tile .tk::after,.pc .ptk::after{transition:none}:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):active{scale:none}.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{transition:none!important}}
+ @media (prefers-reduced-motion:reduce){.tile .tk,.pc .ptk,.tile .tk::after,.pc .ptk::after{transition:none}.sw::after,.dk-sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{transition:none!important}}
 /* Page head: the one heading for every panel page (icon, title, one-line subtitle). It sits directly on the page, with no card around it, and matches the Charging sessions heading. */
 .page-head{display:flex;align-items:center;gap:12px;min-width:0;margin:0 0 12px;padding:0 2px}
 .ph-icon{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;background:var(--cp-accent);color:var(--cp-ink);box-shadow:0 0 10px rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.15)}

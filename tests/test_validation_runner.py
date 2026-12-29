@@ -11,6 +11,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -40,6 +41,13 @@ def run_main(args, runner=None):
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = V.main(args, runner=runner) if runner else V.main(args)
     return code, out.getvalue(), err.getvalue()
+
+
+def authorized(args, **kwargs):
+    """The same command with the authorization code that its plan prints."""
+    _, out, _ = run_main([*args, "--plan"], **kwargs)
+    found = re.search(r"^AUTHORIZATION_CODE: (\S+)$", out, re.M)
+    return [*args, "--authorize", found.group(1)] if found else args
 
 
 def never_run(*_args, **_kwargs):
@@ -843,29 +851,161 @@ def dead_pid():
     return proc.pid
 
 
+class AuthorizationTests(unittest.TestCase):
+    """An expensive run starts only with the code of its own operation, tree and turn; nothing else is started or recorded."""
+
+    def setUp(self):
+        self.repo, self.out = pathlib.Path(tempfile.mkdtemp()), pathlib.Path(tempfile.mkdtemp())
+        for folder in (self.repo, self.out, V.lock_dir(self.repo)):
+            self.addCleanup(shutil.rmtree, folder, True)
+        scaffold(self.repo, fixture_registry([
+            {"id": "good", "kind": "node", "cmd": [PY, "good"]}, {"id": "bad", "kind": "node", "cmd": [PY, "bad"]},
+            {"id": "suite", "kind": "browser_harness", "cmd": [PY, "suite"]},
+            {"id": "slow", "kind": "node", "measured_ms": 200000, "cmd": [PY, "slow"]}]))
+        self.calls = []
+
+    def go(self, *args):
+        def runner(cmd, cwd, env, timeout, log):
+            self.calls.append(cmd[-1])
+            log.write_text("ok", encoding="utf-8")
+            return {"rc": 1 if cmd[-1] == "bad" else 0, "output": "ok", "error": None, "ms": 1}
+        return run_main(["--repo", str(self.repo), "--output-dir", str(self.out), *args], runner=runner)
+
+    def refused(self, *args):
+        before = list(self.calls)
+        code, _, err = self.go(*args)
+        self.assertEqual((code, self.calls), (2, before), err)
+        self.assertIn("AUTHORIZATION_REQUIRED", err)
+        return re.search(r"--authorize (\S+)", err).group(1)
+
+    def test_a_code_is_good_for_one_operation_one_tree_and_one_run(self):
+        self.assertEqual(self.go("--tests", "good")[0], 0, "a small targeted run stays free")
+        suite, slow = self.refused("--tests", "suite"), self.refused("--tests", "slow")
+        self.refused("--tests", "suite", "--authorize", slow)
+        self.refused("--full", "--authorize", suite)
+        (self.repo / "custom_components" / "deepal_companion" / "new.py").write_text("x = 1\n", encoding="utf-8")
+        self.refused("--tests", "suite", "--authorize", suite)  # the files changed since the code was printed
+        suite = self.refused("--tests", "suite")
+        self.assertEqual(self.go("--tests", "suite", "--authorize", suite)[0], 0)
+        self.assertEqual(self.calls, ["good", "suite"])
+        self.refused("--tests", "suite", "--no-reuse", "--authorize", suite)  # used
+
+    def test_every_broad_mode_needs_a_code_and_ci_uses_none_of_them(self):
+        small = [{"id": "x", "kind": "node", "scope": "local", "measured_ms": 1}]
+        for mode in ("affected", "integration", "backend", "frontend", "full", "release"):
+            self.assertIn("broad run", V.authorization_reason(mode, small, {}, {}, False))
+        self.assertIn("--escalate", V.authorization_reason("focused", small, {}, {}, True))
+        self.assertIsNone(V.authorization_reason("focused", small, {}, {}, False))
+        workflow = (ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"validate\.py (.*)", workflow), ["--check-registry"], "CI starts its suites directly")
+
+    def test_status_shows_what_is_owed_and_an_interrupted_run(self):
+        self.go("--tests", "good", "bad")
+        code, text, _ = self.go("--status")
+        self.assertEqual(code, 1)
+        self.assertIn("owed, FAILED (1): bad", text)
+        latest = pathlib.Path(json.loads((self.out / "latest.json").read_text(encoding="utf-8"))["report"])
+        latest.write_text(json.dumps({**json.loads(latest.read_text(encoding="utf-8")), "partial": True}), encoding="utf-8")
+        code, text, _ = self.go("--status")
+        self.assertEqual(code, 1)
+        self.assertIn("STATUS: INTERRUPTED", text)
+
+
+class BudgetTests(unittest.TestCase):
+    """--focused runs what fits the time budget of the change and lists the rest as PENDING, never as passed."""
+
+    def fit(self, path, failures=(), ledger=None):
+        plan = V.Plan("affected")
+        plan.level = "focused"
+        V.select(ROOT, REGISTRY, [{"path": path, "change": "modified", "source": "test"}], plan)
+        for tid in failures:
+            plan.add(tid, "failed before")
+            plan.known_failures.add(tid)
+        wanted, budget = set(plan.ids), V.budget_of(plan)
+        entries = V.finalise(REGISTRY, plan)
+        run, late = V.fit_budget(REGISTRY, plan, wanted, entries, {}, ledger or {}, budget)
+        self.assertEqual({e["id"] for e in entries} - {e["id"] for e in run + late}, set(), "every selected check runs or is PENDING")
+        self.assertLessEqual(sum(V.estimate_ms(e, ledger) for e in run), budget[2] * 1000)
+        self.assertEqual([e["id"] for e in run if e["kind"] in V.WHOLE_SUITES], [])
+        return plan, budget, {e["id"]: e["kind"] for e in run}, {e["id"] for e in late}
+
+    def test_a_css_change_runs_no_python_suite_and_keeps_the_rest_pending(self):
+        plan, budget, run, late = self.fit("source/styles/card-tiles.css")
+        self.assertEqual((budget, plan.escalations), (("style", 60, 120), []))
+        self.assertIn("build", run)
+        self.assertIn("browser_default", late)
+        _, wide = plan_for("source/styles/card-tiles.css")
+        self.assertIn("browser_default", wide, "--affected still selects it")
+
+    def test_a_translation_runs_no_unrelated_browser_check(self):
+        _, budget, run, _ = self.fit(FE + "lang/el.js")
+        self.assertEqual(budget[1:], (30, 60))
+        self.assertIn("test_language", run)
+        self.assertEqual([i for i, kind in run.items() if kind.startswith("browser")], ["browser_LANG_ONLY"])
+
+    def test_a_backend_change_runs_its_own_tests_and_no_browser_check(self):
+        _, budget, run, _ = self.fit("custom_components/deepal_companion/refuel.py")
+        self.assertEqual(budget[1:], (180, 180))
+        self.assertIn("py:test_refuelling", run)
+        self.assertEqual([i for i, kind in run.items() if kind.startswith("browser")], [])
+
+    def test_a_known_failure_runs_before_the_nearest_checks(self):
+        _, _, run, _ = self.fit("source/styles/card-tiles.css", ["browser_CONTROL_CENTER_GROUP_charge"])
+        self.assertIn("browser_CONTROL_CENTER_GROUP_charge", run)
+
+    def test_a_recorded_duration_replaces_the_registry_figure(self):
+        test = {"id": "x", "kind": "node", "measured_ms": 9000}
+        self.assertEqual((V.estimate_ms(test), V.estimate_ms(test, {"passed": {"x": {"duration_ms": 40}}})), (9000, 40))
+
+    def test_a_run_with_pending_checks_is_partial_and_never_a_pass(self):
+        tests = V.by_id(REGISTRY)
+        done = {"id": "test_language", "status": "PASSED", "duration_ms": 1}
+        results = [done, *V.pending_rows([tests["browser_default"]], ("style", 60, 120))]
+        summary = V.summarise(V.Plan("affected"), [tests["test_language"]], results, "r", 0.0, "affected")
+        self.assertEqual((summary["STATUS"], summary["PASSED"], summary["PENDING"]), ("PARTIAL", 1, 1))
+
+    def test_restamped_and_built_files_select_only_the_revision_check(self):
+        plan = V.Plan("affected")
+        plan.level = "focused"
+        changes = [{"path": FE + "companion-panel.js", "change": "modified", "revision_only": True},
+                   {"path": "source/styles/card-tiles.css", "change": "modified"},
+                   {"path": FE + "companion-card.js", "change": "modified"}, {"path": FE + "companion-card.js.gz", "change": "modified"}]
+        self.assertEqual([c["path"] for c in V.iteration_inputs(changes, plan)], ["source/styles/card-tiles.css"])
+        self.assertIn("test_asset_revision", plan.ids)
+        self.assertTrue(plan.build_required)
+
+    def test_what_is_owed_ends_only_with_a_real_pass(self):
+        ledger = {}
+        update = lambda trusted, *rows: V.update_open(REGISTRY, ledger, [{"id": i, "status": s} for i, s in rows], "r", trusted)
+        update(True, ("browser_CONTROL_CENTER_GROUP_charge", "PENDING"), ("test_language", "FAILED"), ("test_curve", "NOT_EXECUTED"))
+        update(True, ("test_language", "PENDING"))
+        self.assertEqual({t: o["status"] for t, o in ledger["open"].items()},
+                         {"browser_CONTROL_CENTER_GROUP_charge": "PENDING", "test_language": "FAILED", "test_curve": "NOT_EXECUTED"})
+        update(False, ("test_language", "PASSED"))
+        self.assertIn("test_language", ledger["open"], "files moved during the run: its pass proves nothing")
+        update(True, ("test_language", "PASSED"), ("browser_CONTROL_CENTER_ONLY", "PASSED"))
+        self.assertEqual(sorted(ledger["open"]), ["test_curve"], "the whole module contains its group")
+
+
 class SideBySideTests(unittest.TestCase):
-    """The registry's parallel_checks run beside the others; a failure among them counts only when it repeats alone."""
+    """After the build every check runs beside others, the long ones in parts; a failure counts only when it repeats alone."""
     WAIT = ("import pathlib, sys, time\n"
             "me, other = map(pathlib.Path, sys.argv[1:3])\nme.write_text('here')\nuntil = time.time() + 20\n"
             "while not other.exists():\n    time.sleep(0.05)\n    assert time.time() < until, 'the other check never ran'\n")
 
     setUp, entries = ExecutionTests.setUp, ExecutionTests.entries
 
-    def registry(self, tests, side):
-        return {**fixture_registry(tests), "parallel_checks": side}
-
-    def go(self, reg, ids, runner=V.subprocess_runner, free=64.0, **more):
+    def go(self, reg, ids, runner=V.subprocess_runner, jobs=3, **more):
         run_dir = self.out / "run"
         run_dir.mkdir(parents=True, exist_ok=True)
-        with mock.patch.object(V, "free_memory_gb", lambda: free):
-            return V.execute(self.repo, reg, self.entries(reg, ids), run_dir, runner, parallel=True, **more)
+        return V.execute(self.repo, reg, self.entries(reg, ids), run_dir, runner, jobs=jobs, **more)
 
     def recorder(self, fail=lambda name, go: False):
         """A runner that notes the order and how many checks were alive; `fail(name, go)` says which attempt fails."""
         self.ran, self.limits, self.alive, self.most, guard = [], {}, 0, 0, threading.Lock()
 
         def runner(args, cwd, env, timeout, log):
-            name = args[-1]
+            name = args[-1] + ("." + env["X_PART"] if env.get("X_PART") else "")
             with guard:
                 self.ran.append(name)
                 attempt = self.ran.count(name)
@@ -883,24 +1023,60 @@ class SideBySideTests(unittest.TestCase):
     def rows(self, *names, **extra):
         return [{"id": n, "kind": "node", "order": 50 + i, "cmd": [PY, n], **extra.get(n, {})} for i, n in enumerate(names)]
 
-    def test_listed_checks_really_run_at_the_same_time(self):
+    def test_checks_really_run_at_the_same_time(self):
         a, b = str(self.repo / "a"), str(self.repo / "b")
-        reg = self.registry([{"id": "long", "kind": "node", "cmd": [PY, "-c", self.WAIT, a, b]},
-                             {"id": "short", "kind": "node", "cmd": [PY, "-c", self.WAIT, b, a]}], ["long"])
+        reg = fixture_registry([{"id": "long", "kind": "node", "cmd": [PY, "-c", self.WAIT, a, b]},
+                                {"id": "short", "kind": "node", "cmd": [PY, "-c", self.WAIT, b, a]}])
         self.assertEqual({r["id"]: r["status"] for r in self.go(reg, ["long", "short"])}, {"long": "PASSED", "short": "PASSED"})
 
-    def test_the_other_checks_still_run_one_by_one(self):
-        self.assertEqual(len(self.go(self.registry(self.rows("s1", "a", "b", "c"), ["s1"]), ["s1", "a", "b", "c"], self.recorder())), 4)
-        self.assertEqual(self.most, 2)
-        self.assertEqual([n for n in self.ran if n != "s1"], ["a", "b", "c"])
+    def test_never_more_than_the_given_number_and_the_longest_first(self):
+        rows = self.rows("a", "b", "c", "d", a={"measured_ms": 1}, b={"measured_ms": 9}, c={"measured_ms": 5}, d={"measured_ms": 7})
+        for jobs, most in ((2, 2), (1, 1)):
+            with self.subTest(jobs=jobs):
+                self.assertEqual(len(self.go(fixture_registry(rows), ["a", "b", "c", "d"], self.recorder(), jobs)), 4)
+                self.assertEqual(self.most, most)
+                self.assertEqual(self.ran[:1] if jobs == 2 else self.ran, ["b"] if jobs == 2 else ["a", "b", "c", "d"])
+
+    PARTS = {"parts": {"env": "X_PART", "each": {"one": 3000, "two": 2000, "three": 1000}}}
+
+    def test_a_check_in_parts_is_one_check_with_one_result(self):
+        reg = fixture_registry(self.rows("s1", "a", s1=self.PARTS))
+        results = {r["id"]: r for r in self.go(reg, ["s1", "a"], self.recorder())}
+        self.assertEqual(sorted(self.ran), ["a", "s1.one", "s1.three", "s1.two"])
+        self.assertEqual((len(results), results["s1"]["status"], results["s1"]["duration_ms"]), (2, "PASSED", 450))
+        self.assertEqual(list(results["s1"]["parts"]), ["one", "two", "three"])
+        text = pathlib.Path(results["s1"]["log"]).read_text(encoding="utf-8")
+        self.assertTrue(all(f"===== part {name}: PASSED" in text for name in ("one", "two", "three")))
+
+    def test_only_the_failed_part_is_repeated_and_one_failed_part_fails_the_check(self):
+        for real in (False, True):
+            with self.subTest(real=real):
+                reg = fixture_registry(self.rows("s1", "a", s1=self.PARTS))
+                rec = {r["id"]: r for r in self.go(reg, ["s1", "a"], self.recorder(lambda n, go: n == "s1.two" and (real or go == 1)))}["s1"]
+                self.assertEqual((rec["status"], rec["repeated"]), ("FAILED" if real else "PASSED", True))
+                self.assertEqual({n: self.ran.count(n) for n in self.ran}, {"s1.one": 1, "s1.two": 2, "s1.three": 1, "a": 1})
+                self.assertIn("part two" if real else "s1.two", rec["detail"])
+
+    def test_every_part_must_show_its_own_proof(self):
+        parts = {"parts": {**self.PARTS["parts"], "evidence": "done {part}"}, "contract": "evidence", "evidence": "all done"}
+
+        def runner(args, cwd, env, timeout, log):
+            part = env.get("X_PART", "")
+            return {"rc": 0, "output": "all done" if part == "two" else f"done {part}", "error": None, "ms": 1}
+        rec = self.go(fixture_registry(self.rows("s1", s1=parts)), ["s1"], runner)[0]
+        self.assertEqual((rec["status"], rec["parts"]["two"]["status"], rec["parts"]["one"]["status"]), ("UNVERIFIED", "UNVERIFIED", "PASSED"))
+
+    def test_one_at_a_time_runs_the_whole_check_without_parts(self):
+        self.go(fixture_registry(self.rows("s1", "a", s1=self.PARTS)), ["s1", "a"], self.recorder(), jobs=1)
+        self.assertEqual(self.ran, ["s1", "a"])
 
     def test_the_build_ends_before_anything_runs_beside_it(self):
-        reg = self.registry(self.rows("s1", "build", "a", build={"kind": "build"}), ["s1"])
+        reg = fixture_registry(self.rows("s1", "build", "a", build={"kind": "build"}))
         self.go(reg, ["s1", "a", "build"], self.recorder())
         self.assertEqual(self.ran[0], "build")
 
-    def test_a_failed_build_blocks_a_listed_check_too(self):
-        reg = self.registry(self.rows("s1", "build", "a", build={"kind": "build"}, s1={"requires_build": True}), ["s1"])
+    def test_a_failed_build_starts_nothing_else(self):
+        reg = fixture_registry(self.rows("s1", "build", "a", build={"kind": "build"}, s1={"requires_build": True}))
         results = {r["id"]: r["status"] for r in self.go(reg, ["s1", "a", "build"], self.recorder(lambda n, go: n == "build"))}
         self.assertEqual(results, {"build": "FAILED", "s1": "BLOCKED", "a": "NOT_EXECUTED"})
         self.assertEqual(self.ran, ["build"], "nothing starts after a failed build")
@@ -908,7 +1084,7 @@ class SideBySideTests(unittest.TestCase):
     def test_a_check_that_only_fails_beside_others_passes_alone_and_says_so(self):
         for name in ("s1", "a"):
             with self.subTest(name):
-                results = self.go(self.registry(self.rows("s1", "a"), ["s1"]), ["s1", "a"], self.recorder(lambda n, go: n == name and go == 1))
+                results = self.go(fixture_registry(self.rows("s1", "a")), ["s1", "a"], self.recorder(lambda n, go: n == name and go == 1))
                 rec = {r["id"]: r for r in results}[name]
                 self.assertEqual((rec["status"], rec["repeated"], len(results)), ("PASSED", True, 2))
                 self.assertIn("passed alone", rec["detail"])
@@ -917,7 +1093,7 @@ class SideBySideTests(unittest.TestCase):
 
     def test_a_failed_quick_check_stops_the_run_before_the_long_checks(self):
         extra = {"q": {"kind": "internal", "internal": "registry"}, "r": {"kind": "internal", "internal": "revision"}}
-        reg = self.registry(self.rows("s1", "a", "q", "r", **extra), ["s1"])
+        reg = fixture_registry(self.rows("s1", "a", "q", "r", **extra))
         with mock.patch.object(V, "check_registry", lambda *a: ["a test is not registered"]), mock.patch.object(V, "revision_mismatches", lambda *a: []):
             results = {r["id"]: r for r in self.go(reg, ["s1", "a", "q", "r"], self.recorder())}
         self.assertEqual({k: r["status"] for k, r in results.items()}, {"q": "FAILED", "r": "PASSED", "s1": "NOT_EXECUTED", "a": "NOT_EXECUTED"})
@@ -926,26 +1102,33 @@ class SideBySideTests(unittest.TestCase):
 
     def test_nothing_is_repeated_once_a_check_has_failed_on_its_own(self):
         rows = self.rows("s1", "a", "b")
-        results = {r["id"]: r for r in self.go(self.registry(rows, ["s1"]), ["s1", "a", "b"], self.recorder(lambda n, go: n in ("s1", "a")))}
+        results = {r["id"]: r for r in self.go(fixture_registry(rows), ["s1", "a", "b"], self.recorder(lambda n, go: n in ("s1", "a")))}
         self.assertEqual(sorted(self.ran.count(n) for n in ("s1", "a")), [1, 2], "the first repeat fails alone, so the second is left out")
         self.assertEqual((results["s1"]["status"], results["a"]["status"], results["b"]["status"]), ("FAILED", "FAILED", "PASSED"))
         self.assertTrue(any("not repeated" in (results[n]["detail"] or "") for n in ("s1", "a")))
 
+    def test_a_long_check_is_not_repeated_automatically(self):
+        reg = fixture_registry(self.rows("s1", "a", s1={"measured_ms": 200000}))
+        results = {r["id"]: r for r in self.go(reg, ["s1", "a"], self.recorder(lambda n, go: n == "s1" and go == 1))}
+        self.assertEqual((results["s1"]["status"], self.ran.count("s1")), ("FAILED", 1), "its first failure stands; --failed retries its smallest part")
+        self.assertIn("too long to repeat", results["s1"]["detail"])
+
     def test_a_real_failure_stays_a_failure(self):
-        results = {r["id"]: r for r in self.go(self.registry(self.rows("s1", "a"), ["s1"]), ["s1", "a"], self.recorder(lambda n, go: n == "s1"))}
+        results = {r["id"]: r for r in self.go(fixture_registry(self.rows("s1", "a")), ["s1", "a"], self.recorder(lambda n, go: n == "s1"))}
         self.assertEqual((results["s1"]["status"], results["s1"]["repeated"], self.ran.count("s1")), ("FAILED", True, 2))
         self.assertEqual((results["a"]["status"], self.ran.count("a")), ("PASSED", 1))
 
-    def test_little_or_unknown_memory_means_one_by_one(self):
-        for free, most in ((None, 1), (0.5, 1), (V.PARALLEL_MEMORY_GB, 2), (2 * V.PARALLEL_MEMORY_GB, 3)):
-            with self.subTest(free=free):
-                results = self.go(self.registry(self.rows("s1", "s2", "a"), ["s1", "s2"]), ["s1", "s2", "a"], self.recorder(), free)
-                self.assertEqual((self.most, sorted(r["id"] for r in results)), (most, ["a", "s1", "s2"]))
+    def test_the_number_at_the_same_time_follows_processors_memory_and_the_option(self):
+        gb = V.PARALLEL_MEMORY_GB
+        for free, cpus, wanted, expected in ((None, 16, None, 1), (0.5, 16, None, 1), (2 * gb, 16, None, 2), (64, 16, None, V.PARALLEL_MOST),
+                                             (64, 4, None, 4), (64, None, None, 1), (64, 16, 3, 3), (gb, 16, 3, 1), (64, 2, 8, 8)):
+            with self.subTest(free=free, cpus=cpus, wanted=wanted), mock.patch.object(V, "free_memory_gb", lambda: free), mock.patch.object(V.os, "cpu_count", lambda: cpus):
+                self.assertEqual(V.jobs_for(wanted), expected)
 
-    def test_one_listed_check_alone_and_reused_ones_start_nothing_extra(self):
-        self.go(self.registry(self.rows("s1"), ["s1"]), ["s1"], self.recorder())
+    def test_a_check_alone_has_its_normal_limit_and_a_reused_one_does_not_start(self):
+        self.go(fixture_registry(self.rows("s1")), ["s1"], self.recorder())
         self.assertEqual((self.ran, self.limits["s1", 1]), (["s1"], 60))
-        self.go(self.registry(self.rows("s1", "a"), ["s1"]), ["s1", "a"], self.recorder(), reuse={"s1": {"run_id": "r", "at": "t"}})
+        self.go(fixture_registry(self.rows("s1", "a")), ["s1", "a"], self.recorder(), reuse={"s1": {"run_id": "r", "at": "t"}})
         self.assertEqual(self.ran, ["a"])
 
     def test_a_crash_inside_the_thread_is_a_failure_not_a_lost_check(self):
@@ -955,11 +1138,11 @@ class SideBySideTests(unittest.TestCase):
             log.write_text("ok", encoding="utf-8")
             return {"rc": 0, "output": "ok", "error": None, "ms": 1}
         with self.assertRaises(RuntimeError):  # it crashes alone as well: the run stops, as it always did
-            self.go(self.registry(self.rows("s1", "a"), ["s1"]), ["s1", "a"], runner)
+            self.go(fixture_registry(self.rows("s1", "a")), ["s1", "a"], runner)
 
     def test_an_interruption_stops_every_running_check(self):
         lock = self.repo / "x.lock"
-        reg = self.registry([{"id": n, "kind": "node", "cmd": [PY, "-c", "import time; time.sleep(60)", n]} for n in ("s1", "s2", "a")], ["s1", "s2"])
+        reg = fixture_registry([{"id": n, "kind": "node", "cmd": [PY, "-c", "import time; time.sleep(60)", n]} for n in ("s1", "s2", "a")])
         pids = []
 
         def runner(args, cwd, env, timeout, log):
@@ -990,21 +1173,40 @@ class SideBySideTests(unittest.TestCase):
     def test_free_memory_is_read_on_this_computer(self):
         self.assertGreater(V.free_memory_gb(), 0)
 
-    def test_release_full_and_the_option_run_one_by_one(self):
+    def test_every_mode_runs_side_by_side_except_with_the_option(self):
         seen = []
 
         def fake(*args, **kwargs):
-            seen.append(kwargs["parallel"])
+            seen.append(kwargs["jobs"])
             raise V.UsageError("stop here")
-        for extra in (["--full"], ["--release"], ["--tests", "test_language", "--one-at-a-time"], ["--tests", "test_language"]):
-            with mock.patch.object(V, "execute", fake), mock.patch.object(V, "lock_dir", lambda repo: self.out / "lock"):
-                run_main(["--output-dir", str(self.out), *extra])
-        self.assertEqual(seen, [False, False, False, True])
+        for extra in (["--full"], ["--release"], ["--tests", "test_language"], ["--release", "--one-at-a-time"], ["--full", "--jobs", "2"]):
+            with mock.patch.object(V, "execute", fake), mock.patch.object(V, "lock_dir", lambda repo: self.out / "lock"), \
+                    mock.patch.object(V, "free_memory_gb", lambda: 64.0), mock.patch.object(V.os, "cpu_count", lambda: 4):
+                run_main(authorized(["--output-dir", str(self.out), *extra]))
+        self.assertEqual(seen, [4, 4, 4, 1, 2])
 
-    def test_the_real_list_names_long_checks_that_exist(self):
-        known = V.by_id(REGISTRY)
-        for tid in REGISTRY["parallel_checks"]:
-            self.assertNotIn(known[tid]["kind"], ("build", "internal", "ci_only"))
+    def test_a_part_that_nobody_runs_is_reported(self):
+        def problems(change):
+            reg = json.loads(json.dumps(REGISTRY))
+            change(reg, V.by_id(reg))
+            return " ".join(V.part_problems(ROOT, reg) + V.check_ci(ROOT, reg))
+        self.assertEqual(problems(lambda reg, t: None), "")
+        self.assertIn("browser_default: the parts", problems(lambda reg, t: t["browser_default"]["parts"]["each"].pop("miles")))
+        self.assertIn("CI runs the parts", problems(lambda reg, t: t["browser_default"]["parts"]["each"].pop("miles")))
+        self.assertIn("browser_CONTROL_CENTER_ONLY: the parts", problems(lambda reg, t: t["browser_CONTROL_CENTER_ONLY"]["parts"]["each"].pop("ios")))
+        self.assertIn("py_unittest: the parts", problems(lambda reg, t: t["py_unittest"]["parts"]["each"].pop("rest")))
+        self.assertIn("names test_departure twice", problems(lambda reg, t: reg["python_parts"]["release"].append("test_departure")))
+        self.assertIn("test_gone, which has no test file", problems(lambda reg, t: reg["python_parts"]["slow"].append("test_gone")))
+
+    def test_the_python_parts_together_are_the_whole_suite(self):
+        spec = importlib.util.spec_from_file_location("deepal_run_python_parts", ROOT / "scripts" / "run_python_tests.py")
+        R = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(R)
+        every = {path.stem for path in (ROOT / "tests").glob("test_*.py")}
+        runs = [every - R.modules_outside(ROOT, part) for part in (*REGISTRY["python_parts"], "rest")]
+        self.assertEqual((set().union(*runs), sum(map(len, runs))), (every, len(every)))
+        with self.assertRaises(SystemExit):
+            R.modules_outside(ROOT, "typo")
 
 
 class VisualClassificationTests(unittest.TestCase):
@@ -1236,7 +1438,7 @@ class StyleFragmentSelectionTests(unittest.TestCase):
     JavaScript fragments, mixed or unproven changes and invalid maps keep the broad selection."""
 
     OWNED = {"source/styles/statistics.css": "statistics", "source/styles/info-tiles.css": "information-tiles",
-             "source/styles/settings.css": "settings", "source/styles/card-trips.css": "trips", "source/styles/card-departure.css": "departure", "source/styles/card-xmas.css": "xmas"}
+             "source/styles/settings.css": "settings", "source/styles/card-trips.css": "trips", "source/styles/card-departure.css": "departure", "source/styles/card-xmas.css": "xmas", "source/styles/card-costumes.css": "xmas"}
 
     def ids(self, changes, registry=REGISTRY):
         return ComponentSelectionTests.ids(self, changes, registry)
@@ -1441,9 +1643,9 @@ class FailedRetryTests(unittest.TestCase):
     build, and keeps the checks that finished when a run is interrupted."""
 
     def setUp(self):
-        self.repo = pathlib.Path(tempfile.mkdtemp())
+        self.repo, self.out = pathlib.Path(tempfile.mkdtemp()), pathlib.Path(tempfile.mkdtemp())  # reports stay outside the scanned tree
         self.addCleanup(shutil.rmtree, self.repo, True)
-        self.out = self.repo / "out"
+        self.addCleanup(shutil.rmtree, self.out, True)
         reg = json.loads((ROOT / V.REGISTRY_REL).read_text(encoding="utf-8"))
         for test in reg["tests"]:
             test["requires_build"] = False  # these fixtures never build; the build has its own test below
@@ -1451,12 +1653,13 @@ class FailedRetryTests(unittest.TestCase):
         reg["tests"] = [t for t in reg["tests"] if t["id"] != "registry_check"]
         self.reg = reg
         scaffold(self.repo, reg)
-        self.calls, self.envs = [], []
+        self.calls, self.envs, self.parts = [], [], []
 
     def runner(self, args, cwd, env, timeout, log):
         self.calls.append(args)
         self.envs.append({k: v for k, v in env.items() if k.endswith("_ONLY")})
-        output = "ok\nPASS: retained card"  # browser_default is an evidence check, not only an exit code
+        self.parts.append(env.get("BROWSER_PART"))
+        output = f"ok\nPASS: part {env.get('BROWSER_PART')} of the default run"  # browser_default is an evidence check, not only an exit code
         log.write_text(output, encoding="utf-8")
         return {"rc": 0, "output": output, "error": None, "ms": 1}
 
@@ -1477,9 +1680,10 @@ class FailedRetryTests(unittest.TestCase):
         (self.out / "latest.json").write_text(json.dumps({"report": str(run / "report.json")}), encoding="utf-8")
         return run
 
-    def retry(self, *extra):
+    def retry(self, *extra, approved=False):
+        args = ["--repo", str(self.repo), "--failed", "--output-dir", str(self.out), *extra]
         with mock.patch.object(V, "lock_dir", lambda repo: self.out / "lock"):
-            return run_main(["--repo", str(self.repo), "--failed", "--output-dir", str(self.out), *extra], runner=self.runner)
+            return run_main(authorized(args) if approved else args, runner=self.runner)
 
     def test_one_failed_browser_module_retries_only_its_own_entry(self):
         self.previous([{"id": "browser_default"}],
@@ -1494,21 +1698,23 @@ class FailedRetryTests(unittest.TestCase):
                       logs={"browser_default": "AssertionError [test_charger_page.cjs]: menus\n    at tests/test_first_run.cjs:12:3\n"})
         code, text, err = self.retry()
         self.assertEqual(code, 0, err)
-        self.assertEqual(self.envs, [{"CHARGER_PAGE_ONLY": "1"}, {"FIRST_RUN_ONLY": "1"}],
+        self.assertEqual(sorted(self.envs, key=str), [{"CHARGER_PAGE_ONLY": "1"}, {"FIRST_RUN_ONLY": "1"}],
                          "each module runs in the smallest group that contains it")
 
     def test_a_module_without_a_narrower_entry_keeps_the_whole_group(self):
         self.previous([{"id": "browser_default"}], logs={"browser_default": "AssertionError [settings_menus.cjs]: menu order\n"})
-        code, text, err = self.retry()
+        self.assertEqual((self.retry()[0], self.envs), (2, []), "a whole suite does not start again without an authorization")
+        code, text, err = self.retry(approved=True)
         self.assertEqual(code, 0, err)
-        self.assertEqual(self.envs, [{}], "the harness runs in its default mode")
+        self.assertEqual((self.envs, sorted(self.parts)), ([{}] * 9, sorted(V.by_id(self.reg)["browser_default"]["parts"]["each"])),
+                         "the harness runs in its default mode, every part of it")
         self.assertIn("the whole group runs again", text)
 
     def test_a_failure_without_a_named_module_keeps_the_whole_group(self):
         self.previous([{"id": "browser_default"}], logs={"browser_default": "Error: page crashed\n"})
-        code, text, _ = self.retry()
+        code, text, _ = self.retry(approved=True)
         self.assertEqual(code, 0)
-        self.assertEqual(self.envs, [{}])
+        self.assertEqual((self.envs, len(set(self.parts))), ([{}] * 9, 9))
         self.assertIn("names no test module", text)
 
     def test_unchanged_build_is_reused_and_changed_source_runs_it_again(self):
@@ -1552,13 +1758,18 @@ class FailedRetryTests(unittest.TestCase):
         reg = fixture_registry([{"id": "one", "kind": "node", "order": 1, "cmd": [PY, "-c", "print(1)"]},
                                 {"id": "two", "kind": "node", "order": 2, "cmd": [PY, "-c", "print(2)"]}])
         scaffold(self.repo, reg)
-        calls = []
 
         def runner(args, cwd, env, timeout, log):
-            calls.append(args)
-            if len(calls) == 2:
+            if args[-1] == "print(2)":  # the stop comes once the first check has ended, whichever of the two started first
+                until = time.monotonic() + 30
+                while not (self.out / "one-ended").exists() and time.monotonic() < until:
+                    time.sleep(0.01)
+                for thread in threading.enumerate():
+                    if thread.name == "check-one":
+                        thread.join(30)
                 raise KeyboardInterrupt
             log.write_text("ok", encoding="utf-8")
+            (self.out / "one-ended").write_text("", encoding="utf-8")
             return {"rc": 0, "output": "ok", "error": None, "ms": 1}
 
         with mock.patch.object(V, "lock_dir", lambda repo: self.out / "lock"):
@@ -2150,7 +2361,7 @@ class HardKillRecoveryTests(unittest.TestCase):
             {"id": "quick", "name": "Quick internal check", "kind": "internal", "internal": "gz_match",
              "category": "internal", "order": 10, "mandatory": True, "ci": False, "scope": "local",
              "requires_build": False, "timeout_s": 60, "contract": "exit"},
-            {"id": "sleeper", "name": "Slow check (the process a hard kill leaves behind)", "kind": "python_suite",
+            {"id": "sleeper", "name": "Slow check (the process a hard kill leaves behind)", "kind": "python_module",
              "cmd": ["{python}", "sleep.py"], "category": "python", "order": 20, "mandatory": True, "ci": False,
              "scope": "local", "requires_build": False, "timeout_s": 300, "contract": "exit"}]}
         (self.repo / V.REGISTRY_REL).write_text(json.dumps(registry), encoding="utf-8")

@@ -82,7 +82,8 @@ module.exports=async page=>{
     assert.equal(await page.evaluate(()=>window.refuels[0].total),null);
     /* one click, one save, even when tapped twice; success only after the backend answered */
     await page.evaluate(()=>{window.refuelFail=false;window.refuelCalls=[];});
-    await strip.locator('[data-fp=save]').click();await strip.locator('[data-fp=save]').click({force:true}).catch(()=>{});
+    /* the button is gone once the answer is in, and the answer shows for 2.6 s: the second tap must not wait longer for it */
+    await strip.locator('[data-fp=save]').click();await strip.locator('[data-fp=save]').click({force:true,timeout:500}).catch(()=>{});
     await strip.locator('.fs-head[role=status]').waitFor();
     assert.equal(await page.evaluate(()=>window.refuelCalls.filter(c=>c[0]==='refuel_save').length),1);
     assert.deepEqual(await page.evaluate(()=>window.refuelCalls.find(c=>c[0]==='refuel_save')[1].changes),{total:56.49},'an unchanged estimate is not sent as a correction');

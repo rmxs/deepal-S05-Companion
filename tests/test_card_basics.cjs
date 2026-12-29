@@ -75,7 +75,7 @@ module.exports=async page=>{
   await page.mouse.click(menuPoint.x,menuPoint.y);
   await page.waitForFunction(()=>!document.getElementById("mobile")._diagSheet);
   assert.notEqual(await page.evaluate(()=>window.menuClicked),true,'the outside tap dismisses the popup and never presses the HA menu');
-  await page.waitForTimeout(700); /* the closing animation blocks for its whole length */
+  await page.waitForFunction(()=>{const s=document.getElementById("mobile")._el.sheet;return !s.matches(".show,.closing");}); /* the closing window blocks until it has left */
   await page.mouse.click(menuPoint.x,menuPoint.y);
   assert.equal(await page.evaluate(()=>window.menuClicked),true,'the page takes taps again after the popup has closed');
   await page.mouse.move(1435,650);await page.mouse.wheel(0,220);
@@ -96,7 +96,7 @@ module.exports=async page=>{
     await page.evaluate(language=>{window.testHass.locale.language=language;document.getElementById('full-editor').hass=window.testHass;},language);
     await page.waitForFunction(language=>{
       const label=document.getElementById('full-editor')._s.shadowRoot.querySelector('[data-tab=vehicle]').textContent.trim();
-      return language==='en'?label==='Vehicle':label!=='Vehicle';
+      return language==='en'?label==='Vehicle':label!=='Vehicle'&&/[\u0370-\u03ff]/.test(label)===(language==='el'); /* Spanish follows Greek: not English is not enough */
     },language);
     await page.waitForTimeout(100);
     const label=await page.evaluate(()=>document.getElementById('full-editor')._s.shadowRoot.querySelector('[data-tab=vehicle]').textContent.trim());
