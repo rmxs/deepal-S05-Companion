@@ -896,7 +896,8 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(card()[0]["sidebar_title"], "Deepal Card")
 
     async def test_three_older_settings_stores_are_imported_once_into_one(self):
-        Store.saved.pop("deepal_companion.settings", None)  # the stand-in Store is shared between tests
+        for key in ("deepal_companion.settings", "deepal_companion.card_panel", "deepal_companion.language", "deepal_companion.update_rate"):
+            Store.saved.pop(key, None)  # the stand-in Store is shared between tests: start from nothing
         Store.saved["deepal_companion.card_panel"] = {"sidebar": True, "vehicle_id": "v1", "view_id": "profile-a", "design": "wide"}
         Store.saved["deepal_companion.language"] = {"language": "el"}
         Store.saved["deepal_companion.update_rate"] = {"seconds": 300}
