@@ -896,24 +896,27 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(card()[0]["sidebar_title"], "Deepal Card")
 
     async def test_three_older_settings_stores_are_imported_once_into_one(self):
-        for key in ("deepal_companion.settings", "deepal_companion.card_panel", "deepal_companion.language", "deepal_companion.update_rate"):
-            Store.saved.pop(key, None)  # the stand-in Store is shared between tests: start from nothing
-        Store.saved["deepal_companion.card_panel"] = {"sidebar": True, "vehicle_id": "v1", "view_id": "profile-a", "design": "wide"}
-        Store.saved["deepal_companion.language"] = {"language": "el"}
-        Store.saved["deepal_companion.update_rate"] = {"seconds": 300}
+        # Other test modules replace the storage module with their own stand-in, so seed through the
+        # Store the integration actually imports, not through this file's class.
+        import sys
+        store = sys.modules["homeassistant.helpers.storage"].Store
+        await store(self.hass, 1, "deepal_companion.settings").async_save(None)  # not saved yet: the import runs
+        await store(self.hass, 1, "deepal_companion.card_panel").async_save({"sidebar": True, "vehicle_id": "v1", "view_id": "profile-a", "design": "wide"})
+        await store(self.hass, 1, "deepal_companion.language").async_save({"language": "el"})
+        await store(self.hass, 1, "deepal_companion.update_rate").async_save({"seconds": 300})
         await integration.async_setup(self.hass, {})
         hub = self.hass.data["deepal_companion"]
         self.assertTrue(hub.card_panel_in_sidebar)
         self.assertEqual(hub.card_panel_pin, {"vehicle_id": "v1", "view_id": "profile-a", "design": "wide"})
         self.assertEqual((hub.language, hub.update_rate), ("el", 300))
-        self.assertEqual(Store.saved["deepal_companion.settings"], {
+        self.assertEqual(await store(self.hass, 1, "deepal_companion.settings").async_load(), {
             "sidebar": True, "vehicle_id": "v1", "view_id": "profile-a", "design": "wide", "language": "el", "update_rate": 300})
         await hub.set_update_rate(600)
         await hub.set_language("es")
-        self.assertEqual(Store.saved["deepal_companion.settings"]["update_rate"], 600)
-        self.assertEqual(Store.saved["deepal_companion.settings"]["language"], "es")
-        self.assertEqual(Store.saved["deepal_companion.settings"]["vehicle_id"], "v1")  # a save never drops the other settings
-        self.assertEqual(Store.saved["deepal_companion.update_rate"], {"seconds": 300})  # the old store is left untouched
+        self.assertEqual((await store(self.hass, 1, "deepal_companion.settings").async_load())["update_rate"], 600)
+        self.assertEqual((await store(self.hass, 1, "deepal_companion.settings").async_load())["language"], "es")
+        self.assertEqual((await store(self.hass, 1, "deepal_companion.settings").async_load())["vehicle_id"], "v1")  # a save never drops the other settings
+        self.assertEqual(await store(self.hass, 1, "deepal_companion.update_rate").async_load(), {"seconds": 300})  # the old store is left untouched
 
     async def test_lovelace_resources_follow_the_revision(self):
         """An older URL of Companion's own loader or card is brought to the current query (2.1.1, the published 2.1.2 with its
