@@ -272,6 +272,17 @@ module.exports = async page => {
     await page.evaluate(() => { for (const [k, v] of Object.entries({ '--card-background-color': '#ffffff', '--primary-background-color': '#f3f4f6', '--primary-text-color': '#16181b', '--secondary-text-color': '#5f6670', '--divider-color': '#dfe2e6' })) document.body.style.setProperty(k, v); document.body.style.background = '#f3f4f6'; document.body.style.color = '#16181b'; window.testHass.themes = { darkMode: false }; });
     await showCard(); await cardShot('card-light');
   }
+  if (wanted('card-valet')) { /* Valet active: the sign on its post beside the car, and the Valet line under the buttons */
+    await showCard({ car_color: 'white', hero_sky: 'evening' });
+    await page.evaluate(() => {
+      const t = Math.floor(Date.now() / 1000);
+      window.pageMocks = { ...window.pageMocks, valet_get: () => ({ revision: 5, settings: { unlock: true, openings: true, distance: true, distance_km: 3, battery: false }, notify: { enabled: true, phones: 1 }, now: t, last: null,
+        active: { id: 'showcase-valet', start: t - 10500, phase: 'guarding', parked_at: t - 10020, duration: 10500, distance: 2.3, unit: 'km', distance_partial: false, battery: 76, battery_start: 78, notifications: 2, incidents: 2, last_event: { kind: 'door_open', role: 'door_fl', time: t - 3600 }, last_signal: t - 300, locked: true, unlocked: false } }) };
+    });
+    await showCard({ car_color: 'white', hero_sky: 'evening' }); /* again, so the card reads the Valet state on its first load */
+    await page.waitForTimeout(1500);
+    await cardShot('card-valet');
+  }
   fs.writeFileSync(path.join(OUT, 'missing-icons.json'), JSON.stringify([...missing].sort()));
   if (missing.size) console.warn('missing icons:', [...missing].join(' '));
   console.log('output', OUT);

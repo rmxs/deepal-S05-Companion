@@ -15,6 +15,9 @@
 - **Valet window, car log and settings polish.** The Valet header picture now fills the window width. A car log Valet session over several days shows both dates, a duration in days and hours, dates on its changes, and an active session says since when. On a car that counts miles, the Valet line and limit buttons in Alert Center show miles while the saved limit stays in km.
 - **Valet alerts get their icons, and the Valet note is right.** Every alert row in Alert Center → Rules now shows an icon that matches what it alerts about, in the same size and colour as the Valet key, from one icon list. The line under Valet now says the messages go to the phones chosen in the Alert Center, which is where they are actually set.
 
+### Documentation
+- **The README shows 2.3.0** and its what's new section now lists Valet Guard, Valet alerts, Valet in the car log, Back keeping your place and the full-height hero picture. The 2.2.0 notes stay below as **New in 2.2.0**. The README header picture (`docs/images/header.webp`) is made again for 2.3.0 with the same design and fresh screens of the 2.3.0 app. A new picture for Valet Guard (`docs/images/feature-valet.webp`) shows the card with Valet active, the sign beside the car and the Valet line.
+
 ## 2.2.0 — Stable
 
 ### Improvements

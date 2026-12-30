@@ -1,6 +1,6 @@
 # Feature showcase images
 
-Banners are 1920 × 1080 WebP files in `docs/images/`, generated from the built 2.2.0 frontend (revision `20261229-23`) with synthetic data. All of them were remade for 2.2.0, without a costume on the car, so they fit every season. Every screen in them is taken at the size of a phone (390 × 844).
+Banners are 1920 × 1080 WebP files in `docs/images/`, generated from the built 2.2.0 frontend (revision `20261229-23`) with synthetic data. All of them were remade for 2.2.0, without a costume on the car, so they fit every season. Every screen in them is taken at the size of a phone (390 × 844). `header.webp` alone was made again for 2.3.0 (revision `20261230-32`), with the same layout and new shots of the 2.3.0 app; the other banners still show the 2.2.0 app. `feature-valet.webp` is new for 2.3.0 and shows the card with Valet active (the `card-valet` shot).
 
 ## Rebuild
 

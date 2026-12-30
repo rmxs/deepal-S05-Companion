@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/header.webp" alt="Deepal Companion 2.2.0: unified vehicle control for Deepal S05, a Home Assistant integration" width="100%"></p>
+<p align="center"><img src="docs/images/header.webp" alt="Deepal Companion 2.3.0: unified vehicle control for Deepal S05, a Home Assistant integration" width="100%"></p>
 
 
 
@@ -17,10 +17,18 @@ Deepal Companion works with [**Deepal Alternative**](https://github.com/Sunek0/h
 
 [Installation](docs/INSTALLATION.md) · [User manual](docs/USAGE.md) · [All settings](docs/SETTINGS.md) · [Preconditioning](docs/PRECONDITIONING.md) · [Notifications and Live notifications](docs/NOTIFICATIONS.md) · [Changelog](CHANGELOG.md)
 
-## What’s new in 2.2.0
+## What’s new in 2.3.0
 
 > [!IMPORTANT]
 > **Coming from 2.0.0 or a 2.0.1 beta?** Make a backup first. Since 2.1.0 your saved data uses a database format that 2.0.0 cannot open, so going back needs a backup made before the update. Use [Deepal Alternative v1.9.0](https://github.com/Sunek0/ha-deepal-alternative/releases/tag/v1.9.0) or newer. Updating from 2.1.4 or 2.1.5 needs no special steps. Coming from 2.1.3 or earlier, the Companion database is upgraded too (since 2.1.4): make a backup first if you may want to go back.
+
+- **Valet Guard:** hand the car to a valet and keep an eye on it from the card. The **Valet** button opens a window that shows whether the car is parked and locked, how long it has been handed over, the last event and the last signal from the car. Press **I handed the car over** and later **I got the car back** for a summary of the trip, the battery, the openings and every change with its time. While Valet is active, a small sign with a key stands beside the car in the picture. The **Valet** line is a section under Layout → Sections: you can move it and switch it off.
+- **Valet alerts:** under Alert Center → Security & openings, choose if you want a message when the car unlocks, when something opens, when it moves more than 1, 2, 3, 5 or 10 km, or when the battery drops by 5% (not while charging). Messages go to the phones chosen in the Alert Center and only while Valet is active.
+- **Valet in the car log:** a Valet row in the daily board shows each session from start to end. Tap it for the real start and end, the trip, battery, openings and notifications, and every change with its time.
+- **Back returns you to your place:** going back from an inner page (an alert, a service record, a schedule, the icon picker) returns the window to where you were, instead of the top.
+- **The picture fills the hero on the phone page:** under the car the photo goes on to the bottom of the hero, also with Roomy space around the car. The car, the costume and the light ring stay where they were, and everything a costume puts on the roof is shown whole.
+
+### New in 2.2.0
 
 - **Costumes for the car:** Christmas, New Year, Carnival, Easter bunny, Summer, Halloween, Ghost and Tron, from the side and from above. They follow the calendar by themselves, or you choose one, or none. [See them move](#costumes-for-every-season).
 - **A new climate window:** one point sets the temperature and the minutes, and one start sends both. The air looks like real air, and the round climate button shows the way to the temperature you chose.
@@ -124,6 +132,8 @@ The car dresses by itself for the time of year, from the side and from above. Ch
 <p align="center"><img src="docs/images/feature-alert-center.webp" alt="Alert Center" width="100%"></p>
 
 <p align="center"><img src="docs/images/feature-quiet-hours.webp" alt="Quiet hours" width="100%"></p>
+
+<p align="center"><img src="docs/images/feature-valet.webp" alt="Valet Guard: the sign beside the car and the Valet line on the card" width="100%"></p>
 
 <p align="center"><img src="docs/images/feature-vehicle-activity.webp" alt="Vehicle activity timeline" width="100%"></p>
 
