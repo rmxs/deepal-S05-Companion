@@ -184,8 +184,8 @@
   "Suspension bolts and joints": "Schrauben und Gelenke der Federung",
   "Tyres": "Reifen",
   "Wheels and wheel nuts": "Räder und Radmuttern",
-    "{0} day": "{0} Tag",
-    "{0} day overdue": "{0} Tag \u00fcberf\u00e4llig",
+  "{0} day": "{0} Tag",
+  "{0} day overdue": "{0} Tag überfällig",
   "No permission to control this": "Keine Berechtigung, dies zu steuern",
   "Departure: the cable is not plugged in": "Abfahrt: Das Kabel ist nicht eingesteckt",
   "Charging for your departure at {0} should have started. Plug in the cable.": "Das Laden für Ihre Abfahrt um {0} hätte beginnen sollen. Stecken Sie das Kabel ein.",
@@ -203,5 +203,12 @@
   "The car keeps an older plan that could not be removed. Save the charge plan once more to try again.": "Das Auto hat noch einen älteren Plan, der nicht entfernt werden konnte. Speichern Sie den Ladeplan noch einmal, um es erneut zu versuchen.",
   "Departure: an older charge plan is still on": "Abfahrt: Ein älterer Ladeplan ist noch eingeschaltet",
   "Your normal charge plan is back, but the car also keeps an older plan that is on. To remove it, switch the charge plan off and save, then set it again.": "Ihr normaler Ladeplan ist wieder aktiv, aber das Auto hat noch einen älteren eingeschalteten Plan. Um ihn zu entfernen, schalten Sie den Ladeplan aus und speichern Sie, dann stellen Sie ihn neu ein.",
-  "Your charge plan is off again, but the car keeps an older plan that is on. To remove it, switch the charge plan on and save, then switch it off.": "Ihr Ladeplan ist wieder aus, aber das Auto hat noch einen älteren eingeschalteten Plan. Um ihn zu entfernen, schalten Sie den Ladeplan ein und speichern Sie, dann schalten Sie ihn aus."
+  "Your charge plan is off again, but the car keeps an older plan that is on. To remove it, switch the charge plan on and save, then switch it off.": "Ihr Ladeplan ist wieder aus, aber das Auto hat noch einen älteren eingeschalteten Plan. Um ihn zu entfernen, schalten Sie den Ladeplan ein und speichern Sie, dann schalten Sie ihn aus.",
+  "The car was unlocked at {0}.": "Das Auto wurde um {0} entriegelt.",
+  "Unlocked at {0} and opened: {1}.": "Um {0} entriegelt und geöffnet: {1}.",
+  "Opened at {0}: {1}.": "Um {0} geöffnet: {1}.",
+  "Found unlocked when the connection returned, at {0}.": "Bei Rückkehr der Verbindung um {0} entriegelt vorgefunden.",
+  "It drove {0} since you handed it over. The limit is {1}.": "Es ist {0} gefahren, seit du es abgegeben hast. Das Limit ist {1}.",
+  "The battery dropped to {0}%. It was {1}% at handover.": "Der Akku ist auf {0} % gefallen. Bei der Übergabe waren es {1} %.",
+  "Valet has been active for 24 hours. If you have the car back, tap \"I got the car back\".": "Valet ist seit 24 Stunden aktiv. Wenn du das Auto zurück hast, tippe auf „Ich habe es zurück“."
 }

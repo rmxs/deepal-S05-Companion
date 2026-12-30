@@ -15,9 +15,9 @@
      preset button (Basic, Recommended, All) changes only which rules are on; the message editors insert the placeholders the
      engine supports at the cursor; the icon picker offers searchable Material Design icons (mdi:) from the one icon list.
    - options.only='quiet' is the Quiet hours sheet: the same model, draft, validation and save as the Quiet hours tab. */
-import {createNotificationRules} from './notification-rules.js?v=2.2.0&rev=20261229-23';
-import {readNotifications,compileNotifications} from './notification-model.js?v=2.2.0&rev=20261229-23';
-import {LIVE_KINDS,LIVE_ICONS,LIVE_GROUPS,LIVE_OPEN_ITEMS} from './companion-live.js?v=2.2.0&rev=20261229-23';
+import {createNotificationRules} from './notification-rules.js?v=2.3.0&rev=20261230-32';
+import {readNotifications,compileNotifications} from './notification-model.js?v=2.3.0&rev=20261230-32';
+import {LIVE_KINDS,LIVE_ICONS,LIVE_GROUPS,LIVE_OPEN_ITEMS} from './companion-live.js?v=2.3.0&rev=20261230-32';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 /* name, icon, tone of the design kit */
@@ -56,7 +56,7 @@ const CSS=`
 .ac-rule[data-on=false] .ac-open strong{color:var(--secondary-text-color)}.ac-rule[data-on=false] .ac-open>ha-icon{opacity:.6}
 .ac-open{flex:1;display:flex;align-items:center;gap:12px;min-width:0;min-height:60px;padding:10px 6px 10px 14px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:16px}
 .ac-open>ha-icon{--mdc-icon-size:22px;flex:none;color:var(--cc-ac)}
-.ac-open>span{display:grid;gap:2px;min-width:0}
+.ac-open>span{display:grid;gap:2px;min-width:0}.ac-rule.ac-valet>.ac-open>span{flex:1}.ac-rule.ac-valet>.ac-open>.dk-chev{flex:none}
 .ac-open strong{font-size:14px;font-weight:650;overflow-wrap:anywhere}
 .ac-open small{font-size:12px;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .ac-rule .ccsw{margin-right:10px}
@@ -116,7 +116,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
   const clockOf=v=>{if(!v)return '—';try{const F=UI.format(panel._hass);return F?.clock?.(v)||v;}catch(_){return v;}};
   const only=options.only==='quiet'?'quiet':'';
   const LANGS=[['auto','Automatic (Home Assistant language)'],['en','English'],['el','Ελληνικά'],['de','Deutsch'],['es','Español'],['it','Italiano']];
-  let lang=null,dead=false,busy=false,notice='',tab=only||(options.focus==='live'?'rules':options.tab||'overview'),editing=null,draft=null,footer=null,advOpen=false,result=null,why=null,checking=false,picker=null,liveKind='',lastField='text',hintDismissed=true;
+  let lang=null,dead=false,busy=false,notice='',tab=only||(options.focus==='live'?'rules':options.tab||'overview'),editing=null,draft=null,footer=null,advOpen=false,result=null,why=null,checking=false,picker=null,pickerBack=null,liveKind='',lastField='text',hintDismissed=true,valet=null,valetError='';
   const openGroups=new Set(),allRows=new Set(),keptRows=new Set();let firstGroup=true,navOpen=false; /* what the reader opened on the Rules and Delivery tabs */
   const handle={get dirty(){return !!draft&&JSON.stringify(draft.value)!==JSON.stringify(draft.start);},busy:false,destroy};
   if(!cc.admin()){body.innerHTML='<p class="note">'+esc(t('Only administrators can change notifications.'))+'</p>';return handle;}
@@ -132,6 +132,38 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
   const advDefs=()=>{try{return NF.advSensors(panel._hass,panel.config);}catch(_){return [];}};
   const available=()=>presetRules(state).map(rule=>rule.preset);
   const spec=id=>NF.EV[id];
+  /* Valet settings: saved through valet_settings, never through notifications_set or the preset rules. */
+  async function loadValet(){
+    try{
+      const snap=await cc.req('valet_get',{});
+      if(dead)return false;
+      if(!snap||typeof snap!=='object'||!snap.settings){valetError=t('The request could not be completed');return false;}
+      valet=snap;valetError='';return true;
+    }catch(error){valetError=UI?.tError?.(error?.message)||error?.message||String(error);return false;}
+  }
+  /* a limit kept in km is written in the unit the car counts in, as the Valet window and its messages do */
+  const valetLimitText=km=>{const U=NF.units(panel._hass,panel.config),shown=Number(km)*U.k,F=UI.format?UI.format(panel._hass):null,value=F?.num?F.num(shown,Number.isInteger(shown)?0:1):String(shown);return U.t('{0} km',value);};
+  function valetSummary(){
+    if(!valet)return valetError?t('The request could not be completed'):t('Loading…');
+    const s=valet.settings||{},parts=[];
+    if(s.unlock!==false)parts.push(t('Unlock'));
+    if(s.openings!==false)parts.push(t('Openings'));
+    if(s.distance!==false)parts.push(t('Distance limit')+' '+valetLimitText(s.distance_km??3));
+    if(s.battery===true)parts.push(t('Battery drop'));
+    return parts.length?parts.join(' · '):t('Off');
+  }
+  function valetLine(){
+    return '<div class="ac-rule ac-valet" data-valet-line><button type="button" class="ac-open" data-ac="valet-open"><ha-icon icon="mdi:key-variant" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Valet'))+'</strong><small>'+esc(valetSummary())+'</small></span>'+K.chev()+'</button></div>';
+  }
+  async function openValet(){
+    if(busy||dead)return;
+    if(!valet&&!await loadValet()){notice=valetError||t('The request could not be completed');paint();return;}
+    if(busy||dead)return;
+    editing='valet';result=why=null;
+    startDraft('valet',{unlock:true,openings:true,distance:true,distance_km:3,battery:false,...(valet?.settings||{})},t('Save'));
+    cc.sheetHead({title:t('Valet'),subtitle:t('Security & openings'),icon:'mdi:key-variant',back:closeRule});
+    paint();body.scrollTop=0;
+  }
   /* a range and a distance limit are written in the unit the car counts in; what is saved keeps km */
   const shown=text=>NF.shownText(panel._hass,panel.config,text),kept=text=>NF.keptText(panel._hass,panel.config,text);
   const thrText=(s,text)=>s.thr.unit==='km'?NF.units(panel._hass,panel.config).t(text):t(text),limitOf=s=>NF.limit(panel._hass,panel.config,s.thr);
@@ -215,14 +247,14 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     const inner=document.createElement('div');shadow.append(inner);UI.slide?.(shadow);
     const record=pc={host,handle:null};slot.replaceWith(host);
     try{
-      const module=await import('./companion-precondition.js?v=2.2.0&rev=20261229-23');
+      const module=await import('./companion-precondition.js?v=2.3.0&rev=20261230-32');
       if(dead||pc!==record)return;
       record.handle=module.mountPrecondition(inner,{request:(op,data)=>cc.req(op,data),t:UI.t,loaderHtml:UI.loaderHtml,loaderCss:UI.loaderCss,mode:'notifications',admin:cc.admin(),notify:(message,error)=>panel.status?.(message,error?'error':'success'),getHass:()=>panel._hass,onMore:null});
     }catch(_){inner.textContent=t('Could not load preconditioning.');}
   }
   function dropPrecondition(){const record=pc;pc=null;try{record?.handle?.destroy?.();}catch(_){}record?.host?.remove();}
   function closeRule(){
-    if(picker){picker=null;paint();return;}
+    if(picker){picker=null;paint();pickerBack?.();return;}
     if(editing==='precondition')dropPrecondition();editing=null;liveKind='';result=why=null;advOpen=false;endDraft();startTabDraft();if(!only)cc.sheetHead(null);paint();
   }
   /* One live notification: its own page with every option, the icon and the test. The draft is written only by Save. */
@@ -329,9 +361,22 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     return old?{...old,...rule}:rule;
   }
   function syncFooter(){const button=footer?.querySelector('[data-ac="draft-save"]');if(button)button.disabled=busy||!changed()||!!Object.keys(draft?.errors||{}).length;}
+  async function saveValetDraft(){
+    const v=clone(draft.value),settings={unlock:!!v.unlock,openings:!!v.openings,distance:!!v.distance,distance_km:Number(v.distance_km),battery:!!v.battery};
+    busy=handle.busy=true;notice='';paint();
+    try{
+      const answer=await cc.req('valet_settings',settings);
+      if(dead)return;
+      valet={...(valet||{}),...(answer&&typeof answer==='object'?answer:{}),settings:{...settings,...(answer?.settings||{})}};
+      panel.status?.(t('Saved'),'success');
+      closeRule();
+    }catch(error){notice=UI?.tError?.(error?.message)||error?.message||String(error);panel.status?.(notice,'error');}
+    finally{busy=handle.busy=false;if(!dead)paint();}
+  }
   async function saveDraft(){
     if(!draft||busy||!changed()||!validate()){paint();return;}
     const v=clone(draft.value),kind=draft.kind,id=editing;
+    if(kind==='valet'){await saveValetDraft();return;}
     const ok=await save(next=>{
       if(kind==='custom'){
         const rule=buildCustom(v,next);
@@ -353,7 +398,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
   }
   function cancelDraft(){
     if(!draft)return;
-    if(draft.kind==='rule'||draft.kind==='custom'||draft.kind==='live'){picker=null;closeRule();return;}
+    if(draft.kind==='rule'||draft.kind==='custom'||draft.kind==='live'||draft.kind==='valet'){picker=null;closeRule();return;}
     draft.value=clone(draft.start);draft.errors={};paint();
   }
 
@@ -465,7 +510,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
   function setIcon(name){
     if(!draft||!ICON_RE.test(name||''))return;
     draft.value.icon=draft.kind==='live'&&name===LIVE_KINDS[liveKind].icon?'':name;
-    picker=null;validate();paint();
+    picker=null;validate();paint();pickerBack?.();
   }
   async function explain(){
     if(checking||dead||!draft)return;
@@ -505,7 +550,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
   function rulesMarkup(){
     const ids=available(),groups=[...new Set(ids.map(id=>spec(id).g))];
     const lock=busy;
-    const line=(key,open,label,sub,toggle,on,shown)=>'<div class="ac-rule" data-rule="'+esc(key)+'" data-on="'+!!on+'"'+(shown?'':' hidden')+'><button type="button" class="ac-open" '+open+'><span><strong>'+esc(label)+'</strong><small>'+esc(sub)+'</small></span></button>'+sw(toggle,label,!!on,lock)+'</div>';
+    const line=(key,open,label,sub,toggle,on,shown,icon)=>'<div class="ac-rule" data-rule="'+esc(key)+'" data-on="'+!!on+'"'+(shown?'':' hidden')+'><button type="button" class="ac-open" '+open+'>'+(icon?haIcon(icon):'')+'<span><strong>'+esc(label)+'</strong><small>'+esc(sub)+'</small></span></button>'+sw(toggle,label,!!on,lock)+'</div>';
     /* one folded list per category: [key, name, icon, tone, on, total, rows, what follows the rows] */
     const group=([key,label,icon,tone,on,total,rows,after=''])=>{
       if(firstGroup){firstGroup=false;if(!openGroups.size)openGroups.add(key);}
@@ -516,8 +561,8 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     const listed=groups.map(g=>{const [label,icon,tone]=GROUPS[g]||GROUPS.other,own=ids.filter(id=>spec(id).g===g);
       const rest=own.filter((id,i)=>i>=GROUP_ROWS&&!state.n.events[id].on&&!keptRows.has(id)),fold=rest.length>1&&!allRows.has(g);
       return [g,label,icon,tone,own.filter(id=>state.n.events[id].on).length,own.length,own.map(id=>{const ev=state.n.events[id],s=spec(id);if(ev.on)keptRows.add(id); /* a row that was on stays in place when it is switched off */
-        return {shown:!fold||!rest.includes(id),html:line(id,'data-ac-rule="'+esc(id)+'"',t(s.label),ruleSummary(id,ev),'rule:'+id,ev.on,!fold||!rest.includes(id))};})];});
-    const live=Object.keys(LIVE_KINDS).map(kind=>{const k=LIVE_KINDS[kind],on=!!liveCfg(kind).enabled;return {on,shown:true,html:line('live:'+kind,'data-ac-live="'+kind+'"',t(k.name),t(k.sub),'live:'+kind,on,true)};});
+        return {shown:!fold||!rest.includes(id),html:line(id,'data-ac-rule="'+esc(id)+'"',t(s.label),ruleSummary(id,ev),'rule:'+id,ev.on,!fold||!rest.includes(id),s.icon)};}),g==='security'?valetLine():''];});
+    const live=Object.keys(LIVE_KINDS).map(kind=>{const k=LIVE_KINDS[kind],on=!!liveCfg(kind).enabled;return {on,shown:true,html:line('live:'+kind,'data-ac-live="'+kind+'"',t(k.name),t(k.sub),'live:'+kind,on,true,k.icon)};});
     listed.push(['live','Live notifications','mdi:broadcast','info',live.filter(row=>row.on).length,live.length,live,'<p class="ac-foot-note ac-fold">'+esc(t('One notification that updates while it lasts, on the same phones.'))+'</p>']);
     const mine=state.extras.map(rule=>{const sum=[...(rule.severity==='critical'?[t('Critical')]:[]),state.custom?.[rule.id]?t(state.custom[rule.id].rows.length===1?'{0} condition':'{0} conditions',state.custom[rule.id].rows.length):t('Condition written by hand')];if(rule.delay)sum.push(t('after {0} min',Math.round(rule.delay/60)));
       return {shown:true,html:line(rule.id,'data-ac-custom="'+esc(rule.id)+'"',rule.name||rule.id,sum.join(' · '),'extra:'+rule.id,rule.enabled,true)};});
@@ -728,6 +773,15 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     if(!customElements.get('ha-selector'))return '<label class="fld"><span>'+esc(t('Open when tapped'))+'</span><input data-ac-field="url" maxlength="161" value="'+esc(v.url)+'" placeholder="/deepal-companion"'+(e.url?' aria-invalid="true"':'')+'>'+error+'</label>';
     return '<div class="fld ac-nav"><span>'+esc(t('Open when tapped'))+'</span><div data-ac-navslot></div><div class="ac-chips"><button type="button" data-ac-cardpage aria-pressed="'+(v.url===CARD_PAGE)+'">'+esc(t('Card only page'))+'</button></div><small>'+esc(t('The dashboard page opened when you tap a notification. Empty opens the app’s default page.'))+'</small>'+error+'</div>';
   }
+  function valetMarkup(){
+    const v=draft.value,e=draft.errors||{};
+    const row=(key,label)=>'<div class="ed-row"><span><strong>'+esc(t(label))+'</strong></span>'+sw('draft:'+key,t(label),!!v[key],false)+'</div>';
+    return '<div class="ed-card">'+row('unlock','Unlock')+row('openings','Openings')
+      +'<div class="ed-row"><span><strong>'+esc(t('Distance limit'))+'</strong></span>'+sw('draft:distance',t('Distance limit'),!!v.distance,false)+'</div>'
+      +'<div class="fld"><div class="seg" role="group" aria-label="'+esc(t('Distance limit'))+'">'+[1,2,3,5,10].map(km=>'<button type="button" data-ac-set="distance_km" data-v="'+km+'" aria-pressed="'+(Number(v.distance_km)===km)+'"'+(v.distance?'':' disabled')+'>'+esc(valetLimitText(km))+'</button>').join('')+'</div>'+(e.distance_km?'<small class="ac-err">'+esc(e.distance_km)+'</small>':'')+'</div>'
+      +row('battery','Battery drop')+'<p class="ac-foot-note">'+esc(t('Every 5% below the start. Not while charging.'))+'</p></div>'
+      +'<p class="ac-foot-note">'+esc(t('Sent to the phones you chose in the Alert Center, only while Valet is active.'))+'</p>';
+  }
   function paint(){
     if(dead)return;
     const focus=root.getRootNode().activeElement?.dataset?.focusKey||root.getRootNode().activeElement?.dataset?.acField;
@@ -735,7 +789,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     const tabs=[['overview','Overview '],['rules','Rules'],['delivery','Delivery'],['quiet','Quiet']];
     root.innerHTML=(editing||only?'':K.seg({cls:'ac-tabs',tabs:true,items:tabs.map(([k,l])=>[k,t(l)]),value:tab,label:t('Alert Center'),attr:'data-ac-tab'}))
       +(notice?'<p class="ed-err" role="alert">'+esc(notice)+'</p>':'')
-      +'<section class="ac-sec" data-ac-view="'+(picker&&draft?'picker':editing?(['custom','precondition','live'].includes(editing)?editing:'rule'):tab)+'"'+(busy?' aria-busy="true"':'')+'>'+(picker&&draft?pickerMarkup():editing==='precondition'?'<div data-ac-pc></div>':editing==='custom'?customMarkup():editing==='live'?liveMarkup():editing?ruleMarkup():tab==='rules'?rulesMarkup():tab==='delivery'?deliveryMarkup():tab==='quiet'?quietMarkup():overviewMarkup())+'</section>';
+      +'<section class="ac-sec" data-ac-view="'+(picker&&draft?'picker':editing?(['custom','precondition','live','valet'].includes(editing)?editing:'rule'):tab)+'"'+(busy?' aria-busy="true"':'')+'>'+(picker&&draft?pickerMarkup():editing==='precondition'?'<div data-ac-pc></div>':editing==='custom'?customMarkup():editing==='live'?liveMarkup():editing==='valet'?valetMarkup():editing?ruleMarkup():tab==='rules'?rulesMarkup():tab==='delivery'?deliveryMarkup():tab==='quiet'?quietMarkup():overviewMarkup())+'</section>';
     body.scrollTop=keep;
     if(editing==='precondition')placePrecondition();
     placeNavigation();
@@ -751,6 +805,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     if(act==='draft-cancel'){cancelDraft();return;}
     if(act==='custom-new'){newCustom();return;}
     if(act==='precondition'){openPrecondition();return;}
+    if(act==='valet-open'){await openValet();return;}
     if(act==='hint-dismiss'){await dismissHint();return;}
     if(node.dataset.acPreset){await applyPreset(node.dataset.acPreset);return;}
     if(node.dataset.acLive){openLive(node.dataset.acLive);return;}
@@ -772,8 +827,8 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     if(node.dataset.rpToggle!==undefined){rp={open:node.getAttribute('aria-expanded')!=='true',q:'',swap:''};if(!rp.open)recommendHint=false;paint();if(rp.open)root.querySelector('[data-rp-search]')?.focus({preventScroll:true});return;}
     if(node.dataset.rpRemove!==undefined){draft.value.devices=draft.value.devices.filter(x=>x!==node.dataset.rpRemove);validate();paint();root.querySelector('[data-rp-toggle]')?.focus({preventScroll:true});return;}
     if(node.dataset.acCardpage!==undefined){draft.value.url=draft.value.url===CARD_PAGE?'':CARD_PAGE;validate();if(nav)nav.value=draft.value.url;syncNavigation();syncFooter();return;}
-    if(act==='icon-pick'){picker={q:''};paint();return;}
-    if(act==='picker-close'){picker=null;paint();return;}
+    if(act==='icon-pick'){pickerBack=cc.holdPlace?.();picker={q:''};paint();return;}
+    if(act==='picker-close'){picker=null;paint();pickerBack?.();return;}
     if(node.dataset.acIcon){setIcon(node.dataset.acIcon);return;}
     if(node.dataset.acVar){insertVar(node.dataset.acVar);return;}
     if(act==='live-test'){await liveTest(false);return;}
@@ -792,7 +847,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
       validate();paint();return;
     }
     if(node.dataset.acItem){let list=[];try{list=NF.diagnosticChoices(panel._hass,panel.config,editing).map(([key])=>key);}catch(_){}const key=node.dataset.acItem,on=draft.value.items||list;const next=on.includes(key)?on.filter(x=>x!==key):[...on,key];draft.value.items=next.length===list.length?null:list.filter(x=>next.includes(x));paint();return;}
-    if(node.dataset.acSet){draft.value[node.dataset.acSet]=node.dataset.v;validate();paint();return;}
+    if(node.dataset.acSet){draft.value[node.dataset.acSet]=node.dataset.acSet==='distance_km'?Number(node.dataset.v):node.dataset.v;validate();paint();return;}
     if(node.dataset.acAction){const a=node.dataset.acAction,list=draft.value.actions||[],order=draft.kind==='custom'?['dismiss','open','lock']:spec(editing).acts;draft.value.actions=order.filter(x=>x===a?!list.includes(a):list.includes(x));paint();}
   }
   function onInput(event,final){
@@ -853,5 +908,6 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
   if(tab!=='overview'){const first=tab;tab='overview';setTab(first);if(options.focus==='live')showAnchor('live');}else paint();
   cc.req('user_hint_get',{}).then(r=>{hintDismissed=r?.dismissed!==false;if(!dead&&!editing&&tab==='overview'&&!hintDismissed&&needsStart())paint();}).catch(()=>{hintDismissed=true;});
   panel.request('notification_language_get',{},{vehicle_id:'',view_id:''}).then(r=>{lang=r.language||'auto';if(!dead&&!editing&&tab==='delivery'&&!handle.dirty)paint();}).catch(()=>{lang=null;});
+  loadValet().then(()=>{if(!dead&&!editing&&tab==='rules')paint();});
   return handle;
 }

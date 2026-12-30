@@ -315,8 +315,8 @@ class SelectionTests(unittest.TestCase):
             self.assertIn("py_backend", plan.ids, "the manifest is never narrowed")
 
     def test_isolated_backend_module(self):
-        plan, ids = plan_for("custom_components/deepal_companion/car_log.py")
-        self.assertIn("py:test_car_log", ids)
+        plan, ids = plan_for("custom_components/deepal_companion/maintenance.py")
+        self.assertIn("py:test_maintenance", ids)
         self.assertNotIn("py_unittest", ids)
         self.assertFalse([i for i in ids if i.startswith("browser") or i == "build"], ids)
         self.assertEqual(plan.risk, "medium")
@@ -362,8 +362,8 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual({i for i in ids if i.startswith("py:")} - tooling, set(), ids)
         self.assertIn("py:test_task_workflow", ids, "tooling tests are not part of py_backend")
         self.assertIn("py:test_validation_runner", ids)
-        _, ids = plan_for("custom_components/deepal_companion/car_log.py")
-        self.assertIn("py:test_car_log", ids, "without py_backend single modules still run")
+        _, ids = plan_for("custom_components/deepal_companion/maintenance.py")
+        self.assertIn("py:test_maintenance", ids, "without py_backend single modules still run")
 
     def test_changed_generated_config_asks_for_a_new_affected_run(self):
         repo = pathlib.Path(tempfile.mkdtemp())

@@ -22,6 +22,22 @@ class PhoneText(unittest.TestCase):
         self.assertEqual(text.tr(hass("de"), "Trunk"), "Kofferraum")
         self.assertEqual(text.tr(hass("el"), "Not charging"), "Δεν φορτίζει")
 
+    def test_valet_phone_texts_are_translated(self):
+        expected = {
+            "The car was unlocked at {0}.": "Το αμάξι ξεκλείδωσε στις {0}.",
+            "Unlocked at {0} and opened: {1}.": "Ξεκλείδωσε στις {0} και άνοιξε: {1}.",
+            "Opened at {0}: {1}.": "Άνοιξε στις {0}: {1}.",
+            "Found unlocked when the connection returned, at {0}.": "Βρέθηκε ξεκλείδωτο όταν επανήλθε η σύνδεση, στις {0}.",
+            "It drove {0} since you handed it over. The limit is {1}.": "Έκανε {0} από την ώρα που το παρέδωσες. Το όριο είναι {1}.",
+            "The battery dropped to {0}%. It was {1}% at handover.": "Η μπαταρία έπεσε στο {0}%. Στην παράδοση ήταν {1}%.",
+            'Valet has been active for 24 hours. If you have the car back, tap "I got the car back".':
+                "Το Valet είναι ενεργό εδώ και 24 ώρες. Αν πήρες το αμάξι, πάτα «Το παρέλαβα».",
+        }
+        for key, greek in expected.items():
+            self.assertEqual(text.tr(hass("el"), key), greek)
+            for lang in text.LANGUAGES:
+                self.assertIn(key, text._texts(lang), lang)
+
     def test_other_languages_and_unknown_text_stay_english(self):
         self.assertEqual(text.tr(hass("fr"), "Dismiss"), "Dismiss")
         self.assertEqual(text.tr(hass("it"), "Something else"), "Something else")

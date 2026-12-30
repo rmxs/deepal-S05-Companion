@@ -148,7 +148,7 @@ const not = async (page, text, message) => { const now = await body(page); ok(!n
       s.cfg = __DEEPAL_COMPANION_UI.normalize({ prefix: "s05", buttons: ["lock"], buttons_hidden: ["honk"] });
       const b = s.shadowRoot.querySelector('[data-vis="btn|departure"]'), was = b?.getAttribute("aria-pressed"); b?.click(); s.remove(); return { was, got };
     });
-    eq(patch.was, "false", "off in the settings"); ok(patch.got.length === 1 && patch.got[0].buttons.includes("departure") && patch.got[0].buttons_hidden.join() === "honk,trips", "switching it on saves the list with it, and leaves the other optional button off");
+    eq(patch.was, "false", "off in the settings"); ok(patch.got.length === 1 && patch.got[0].buttons.includes("departure") && patch.got[0].buttons_hidden.join() === "honk,trips", "switching it on saves the list with it, and leaves the other optional buttons off");
 
     /* ── planning: the backend's figures, nothing sent ── */
     await card(page); await open(page);

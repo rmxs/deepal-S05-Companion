@@ -61,6 +61,7 @@ const NESTED = [
   ["alerts-language", "mdi:translate", "Notification language", "The language of phone notifications", "open:alerts-delivery", "Notification language", "language translation delivery", ["Alert Center"]],
   ["alerts-severity", "mdi:alert-circle-outline", "Severity", "Information, Important or Critical", "open:alerts-rules", "Custom alerts", "important critical information custom alerts", ["Alert Center"]],
   ["alerts-quick", "mdi:bell-badge-outline", "Quick alerts", "The alert shortcuts on the Overview", "open:alerts-rules", "Quick setup", "overview widget shortcuts tiles notifications", ["Alert Center"]],
+  ["alerts-valet", "mdi:key-variant", "Valet", "Alerts while the car is handed over", "open:alerts-rules", "Valet", "valet handover handed over guard unlock openings distance battery", ["Alert Center"]],
   ["protection-battery", "mdi:battery-heart-outline", "Battery protection", "Minimum battery for preconditioning", "open:protection", "Battery protection", "minimum soc block start stop", ["Automation protection"]],
   ["protection-min", "mdi:battery-low", "Minimum battery", "Do not start preconditioning at or below this level", "open:protection", ["Minimum battery", "Battery protection"], "soc percent protect", ["Automation protection"]],
   ["protection-attempts", "mdi:repeat", "Start attempts", "Retry rules for a command the car did not confirm", "open:protection", "Start attempts", "retry attempts", ["Automation protection"], "", [], "adv-toggle"],

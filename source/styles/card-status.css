@@ -62,9 +62,13 @@
   :host([data-app]) { height:auto; }
   :host([data-app]) ha-card { height:auto; min-height: calc(var(--card-page-h, 100dvh) - var(--card-pad, 0px)); box-sizing:border-box; }
   :host([data-app]) ha-card > .hero { flex:1 1 0; aspect-ratio:auto; min-height:max(230px, 32dvh); }
-  :host([data-app]) .hbox { top:auto; height: calc(100cqw / var(--ds-ar0, 1.7778)); -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16%); mask-image: linear-gradient(to bottom, transparent 0, #000 16%); }
+  /* photos only: their upper edge fades into the taller hero, and the transparent border extends that mask 60px lower; the box and the car stay in place */
+  :host([data-app]) .hbox { top:auto; bottom: calc(100cqw * var(--ds-fx, 0) - 60px); box-sizing:content-box; height: calc(100cqw / var(--ds-ar0, 1.7778)); border-bottom: 60px solid transparent; }
+  :host([data-app]) .hero:not([data-style="carview"]) .hbox { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 calc(16cqw / var(--ds-ar0, 1.7778))); mask-image: linear-gradient(to bottom, transparent 0, #000 calc(16cqw / var(--ds-ar0, 1.7778))); }
+  /* Car View: the car's layers are transparent pictures with no edge to hide, and a costume stands higher than the box (ears, hat, glasses), so nothing is masked. The box stays its own layer, as the mask made it. */
+  :host([data-app]) .hero[data-style="carview"] .hbox { isolation:isolate; }
   /* full page: the car's box sits at the bottom of a taller hero, so the top-view road and bay follow it there */
-  :host([data-app]) .sky { --cy: calc(100% - 100cqw * var(--ds-fx, 0) - 50cqw / var(--ds-ar0, 1.7778)); }
+  :host([data-app]) :is(.sky, .vl-post) { --cy: calc(100% - 100cqw * var(--ds-fx, 0) - 50cqw / var(--ds-ar0, 1.7778)); }
   :host([data-app]) .sky > svg.road, :host([data-app]) .sky > svg.bay, :host([data-app]) .bayover > svg.bay { top: calc(100% - 100cqw * var(--ds-fx, 0) - 50cqw / var(--ds-ar0, 1.7778)); }
   :host([data-app]) ha-card > :not(.hero):not(.sheet) { flex:none; }
 }

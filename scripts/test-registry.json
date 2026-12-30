@@ -400,6 +400,36 @@
       "order": 247
     },
     {
+      "name": "test_valet_window.cjs",
+      "cmd": [
+        "{node}",
+        "tests/test_valet_window.cjs"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": true,
+      "mandatory": true,
+      "ci": true,
+      "scope": "local",
+      "covered_by": null,
+      "npm_script": null,
+      "evidence": "PASS: valet window",
+      "contract": "evidence",
+      "count_regex": null,
+      "risk": "medium",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 300,
+      "measured_ms": 30000,
+      "groups": [
+        "frontend_all"
+      ],
+      "id": "test_valet_window",
+      "kind": "node",
+      "category": "node",
+      "order": 248
+    },
+    {
       "name": "test_asset_revision.cjs",
       "cmd": [
         "{node}",
@@ -5178,6 +5208,40 @@
       "kind": "python_module",
       "category": "python",
       "order": 246
+    },
+    {
+      "name": "Python test_valet.py",
+      "cmd": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_valet.py"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": false,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "py_unittest",
+      "npm_script": null,
+      "evidence": "(?m)^OK\\b",
+      "contract": "evidence",
+      "count_regex": "Ran (\\d+) tests?",
+      "risk": "high",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 600,
+      "measured_ms": null,
+      "groups": [],
+      "id": "py:test_valet",
+      "kind": "python_module",
+      "category": "python",
+      "order": 251
     }
   ],
   "components": {
@@ -5702,6 +5766,7 @@
       "test_hero_map",
       "test_trips_window",
       "test_departure_window",
+      "test_valet_window",
       "test_next_service",
       "test_maintenance_page",
       "test_charge_left",
@@ -5818,6 +5883,7 @@
     "source/styles/card-status.css",
     "source/styles/card-tile-details.css",
     "source/styles/card-tiles.css",
+    "source/styles/card-valet.css",
     "source/styles/card-vehicle-sheet.css",
     "source/styles/card-vehicle.css",
     "source/companion-ui.js",

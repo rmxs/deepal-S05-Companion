@@ -516,6 +516,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         module_.async_track_state_change_event = lambda *a, **k: subscribed.append(a) or (lambda: None)
         runtime.plan_log = types.SimpleNamespace(refresh=lambda: refreshed.append("plan"), stop=lambda: asyncio.sleep(0))
         runtime.car_log = types.SimpleNamespace(refresh=lambda: refreshed.append("car"), stop=lambda: asyncio.sleep(0))
+        runtime.valet = types.SimpleNamespace(refresh=lambda: refreshed.append("valet"), stop=lambda: asyncio.sleep(0))
         gate = asyncio.Event()
         real_db = runtime.hub.db
         async def blocked(*args):
@@ -537,6 +538,28 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refreshed, [])
         self.assertFalse(hasattr(runtime, "state_unsub"))
         self.runtime = None
+
+    async def test_valet_is_created_refreshed_and_stopped_before_car_log(self):
+        self.assertTrue(await integration.async_setup(self.hass, {}))
+        self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))
+        self.runtime = self.entry.runtime_data
+        await self.runtime.queue.join()
+        runtime = self.runtime
+        self.assertIsNotNone(runtime.valet, "the Valet manager starts with the vehicle")
+        refreshed, stopped = [], []
+        runtime.plan_log = types.SimpleNamespace(refresh=lambda: refreshed.append("plan"), stop=lambda: stopped.append("plan") or asyncio.sleep(0))
+        runtime.car_log = types.SimpleNamespace(refresh=lambda: refreshed.append("car"), stop=lambda: stopped.append("car") or asyncio.sleep(0))
+        runtime.valet = types.SimpleNamespace(refresh=lambda: refreshed.append("valet"), stop=lambda: stopped.append("valet") or asyncio.sleep(0))
+        runtime.departure = types.SimpleNamespace(stop=lambda: stopped.append("departure") or asyncio.sleep(0))
+        runtime.trips = types.SimpleNamespace(refresh=lambda: refreshed.append("trips"), stop=lambda: stopped.append("trips") or asyncio.sleep(0))
+        runtime.phone = types.SimpleNamespace(configure=lambda: None, stop=lambda: stopped.append("phone") or asyncio.sleep(0))
+        await runtime.refresh()
+        await runtime.queue.join()
+        self.assertIn("valet", refreshed)
+        self.assertLess(refreshed.index("car"), refreshed.index("valet"))
+        await runtime.stop()
+        self.runtime = None
+        self.assertEqual(stopped, ["departure", "valet", "plan", "car", "phone", "trips"])
 
     async def test_tick_queue_is_coalesced_while_writes_stall(self):
         self.assertTrue(await integration.async_setup(self.hass, {}))

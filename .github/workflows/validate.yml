@@ -105,6 +105,7 @@ jobs:
           node tests/test_maintenance_page.cjs
           node tests/test_trips_window.cjs
           node tests/test_departure_window.cjs
+          node tests/test_valet_window.cjs
           node tests/test_hero_map.cjs
           node tests/test_runner_exit.cjs
   browser-modes:

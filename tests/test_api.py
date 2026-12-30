@@ -756,6 +756,32 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         c = await self.request("config_patch", {"patch": {"execute_python": "bad"}})
         self.assertEqual(c.errors[0][0], "invalid_format")
 
+    async def test_valet_operations_route_and_confirm_shared_changes(self):
+        seen, changed = [], []
+        async def valet_request(runtime, op, data, user, context):
+            seen.append((op, data, user.id, str(context)))
+            return {"ok": op}
+        fake = types.ModuleType("companion_api_test.valet")
+        fake.request = valet_request
+        sys.modules[fake.__name__] = fake
+        original_changed = self.hub.changed
+        self.hub.changed = changed.append
+        try:
+            for op, data in (("valet_get", {}), ("valet_start", {}), ("valet_end", {"id": "x"}),
+                             ("valet_report", {"id": "x"}), ("valet_settings", {"unlock": False})):
+                result = await self.request(op, data, Connection(admin=True))
+                self.assertFalse(result.errors, (op, result.errors))
+                self.assertEqual(result.results[0]["ok"], op)
+            self.assertEqual([item[0] for item in seen], ["valet_get", "valet_start", "valet_end", "valet_report", "valet_settings"])
+            self.assertEqual(changed, ["car", "car", "car"], "start, end and settings refresh the other phones; reads do not")
+            refused = await self.request("valet_settings", {"distance_km": 2}, Connection(admin=False))
+            self.assertEqual([code for code, _ in refused.errors], ["unauthorized"])
+            refused = await self.request("valet_get", {}, Connection(allowed=False))
+            self.assertEqual([code for code, _ in refused.errors], ["unauthorized"])
+        finally:
+            self.hub.changed = original_changed
+            sys.modules.pop(fake.__name__, None)
+
     async def test_admin_required_for_shared_changes(self):
         """Every operation that changes something shared refuses a user without administrator rights, and changes nothing.
 
@@ -784,7 +810,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             **dict.fromkeys(("view", "costs_set", "costs_reprice", "backup", "charge_profile_assign", "sessions_import", "session_delete", "session_restore",
                              "sessions_deleted", "session_mode", "curve_exclude", "refuel_save", "refuel_create", "refuel_remove", "trips_positions_set",
                              "trips_positions_delete", "precondition_test", "precondition_clear_history"), {}),
-            "config_patch": {"patch": {"car_color": "blue"}},
+            "config_patch": {"patch": {"car_color": "blue"}}, "valet_settings": {"unlock": False},
             "notification_language_set": {"language": "el"}, "update_rate_set": {"seconds": 300}, "precondition_set": {"value": {}},
             **dict.fromkeys(("notifications_get", "notifications_history", "notifications_live_status_test"), {}),
             "notifications_set": {"value": {}}, "notifications_test": {"rule": {}}, "notifications_history_delete": {"all": True}, "charger_limit_set": {"value": {}}, "charger_limit_resume": {}, "charger_limit_test": {}, "health_dismiss": {"id": "x", "key": "y"},

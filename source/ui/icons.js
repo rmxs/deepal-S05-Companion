@@ -10,6 +10,7 @@ const ICONS = {
   /* ── The owner's set for the control buttons and the information strip: outlines without a width of their own, so all take the one line
      width of the card. The trunk is the rear half of the car; closed and open stand on the same place. The steering wheel is a filled shape: rim and openings of the S05 wheel. ── */
   lock: '<path d="M7 10H17Q19.25 10 19.25 12.25V18.25Q19.25 20.5 17 20.5H7Q4.75 20.5 4.75 18.25V12.25Q4.75 10 7 10ZM12 14.25v2M7.75 10V6.75a4.25 4.25 0 0 1 8.5 0V10"/>',
+  valet: '<path d="M10.8 2.2Q12 1.4 13.2 2.2L18.2 5.6Q18.8 6 18.8 6.8V13.6Q18.8 14.8 18.1 15.8L13.5 21.3Q12 22.9 10.5 21.3L5.9 15.8Q5.2 14.8 5.2 13.6V6.8Q5.2 6 5.8 5.6ZM5.5 6.5L10.8 10.2Q12 11 13.2 10.2L18.5 6.5"/><path style="stroke-width:1" d="M12 4.1V8.3M9.1 6.2H14.9"/>',
   unlock: '<path d="M7 10H17Q19.25 10 19.25 12.25V18.25Q19.25 20.5 17 20.5H7Q4.75 20.5 4.75 18.25V12.25Q4.75 10 7 10ZM12 14.25v2M7.75 10V6.5a4.25 4.25 0 0 1 8.25-1.25"/>',
   windowclosed: '<path d="M3.25 14.63L7.63 6.38Q8.5 4.75 10.25 4.75H19Q21 4.75 21 6.75V13.75Q21 15.5 19.25 15.5H3.88Q2.63 15.5 3.25 14.63ZM3 19.25H21M10.5 12.5L13.25 9M14 12.75L15.75 10.5"/>',
   windowopen: '<path d="M3.25 14.63L7.63 6.38Q8.5 4.75 10.25 4.75H19Q21 4.75 21 6.75V13.75Q21 15.5 19.25 15.5H3.88Q2.63 15.5 3.25 14.63ZM3 19.25H21M14 7.25V12.75M11.88 10.75L14 12.88L16.13 10.75"/>',

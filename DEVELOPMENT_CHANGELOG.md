@@ -2,6 +2,12 @@
 
 Technical history for maintainers: internal modules, validation tooling, regression tests, backend and frontend implementation notes and development measurements. The user-facing history is in `CHANGELOG.md`.
 
+## Unreleased
+
+- **2.3.0, inner pages keep the place (build `20261230-32`):** checkpoint `.claude/backups/pre-scroll-20261230`. `holdPlace()` in `companion-control-center.js` keeps the sheet body's `scrollTop` when `sheetHead` gains a back button (or the schedule editor opens) and gives it back once the inner page has closed; the Alert Center icon picker uses the same helper. Covers Alert Center, Maintenance, energy session pages and Schedules. Test added to `test_alert_center_restore.cjs`.
+- **Valet sign beside the car (build `20261230-30`):** checkpoint `.claude/backups/pre-valet-post-20261230`. The pill `.vl-sign` of `-28` is gone. `CompanionValet.entries()` writes `hero.dataset.valet`: `post` when `CompanionCostumes.place()` is `side`, otherwise `key`. The post (`#valetpost`, `VALET_POST`) shares `--cy` and `--pw` with `.sky`, so it stands on the same floor as the light ring at every car size, with two limits at the right and bottom edges. `statusKey()` puts the key in the lock line; CSS shows it only for `key`. Test: `test_valet_window.cjs`.
+- **Costume tops no longer fade on the phone page (build `20261230-29`):** checkpoint `.claude/backups/pre-roof-fade-20261230`. The mask of `:host([data-app]) .hbox` in `card-status.css` faded the first 16% of the car box, so ears, hat, flamingo and jester cap lost their upper part. It now applies only to the photo style, which needs it to melt into the taller hero; in Car View the box is only `isolation:isolate`. No geometry changed. Test: `test_vehicle_view.cjs`.
+
 ## 2.2.0 — Development (2026-12-29)
 
 - **Release 2.2.0 (build `20261229-22`):** version and revision only, no change in behaviour after `20261229-21`.

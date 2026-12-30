@@ -381,7 +381,7 @@ const OWN_OPENING = { windows: { item: /_window_open$/, done: "Windows opened" }
 const CONF_ICO = { unlock: "unlock", lock: "lock", trunk: "trunkopen", windows: "windowopen", climate: "snow", climate_temp: "snow", flash: "headlight", honk: "horn", find: "find", refresh: "refresh", limit_resume: "bolt" };
 const CONF_HEAD = { unlock: "Doors", lock: "Doors", trunk: "Trunk", windows: "Windows", climate: "Climate", climate_temp: "Climate", flash: "Lights", honk: "Horn", find: "Locate", refresh: "Refresh" };
 /* The card's sheets, topmost first. A new sheet is added here once; nothing else lists them. */
-const SHEETS = ["_confirm", "_diagSheet", "_lockSheet", "_depSheet", "_planSheet", "_enSheet", "_nfSheet", "_pcSheet", "_tripOne", "_tripSheet", "_numSheet", "_stSheet"];
+const SHEETS = ["_confirm", "_diagSheet", "_lockSheet", "_depSheet", "_valetSheet", "_planSheet", "_enSheet", "_nfSheet", "_pcSheet", "_tripOne", "_tripSheet", "_numSheet", "_stSheet"];
 const CONFIRM_MS = 8000; /* how long a command question may be answered */
 const CONFIRM_TEXT = {
   unlock: ["Unlock the vehicle?", "The vehicle will unlock."],
@@ -450,6 +450,7 @@ ${BASE_CSS}
 /*@include styles/card-location.css*/
 ${TRIPS_CSS}
 /*@include styles/card-departure.css*/
+/*@include styles/card-valet.css*/
 /*@include styles/card-xmas.css*/
 /*@include styles/card-costumes.css*/
 /*@include styles/card-tiles.css*/
@@ -520,6 +521,7 @@ function mergeConfig(yaml, local) {
     const a = uniq((Array.isArray(arr) ? arr : []).filter((x) => all.includes(x)));
     return [...a, ...all.filter((x) => !a.includes(x))];
   };
+  if (Array.isArray(c.order) && !c.order.includes("valet")) { const o = [...c.order], at = o.indexOf("actions"); o.splice(at < 0 ? o.length : at + 1, 0, "valet"); c.order = o; } /* a profile saved before Valet existed keeps the line right under the buttons */
   c.order = fix(c.order, SECTIONS);
   const named = [(local || {}).buttons, y.buttons].find(Array.isArray) || []; /* the buttons the saved list knows */
   c.buttons = fix(c.buttons, BUTTON_IDS);
@@ -549,7 +551,7 @@ const SKY_PH = ["morning", "afternoon", "evening", "night"];
 /* Feature components that update after each card render. The order is fixed here, not by file order; a module registers its
    component once with registerCardComponent({ id, update(card), mount?(card), destroy?(card) }). update runs after every _render
    call, also when the base render stops early at its signature check; mount runs on connect, destroy (in reverse order) on disconnect. */
-const CARD_COMPONENT_ORDER = ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost", "location", "trips", "departure", "xmas", "costumes"];
+const CARD_COMPONENT_ORDER = ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost", "location", "trips", "departure", "valet", "xmas", "costumes"];
 const CARD_COMPONENTS = new Map();
 function registerCardComponent(component) {
   if (!CARD_COMPONENT_ORDER.includes(component.id)) throw new Error("Unknown card component: " + component.id);
@@ -594,7 +596,7 @@ class DeepalS05Card extends HTMLElement {
     /* touch (bound once, the shadowRoot outlives _build): the click that follows pointerup "lands" on the just-opened window and closed it immediately; we swallow it */
     this.shadowRoot.addEventListener("click", (e) => { if (Date.now() < (this._noClickUntil || 0)) { e.stopPropagation(); e.preventDefault(); } }, true);
     this._pending = {}; this._flashes = {}; this._opt = {}; this._last = {};
-    this._toastState = null; this._confirm = null; this._numSheet = null; this._diagSheet = false; this._lockSheet = false; this._lockAsk = null; this._enSheet = false; this._enEl = null; this._nfSheet = false; this._nfEl = null; this._nfAct = null; this._pcSheet = false; this._pcEl = null; this._pcAct = null; this._planSheet = false; this._depSheet = false; this._chargingPart = null; this._pcStyle = undefined; this._stSheet = null; this._statsPart = null;
+    this._toastState = null; this._confirm = null; this._numSheet = null; this._diagSheet = false; this._lockSheet = false; this._lockAsk = null; this._enSheet = false; this._enEl = null; this._nfSheet = false; this._nfEl = null; this._nfAct = null; this._pcSheet = false; this._pcEl = null; this._pcAct = null; this._planSheet = false; this._depSheet = false; this._valetSheet = false; this._chargingPart = null; this._pcStyle = undefined; this._stSheet = null; this._statsPart = null;
     this._sig = null; this._built = false;
     this._heroMap = false; /* Hero Map: true shows the map in the hero instead of the vehicle. Temporary UI state, never saved. */
   }
@@ -1025,6 +1027,7 @@ class DeepalS05Card extends HTMLElement {
       /* Read-only: it opens the Map & Trips window and never sends a command. Shown in every display mode while the feature is on. */
       departure: this._departurePart().button(),
       trips: this._tripsPart().button(),
+      valet: this._valetPart().button(),
       location: (() => { const v = locActionView(this._hass, this._c); return { icon: v.icon, sub: v.text, locsheet: true }; })(),
     };
     return [...BUTTON_IDS, "refresh"].map((id) => {
@@ -1059,6 +1062,7 @@ class DeepalS05Card extends HTMLElement {
     if (!a || a.disabled || this._pending[id]) return;
     if (a.pcsheet) { this._pcSheet = true; return this._force(); }
     if (a.depsheet) { if (this._isCompanionPreview) return; this._depSheet = true; return this._force(); }
+    if (a.valetsheet) { if (this._isCompanionPreview) return; this._valetSheet = true; return this._force(); }
     if (a.locsheet) return this._locationPart().d.open(); /* Map & Trips, at Now */
     if (a.tripsheet) { if (this._isCompanionPreview) return; this._tripTab = "trips"; this._tripSheet = true; return this._force(); }
     if (a.open) { this._view = a.open; return this._force(); }
@@ -1263,6 +1267,7 @@ class DeepalS05Card extends HTMLElement {
   _unsaved(top) {
     if (top === "_planSheet") return this._chargingPart?.planUnsaved() ? { icon: "plan", head: "Charge plan", text: T("Charge plan") } : null;
     if (top === "_depSheet") return this._departure?.unsaved() ? { icon: "timer", head: "Departure", text: T("Departure") } : null;
+    if (top === "_valetSheet") return null;
     if (top !== "_numSheet" || this._numSheet.draft === undefined) return null;
     const m = this._numModel(); return !m.off && m.draft !== m.cur ? { icon: "sliders", head: "Choose value", text: m.withUnit(m.draft) } : null;
   }
@@ -1696,7 +1701,7 @@ class DeepalS05Card extends HTMLElement {
     const h = haFmt(this._hass).hour(Date.now());
     return h >= 6 && h < 16 ? "neon-day" : h >= 16 && h < 20 ? "neon-afternoon" : "neon-night";
   }
-  _skyImg(ph) { const u = esc(layerAsset(`${this._layerBase()}sky/sky_${ph}.jpg`)); return `<img class="mn sk" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()">${skyRing(ph)}`; }
+  _skyImg(ph) { const u = esc(layerAsset(`${this._layerBase()}sky/sky_${ph}.jpg`)); return `<img class="mn sk" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()"><img class="mn sk floor" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()">${skyRing(ph)}`; }
   _neonImg(ph) { const u = esc(layerAsset(`${this._layerBase()}neon/neon_${ph.slice(5)}.webp`)); return `<img class="bg" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()"><img class="mn" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()">`; }
   /* The top view stands on a road: night from the sun, or the clock */
   _roadPhase() {
@@ -1874,7 +1879,7 @@ class DeepalS05Card extends HTMLElement {
       <style>${CSS}</style>
       <ha-card data-pad="${esc(spacingChoice(c.card_padding))}" data-ppad="${esc(spacingChoice(c.popup_padding))}">
         <div class="hero" id="hero">
-          <div class="shade-left"></div><div class="shade-top"></div><div class="shade-bot"></div>
+          <div class="shade-left"></div><div class="shade-top"></div><div class="shade-bot"></div><div class="vl-post" id="valetpost" role="img" hidden></div>
           <div class="hero-top"><div><div class="title" id="ttl"><span id="nm">${esc(c.name || "Deepal S05")}</span><span class="plate" id="plate"></span></div><div class="total" id="total" role="button" tabindex="0"></div></div>
             <div class="meta" id="meta"><button class="rfs locbtn" id="locbtn" hidden></button><button class="rfs dgb" id="dgb" hidden></button><button class="rfs nfbell" id="nfbell" hidden></button><button class="rfs vtg" id="vtg" hidden></button><button class="rfs" id="rfs" data-id="refresh"></button></div></div>
           <div class="status" id="status"></div>
@@ -1897,6 +1902,7 @@ class DeepalS05Card extends HTMLElement {
           <div class="toast" id="toast" role="status" aria-live="polite"></div>
         </div>
         <div class="actions" id="actions"></div>
+        <div class="valet-live" id="valetlive" hidden></div>
         <div class="stats" id="stats"></div>
         <div class="info" id="info"><div class="itrack" id="itrack"></div></div>
         <div class="diag" id="diag"></div>
@@ -1921,7 +1927,7 @@ class DeepalS05Card extends HTMLElement {
     this._skyP = undefined;
     this._el = { card: sr.querySelector("ha-card"), hero: g("hero"), sky: g("sky"), bayover: g("bayover"), cv: g("cv"), cvi: g("cvi"), cvt: g("cvt"), vtg: g("vtg"), cva: g("cva"), cvb: g("cvb"), sweep: sr.querySelector(".sweep"), imgs: [...sr.querySelectorAll(".stage img")], plate: g("plate"),
       toast: g("toast"), hmap: g("hmap"), locbtn: g("locbtn"), nm: g("nm"), status: g("status"), tells: g("tells"), rfs: g("rfs"), nfbell: g("nfbell"), dgb: g("dgb"), total: g("total"), stats: g("stats"), veh: g("veh"), vtabs: g("vtabs"), vgi: g("vgi"), vgc: g("vgc"), vgs: g("vgs"), viso: g("viso"), vclim: g("vclim"), dov: g("dov"), vseats: g("vseats"), pk: g("pk"), vmiss: g("vmiss"), vextra: g("vextra"),
-      vsheet: g("vsheet"), dash: g("dash"), info: g("info"), diag: g("diag"), charge: g("charge"), chgbox: g("chgbox"), actions: g("actions"), foot: g("foot"), sheet: g("sheet"), box: g("box") };
+      vsheet: g("vsheet"), dash: g("dash"), info: g("info"), diag: g("diag"), charge: g("charge"), chgbox: g("chgbox"), actions: g("actions"), valetlive: g("valetlive"), valetpost: g("valetpost"), foot: g("foot"), sheet: g("sheet"), box: g("box") };
     /* These parts are redrawn on every render. Writing the same markup again only restarts animations and forces layout, so an identical write is skipped. */
     { const d = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
       for (const n of [this._el.actions, this._el.info, this._el.status, this._el.total, this._el.vtg]) if (n) Object.defineProperty(n, "innerHTML", { configurable: true, get() { return d.get.call(this); }, set(v) { if (this._h === v) return; this._h = v; d.set.call(this, v); } }); }
@@ -2076,7 +2082,7 @@ class DeepalS05Card extends HTMLElement {
     this._sig = sig;
     const el = this._el, c = this._c, v = this._vehicle();
 
-    const secs = { hero: el.hero, actions: el.actions, status: el.status, stats: el.stats, info: el.info, diagnostics: el.diag, charge: el.charge, costs: el.costs };
+    const secs = { hero: el.hero, actions: el.actions, valet: el.valetlive, status: el.status, stats: el.stats, info: el.info, diagnostics: el.diag, charge: el.charge, costs: el.costs };
     const hid = new Set(c.hidden);
     c.order.forEach((id, i) => { const s = secs[id]; if (!s) return; s.style.order = i; s.toggleAttribute("data-off", hid.has(id)); });
     el.foot.style.order = 99; this._lockKick();
@@ -2138,13 +2144,13 @@ class DeepalS05Card extends HTMLElement {
       const tone = off ? "" : a.tone || "";
       const dot = !state && (tone === "warn" || tone === "bad") ? '<span class="dot"></span>' : !state && a.pulse && !off ? '<span class="dot pulse" aria-hidden="true"></span>' : "";
       const ring = pend ? '<svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><rect x="2.5" y="2.5" width="95" height="95" rx="47.5" pathLength="100"/></svg>' : "";
-      const label = `${a.label}: ${off ? "" : a.sub || ""}`;
+      const subLabel = off ? "" : a.sub || ""; const label = subLabel && subLabel !== a.label ? `${a.label}: ${subLabel}` : a.label;
       const pp = this._pending[a.id], age = pp ? Math.round((Date.now() - pp.t) / 1000) : 0;
       const sub = off ? "" : pend ? (pp.sent ? T("Confirming…") : age < 3 ? T("Sending…") : T("Waking") + " · " + age + "s") : f ? (f.type === "success" ? "Done" : "Failed") : cap(a.sub || "");
       return `<div class="cell ${tone}"><button class="act ${tone} ${a.on && !off ? "on" : ""} ${state}" data-id="${a.id}" ${a.disabled || off ? "disabled" : ""} title="${esc(label)}" aria-label="${esc(label)}">${ico(icon)}${dot}${ring}</button>${showT ? `<span class="cap t">${esc(a.label)}</span>` : ""}${showS && sub ? `<span class="cap s${pend ? " wait" : ""}">${esc(sub)}</span>` : ""}</div>`;
     };
     clearTimeout(this._pendTick); if (Object.keys(this._pending).length) this._pendTick = setTimeout(() => { if (this.isConnected) this._force(); }, 1000); /* the waiting text counts the seconds */
-    const vis = c.buttons.filter((id) => !c.buttons_hidden.includes(id) && !(id === "location" && !locAction(this._hass, c)) && !(id === "departure" && !this._departurePart().offered()) && !(id === "trips" && !this._tripsPart().offered()));
+    const vis = c.buttons.filter((id) => !c.buttons_hidden.includes(id) && !(id === "location" && !locAction(this._hass, c)) && !(id === "departure" && !this._departurePart().offered()) && !(id === "trips" && !this._tripsPart().offered()) && !(id === "valet" && !this._valetPart().offered()));
     let imgMore = [], imgInRow = false;
     if (this._moreOpen === undefined) this._moreOpen = !!lsRead(`deepal-s05-more:${c.prefix}`);
     if (lay === "split") {
@@ -2241,7 +2247,7 @@ class DeepalS05Card extends HTMLElement {
       const n = sm.length, D = n * 4, ph = (Date.now() % (D * 1000)) / 1000, dl = (i) => `-${((((ph - i * 4) % D) + D) % D).toFixed(2)}s`; /* 4 s per message; the phase starts from the clock so it does not "restart" when the card is rebuilt */
       subH = `<div class="s rl n${n} ${ssm}"><span class="cw">${sm.map((m, i) => `<b class="rf ${m.w ? "w" : "ok"}" style="animation-delay:${dl(i)}">${esc(m.t)}</b>`).join("")}</span>${ssm === "ticker" ? `<span class="rd">${sm.map((_, i) => `<i style="animation-delay:${dl(i)}"></i>`).join("")}</span>` : ""}</div>`;
     }
-    el.status.innerHTML = `${ico(st.icon)}<div><div class="t">${esc(st.text)}</div>${subH}</div>`;
+    el.status.innerHTML = `${ico(st.icon)}${this._valetPart().statusKey()}<div><div class="t">${esc(st.text)}</div>${subH}</div>`;
 
     /* range / temperature */
     const bat = v.battery, range = this._n("sensor.remaining_range"), fuel = this._n("sensor.fuel_range"), temp = this._n("sensor.inside_temperature");
@@ -2378,6 +2384,10 @@ class DeepalS05Card extends HTMLElement {
       el.box.className = "box wide ms-sheet dpbox";
       this._departurePart().sheet(el.box);
       el.sheet.classList.add("show");
+    } else if (this._valetSheet) {
+      el.box.className = "box wide ms-sheet vlbox";
+      this._valetPart().sheet(el.box);
+      el.sheet.classList.add("show");
     } else if (this._planSheet) {
       el.box.className = "box confirm lk";
       if (!this._planEl || !el.box.contains(this._planEl)) {
@@ -2434,7 +2444,7 @@ class DeepalS05Card extends HTMLElement {
     el.box.setAttribute("role", upper === "_confirm" ? "alertdialog" : "dialog");
     if (upper === "_confirm" && !this._confirm.expired) el.box.setAttribute("aria-describedby", "askq"); else el.box.removeAttribute("aria-describedby");
     el.vbox.inert = !!upper; /* only the top window takes focus and keys */
-    el.box.setAttribute("aria-label", this._confirm ? (CONFIRM_TEXT[this._confirm.key] ? T(this._askText(this._confirm.key)) : T("Confirm")) : this._numSheet ? T("Choose value") : this._stSheet === "__power" ? T("Power") : this._stSheet ? T("Statistics") : this._diagSheet ? "Diagnostics" : this._lockSheet ? "Doors" : this._enSheet ? "Energy" : this._nfSheet ? "Notifications" : this._depSheet ? T("Departure") : this._planSheet ? "Charge plan" : this._tripOne ? T("Trip") : this._tripSheet ? T("Map & Trips") : "Deepal Companion");
+    el.box.setAttribute("aria-label", this._confirm ? (CONFIRM_TEXT[this._confirm.key] ? T(this._askText(this._confirm.key)) : T("Confirm")) : this._numSheet ? T("Choose value") : this._stSheet === "__power" ? T("Power") : this._stSheet ? T("Statistics") : this._diagSheet ? "Diagnostics" : this._lockSheet ? "Doors" : this._enSheet ? "Energy" : this._nfSheet ? "Notifications" : this._depSheet ? T("Departure") : this._valetSheet ? T("Valet Guard") : this._planSheet ? "Charge plan" : this._tripOne ? T("Trip") : this._tripSheet ? T("Map & Trips") : "Deepal Companion");
     this._focusSync();
   }
 

@@ -137,7 +137,7 @@ label.dk-clock{cursor:pointer}.dk-clock>input{position:absolute;left:50%;bottom:
    soft glow in the window's own tone, so nothing is requested that is not there. */
 const KIT_ART = {
   plan: ["charge-plan-bg.webp", "74% 10%"], quiet: ["quiet-hours-bg.webp", "76% 0", "auto 135%"], climate: ["climate-bg.webp", "74% 10%"], morning: ["schedule-bg.webp", "90% 0"],
-  departure: ["departure-bg.webp", "60% 20%", "auto 150%"],
+  departure: ["departure-bg.webp", "60% 20%", "auto 150%"], valet: ["valet-bg.webp", "60% 0", "100% auto"],
   protection: ["battery-protection-bg.webp", "82% 5%"], fuel: ["fuel-bg.webp", "85% 5%"], service: ["maintenance-bg.webp", "100% 5%"],
 };
 const KIT = {

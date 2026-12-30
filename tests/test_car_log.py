@@ -114,6 +114,30 @@ class CarLogTests(unittest.TestCase):
         self.assertEqual(log.car_id, "car1")
         self.assertEqual(log.baseline["lock"], "off")
 
+    def test_valet_hook_gets_valid_readings_and_faults_never_reach_the_log(self):
+        hass, runtime, log = build()
+        seen = []
+        runtime.valet = SimpleNamespace(handle=lambda role, value, previous, now, late: seen.append((role, value, previous, late)))
+        log.handle("sensor.s05_battery_level", state("71"), now=10.0)
+        log.handle("sensor.s05_power_status", state("on"), now=11.0)
+        log.handle("sensor.s05_total_odometer", state("1001"), now=12.0)
+        self.assertEqual([item[0] for item in seen], ["batt", "pow", "odo"])
+        self.assertEqual(seen[0][:3], ("batt", "71", "70"))
+        log.handle("binary_sensor.s05_front_left_door", state("unavailable"), now=20.0)
+        log.handle("binary_sensor.s05_front_left_door", state("on"), now=30.0)
+        self.assertTrue(seen[-1][3], "a reading after a gap is passed as late")
+        runtime.valet = SimpleNamespace(handle=lambda *args: (_ for _ in ()).throw(RuntimeError("fault")))
+        log.handle("binary_sensor.s05_doors_lock_state", state("on"), now=40.0)
+        self.assertEqual(log.rows[-1]["title"], "Doors unlocked")
+
+    def test_last_updated_entity_is_found_through_the_device_registry(self):
+        hass, runtime, log = build()
+        self.assertNotIn("last_updated", log.entities)
+        REGISTRY.entities["sensor.s05_last_updated"] = entry("sensor.s05_last_updated", "deepal_car1_last_updated", "sensor")
+        hass.data["sensor.s05_last_updated"] = state("2026-12-29T20:09:00+00:00")
+        log.refresh()
+        self.assertEqual(log.entities["last_updated"], "sensor.s05_last_updated")
+
     def test_lock_change_is_logged_once(self):
         hass, runtime, log = build()
         log.handle("binary_sensor.s05_doors_lock_state", state("on"))
@@ -314,6 +338,30 @@ class CarLogTests(unittest.TestCase):
         self.assertEqual(rows[1]["detail"]["temperature"], 22)
         self.assertNotIn("session", rows[2])
         self.assertEqual(rows[2]["sev"], "critical")
+
+    def test_view_carries_valet_sessions_as_a_separate_field(self):
+        hass, runtime, log = build()
+        runtime.car_log = log
+        runtime.preconditioning = SimpleNamespace(history=[])
+
+        async def db(op, *args):
+            return []
+        runtime.hub = SimpleNamespace(db=db)
+        seen = {}
+
+        class FakeValet:
+            async def car_log_sessions(self, start, end, now, rows):
+                seen.update(start=start, end=end, rows=len(rows))
+                return [{"id": "v1", "start": start + 60, "end": None, "distance": 2.3, "unit": "km",
+                         "battery_start": 78, "battery_end": 76, "openings": 2, "notifications": 2, "timeline": []}]
+        runtime.valet = FakeValet()
+        start = (time.time() // 86400) * 86400
+        data = asyncio.run(car_log.view(runtime, {"start": start, "end": start + 86400, "limit": 10}))
+        self.assertEqual(seen["start"], start)
+        self.assertEqual(seen["end"], start + 86400)
+        self.assertEqual(data["valet"][0]["id"], "v1")
+        self.assertEqual(data["rows"], [], "sessions are never written into the rows of the day")
+        self.assertEqual(data["counts"], {"security": 0, "charging": 0, "others": 0})
 
     def test_view_without_a_log_and_with_one(self):
         self.assertFalse(asyncio.run(car_log.view(SimpleNamespace()))["ready"])

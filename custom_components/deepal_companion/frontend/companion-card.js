@@ -9,7 +9,7 @@
  * (MIT) — see THIRD_PARTY_NOTICES.md in the card folder.
  */
 (() => {
-const CARD_VERSION = "2.2.0"; // the build overwrites this with the package version
+const CARD_VERSION = "2.3.0"; // the build overwrites this with the package version
 const CARD_CREDIT = "Made with ♥ in Greece · L.K.";
 const TAG = "deepal-companion-card";
 const SETTINGS_TAG = "deepal-companion-settings";
@@ -26,7 +26,7 @@ const CLIMATE_TURN_ON = 256; // ClimateEntityFeature.TURN_ON
 const SCRIPT_BASE = "/deepal_companion/frontend/";
 /* Bundled artwork takes the same version and revision query as the scripts: the frontend path is cached for 31 days,
    so a replaced photo must get a new URL. A user's image_path is used exactly as configured and never gets this query. */
-const assetUrl = (url) => `${url.replace(/\?.*$/, "")}?v=${CARD_VERSION}&rev=20261229-23`;
+const assetUrl = (url) => `${url.replace(/\?.*$/, "")}?v=${CARD_VERSION}&rev=20261230-32`;
 /* Car layers, neon scene, turn masks and seat layers are built from a folder base (see _layerBase), so the query cannot
    go into the base. Every finished bundled URL goes through this helper instead: same version and revision as the
    scripts. A user photo (a folder or file you set) never starts with SCRIPT_BASE, so it is used as it is. */
@@ -37,12 +37,13 @@ const carMarkerUrl = (color) => layerAsset(`${SCRIPT_BASE}images/marker/${CAR_CO
 /* ───────────────────────── Defaults ───────────────────────── */
 /* sections the Minimal / Ultra designs do not draw: shown greyed out in the Sections list, saved order and visibility stay untouched */
 const DESIGN_UNUSED = { minimal: ["hero", "actions", "status", "stats", "costs"], ultra: ["hero", "actions", "status", "stats", "costs"] };
-const SECTIONS = ["hero", "actions", "status", "charge", "curve", "stats", "location", "info", "costs", "reminder", "refuel"]; /* refuel: the refuelling strip of a plug-in hybrid (companion-refuel.js) */ /* diagnostics is no longer a section: warnings live on the top Diagnostics button */
+const SECTIONS = ["hero", "actions", "valet", "status", "charge", "curve", "stats", "location", "info", "costs", "reminder", "refuel"]; /* refuel: the refuelling strip of a plug-in hybrid (companion-refuel.js) */ /* diagnostics is no longer a section: warnings live on the top Diagnostics button */
 /* Status is drawn on the vehicle image. In the Sections list it is its own tile, always directly after the Vehicle image tile: it is never dragged alone and moves with the image. */
 const keepStatus = (list) => { const rest = list.filter((x) => x !== "status"), h = rest.indexOf("hero"); rest.splice(h < 0 ? rest.length : h + 1, 0, "status"); return rest; };
 const SECTION_LABELS = {
   hero: "Vehicle image",
   actions: "Control buttons",
+  valet: "Valet (while active)",
   status: "Status (on the image)",
   stats: "Temperature & battery",
   location: "Map & Trips",
@@ -57,8 +58,8 @@ const HERO_SHOW_OPTS = [["name", "Name"], ["plate", "Plate"], ["range", "Total r
 const HERO_SPACE = { compact: [0, 0], standard: [8, 2.5], airy: [16, 5] }; // [top, bottom] as % of the card width
 const TOP_BTN_IDS = ["bell", "view", "diag", "refresh"]; // the small buttons at the top right of the hero (left to right)
 const TOP_BTN_LABELS = { diag: "Diagnostics", bell: "Notifications (bell)", view: "View switch (Car View)", refresh: "Refresh" };
-const BUTTON_IDS = ["lock", "windows", "trunk", "climate", "precondition", "tires", "cabin", "flash", "honk", "find", "location", "departure", "trips"];
-/* Optional buttons are off until the user switches them on. A list saved before a button existed does not name it, so it stays off there too. */
+const BUTTON_IDS = ["lock", "windows", "trunk", "climate", "precondition", "tires", "cabin", "flash", "honk", "find", "location", "departure", "trips", "valet"];
+/* Optional buttons are off until the user switches them on. A list saved before a button existed does not name it, so it stays off there too. Valet is not optional: it is on by default and a saved list that does not know it gets it at the end, visible; a saved list that hides it keeps it hidden. */
 const OPTIONAL_BUTTONS = ["departure", "trips"];
 const BUTTON_LABELS = {
   lock: "Lock",
@@ -74,6 +75,7 @@ const BUTTON_LABELS = {
   location: "Map & Trips",
   departure: "Departure",
   trips: "Trips",
+  valet: "Valet",
   refresh: "Refresh",
 };
 
@@ -775,6 +777,7 @@ const ICONS = {
   /* ── The owner's set for the control buttons and the information strip: outlines without a width of their own, so all take the one line
      width of the card. The trunk is the rear half of the car; closed and open stand on the same place. The steering wheel is a filled shape: rim and openings of the S05 wheel. ── */
   lock: '<path d="M7 10H17Q19.25 10 19.25 12.25V18.25Q19.25 20.5 17 20.5H7Q4.75 20.5 4.75 18.25V12.25Q4.75 10 7 10ZM12 14.25v2M7.75 10V6.75a4.25 4.25 0 0 1 8.5 0V10"/>',
+  valet: '<path d="M10.8 2.2Q12 1.4 13.2 2.2L18.2 5.6Q18.8 6 18.8 6.8V13.6Q18.8 14.8 18.1 15.8L13.5 21.3Q12 22.9 10.5 21.3L5.9 15.8Q5.2 14.8 5.2 13.6V6.8Q5.2 6 5.8 5.6ZM5.5 6.5L10.8 10.2Q12 11 13.2 10.2L18.5 6.5"/><path style="stroke-width:1" d="M12 4.1V8.3M9.1 6.2H14.9"/>',
   unlock: '<path d="M7 10H17Q19.25 10 19.25 12.25V18.25Q19.25 20.5 17 20.5H7Q4.75 20.5 4.75 18.25V12.25Q4.75 10 7 10ZM12 14.25v2M7.75 10V6.5a4.25 4.25 0 0 1 8.25-1.25"/>',
   windowclosed: '<path d="M3.25 14.63L7.63 6.38Q8.5 4.75 10.25 4.75H19Q21 4.75 21 6.75V13.75Q21 15.5 19.25 15.5H3.88Q2.63 15.5 3.25 14.63ZM3 19.25H21M10.5 12.5L13.25 9M14 12.75L15.75 10.5"/>',
   windowopen: '<path d="M3.25 14.63L7.63 6.38Q8.5 4.75 10.25 4.75H19Q21 4.75 21 6.75V13.75Q21 15.5 19.25 15.5H3.88Q2.63 15.5 3.25 14.63ZM3 19.25H21M14 7.25V12.75M11.88 10.75L14 12.88L16.13 10.75"/>',
@@ -1594,7 +1597,7 @@ label.dk-clock{cursor:pointer}.dk-clock>input{position:absolute;left:50%;bottom:
    soft glow in the window's own tone, so nothing is requested that is not there. */
 const KIT_ART = {
   plan: ["charge-plan-bg.webp", "74% 10%"], quiet: ["quiet-hours-bg.webp", "76% 0", "auto 135%"], climate: ["climate-bg.webp", "74% 10%"], morning: ["schedule-bg.webp", "90% 0"],
-  departure: ["departure-bg.webp", "60% 20%", "auto 150%"],
+  departure: ["departure-bg.webp", "60% 20%", "auto 150%"], valet: ["valet-bg.webp", "60% 0", "100% auto"],
   protection: ["battery-protection-bg.webp", "82% 5%"], fuel: ["fuel-bg.webp", "85% 5%"], service: ["maintenance-bg.webp", "100% 5%"],
 };
 const KIT = {
@@ -1862,7 +1865,7 @@ const I18N = {
     return new Promise((res) => {
       if (LANGS[code]) return res(true);
       const s = document.createElement("script");
-      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261229-23`; s.async = true;
+      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261230-32`; s.async = true;
       s.onload = () => res(!!LANGS[code]); s.onerror = () => res(false);
       document.head.appendChild(s);
     });
@@ -2470,7 +2473,7 @@ const OWN_OPENING = { windows: { item: /_window_open$/, done: "Windows opened" }
 const CONF_ICO = { unlock: "unlock", lock: "lock", trunk: "trunkopen", windows: "windowopen", climate: "snow", climate_temp: "snow", flash: "headlight", honk: "horn", find: "find", refresh: "refresh", limit_resume: "bolt" };
 const CONF_HEAD = { unlock: "Doors", lock: "Doors", trunk: "Trunk", windows: "Windows", climate: "Climate", climate_temp: "Climate", flash: "Lights", honk: "Horn", find: "Locate", refresh: "Refresh" };
 /* The card's sheets, topmost first. A new sheet is added here once; nothing else lists them. */
-const SHEETS = ["_confirm", "_diagSheet", "_lockSheet", "_depSheet", "_planSheet", "_enSheet", "_nfSheet", "_pcSheet", "_tripOne", "_tripSheet", "_numSheet", "_stSheet"];
+const SHEETS = ["_confirm", "_diagSheet", "_lockSheet", "_depSheet", "_valetSheet", "_planSheet", "_enSheet", "_nfSheet", "_pcSheet", "_tripOne", "_tripSheet", "_numSheet", "_stSheet"];
 const CONFIRM_MS = 8000; /* how long a command question may be answered */
 const CONFIRM_TEXT = {
   unlock: ["Unlock the vehicle?", "The vehicle will unlock."],
@@ -2592,13 +2595,14 @@ ${BASE_CSS}
    every hero height. In the car's own 750x500 pixels the ring centre is 91.1 below the car centre and its outer radius 322: the front wheel (y 385) stands inside the
    dark groove. --pw is the photo width; it never gets narrower than the card. Above and below the photo its own edge
    colours (left, middle, right; measured in each photo) continue the sky and the floor. */
-.sky { --cy: calc(50% + 50cqw * (var(--ds-hx, 0) - var(--ds-fx, 0))); --pw: max(101cqw, var(--ds-cvs, 1.08) * 98.44cqw); }
+.sky, .vl-post { --cy: calc(50% + 50cqw * (var(--ds-hx, 0) - var(--ds-fx, 0))); --pw: max(101cqw, var(--ds-cvs, 1.08) * 98.44cqw); }
 .sky[data-p="morning"] { background: linear-gradient(90deg, rgb(239,232,228), rgb(195,203,213), rgb(163,183,203)) 0 0 / 100% var(--cy) no-repeat, linear-gradient(90deg, rgb(81,80,84), rgb(67,73,80), rgb(61,67,76)); }
 .sky[data-p="afternoon"] { background: linear-gradient(90deg, rgb(86,144,199), rgb(126,167,209), rgb(49,120,184)) 0 0 / 100% var(--cy) no-repeat, linear-gradient(90deg, rgb(138,137,135), rgb(183,178,171), rgb(120,120,122)); }
 .sky[data-p="evening"] { background: linear-gradient(90deg, rgb(107,110,129), rgb(144,129,140), rgb(148,129,135)) 0 0 / 100% var(--cy) no-repeat, linear-gradient(90deg, rgb(53,50,56), rgb(83,64,59), rgb(81,63,57)); }
 .sky[data-p="night"] { background: linear-gradient(90deg, rgb(5,11,22), rgb(7,13,27), rgb(13,23,37)) 0 0 / 100% var(--cy) no-repeat, linear-gradient(90deg, rgb(36,43,51), rgb(67,67,70), rgb(30,39,48)); }
 .sky > img.mn.sk, .sky > svg.lkring { right:auto; bottom:auto; left: calc(50% - var(--pw) * .4994); top: calc(var(--cy) + var(--ds-cvs, 1.08) * 12.15cqw - var(--pw) * .53443); width: var(--pw); height: calc(var(--pw) * .70389); }
-.sky > img.mn.sk { object-fit:fill; transform:none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16%, #000 90%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 16%, #000 90%, transparent 100%); }
+.sky > img.mn.sk { object-fit:fill; transform:none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16%); mask-image: linear-gradient(to bottom, transparent 0, #000 16%); }
+.sky > img.mn.sk.floor { margin-top: calc(var(--pw) * .70389 - 1px); transform: scaleY(-1); transform-origin: 50% 50%; -webkit-mask-image: linear-gradient(to top, #000 0, #000 5%, transparent 13%); mask-image: linear-gradient(to top, #000 0, #000 5%, transparent 13%); }
 /* lock state circle on the time-of-day photos: the theme colour when locked (like the lock button), orange when unlocked, nothing when unknown */
 .sky > svg.lkring { display:none; }
 .hero[data-lock="locked"] .sky > svg.lkring { display:block; --lk: var(--ds-ac, var(--ds-ok)); } .hero[data-lock="unlocked"] .sky > svg.lkring { display:block; --lk: var(--ds-warnlock); }
@@ -2754,6 +2758,15 @@ ${BASE_CSS}
 .total .split { margin-top: 6px; display:flex; gap:10px; font-size: 12px; color: rgba(255,255,255,.85); }
 .total .split span { display:inline-flex; align-items:center; gap:4px; } .total .split .i { --is: 14px; }
 .total .split .e .i { color: rgb(var(--ds-ev)); } .total .split .f .i { color: rgb(var(--ds-fu)); }
+/* Valet: the sign on a post stands on the photo's floor, behind the car on the right, and follows the car's size like the light ring. The two limits keep a large car's sign inside the picture and above the round button. */
+.vl-post { position:absolute; z-index:6; pointer-events:none; width: calc(var(--pw) * .07783); height: calc(var(--pw) * .15567); left: min(50% + var(--pw) * .39062, 100% - var(--pw) * .07783 - 4px); top: min(var(--cy) + var(--ds-cvs, 1.08) * 12.15cqw - var(--pw) * .1368, 100% - var(--pw) * .15567 - 40px); }
+.vl-post[hidden] { display:none; }
+.vl-post > svg:first-child { display:block; width:100%; height:100%; overflow:visible; }
+.vl-post > .i { --is: calc(var(--pw) * .0406); position:absolute; left:50%; top:21.2%; transform: translate(-50%, -50%); color:#fff; }
+.vl-post .sh { fill:url(#vlp-s); opacity:.55; } .vl-post .b1 { fill:#24282e; } .vl-post .b2 { fill:#4b525c; } .vl-post .p { fill:url(#vlp-p); }
+.vl-post .d { fill:url(#vlp-d); stroke:#aab2bd; stroke-width:3; } .vl-post .r { fill:none; stroke:rgb(var(--ds-ac)); stroke-opacity:.85; stroke-width:1.6; }
+#vlp-p stop { stop-color:#3a3f47; } #vlp-p stop:nth-child(2) { stop-color:#8a929e; } #vlp-p stop:nth-child(3) { stop-color:#1b1e23; } #vlp-d stop { stop-color:#2a2f36; } #vlp-d stop:last-child { stop-color:#0e1013; }
+.vl-key { display:none; flex:none; margin-left:-2px; padding-left:9px; border-left:1px solid rgba(255,255,255,.28); } .hero[data-valet="key"] .vl-key { display:flex; } .status .vl-key .i { color:rgb(var(--ds-ok)); }
 .rfs { position:relative; flex:none; width:30px; height:30px; padding:0; border-radius:50%; display:grid; place-items:center; cursor:pointer; color: rgba(255,255,255,.8);
   background: rgba(10,11,15,.45); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border:1px solid rgba(255,255,255,.16); -webkit-tap-highlight-color: transparent; }
 .rfs[hidden] { display:none; } .rfs .i { --is:20px; } .rfs.ok { color: rgb(var(--ds-ok)); border-color: rgba(var(--ds-ok), .55); } .rfs.bad { color: rgb(var(--ds-bad)); border-color: rgba(var(--ds-bad), .55); } .rfs.success { color: rgb(var(--ds-ok)); } .rfs.error { color: rgb(var(--ds-bad)); }
@@ -2967,7 +2980,7 @@ ha-card[data-pfx="neon"] .act .ring { display:none; } ha-card[data-pfx="neon"] .
 .hero[data-hmap="1"] .shade-left, .hero[data-hmap="1"] .shade-top, .hero[data-hmap="1"] .shade-bot,
 .hero[data-hmap="1"] .sky, .hero[data-hmap="1"] .bayover, .hero[data-hmap="1"] .fx, .hero[data-hmap="1"] .title, .hero[data-hmap="1"] .plate { visibility:hidden; opacity:0; }
 .hero[data-hmap="1"] .foot { display:none; }
-.hero[data-hmap="1"] .total { display:none; }
+.hero[data-hmap="1"] :is(.total, .vl-post) { display:none; }
 @media (prefers-reduced-motion: reduce) { .hmap { transition:none; } .loc-chev { transition:none; } }
 @media (max-width: 380px) {
   .meta .rfs { width:28px; height:28px; }
@@ -3025,6 +3038,51 @@ ${TRIPS_CSS}
   .dp-more { margin:0 -7px 0 -8px; }
   .dp-more > .dk-chev { width:15px; height:15px; }
   .dpbox .dk-go { padding-inline:8px; font-size:14px; }
+}
+/* Valet Guard (companion-valet.js): what the design kit does not have. Every colour is a design token. */
+.vlbox { color: var(--primary-text-color); }
+.vlbox .hd .x { color: var(--primary-text-color); }
+.vlbox .vlbody { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; min-width:0; align-content:start; }
+.vlbox [data-vl-slot] { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; }
+.vlbox [data-vl-slot]:empty { display:none; }
+.vlbox [data-vl-slot]:focus, .vlbox .hd h3:focus { outline:0; }
+.vlbox .vl-text { margin:0; max-width:min(190px, 50%); font-size:15px; line-height:1.55; font-weight:500; color:var(--primary-text-color); overflow-wrap:anywhere; }
+.vlbox [data-vl-slot="text"] { padding:6px 0; min-height:min(calc(45vw - 48px), 225px); }
+.vlbox .vl-main { min-height:54px; font-size:16px; }
+.vlbox .vl-dur { text-align:start; max-width:min(195px, 52%); font-size:44px; line-height:1.08; font-weight:740; }
+.vlbox .vl-dur .vl-lines { display:grid; gap:2px; font-size:.64em; line-height:1.2; }
+.vlbox .vl-dur i { margin-inline-start:.3em; font-size:.46em; font-style:normal; font-weight:650; letter-spacing:0; }
+/* the header picture spans the full width (100% auto) and fades out down the header (82%), so no straight edge is left in the light theme */
+.vlbox .dk-art[data-pic]{-webkit-mask-image:linear-gradient(180deg,rgba(0,0,0,.8),rgba(0,0,0,.64) 45%,transparent 82%),linear-gradient(90deg,rgba(0,0,0,.3),#000 74%);-webkit-mask-composite:source-in;mask-image:linear-gradient(180deg,rgba(0,0,0,.8),rgba(0,0,0,.64) 45%,transparent 82%),linear-gradient(90deg,rgba(0,0,0,.3),#000 74%);mask-composite:intersect}
+.vlbox .vl-status { display:block; }
+.vlbox .vl-status .dk-chips { justify-content:flex-start; }
+.vlbox .vl-status .dk-chip { max-width:100%; min-height:34px; padding:5px 13px; line-height:1.25; text-align:start; }
+.vlbox .vl-time { font-size:13.5px; font-weight:600; line-height:1.3; white-space:nowrap; }
+.vlbox .vl-tiles .dk-tile { min-height:78px; padding:11px 12px; }
+.vlbox .vl-tiles .dk-tile > b { font-size:20px; }
+.vlbox .vl-tlrow { min-height:54px; }
+.vlbox .vl-p { font:inherit; font-size:15px; font-weight:800; line-height:1; }
+[data-vl-slot="partial"] .dk-note { font-size:12px; }
+/* The line under the control buttons: shown only while Valet is active, with a steady height so updates do not move the card. */
+.valet-live { display:block; min-width:0; }
+.valet-live[hidden] { display:none; }
+.valet-live .dk-list { border-radius:16px; }
+.valet-live .vl-live-row { min-height:64px; gap:10px; padding:10px 12px; cursor:pointer; }
+.valet-live .vl-live-row .dk-g { width:36px; height:36px; border-radius:11px; }
+.valet-live .vl-live-row .dk-x, .valet-live .vl-live-row .dk-x small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.valet-live .vl-live-row .dk-chev { flex:none; width:18px; height:18px; }
+.valet-live .vl-live-row:active { background:var(--cp-off-bg); }
+@media (min-width:640px) { .vlbox [data-vl-slot="text"] { min-height:159px; } }
+@media (min-width:640px) { .box.wide.vlbox { max-width:460px; } }
+@media (max-width:360px) {
+  .vlbox .vl-text { max-width:50%; font-size:15px; }
+  .vlbox .vl-dur { max-width:52%; font-size:38px; }
+  .vlbox .dk-row { gap:9px; padding:9px 10px; }
+  .vlbox .vl-tiles .dk-tile { padding:10px; }
+  .vlbox .vl-tiles .dk-tile > b { font-size:18px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .vlbox .dk-go, .vlbox .dk-row, .valet-live .dk-row { transition:none; }
 }
 /* The Christmas costume (companion-xmas.js): a winter picture that moves and scales with the car, like the lock ring. Its floor circle has its centre at .93945 of its width. */
 .sky[data-p="xmas"] { --sk: 8,18,44; --sw: max(100cqw, var(--ds-cvs, 1.08) * 92.593cqw); --st: calc(var(--cy) + var(--ds-cvs, 1.08) * 12.15cqw - var(--sw) * .93945); background: linear-gradient(rgb(9,20,48) 0 55%, rgb(24,28,48) 100%); }
@@ -3355,9 +3413,13 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
   :host([data-app]) { height:auto; }
   :host([data-app]) ha-card { height:auto; min-height: calc(var(--card-page-h, 100dvh) - var(--card-pad, 0px)); box-sizing:border-box; }
   :host([data-app]) ha-card > .hero { flex:1 1 0; aspect-ratio:auto; min-height:max(230px, 32dvh); }
-  :host([data-app]) .hbox { top:auto; height: calc(100cqw / var(--ds-ar0, 1.7778)); -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16%); mask-image: linear-gradient(to bottom, transparent 0, #000 16%); }
+  /* photos only: their upper edge fades into the taller hero, and the transparent border extends that mask 60px lower; the box and the car stay in place */
+  :host([data-app]) .hbox { top:auto; bottom: calc(100cqw * var(--ds-fx, 0) - 60px); box-sizing:content-box; height: calc(100cqw / var(--ds-ar0, 1.7778)); border-bottom: 60px solid transparent; }
+  :host([data-app]) .hero:not([data-style="carview"]) .hbox { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 calc(16cqw / var(--ds-ar0, 1.7778))); mask-image: linear-gradient(to bottom, transparent 0, #000 calc(16cqw / var(--ds-ar0, 1.7778))); }
+  /* Car View: the car's layers are transparent pictures with no edge to hide, and a costume stands higher than the box (ears, hat, glasses), so nothing is masked. The box stays its own layer, as the mask made it. */
+  :host([data-app]) .hero[data-style="carview"] .hbox { isolation:isolate; }
   /* full page: the car's box sits at the bottom of a taller hero, so the top-view road and bay follow it there */
-  :host([data-app]) .sky { --cy: calc(100% - 100cqw * var(--ds-fx, 0) - 50cqw / var(--ds-ar0, 1.7778)); }
+  :host([data-app]) :is(.sky, .vl-post) { --cy: calc(100% - 100cqw * var(--ds-fx, 0) - 50cqw / var(--ds-ar0, 1.7778)); }
   :host([data-app]) .sky > svg.road, :host([data-app]) .sky > svg.bay, :host([data-app]) .bayover > svg.bay { top: calc(100% - 100cqw * var(--ds-fx, 0) - 50cqw / var(--ds-ar0, 1.7778)); }
   :host([data-app]) ha-card > :not(.hero):not(.sheet) { flex:none; }
 }
@@ -3676,6 +3738,7 @@ function mergeConfig(yaml, local) {
     const a = uniq((Array.isArray(arr) ? arr : []).filter((x) => all.includes(x)));
     return [...a, ...all.filter((x) => !a.includes(x))];
   };
+  if (Array.isArray(c.order) && !c.order.includes("valet")) { const o = [...c.order], at = o.indexOf("actions"); o.splice(at < 0 ? o.length : at + 1, 0, "valet"); c.order = o; } /* a profile saved before Valet existed keeps the line right under the buttons */
   c.order = fix(c.order, SECTIONS);
   const named = [(local || {}).buttons, y.buttons].find(Array.isArray) || []; /* the buttons the saved list knows */
   c.buttons = fix(c.buttons, BUTTON_IDS);
@@ -3756,7 +3819,7 @@ const bayPlug = (charger, plug) => {
 /* Feature components that update after each card render. The order is fixed here, not by file order; a module registers its
    component once with registerCardComponent({ id, update(card), mount?(card), destroy?(card) }). update runs after every _render
    call, also when the base render stops early at its signature check; mount runs on connect, destroy (in reverse order) on disconnect. */
-const CARD_COMPONENT_ORDER = ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost", "location", "trips", "departure", "xmas", "costumes"];
+const CARD_COMPONENT_ORDER = ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost", "location", "trips", "departure", "valet", "xmas", "costumes"];
 const CARD_COMPONENTS = new Map();
 function registerCardComponent(component) {
   if (!CARD_COMPONENT_ORDER.includes(component.id)) throw new Error("Unknown card component: " + component.id);
@@ -3801,7 +3864,7 @@ class DeepalS05Card extends HTMLElement {
     /* touch (bound once, the shadowRoot outlives _build): the click that follows pointerup "lands" on the just-opened window and closed it immediately; we swallow it */
     this.shadowRoot.addEventListener("click", (e) => { if (Date.now() < (this._noClickUntil || 0)) { e.stopPropagation(); e.preventDefault(); } }, true);
     this._pending = {}; this._flashes = {}; this._opt = {}; this._last = {};
-    this._toastState = null; this._confirm = null; this._numSheet = null; this._diagSheet = false; this._lockSheet = false; this._lockAsk = null; this._enSheet = false; this._enEl = null; this._nfSheet = false; this._nfEl = null; this._nfAct = null; this._pcSheet = false; this._pcEl = null; this._pcAct = null; this._planSheet = false; this._depSheet = false; this._chargingPart = null; this._pcStyle = undefined; this._stSheet = null; this._statsPart = null;
+    this._toastState = null; this._confirm = null; this._numSheet = null; this._diagSheet = false; this._lockSheet = false; this._lockAsk = null; this._enSheet = false; this._enEl = null; this._nfSheet = false; this._nfEl = null; this._nfAct = null; this._pcSheet = false; this._pcEl = null; this._pcAct = null; this._planSheet = false; this._depSheet = false; this._valetSheet = false; this._chargingPart = null; this._pcStyle = undefined; this._stSheet = null; this._statsPart = null;
     this._sig = null; this._built = false;
     this._heroMap = false; /* Hero Map: true shows the map in the hero instead of the vehicle. Temporary UI state, never saved. */
   }
@@ -4232,6 +4295,7 @@ class DeepalS05Card extends HTMLElement {
       /* Read-only: it opens the Map & Trips window and never sends a command. Shown in every display mode while the feature is on. */
       departure: this._departurePart().button(),
       trips: this._tripsPart().button(),
+      valet: this._valetPart().button(),
       location: (() => { const v = locActionView(this._hass, this._c); return { icon: v.icon, sub: v.text, locsheet: true }; })(),
     };
     return [...BUTTON_IDS, "refresh"].map((id) => {
@@ -4266,6 +4330,7 @@ class DeepalS05Card extends HTMLElement {
     if (!a || a.disabled || this._pending[id]) return;
     if (a.pcsheet) { this._pcSheet = true; return this._force(); }
     if (a.depsheet) { if (this._isCompanionPreview) return; this._depSheet = true; return this._force(); }
+    if (a.valetsheet) { if (this._isCompanionPreview) return; this._valetSheet = true; return this._force(); }
     if (a.locsheet) return this._locationPart().d.open(); /* Map & Trips, at Now */
     if (a.tripsheet) { if (this._isCompanionPreview) return; this._tripTab = "trips"; this._tripSheet = true; return this._force(); }
     if (a.open) { this._view = a.open; return this._force(); }
@@ -4470,6 +4535,7 @@ class DeepalS05Card extends HTMLElement {
   _unsaved(top) {
     if (top === "_planSheet") return this._chargingPart?.planUnsaved() ? { icon: "plan", head: "Charge plan", text: T("Charge plan") } : null;
     if (top === "_depSheet") return this._departure?.unsaved() ? { icon: "timer", head: "Departure", text: T("Departure") } : null;
+    if (top === "_valetSheet") return null;
     if (top !== "_numSheet" || this._numSheet.draft === undefined) return null;
     const m = this._numModel(); return !m.off && m.draft !== m.cur ? { icon: "sliders", head: "Choose value", text: m.withUnit(m.draft) } : null;
   }
@@ -4558,7 +4624,7 @@ class DeepalS05Card extends HTMLElement {
     const card = this, UI = window.__DEEPAL_COMPANION_UI;
     this._ctWin = { loading: true }; this._ctGone = false;
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-control-center.js?v=${CARD_VERSION}&rev=20261229-23`);
+      const mod = await import(`${SCRIPT_BASE}companion-control-center.js?v=${CARD_VERSION}&rev=20261230-32`);
       const host = {
         get _hass() { return card._hass; }, get config() { return card._c || {}; }, get selected() { return card._companion || {}; }, vehicles: [], queue: Promise.resolve(),
         t: (en, ...a) => UI.t(en, ...a), request: (op, data) => card._hass.companionRequest(op, data || {}),
@@ -4579,7 +4645,7 @@ class DeepalS05Card extends HTMLElement {
     if (h && h.user && h.user.is_admin === false) return fail("Notifications are only available to administrators.");
     try {
       const request = (op, data) => h.companionRequest(op, data);
-      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261229-23`), request("notifications_history", { limit: 10 })]);
+      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261230-32`), request("notifications_history", { limit: 10 })]);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._nfAct = mod.mountActivity(host, request, { loaderHtml, loaderCss:LOADER_CSS, format:haFmt, t: T, kit: KIT, compact: true, unread: this._nfOpenUnread || 0, vehicle: String(this._c?.name || "Deepal S05"),
@@ -4596,12 +4662,12 @@ class DeepalS05Card extends HTMLElement {
     this._ask({ id: "charger_limit", key: "limit_resume", limit: true });
   }
   /* The shared cabin steps and press-and-hold (precondition-controls.js), for windows of the card that need them. */
-  _climateControls() { return import(`${SCRIPT_BASE}precondition-controls.js?v=${CARD_VERSION}&rev=20261229-23`); }
+  _climateControls() { return import(`${SCRIPT_BASE}precondition-controls.js?v=${CARD_VERSION}&rev=20261230-32`); }
   async _loadPrecondition(d) {
     const gone = () => this._pcEl !== d, h = this._hass;
     if (!h || !h.companionRequest) { d.innerHTML = `<p class="hint">${esc(T("Preconditioning needs the Deepal Companion integration."))}</p>`; return; }
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261229-23`);
+      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261230-32`);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._pcAct = mod.mountPrecondition(host, { request: (op, data) => h.companionRequest(op, data), t: T, loaderHtml, loaderCss: LOADER_CSS, mode: "quick", onMore: (section) => this._openPreconditionSettings(section),
@@ -4903,7 +4969,7 @@ class DeepalS05Card extends HTMLElement {
     const h = haFmt(this._hass).hour(Date.now());
     return h >= 6 && h < 16 ? "neon-day" : h >= 16 && h < 20 ? "neon-afternoon" : "neon-night";
   }
-  _skyImg(ph) { const u = esc(layerAsset(`${this._layerBase()}sky/sky_${ph}.jpg`)); return `<img class="mn sk" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()">${skyRing(ph)}`; }
+  _skyImg(ph) { const u = esc(layerAsset(`${this._layerBase()}sky/sky_${ph}.jpg`)); return `<img class="mn sk" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()"><img class="mn sk floor" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()">${skyRing(ph)}`; }
   _neonImg(ph) { const u = esc(layerAsset(`${this._layerBase()}neon/neon_${ph.slice(5)}.webp`)); return `<img class="bg" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()"><img class="mn" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()">`; }
   /* The top view stands on a road: night from the sun, or the clock */
   _roadPhase() {
@@ -5081,7 +5147,7 @@ class DeepalS05Card extends HTMLElement {
       <style>${CSS}</style>
       <ha-card data-pad="${esc(spacingChoice(c.card_padding))}" data-ppad="${esc(spacingChoice(c.popup_padding))}">
         <div class="hero" id="hero">
-          <div class="shade-left"></div><div class="shade-top"></div><div class="shade-bot"></div>
+          <div class="shade-left"></div><div class="shade-top"></div><div class="shade-bot"></div><div class="vl-post" id="valetpost" role="img" hidden></div>
           <div class="hero-top"><div><div class="title" id="ttl"><span id="nm">${esc(c.name || "Deepal S05")}</span><span class="plate" id="plate"></span></div><div class="total" id="total" role="button" tabindex="0"></div></div>
             <div class="meta" id="meta"><button class="rfs locbtn" id="locbtn" hidden></button><button class="rfs dgb" id="dgb" hidden></button><button class="rfs nfbell" id="nfbell" hidden></button><button class="rfs vtg" id="vtg" hidden></button><button class="rfs" id="rfs" data-id="refresh"></button></div></div>
           <div class="status" id="status"></div>
@@ -5104,6 +5170,7 @@ class DeepalS05Card extends HTMLElement {
           <div class="toast" id="toast" role="status" aria-live="polite"></div>
         </div>
         <div class="actions" id="actions"></div>
+        <div class="valet-live" id="valetlive" hidden></div>
         <div class="stats" id="stats"></div>
         <div class="info" id="info"><div class="itrack" id="itrack"></div></div>
         <div class="diag" id="diag"></div>
@@ -5128,7 +5195,7 @@ class DeepalS05Card extends HTMLElement {
     this._skyP = undefined;
     this._el = { card: sr.querySelector("ha-card"), hero: g("hero"), sky: g("sky"), bayover: g("bayover"), cv: g("cv"), cvi: g("cvi"), cvt: g("cvt"), vtg: g("vtg"), cva: g("cva"), cvb: g("cvb"), sweep: sr.querySelector(".sweep"), imgs: [...sr.querySelectorAll(".stage img")], plate: g("plate"),
       toast: g("toast"), hmap: g("hmap"), locbtn: g("locbtn"), nm: g("nm"), status: g("status"), tells: g("tells"), rfs: g("rfs"), nfbell: g("nfbell"), dgb: g("dgb"), total: g("total"), stats: g("stats"), veh: g("veh"), vtabs: g("vtabs"), vgi: g("vgi"), vgc: g("vgc"), vgs: g("vgs"), viso: g("viso"), vclim: g("vclim"), dov: g("dov"), vseats: g("vseats"), pk: g("pk"), vmiss: g("vmiss"), vextra: g("vextra"),
-      vsheet: g("vsheet"), dash: g("dash"), info: g("info"), diag: g("diag"), charge: g("charge"), chgbox: g("chgbox"), actions: g("actions"), foot: g("foot"), sheet: g("sheet"), box: g("box") };
+      vsheet: g("vsheet"), dash: g("dash"), info: g("info"), diag: g("diag"), charge: g("charge"), chgbox: g("chgbox"), actions: g("actions"), valetlive: g("valetlive"), valetpost: g("valetpost"), foot: g("foot"), sheet: g("sheet"), box: g("box") };
     /* These parts are redrawn on every render. Writing the same markup again only restarts animations and forces layout, so an identical write is skipped. */
     { const d = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
       for (const n of [this._el.actions, this._el.info, this._el.status, this._el.total, this._el.vtg]) if (n) Object.defineProperty(n, "innerHTML", { configurable: true, get() { return d.get.call(this); }, set(v) { if (this._h === v) return; this._h = v; d.set.call(this, v); } }); }
@@ -5283,7 +5350,7 @@ class DeepalS05Card extends HTMLElement {
     this._sig = sig;
     const el = this._el, c = this._c, v = this._vehicle();
 
-    const secs = { hero: el.hero, actions: el.actions, status: el.status, stats: el.stats, info: el.info, diagnostics: el.diag, charge: el.charge, costs: el.costs };
+    const secs = { hero: el.hero, actions: el.actions, valet: el.valetlive, status: el.status, stats: el.stats, info: el.info, diagnostics: el.diag, charge: el.charge, costs: el.costs };
     const hid = new Set(c.hidden);
     c.order.forEach((id, i) => { const s = secs[id]; if (!s) return; s.style.order = i; s.toggleAttribute("data-off", hid.has(id)); });
     el.foot.style.order = 99; this._lockKick();
@@ -5345,13 +5412,13 @@ class DeepalS05Card extends HTMLElement {
       const tone = off ? "" : a.tone || "";
       const dot = !state && (tone === "warn" || tone === "bad") ? '<span class="dot"></span>' : !state && a.pulse && !off ? '<span class="dot pulse" aria-hidden="true"></span>' : "";
       const ring = pend ? '<svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><rect x="2.5" y="2.5" width="95" height="95" rx="47.5" pathLength="100"/></svg>' : "";
-      const label = `${a.label}: ${off ? "" : a.sub || ""}`;
+      const subLabel = off ? "" : a.sub || ""; const label = subLabel && subLabel !== a.label ? `${a.label}: ${subLabel}` : a.label;
       const pp = this._pending[a.id], age = pp ? Math.round((Date.now() - pp.t) / 1000) : 0;
       const sub = off ? "" : pend ? (pp.sent ? T("Confirming…") : age < 3 ? T("Sending…") : T("Waking") + " · " + age + "s") : f ? (f.type === "success" ? "Done" : "Failed") : cap(a.sub || "");
       return `<div class="cell ${tone}"><button class="act ${tone} ${a.on && !off ? "on" : ""} ${state}" data-id="${a.id}" ${a.disabled || off ? "disabled" : ""} title="${esc(label)}" aria-label="${esc(label)}">${ico(icon)}${dot}${ring}</button>${showT ? `<span class="cap t">${esc(a.label)}</span>` : ""}${showS && sub ? `<span class="cap s${pend ? " wait" : ""}">${esc(sub)}</span>` : ""}</div>`;
     };
     clearTimeout(this._pendTick); if (Object.keys(this._pending).length) this._pendTick = setTimeout(() => { if (this.isConnected) this._force(); }, 1000); /* the waiting text counts the seconds */
-    const vis = c.buttons.filter((id) => !c.buttons_hidden.includes(id) && !(id === "location" && !locAction(this._hass, c)) && !(id === "departure" && !this._departurePart().offered()) && !(id === "trips" && !this._tripsPart().offered()));
+    const vis = c.buttons.filter((id) => !c.buttons_hidden.includes(id) && !(id === "location" && !locAction(this._hass, c)) && !(id === "departure" && !this._departurePart().offered()) && !(id === "trips" && !this._tripsPart().offered()) && !(id === "valet" && !this._valetPart().offered()));
     let imgMore = [], imgInRow = false;
     if (this._moreOpen === undefined) this._moreOpen = !!lsRead(`deepal-companion-more:${this._companion.view_id}`);
     if (lay === "split") {
@@ -5448,7 +5515,7 @@ class DeepalS05Card extends HTMLElement {
       const n = sm.length, D = n * 4, ph = (Date.now() % (D * 1000)) / 1000, dl = (i) => `-${((((ph - i * 4) % D) + D) % D).toFixed(2)}s`; /* 4 s per message; the phase starts from the clock so it does not "restart" when the card is rebuilt */
       subH = `<div class="s rl n${n} ${ssm}"><span class="cw">${sm.map((m, i) => `<b class="rf ${m.w ? "w" : "ok"}" style="animation-delay:${dl(i)}">${esc(m.t)}</b>`).join("")}</span>${ssm === "ticker" ? `<span class="rd">${sm.map((_, i) => `<i style="animation-delay:${dl(i)}"></i>`).join("")}</span>` : ""}</div>`;
     }
-    el.status.innerHTML = `${ico(st.icon)}<div><div class="t">${esc(st.text)}</div>${subH}</div>`;
+    el.status.innerHTML = `${ico(st.icon)}${this._valetPart().statusKey()}<div><div class="t">${esc(st.text)}</div>${subH}</div>`;
 
     /* range / temperature */
     const bat = v.battery, range = this._n("sensor.remaining_range"), fuel = this._n("sensor.fuel_range"), temp = this._n("sensor.inside_temperature");
@@ -5585,6 +5652,10 @@ class DeepalS05Card extends HTMLElement {
       el.box.className = "box wide ms-sheet dpbox";
       this._departurePart().sheet(el.box);
       el.sheet.classList.add("show");
+    } else if (this._valetSheet) {
+      el.box.className = "box wide ms-sheet vlbox";
+      this._valetPart().sheet(el.box);
+      el.sheet.classList.add("show");
     } else if (this._planSheet) {
       el.box.className = "box confirm lk";
       if (!this._planEl || !el.box.contains(this._planEl)) {
@@ -5641,7 +5712,7 @@ class DeepalS05Card extends HTMLElement {
     el.box.setAttribute("role", upper === "_confirm" ? "alertdialog" : "dialog");
     if (upper === "_confirm" && !this._confirm.expired) el.box.setAttribute("aria-describedby", "askq"); else el.box.removeAttribute("aria-describedby");
     el.vbox.inert = !!upper; /* only the top window takes focus and keys */
-    el.box.setAttribute("aria-label", this._confirm ? (CONFIRM_TEXT[this._confirm.key] ? T(this._askText(this._confirm.key)) : T("Confirm")) : this._numSheet ? T("Choose value") : this._stSheet === "__power" ? T("Power") : this._stSheet ? T("Statistics") : this._diagSheet ? "Diagnostics" : this._lockSheet ? "Doors" : this._enSheet ? "Energy" : this._nfSheet ? "Notifications" : this._depSheet ? T("Departure") : this._planSheet ? "Charge plan" : this._tripOne ? T("Trip") : this._tripSheet ? T("Map & Trips") : "Deepal Companion");
+    el.box.setAttribute("aria-label", this._confirm ? (CONFIRM_TEXT[this._confirm.key] ? T(this._askText(this._confirm.key)) : T("Confirm")) : this._numSheet ? T("Choose value") : this._stSheet === "__power" ? T("Power") : this._stSheet ? T("Statistics") : this._diagSheet ? "Diagnostics" : this._lockSheet ? "Doors" : this._enSheet ? "Energy" : this._nfSheet ? "Notifications" : this._depSheet ? T("Departure") : this._valetSheet ? T("Valet Guard") : this._planSheet ? "Charge plan" : this._tripOne ? T("Trip") : this._tripSheet ? T("Map & Trips") : "Deepal Companion");
     this._focusSync();
   }
 
@@ -5889,7 +5960,7 @@ function loadEnergy() {
     const bad = () => { _enP = null; res(false); };
     if (Eg() && Eg().init) return ok();
     const sc = document.createElement("script");
-    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261229-23`; sc.async = true; sc.onload = ok; sc.onerror = bad;
+    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261230-32`; sc.async = true; sc.onload = ok; sc.onerror = bad;
     document.head.appendChild(sc);
   }));
 }
@@ -7842,6 +7913,7 @@ ha-card[data-companion-design=energy]{display:flex;flex-direction:column}
 ha-card[data-companion-design=energy]>.hero{order:1!important}
 ha-card[data-companion-design=energy]>.stats{order:0!important}
 ha-card[data-companion-design=energy]>.actions{order:2!important}
+ha-card[data-companion-design=energy]>.valet-live{order:2!important}
 ha-card[data-companion-design=energy]>.info{order:3!important}
 ha-card[data-companion-design=energy]>.diag{order:4!important}
 ha-card[data-companion-design=energy]>.charge{order:5!important}
@@ -7950,7 +8022,7 @@ ha-card[data-companion-design=tablet]>.hero{grid-column:1;grid-row:1/4;align-sel
 ha-card[data-companion-design=tablet]>.stats{grid-column:2;grid-row:1}
 ha-card[data-companion-design=tablet]>.actions{grid-column:2;grid-row:2}
 ha-card[data-companion-design=tablet]>.info{grid-column:2;grid-row:3}
-ha-card[data-companion-design=tablet]>.diag,ha-card[data-companion-design=tablet]>.foot,ha-card[data-companion-design=tablet]>.charge,ha-card[data-companion-design=tablet]>.companion-cost-launch{grid-column:1/-1}
+ha-card[data-companion-design=tablet]>.diag,ha-card[data-companion-design=tablet]>.foot,ha-card[data-companion-design=tablet]>.charge,ha-card[data-companion-design=tablet]>.companion-cost-launch,ha-card[data-companion-design=tablet]>.valet-live{grid-column:1/-1}
 }
 `;
 /* Minimal and Ultra: a small value layer painted from the card's own values (this._dv), so numbers, colours and states are the same as in every other layout. */
@@ -9131,7 +9203,7 @@ function companionCurveUpdate(){
   if(this._chargingCurve){this._chargingCurve.update();return;}
   if(!this._curveLoad){
     const token={};this._curveLoad=token;
-    import('/deepal_companion/frontend/charging-curve.js?v=2.2.0&rev=20261229-23').then(module=>{
+    import('/deepal_companion/frontend/charging-curve.js?v=2.3.0&rev=20261230-32').then(module=>{
       if(this._curveLoad!==token||!this.isConnected)return;
       this._curveLoad=null;this._chargingCurve=module.mountCurve(this);this._chargingCurve.update();
     }).catch(()=>{if(this._curveLoad===token){this._curveLoad=null;this._toast('Charging curve could not be loaded.','error');}});
@@ -12061,6 +12133,464 @@ DeepalS05Card.prototype._departurePart = function () {
   }));
 };
 registerCardComponent({ id: "departure", update: (card) => { if (card._c) card._departurePart().update(); }, destroy: (card) => card._departure?.destroy() });
+
+/* ───────────────────────── Valet Guard ─────────────────────────
+ * The window "Valet Guard": state 1 before a handover, state 2 while the valet has the car, state 3 the summary after
+ * "I got the car back". The backend (valet.py) owns the session, the rules, the messages and the stored record; here its
+ * answers are only asked for, shown and formatted. A press sends no vehicle command: "I handed the car over" and "I got the
+ * car back" only change the Valet session (valet_start / valet_end). The window follows a session started or ended on another
+ * phone: a report is read for the summary when it was ended elsewhere. One timer runs only while the window is open and is
+ * stopped when it closes or the card is destroyed. Times and numbers use the shared Home Assistant formatters. */
+const VAL_BEAT_MS = 1000, VAL_LIVE_MS = 15000, VAL_SOON_MS = 1500;
+const VAL_ROLES = {
+  door_fl: "Front left door", door_fr: "Front right door", door_rl: "Rear left door", door_rr: "Rear right door",
+  win_fl: "Front left window", win_fr: "Front right window", win_rl: "Rear left window", win_rr: "Rear right window",
+  trunk: "Trunk", hood: "Bonnet",
+};
+const VAL_REASON = {
+  already_active: "Valet is already active.", not_active: "This Valet session is already over.",
+  wrong_session: "Another Valet session started in the meantime.",
+};
+
+/* The Valet sign on its post, standing on the floor behind the car. Colours and place: .vl-post in card-vehicle.css. */
+const VALET_POST = `<svg viewBox="-46 -174 92 184" aria-hidden="true"><defs><radialGradient id="vlp-s"><stop offset="0"/><stop offset="1" stop-opacity="0"/></radialGradient><linearGradient id="vlp-p"><stop offset="0"/><stop offset=".4"/><stop offset="1"/></linearGradient><linearGradient id="vlp-d" x2="1" y2="1"><stop offset="0"/><stop offset="1"/></linearGradient></defs><ellipse class="sh" cx="4" rx="42" ry="8"/><ellipse class="b1" cy="-2" rx="23" ry="5.5"/><ellipse class="b2" cy="-4.5" rx="23" ry="5.5"/><rect class="p" x="-3.5" y="-104" width="7" height="100"/><circle class="d" cy="-135" r="36"/><circle class="r" cy="-135" r="30"/></svg>`;
+class CompanionValet {
+  constructor(deps) {
+    this.d = deps; this.win = null; this.box = null; this.liveBound = null; this.gen = 0;
+    this.onBox = (event) => this.act(event);
+    this.onLive = (event) => {
+      if (!event.target.closest?.("[data-valet-open]") || this.d.preview()) return;
+      event.preventDefault(); event.stopPropagation(); this.d.open();
+    };
+    this.forget();
+  }
+  forget() {
+    this.gen++; this.state = null; this.known = null; this.error = ""; this.loadedAt = 0; this.due = false;
+    this.reading = false; this.turn = 0; this.face = ""; this.rev = undefined; this.summary = null;
+    this.reporting = null; this.reportSeq = 0;
+  }
+  destroy() {
+    this.closed(); this.gen++; this.reading = false; this.loadedAt = 0; this.face = ""; this.summary = null;
+    this.reporting = null; this.reportSeq = (this.reportSeq || 0) + 1;
+    if (this.box) { this.listen(false); this.box = null; }
+    if (this.liveBound) { this.liveBound.removeEventListener("click", this.onLive); this.liveBound = null; }
+  }
+  listen(on) { for (const type of ["click"]) this.box[on ? "addEventListener" : "removeEventListener"](type, this.onBox); }
+  liveHost() { return this.d.el()?.valetlive || null; }
+  bindLive() {
+    const host = this.liveHost();
+    if (this.liveBound === host) return;
+    if (this.liveBound) this.liveBound.removeEventListener("click", this.onLive);
+    this.liveBound = host;
+    if (host) host.addEventListener("click", this.onLive);
+  }
+
+  /* ── life cycle: update runs after every render of the card ── */
+  update() {
+    if (!this.d.config() || !this.d.hass() || !this.d.el() || !this.d.connected()) { this.destroy(); return; }
+    const owner = this.d.vehicleId(); if (owner !== this.owner) { this.owner = owner; this.closed(); this.forget(); }
+    this.bindLive();
+    if (!this.d.isOpen()) this.closed(); else if (!this.win) this.sheet(this.d.el().box);
+    this.sync();
+    this.entries();
+  }
+  closed() {
+    const w = this.win; if (!w) return;
+    w.gone = true; this.win = null; clearInterval(w.beat);
+  }
+
+  /* ── what the backend says ── */
+  sync() {
+    if (this.d.preview() || !this.d.ready() || document.hidden) return;
+    const now = Date.now(), rev = this.d.revision(), since = now - this.loadedAt;
+    if (rev !== this.rev) { this.rev = rev; this.due = true; }
+    if (this.reading) return;
+    if (!this.win) { if (!this.loadedAt || this.due) this.load(); return; }
+    if (!this.loadedAt || since >= VAL_LIVE_MS || (this.due && since >= VAL_SOON_MS)) this.load();
+  }
+  async load() {
+    const gen = this.gen, turn = this.turn; this.reading = true; this.due = false; this.loadedAt = Date.now();
+    let answer = null, error = null;
+    try { answer = await this.d.request("valet_get", {}); } catch (e) { error = e; }
+    if (gen !== this.gen) return;
+    this.reading = false;
+    if (turn !== this.turn) return; /* a command was answered meanwhile: that answer is newer */
+    if (error) {
+      this.error = this.say(error);
+      if (this.older(error)) this.known = false;
+      this.show();
+      return;
+    }
+    this.error = ""; this.known = true;
+    this.take(answer);
+    this.show();
+  }
+  take(answer) {
+    if (!answer || typeof answer !== "object" || !("active" in answer) || !("settings" in answer)) {
+      this.error = T("The request could not be completed"); return;
+    }
+    const w = this.win, prev = w?.seenActive;
+    this.state = answer;
+    if (w) this.maybeFollow(prev, w);
+  }
+  maybeFollow(prev, w) {
+    if (this.summary || w.busy) return;
+    const active = this.state?.active;
+    if (prev && (!active || active.id !== prev) && this.state?.last?.id === prev) {
+      w.seenActive = null; this.report(prev); return;
+    }
+    w.seenActive = active?.id || null;
+  }
+  async report(ident) {
+    if (!ident || this.reporting === ident) return;
+    this.reporting = ident;
+    const seq = this.reportSeq, gen = this.gen;
+    let answer = null, error = null;
+    try { answer = await this.d.request("valet_report", { id: ident }); } catch (e) { error = e; }
+    if (gen !== this.gen || seq !== this.reportSeq) return;
+    this.reporting = null;
+    if (error || !answer || typeof answer !== "object" || !answer.id) { this.summary = null; this.show(); return; }
+    this.summary = answer;
+    if (this.win) this.win.seenActive = null;
+    this.show();
+  }
+  older(error) { return /unknown companion operation/i.test(String(error?.message || "")); }
+  say(error) {
+    if (this.older(error)) return T("Restart Home Assistant to load the updated Companion backend, then try again.");
+    return (typeof tError === "function" && tError(String(error?.message || ""))) || T("The request could not be completed");
+  }
+  reason(code) { return T(VAL_REASON[code] || "This is not possible right now."); }
+  active() { return this.known === true && !!this.state?.active; }
+  offered() { return true; }
+  button() {
+    const on = this.active(), label = on ? T("Valet active") : T("Valet");
+    return { icon: "valet", on, tone: on ? "ok" : "", sub: label, label, valetsheet: true };
+  }
+
+  /* ── the card line and the button, only when they change ── */
+  entries() {
+    const host = this.liveHost(); if (!host) return;
+    this.bindLive();
+    const a = this.active() ? this.state.active : null;
+    const show = !this.d.preview() && !!a;
+    let html = "";
+    if (show) {
+      const st = this.statusOf(a), title = T("Valet active since {0}", this.hm(a.start));
+      html = KIT.list([KIT.row({ icon: ico("valet"), tone: "ok", title, sub: st.text, end: KIT.chev(), tag: "button", cls: "vl-live-row",
+        attrs: { "data-valet-open": "", "data-vl-open": "", "aria-label": title + ", " + st.text } })], { class: "vl-live-list" });
+    }
+    if ((host._html || "") !== html) { host._html = html; host.innerHTML = html; }
+    if (host.hidden !== !show) host.hidden = !show;
+    /* on the picture: a sign on a post beside the car; where the car is not seen from the side (from above, charging, a photo) a key beside the lock */
+    const el = this.d.el(), post = el?.valetpost; if (!post) return;
+    const side = show && this.d.side(), mark = !show ? "" : side ? "post" : "key";
+    if ((el.hero.dataset.valet || "") !== mark) { if (mark) el.hero.dataset.valet = mark; else delete el.hero.dataset.valet; }
+    if (post.hidden === side) {
+      post.hidden = !side; post.innerHTML = side ? VALET_POST + ico("valet") : "";
+      if (side) post.setAttribute("aria-label", T("Valet active")); else post.removeAttribute("aria-label");
+    }
+  }
+  /* The key in the lock line; the style shows it only while the picture has no post. */
+  statusKey() {
+    return this.active() && !this.d.preview() ? `<span class="vl-key" role="img" aria-label="${esc(T("Valet active"))}">${ico("valet")}</span>` : "";
+  }
+  show() {
+    if (!this.d.connected()) return;
+    this.entries(); this.paint();
+    const a = this.active() ? this.state.active : null;
+    const face = [this.known, a?.id, a?.start, a?.phase, a?.locked, a?.unlocked].join();
+    if (face !== this.face) { this.face = face; this.d.force(); }
+  }
+
+  /* ── formatting: shared Home Assistant formatters ── */
+  F() { return haFmt(this.d.hass() || {}); }
+  hm(seconds) { return this.F().hm(seconds * 1000); }
+  num(value, digits = 0) { return this.F().num(value, digits); }
+  day(seconds) { return this.F().dayIso(seconds * 1000); }
+  dayName(seconds) {
+    const F = this.F(), iso = F.dayIso(seconds * 1000), now = Date.now();
+    return iso === F.dayIso(now) ? T("Today") : iso === F.dayIso(now, -1) ? T("Yesterday") : F.dateLabel(iso);
+  }
+  when(seconds) {
+    if (seconds === null || seconds === undefined || !Number.isFinite(Number(seconds))) return "—";
+    const F = this.F(), iso = this.day(Number(seconds));
+    return iso === F.dayIso(Date.now()) ? F.hm(Number(seconds) * 1000) : F.dateLabel(iso) + ", " + F.hm(Number(seconds) * 1000);
+  }
+  /* Minutes by the clock: 10:37:11 to 10:40:10 is 3 minutes, as the times shown say. Never below zero. */
+  minutes(from, to) { return Math.max(0, Math.floor(Number(to) / 60) - Math.floor(Number(from) / 60)); }
+  duration(minutes) {
+    const total = Math.max(0, Math.floor(Number(minutes) || 0));
+    if (total < 60) return { value: this.num(total, 0), unit: T(total === 1 ? "minute" : "minutes") };
+    if (total < 1440) {
+      const h = Math.floor(total / 60), m = total % 60;
+      return { value: m ? `${h}:${String(m).padStart(2, "0")}` : this.num(h, 0), unit: T(h === 1 ? "hour" : "hours") };
+    }
+    const d = Math.floor(total / 1440), h = Math.floor((total % 1440) / 60);
+    const days = T(d === 1 ? "{0} day" : "{0} days", this.num(d, 0));
+    const hours = h ? T(h === 1 ? "{0} hour" : "{0} hours", this.num(h, 0)) : "";
+    return { value: hours ? days + " " + hours : days, unit: "", lines: hours ? [days, hours] : [days] };
+  }
+  durHtml(minutes) {
+    const d = this.duration(minutes);
+    if (d.lines) return `<span class="vl-lines">${d.lines.map((line) => `<span data-vl-val>${esc(line)}</span>`).join("")}</span>`;
+    return `<span data-vl-val>${esc(d.value)}</span>${d.unit ? `<i data-vl-unit>${esc(d.unit)}</i>` : ""}`;
+  }
+  elapsedMinutes(a) { return this.minutes(a.start || 0, Date.now() / 1000); }
+  summaryMinutes(s) { return s.start !== null && s.start !== undefined && s.end !== null && s.end !== undefined ? this.minutes(s.start, s.end) : Math.max(0, Math.floor(Number(s.duration || 0) / 60)); }
+  summarySub(s) {
+    if (s.start === null || s.start === undefined || s.end === null || s.end === undefined) return "";
+    if (this.day(s.start) === this.day(s.end)) return `${this.dayName(s.start)}, ${T("{0} to {1}", this.hm(s.start), this.hm(s.end))}`;
+    return T("{0} to {1}", this.when(s.start), this.when(s.end));
+  }
+  roleName(role) { const key = VAL_ROLES[role]; return key ? T(key) : ""; }
+  statusOf(a) {
+    if (a.unlocked === true || a.locked === false) return { text: T("Unlocked"), icon: ico("unlock"), tone: "warn", strong: true };
+    if (a.phase === "guarding") return { text: T("Parked and locked"), icon: ico("lock"), tone: "ok", strong: true };
+    return { text: T("Waiting for it to be parked and locked"), icon: ico("valet"), tone: "neutral", strong: false };
+  }
+  eventTitle(ev) {
+    if (!ev) return T("No events");
+    if (ev.kind === "unlocked") return T("It was unlocked");
+    if (ev.kind === "locked") return T("It was locked");
+    if (["door_open", "window_open", "trunk_open", "hood_open"].includes(ev.kind)) {
+      const role = this.roleName(ev.role);
+      return role ? T("Opened: {0}", role) : T("Something opened");
+    }
+    return "";
+  }
+  eventIcon(ev) {
+    if (!ev) return { icon: ico("valet"), tone: "neutral" };
+    if (ev.kind === "unlocked") return { icon: ico("unlock"), tone: "warn" };
+    if (ev.kind === "locked") return { icon: ico("lock"), tone: "ok" };
+    if (ev.kind === "door_open") return { icon: ico("door"), tone: "warn" };
+    if (ev.kind === "window_open") return { icon: ico("windowopen"), tone: "warn" };
+    if (ev.kind === "trunk_open") return { icon: ico("trunkopen"), tone: "warn" };
+    if (ev.kind === "hood_open") return { icon: ico("hood"), tone: "warn" };
+    return { icon: ico("valet"), tone: "neutral" };
+  }
+  watchText(s) {
+    const set = s?.settings || {}, n = s?.notify;
+    if (n && (n.enabled === false || !(Number(n.phones) > 0))) return T("Notifications are off. I will only keep the history.");
+    const U = this.d.units ? this.d.units() : haUnits(this.d.hass(), null), F = this.F(), parts = [];
+    if (set.unlock !== false) parts.push(T("if it unlocks"));
+    if (set.openings !== false) parts.push(T("if something opens"));
+    if (set.distance !== false) {
+      const shown = Number(set.distance_km ?? 3) * U.k;
+      const limit = F.num(shown, Number.isInteger(shown) ? 0 : 1);
+      parts.push(U.t("if it moves more than {0} km", limit));
+    }
+    if (set.battery === true) parts.push(T("if the battery drops"));
+    if (!parts.length) return T("No alerts are switched on. I will only keep the history.");
+    const list = parts.length === 1 ? parts[0] : parts.slice(0, -1).join(", ") + " " + T("or") + " " + parts[parts.length - 1];
+    return T("I will notify you {0}.", list);
+  }
+  distText(s) {
+    if (s.distance === null || s.distance === undefined) return "—";
+    const value = Number(s.distance); if (!Number.isFinite(value)) return "—";
+    const unit = String(s.unit || "").toLowerCase() === "mi" ? "mi" : "km";
+    return this.num(value, value < 100 ? 1 : 0) + " " + unit;
+  }
+  batteryText(s) {
+    const a = s.battery_start, b = s.battery_end;
+    if (a === null || a === undefined) return b === null || b === undefined ? "—" : "— → " + this.num(b, 0) + "%";
+    if (b === null || b === undefined) return this.num(a, 0) + " → —";
+    return Number(a) === Number(b) ? this.num(b, 0) + "%" : this.num(a, 0) + " → " + this.num(b, 0) + "%";
+  }
+  activeRows(a) {
+    const ev = a.last_event, ei = this.eventIcon(ev);
+    const last = KIT.row({ icon: ei.icon, tone: ei.tone, title: this.eventTitle(ev), sub: ev ? T("Last event") : "",
+      end: ev && ev.time !== null && ev.time !== undefined ? `<span class="dk-v vl-time" data-strong>${esc(this.when(ev.time))}</span>` : "" });
+    const signal = a.last_signal === null || a.last_signal === undefined ? "" : KIT.row({ icon: ico("wifi"), tone: "info",
+      title: T("Last signal from the car"), end: `<span class="dk-v vl-time" data-strong>${esc(this.when(a.last_signal))}</span>` });
+    return KIT.list([last, signal].filter(Boolean));
+  }
+  tilesHtml(s) {
+    const tile = (icon, label, text) => KIT.tile({ icon: ico(icon), label: T(label), text });
+    return `<div class="dk-two vl-tiles">${tile("road", "Trip", this.distText(s))}${tile("battery", "Battery", this.batteryText(s))}${tile("door", "Openings", s.openings === null || s.openings === undefined ? "—" : this.num(s.openings, 0))}${tile("chat", "Notifications", s.notifications === null || s.notifications === undefined ? "—" : this.num(s.notifications, 0))}</div>`;
+  }
+  timelineRow(ev) {
+    const time = ev && ev.time !== null && ev.time !== undefined ? `<span class="dk-v vl-time" data-strong>${esc(this.when(ev.time))}</span>` : "";
+    let icon = ico("valet"), tone = "info", title = "";
+    if (ev.kind === "handover") { title = T("You handed it over"); }
+    else if (ev.kind === "parked") { icon = '<b class="vl-p">P</b>'; tone = "ok"; title = T("It was parked and locked"); }
+    else if (ev.kind === "received") { title = T("You got it back"); }
+    else if (ev.kind === "locked") { icon = ico("lock"); tone = "ok"; title = T("It was locked"); }
+    else if (ev.kind === "left_unlocked") { icon = ico("unlock"); tone = "warn"; title = T("Left unlocked"); }
+    else if (ev.kind === "unlocked_open") {
+      const names = (ev.roles || []).map((r) => this.roleName(r)).filter(Boolean);
+      icon = ico("unlock"); tone = "warn"; title = names.length ? T("Unlocked and opened: {0}", names.join(", ")) : T("It was unlocked");
+    }
+    else if (ev.kind === "unlocked") { icon = ico("unlock"); tone = "warn"; title = T("It was unlocked"); }
+    else if (["door_open", "window_open", "trunk_open", "hood_open"].includes(ev.kind)) {
+      const ei = this.eventIcon(ev); icon = ei.icon; tone = ei.tone; title = this.eventTitle(ev);
+    }
+    else title = T("Something opened");
+    return KIT.row({ icon, tone, title, end: time, cls: "vl-tlrow" });
+  }
+  timelineHtml(s) {
+    const rows = Array.isArray(s.timeline) ? s.timeline.map((ev) => this.timelineRow(ev)) : [];
+    return rows.length ? KIT.list(rows) : "";
+  }
+
+  /* ── the window ── */
+  sheet(box) {
+    if (!this.d.connected()) return;
+    if (this.box !== box) { if (this.box) this.listen(false); this.box = box; this.listen(true); }
+    if (!this.win) {
+      this.summary = null; this.reporting = null; this.reportSeq = (this.reportSeq || 0) + 1;
+      const w = this.win = { busy: "", note: "", seenActive: this.state?.active?.id || null, shape: "", gone: false };
+      w.beat = setInterval(() => this.tick(), VAL_BEAT_MS);
+      if (!this.reading) this.load();
+    }
+    this.paint();
+  }
+  tick() {
+    const w = this.win; if (!w || w.gone) return;
+    if (!this.d.isOpen()) { this.closed(); return; }
+    if (!this.d.connected() || document.hidden) return;
+    this.sync(); this.tickDur();
+  }
+  shape() {
+    if (this.summary) return "summary";
+    if (this.state?.active) return "active";
+    if (this.reporting) return "wait";
+    if (this.known === false || (this.error && !this.state)) return "error";
+    if (!this.known && !this.state) return "wait";
+    return "one";
+  }
+  skeleton(shape) {
+    const slot = (name, cls = "") => `<div data-vl-slot="${name}"${cls ? ` class="${cls}"` : ""}></div>`;
+    if (shape === "wait") return `<div class="tr-wait">${loaderHtml("valet")}</div>`;
+    if (shape === "error") return slot("say");
+    if (shape === "one") return slot("say") + slot("text") + slot("main") + slot("note");
+    if (shape === "active") return slot("say") + slot("dur") + slot("status", "vl-status") + slot("rows") + slot("main");
+    return slot("say") + slot("dur") + slot("tiles") + slot("partial") + slot("timeline") + slot("main");
+  }
+  build(box, shape) {
+    box.innerHTML = KIT.art("valet", "ok", shape === "summary" ? 300 : 330)
+      + sheetHd("valet", T("Valet Guard"), " ")
+      + `<div class="msbody dk vlbody" data-vl-body data-ha-name>${this.skeleton(shape)}</div>`;
+    const head = box.querySelector(".hd h3"); if (head) head.tabIndex = -1;
+    const say = box.querySelector('[data-vl-slot="say"]'); if (say) { say.setAttribute("role", "status"); say.tabIndex = -1; }
+  }
+  text(selector, value) { const node = this.box?.querySelector(selector); if (node && node.textContent !== value) node.textContent = value; }
+  put(name, html) {
+    const slot = this.box?.querySelector(`[data-vl-slot="${name}"]`); if (!slot || (slot._html || "") === html) return;
+    const active = this.box.getRootNode().activeElement;
+    const keep = active?.dataset?.vl && slot.contains(active) ? `[data-vl=${JSON.stringify(active.dataset.vl)}]` : "";
+    slot._html = html; slot.innerHTML = html;
+    if (keep) slot.querySelector(keep)?.focus({ preventScroll: true });
+  }
+  alert(text, tone = "warn") { return KIT.box(text, { icon: ico(tone === "info" ? "info" : "alert"), tone }); }
+  fault(text) { return this.alert(text) + KIT.go(T("Try again"), { quiet: true, attrs: { "data-vl": "retry" } }); }
+  paint() {
+    const w = this.win, box = this.box;
+    if (!w || !box || !this.d.isOpen() || !this.d.connected()) return;
+    const shape = this.shape();
+    if (w.shape !== shape || !box.querySelector("[data-vl-body]")) { w.shape = shape; this.build(box, shape); }
+    this.fill(w, box, shape);
+  }
+  fill(w, box, shape) {
+    if (shape === "wait") { this.text(".hd .ver", ""); return; }
+    if (shape === "error") { this.text(".hd .ver", ""); this.put("say", this.fault(this.error || T("The request could not be completed"))); return; }
+    const note = w.note || this.error;
+    if (shape === "one") {
+      this.text(".hd .ver", T("Watching while you are away"));
+      this.put("say", note ? this.alert(note) : "");
+      this.put("text", `<p class="vl-text">${esc(this.watchText(this.state))}</p>`);
+      this.put("main", KIT.go(T("I handed the car over"), { icon: ico("valet"), cls: "vl-main", attrs: { "data-vl": "start", disabled: !!w.busy, "aria-busy": w.busy === "valet_start" ? "true" : null } }));
+      this.put("note", KIT.note(T("No command is sent to the car."), { "data-center": true }));
+      return;
+    }
+    if (shape === "active") {
+      const a = this.state.active, st = this.statusOf(a);
+      this.text(".hd .ver", T("Handed over at {0}", this.when(a.start)));
+      this.put("say", note ? this.alert(note) : "");
+      this.put("dur", `${KIT.label(T("Duration"))}<div class="dk-big vl-dur" data-vl-dur>${this.durHtml(this.elapsedMinutes(a))}</div>`);
+      this.put("status", KIT.chips([KIT.chip(st.text, { icon: st.icon, tone: st.tone, strong: st.strong })]));
+      this.put("rows", this.activeRows(a));
+      this.put("main", KIT.go(T("I got the car back"), { icon: ico("valet"), cls: "vl-main", attrs: { "data-vl": "end", disabled: !!w.busy, "aria-busy": w.busy === "valet_end" ? "true" : null } }));
+      return;
+    }
+    const s = this.summary || {};
+    this.text(".hd .ver", this.summarySub(s));
+    this.put("say", "");
+    this.put("dur", `${KIT.label(T("Duration"))}<div class="dk-big vl-dur">${this.durHtml(this.summaryMinutes(s))}</div>`);
+    this.put("tiles", this.tilesHtml(s));
+    this.put("partial", s.distance_partial ? KIT.note(T("The distance is incomplete: the odometer was not known at handover.")) : "");
+    this.put("timeline", this.timelineHtml(s));
+    this.put("main", KIT.go(T("OK"), { cls: "vl-main", attrs: { "data-vl": "ok" } }));
+  }
+  tickDur() {
+    const w = this.win, box = this.box; if (!w || !box || w.shape !== "active") return;
+    const a = this.state?.active; if (!a) return;
+    const node = box.querySelector("[data-vl-dur]"); if (!node) return;
+    const html = this.durHtml(this.elapsedMinutes(a));
+    if (node._html !== html) { node._html = html; node.innerHTML = html; }
+  }
+
+  /* ── one press, one request ── */
+  async send(op, data) {
+    const w = this.win; if (!w || w.busy) return;
+    w.busy = op; w.note = ""; this.turn++;
+    this.paint();
+    const gen = this.gen;
+    let answer = null, error = null;
+    try { answer = await this.d.request(op, data); } catch (e) { error = e; }
+    if (gen !== this.gen) return;
+    this.turn++; w.busy = "";
+    if (error) {
+      w.note = this.say(error);
+      this.d.toast(w.note, "error");
+    } else if (answer && typeof answer === "object") {
+      const { accepted, reason, summary, ...state } = answer;
+      if ("active" in state && "settings" in state) {
+        const prev = w.seenActive;
+        this.state = state; this.known = true; this.error = ""; this.loadedAt = Date.now();
+        if (accepted) {
+          w.note = "";
+          if (op === "valet_end") { this.summary = summary || null; w.seenActive = null; }
+          else { this.summary = null; w.seenActive = state.active?.id || null; }
+        } else {
+          w.note = this.reason(reason);
+          if (reason === "not_active" && prev && state.last?.id === prev) { w.seenActive = null; this.report(prev); }
+          else w.seenActive = state.active?.id || null;
+          this.d.toast(w.note, "error");
+        }
+      } else {
+        w.note = T("The request could not be completed");
+        this.d.toast(w.note, "error");
+      }
+    } else {
+      w.note = T("The request could not be completed");
+      this.d.toast(w.note, "error");
+    }
+    this.show();
+    if (w.gone) return;
+    (this.box?.querySelector(w.note ? '[data-vl-slot="say"]' : '[data-vl="ok"], [data-vl="start"], [data-vl="end"]') || null)?.focus({ preventScroll: true });
+  }
+  act(event) {
+    const w = this.win, hit = event.target.closest?.("[data-vl]"); if (!w || !hit || !this.d.isOpen() || event.type !== "click") return;
+    if (w.busy) return;
+    const kind = hit.dataset.vl;
+    if (kind === "start") this.send("valet_start", {});
+    else if (kind === "end") { const id = this.state?.active?.id; if (id) this.send("valet_end", { id }); }
+    else if (kind === "ok") this.d.close();
+    else if (kind === "retry") { this.error = ""; w.note = ""; this.load(); }
+  }
+}
+
+/* The card's adapter: one part per card, created on first use. */
+DeepalS05Card.prototype._valetPart = function () {
+  return this._valet || (this._valet = new CompanionValet({
+    el: () => this._el, config: () => this._c, hass: () => this._hass, connected: () => this.isConnected, preview: () => !!this._isCompanionPreview,
+    ready: () => !!(this._companion?.vehicle_id && this._rawHass), vehicleId: () => this._companion?.vehicle_id || "", revision: () => this._compSeenRevision,
+    request: (op, data) => companionRequest(this._rawHass, this._companion, op, data), toast: (text, kind) => this._toast(text, kind),
+    force: () => this._force(), units: () => this._units(), isOpen: () => !!this._valetSheet, side: () => this._costumePart().place() === "side",
+    open: () => { this._valetSheet = true; this._force(); }, close: () => this._closeTop(),
+  }));
+};
+registerCardComponent({ id: "valet", update: (card) => { if (card._c) card._valetPart().update(); }, destroy: (card) => card._valet?.destroy() });
 
 /* The Christmas costume of the 3/4 Car View. companion-costumes.js says when it is worn (the setting, or its calendar). It draws snow and lights only: it reads the lock and the doors like the scene does, and never sends a command.
    All positions are in the picture's own pixels (1320x1503, three for each point of a 440 px wide card); the car's frame in them is XMAS_CAR. */

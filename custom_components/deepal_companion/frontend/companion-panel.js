@@ -1,6 +1,6 @@
-import {bindProfileField,syncProfileDesign} from './profile-field.js?v=2.2.0&rev=20261229-23';
-import {costFrame,costCardContent,applyCostDesign,updateCostHeader,renderSessionList,energyChartMarkup,bindEnergyChartZoom} from './companion-cost-design.js?v=2.2.0&rev=20261229-23';
-import "/deepal_companion/frontend/companion-card.js?v=2.2.0&rev=20261229-23";
+import {bindProfileField,syncProfileDesign} from './profile-field.js?v=2.3.0&rev=20261230-32';
+import {costFrame,costCardContent,applyCostDesign,updateCostHeader,renderSessionList,energyChartMarkup,bindEnergyChartZoom} from './companion-cost-design.js?v=2.3.0&rev=20261230-32';
+import "/deepal_companion/frontend/companion-card.js?v=2.3.0&rev=20261230-32";
 
 const escape = value => String(value ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const SESSION_PAGE_SIZE = 6;
@@ -176,7 +176,7 @@ class DeepalCompanionPanel extends HTMLElement {
     const vehicleField=this.vehicles.length===1?'<p class="vehicle-name">'+escape(car?.name)+'</p>':'<label>'+escape(this.t("Vehicle"))+'<select name="vehicle">'+this.vehicles.map(v=>'<option value="'+escape(v.id)+'"'+(v.id===car?.id?" selected":"")+'>'+escape(v.name)+'</option>').join("")+'</select></label>';
     const setup=this.vehicles.length>1?'<section class="box profile-setup">'+vehicleField+'</section>':"";
     const coffee='<div class="companion-support"><a href="https://ko-fi.com/leftk" target="_blank" rel="noopener noreferrer" aria-label="'+escape(this.t('Support Lefteris on Ko-fi (opens in a new tab)'))+'">'+escape(this.t('Support me on Ko-fi'))+'</a></div>';
-    if(!this.shadowRoot.querySelector('link[rel=stylesheet]')){const link=document.createElement('link');link.rel='stylesheet';link.href='/deepal_companion/frontend/companion-panel.css?v=2.2.0&rev=20261229-23';link.addEventListener('load',()=>{this.stylesReady=true;window.__DEEPAL_COMPANION_UI.enhanceChoices(this.shadowRoot,this._hass);this.shadowRoot.querySelector('.companion-surface')?.removeAttribute('hidden');this.shadowRoot.querySelector('.companion-boot').hidden=true;this.previewWindowResize?.();});link.addEventListener('error',()=>{const boot=this.shadowRoot.querySelector('.companion-boot');boot.replaceChildren();const message=document.createElement('p'),retry=document.createElement('button');message.textContent=this.t('Dashboard styles could not be loaded.');retry.textContent=this.t('Try again');retry.onclick=()=>{link.remove();boot.innerHTML=window.__DEEPAL_COMPANION_UI.loaderHtml('trunk');this.render();this.mount();};boot.append(message,retry);});this.shadowRoot.append(link);}
+    if(!this.shadowRoot.querySelector('link[rel=stylesheet]')){const link=document.createElement('link');link.rel='stylesheet';link.href='/deepal_companion/frontend/companion-panel.css?v=2.3.0&rev=20261230-32';link.addEventListener('load',()=>{this.stylesReady=true;window.__DEEPAL_COMPANION_UI.enhanceChoices(this.shadowRoot,this._hass);this.shadowRoot.querySelector('.companion-surface')?.removeAttribute('hidden');this.shadowRoot.querySelector('.companion-boot').hidden=true;this.previewWindowResize?.();});link.addEventListener('error',()=>{const boot=this.shadowRoot.querySelector('.companion-boot');boot.replaceChildren();const message=document.createElement('p'),retry=document.createElement('button');message.textContent=this.t('Dashboard styles could not be loaded.');retry.textContent=this.t('Try again');retry.onclick=()=>{link.remove();boot.innerHTML=window.__DEEPAL_COMPANION_UI.loaderHtml('trunk');this.render();this.mount();};boot.append(message,retry);});this.shadowRoot.append(link);}
     let surface=this.shadowRoot.querySelector('.companion-surface');if(!surface){surface=document.createElement('div');surface.className='companion-surface';this.shadowRoot.append(surface);}
     surface.hidden=!this.stylesReady;
     /* The Control Center is the one application: it carries the only navigation (Overview, Settings, Health), so the panel renders no tab bar. */
@@ -215,7 +215,7 @@ class DeepalCompanionPanel extends HTMLElement {
       this.context=window.__DEEPAL_COMPANION_UI.context(this._hass,this.selected,this.config);
       const stage=this.shadowRoot.querySelector(".stage");stage.innerHTML="";
       /* the Control Center is the only application: it mounts every workspace (card studio, sessions, alerts, schedules, maintenance, activity, health) itself, on the shared components and save paths of this panel */
-      const module=await import("./companion-control-center.js?v=2.2.0&rev=20261229-23");if(revision!==this.mountRevision)return;const center=module.mountControlCenter(this,stage);if(revision!==this.mountRevision){center?.destroy();return;}this.controlCenter=center;this.localBoard=center;
+      const module=await import("./companion-control-center.js?v=2.3.0&rev=20261230-32");if(revision!==this.mountRevision)return;const center=module.mountControlCenter(this,stage);if(revision!==this.mountRevision){center?.destroy();return;}this.controlCenter=center;this.localBoard=center;
     }catch(error){if(revision!==this.mountRevision)return;this.status(error.message||String(error),'error');const stage=this.shadowRoot.querySelector('.stage');if(stage){stage.innerHTML='<section class="box"><p role="alert">'+escape(/Unknown Companion operation/i.test(error.message||String(error))?'Restart Home Assistant to load the updated Companion backend, then try again.':window.__DEEPAL_COMPANION_UI.tError(error.message)||String(error))+'</p><button data-action="retry-page">'+this.t('Try again')+'</button></section>';}}
   }
   /* Charging profiles & tariffs: the one location and price editor (energy ChargingCosts, editor "profiles"). The Classic
@@ -490,7 +490,7 @@ class DeepalCompanionPanel extends HTMLElement {
     const ha=()=>window.__DEEPAL_COMPANION_UI.format(this._hass);
     const lang=()=>this._hass?.locale?.language||'en';
     const DR=()=>window.__DEEPAL_COMPANION_DATE_RANGE;
-    const drReady=()=>DR()?Promise.resolve(DR()):import('./date-range.js?v=2.2.0&rev=20261229-23').catch(()=>null).then(()=>DR());
+    const drReady=()=>DR()?Promise.resolve(DR()):import('./date-range.js?v=2.3.0&rev=20261230-32').catch(()=>null).then(()=>DR());
     const css=()=>{const M=DR();if(!M||!this.shadowRoot||this.shadowRoot.querySelector('style[data-dr]'))return;const s=document.createElement('style');s.dataset.dr='1';s.textContent=M.CSS;this.shadowRoot.append(s);};
     const vehicleKey=()=>this.selected?.vehicle_id||'default';
     const range=(period,off)=>{const now=Date.now(),start=ha().dayStart(now,-(period-1)+off*period);return {start,end:Math.min(now,ha().dayStart(now,1+off*period)),period,off};};
@@ -652,7 +652,7 @@ class DeepalCompanionPanel extends HTMLElement {
     await this.flushAutosave();
     if(this.costs?.dirty){this.status(this.t('Save or cancel your changes first.'),'warning');return;}
     const revision=this.mountRevision,owner=this.selected.vehicle_id;
-    const module=await import('./charging-curve.js?v=2.2.0&rev=20261229-23');
+    const module=await import('./charging-curve.js?v=2.3.0&rev=20261230-32');
     if(revision!==this.mountRevision||owner!==this.selected.vehicle_id||!this.isConnected)return;
     const record=this.archiveRows?.find(row=>row.id===ident),tools=this._hass.user?.is_admin&&record&&!record.live?{sessionId:ident,mode:typeof record.dc==='boolean'?(record.dc?'DC':'AC'):null,request:(op,data)=>this.request(op,data),onChanged:kind=>{this.status(kind==='deleted'?this.t('Charge deleted. Restore it from "Deleted charges" within 30 days.'):kind==='mode'?this.t('Charge type changed.'):this.t('Readings removed from the curve.'),'success');this.mount();}}:null;
     this.sessionDialog?.remove();this.sessionDialog=module.openCurveDialog(this.shadowRoot,this._hass,async()=>{const data=await this.request('session_curve',{session_id:ident}),record=this.archiveRows?.find(row=>row.id===ident);return {...data,mode:data.mode||(typeof record?.dc==='boolean'?(record.dc?'DC':'AC'):null)};},this.config,tools);
@@ -712,7 +712,7 @@ class DeepalCompanionPanel extends HTMLElement {
       if(action==='sync-recorder'){button.disabled=true;try{await this.importRecorderCharges();await this.mount();}finally{button.disabled=false;}return;}
       if(action==="vehicle-settings"){this.settings?._setTab("vehicle");this.settings?.scrollIntoView({block:"start",behavior:"smooth"});return;}
       if(action==="dashboard-guide"){const guide=this.shadowRoot.querySelector(".dashboard-guide");if(guide){guide.open=true;guide.scrollIntoView({block:"nearest",behavior:"smooth"});}return;}
-      if(action==="add-dashboard"){const module=await import("./companion-dashboard.js?v=2.2.0&rev=20261229-23");await module.showDashboardAdd(this);return;}
+      if(action==="add-dashboard"){const module=await import("./companion-dashboard.js?v=2.3.0&rev=20261230-32");await module.showDashboardAdd(this);return;}
       if(action==="edit-session"){await this.editSession(button.dataset.start);return;}
       if(action==='view-curve'){await this.showSessionCurve(button.dataset.sessionId);return;}
       if(action==='delete-session'){await this.deleteSession(button.dataset.sessionId,button);return;}

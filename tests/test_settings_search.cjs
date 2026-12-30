@@ -110,6 +110,9 @@ function dictionaries() {
     assert.equal(nested(id).act, act, id + " opens " + act);
   }
   assert.equal(nested("alerts-rules").find, "Quick setup", "Notification rules scrolls to a control that the Rules tab renders");
+  assert.ok(ids("Valet").includes("nested:alerts-valet"), "Valet finds the Valet settings in the Alert Center");
+  assert.equal(nested("alerts-valet").act, "open:alerts-rules", "Valet opens the Rules tab");
+  assert.equal(nested("alerts-valet").find, "Valet", "and scrolls to the Valet line");
   // conditions: a battery-only car does not offer the fuel destination; Record Service is administrator only
   const phev = buildRegistry({ dest, studio: [], admin: true, fuel: true }), bev = buildRegistry({ dest, studio: [], admin: false, fuel: false });
   assert.ok(ids("refuelling", phev).includes("ws:fuel"), "a plug-in hybrid finds Fuel & Refuelling");

@@ -57,6 +57,7 @@ ha-card[data-companion-design=energy]{display:flex;flex-direction:column}
 ha-card[data-companion-design=energy]>.hero{order:1!important}
 ha-card[data-companion-design=energy]>.stats{order:0!important}
 ha-card[data-companion-design=energy]>.actions{order:2!important}
+ha-card[data-companion-design=energy]>.valet-live{order:2!important}
 ha-card[data-companion-design=energy]>.info{order:3!important}
 ha-card[data-companion-design=energy]>.diag{order:4!important}
 ha-card[data-companion-design=energy]>.charge{order:5!important}
@@ -165,7 +166,7 @@ ha-card[data-companion-design=tablet]>.hero{grid-column:1;grid-row:1/4;align-sel
 ha-card[data-companion-design=tablet]>.stats{grid-column:2;grid-row:1}
 ha-card[data-companion-design=tablet]>.actions{grid-column:2;grid-row:2}
 ha-card[data-companion-design=tablet]>.info{grid-column:2;grid-row:3}
-ha-card[data-companion-design=tablet]>.diag,ha-card[data-companion-design=tablet]>.foot,ha-card[data-companion-design=tablet]>.charge,ha-card[data-companion-design=tablet]>.companion-cost-launch{grid-column:1/-1}
+ha-card[data-companion-design=tablet]>.diag,ha-card[data-companion-design=tablet]>.foot,ha-card[data-companion-design=tablet]>.charge,ha-card[data-companion-design=tablet]>.companion-cost-launch,ha-card[data-companion-design=tablet]>.valet-live{grid-column:1/-1}
 }
 `;
 /* Minimal and Ultra: a small value layer painted from the card's own values (this._dv), so numbers, colours and states are the same as in every other layout. */

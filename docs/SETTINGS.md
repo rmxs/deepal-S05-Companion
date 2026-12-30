@@ -33,10 +33,10 @@ Every settings section starts closed. Tap a section title to open or close it, o
 
 | Setting | Available choices |
 | --- | --- |
-| Sections | Show/hide and reorder Vehicle image, Status (on the image), Control buttons, Status, Charging, Temperature & battery, Info, Charging costs and Refuelling (plug-in hybrids only; the strip appears only when a refuelling is waiting). Charging curve and Charging reminder are in **Advanced → Charging records** |
+| Sections | Show/hide and reorder Vehicle image, Status (on the image), Control buttons, Valet (while active), Status, Charging, Temperature & battery, Info, Charging costs and Refuelling (plug-in hybrids only; the strip appears only when a refuelling is waiting). The Valet line is shown on the card only while a Valet session is active; existing profiles keep it right under the control buttons. Charging curve and Charging reminder are in **Advanced → Charging records** |
 | On the image | Show/hide Name, Plate, Total range, Cloud connection, Last update (the age badge on the refresh button) and the Settings button (the gear at the bottom right of the image) |
 | Top-right buttons | Show/hide and reorder Notifications, View, Diagnostics and Refresh |
-| Control buttons | Show/hide and reorder Lock, Windows, Trunk, Climate, Preconditioning, Tyres, Cabin, Flash, Sound signal, Locate and Departure (off until you switch it on) |
+| Control buttons | Show/hide and reorder Lock, Windows, Trunk, Climate, Preconditioning, Tyres, Cabin, Flash, Sound signal, Locate, Departure and Trips (off until you switch them on), and Valet (on by default) |
 | Button layout | Main buttons + More, Main buttons + More on the image (More opens a panel under the image, or takes a free slot in the row), All buttons in More on the image, Swipe pages, or Rows (5 per row) |
 | Button labels | No labels, Status only, Title only or Title + status |
 | Main buttons | Three, four or five buttons in the main row (for Swipe pages: buttons per page) |
@@ -461,7 +461,7 @@ absent, so an upgraded profile needs no migration for a new key. The table is co
 | `fuel_max` | 0 |
 | `confirm` | ["unlock","trunk","windows","lock","climate"] |
 | `confirm_temp` | on |
-| `order` | ["hero","actions","status","charge","curve","stats","lo… |
+| `order` | ["hero","actions","valet","status","charge","curve","stats","lo… |
 | `hidden` | ["charge","costs"] |
 | `buttons` | ["lock","windows","trunk","climate","precondition","tir… |
 | `buttons_hidden` | ["departure","trips"] |

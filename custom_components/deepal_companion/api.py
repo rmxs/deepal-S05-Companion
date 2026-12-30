@@ -500,7 +500,8 @@ async def request(hass, connection, msg):
             return
         if op in {"config_patch", "view", "costs_set", "costs_reprice", "backup", "charge_profile_assign", "sessions_import",
                   "session_delete", "session_restore", "sessions_deleted", "session_mode", "curve_exclude",
-                  "refuel_save", "refuel_create", "refuel_remove", "trips_positions_set", "trips_positions_delete"} and not connection.user.is_admin:
+                  "refuel_save", "refuel_create", "refuel_remove", "trips_positions_set", "trips_positions_delete",
+                  "valet_settings"} and not connection.user.is_admin:
             raise PermissionError("Administrator access is required to change shared Companion data")
         if op == "notifications_unread":
             # Every user of the vehicle reads only their own unread count. Templates, devices and activity
@@ -657,6 +658,9 @@ async def request(hass, connection, msg):
         elif op.startswith("departure_"):
             from .departure import request as departure_request
             result = await departure_request(runtime, op, data, connection.user, connection.context(msg))
+        elif op.startswith("valet_"):
+            from .valet import request as valet_request
+            result = await valet_request(runtime, op, data, connection.user, connection.context(msg))
         elif op == "config_get":
             result = await hub.read_db(lambda snap: snap.config(vehicle, msg.get("view_id")))
             _add_capability(result, runtime)
@@ -890,7 +894,8 @@ async def request(hass, connection, msg):
         if op in {"config_patch", "view", "costs_set", "costs_reprice", "charge_prompt_dismiss", "charge_profile_assign",
                   "session_delete", "session_restore", "session_mode", "curve_exclude",
                   "refuel_save", "refuel_create", "refuel_remove", "trips_positions_set", "trips_positions_delete",
-                  "departure_prepare", "departure_cancel", "departure_restore"}:
+                  "departure_prepare", "departure_cancel", "departure_restore",
+                  "valet_start", "valet_end", "valet_settings"}:
             hub.changed(vehicle)
     except PermissionError as err:
         connection.send_error(msg["id"], "unauthorized", str(err))

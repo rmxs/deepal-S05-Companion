@@ -130,14 +130,14 @@ export function carLogGroup(rows,{t,format}){
 }
 /* ── the board of one day: a row for each part of the car, the day from left to right ──
    Pure: rows of the log, the state at midnight (carry) and the trips in; lanes and moments out. Times are seconds. */
-const LANES=[ /* id, icon, name, colour, always shown */
-  ['lock','unlock','Unlocked','rgb(var(--ds-warn))',true],['door','door','Doors','rgb(var(--ds-info))',true],['window','windowclosed','Windows','rgb(var(--ds-info))',true],
-  ['trunk','trunk','Trunk','rgb(var(--ds-info))',true],['hood','hood','Hood','rgb(var(--ds-info))',false],['trip','trip','Driving','var(--series-trip)',true],
-  ['charge','plug','Charging','rgb(var(--ds-ok))',true],['climate','fan','Climate','rgb(var(--pc-climate))',false],['fuel','fuel','Refuelling','var(--series-fuel)',false],['warn','alert','Warnings','rgb(var(--ds-warn))',true]];
+const LANES=[ /* id, icon, name, colour: a row is drawn only when the day has something for it */
+  ['valet','valet','Valet','rgb(var(--ds-info))'],['lock','unlock','Unlocked','rgb(var(--ds-warn))'],['door','door','Doors','rgb(var(--ds-info))'],['window','windowclosed','Windows','rgb(var(--ds-info))'],
+  ['trunk','trunk','Trunk','rgb(var(--ds-info))'],['hood','hood','Hood','rgb(var(--ds-info))'],['trip','trip','Driving','var(--series-trip)'],
+  ['charge','plug','Charging','rgb(var(--ds-ok))'],['climate','fan','Climate','rgb(var(--pc-climate))'],['fuel','fuel','Refuelling','var(--series-fuel)'],['warn','alert','Warnings','rgb(var(--ds-warn))']];
 const STATE={unlocked:['lock',true],locked:['lock',false],door_open:['door',true],door_closed:['door',false],window_open:['window',true],window_closed:['window',false],trunk_open:['trunk',true],trunk_closed:['trunk',false],hood_open:['hood',true],hood_closed:['hood',false]};
 const VISIT_GAP=120; /* what happens at the car within two minutes belongs together, as in the log's own groups */
 const partOf=row=>STATE[row.kind][0]==='lock'?'lock':row.title.replace(/ (opened|closed)$/,'');
-export function carLogBoard({rows=[],carry=[],trips=null,status=null,start,end,now}){
+export function carLogBoard({rows=[],carry=[],trips=null,valet=null,status=null,start,end,now}){
   const stop=Math.min(end,Math.max(start,now)),live=now<end,spans=[],asc=[...rows].filter(r=>r.time>=start&&r.time<end).sort((a,b)=>a.time-b.time),open=new Map();
   const add=(lane,a,b,more={})=>{const s={lane,a:Math.max(start,a),b:Math.min(stop,Math.max(a,b)),rows:[],...more};spans.push(s);return s;};
   for(const row of carry)if(STATE[row.kind]?.[1])open.set(partOf(row),{a:start,before:true,row,rows:[]});
@@ -175,6 +175,12 @@ export function carLogBoard({rows=[],carry=[],trips=null,status=null,start,end,n
   }
   for(const row of single)add(row.kind==='refuel'?'fuel':/^cable_/.test(row.kind)?'charge':'warn',row.time,row.time,{rows:[row],tick:true,cable:/^cable_/.test(row.kind)});
   for(const trip of trips||[]){const b=trip.end??(trip.running?stop:trip.start);if(b>=start&&trip.start<end)add('trip',trip.start,b,{trip,before:trip.start<start,going:!!trip.running&&live});}
+  /* Valet sessions overlap the day; on the board they are cut at midnight, the card shows the real start and end. */
+  for(const session of valet||[]){
+    const from=Number(session?.start),to=Number(session?.end==null?now:session.end);
+    if(!Number.isFinite(from)||!Number.isFinite(to)||to<=start||from>=end)continue;
+    add('valet',from,to,{valet:session,before:from<start,going:session.end==null&&live,active:session.end==null});
+  }
   /* moments: one visit to the car, one drive, one charge, one climate run, one warning */
   const visit=s=>STATE_LANES.has(s.lane)||s.cable||(s.lane==='warn'&&s.rows[0].kind==='left_unlocked'),moments=[];let cur=null;
   for(const s of spans.filter(visit).sort((x,y)=>x.a-y.a||x.b-y.b)){
@@ -184,9 +190,8 @@ export function carLogBoard({rows=[],carry=[],trips=null,status=null,start,end,n
   moments.sort((x,y)=>x.a-y.a||x.b-y.b);
   for(const m of moments){m.going=m.spans.some(s=>s.going);m.rows=[...new Set(m.spans.flatMap(s=>s.rows))];}
   const has=lane=>spans.some(s=>s.lane===lane),count=lane=>lane==='warn'?asc.filter(r=>spans.some(s=>s.lane==='warn'&&s.rows[0]===r)&&r.sev!=='info').length
-    :['charge','climate','trip','fuel'].includes(lane)?spans.filter(s=>s.lane===lane&&!s.cable).length:asc.filter(r=>STATE[r.kind]?.[0]===lane&&STATE[r.kind][1]).length;
-  const known={door:!status||status.doors_total>0,window:!status||status.windows_total>0,trunk:!status||status.trunk_open!=null,lock:!status||status.locked!=null,trip:trips!=null};
-  const lanes=LANES.filter(([id,,,,always])=>has(id)||(always&&known[id]!==false)).map(([id,icon,name,colour])=>({id,icon,name,colour,count:count(id),spans:spans.filter(s=>s.lane===id).sort((x,y)=>x.a-y.a)}));
+    :['charge','climate','trip','fuel','valet'].includes(lane)?spans.filter(s=>s.lane===lane&&!s.cable).length:asc.filter(r=>STATE[r.kind]?.[0]===lane&&STATE[r.kind][1]).length;
+  const lanes=LANES.filter(([id])=>has(id)).map(([id,icon,name,colour])=>({id,icon,name,colour,count:count(id),spans:spans.filter(s=>s.lane===id).sort((x,y)=>x.a-y.a)}));
   return {lanes,moments};
 }
 const STATE_LANES=new Set(['lock','door','window','trunk','hood']);
@@ -209,7 +214,7 @@ export async function mountCarLog(panel,stage){
   const mdi=name=>{const i=document.createElement('ha-icon');i.setAttribute('icon',name);i.setAttribute('aria-hidden','true');return i;};
   /* the card's own drawings: a car window, not the window of a house */
   const drawing=name=>{const s=el('span','cb-ico');s.setAttribute('aria-hidden','true');s.innerHTML=UI.ico(name);return s;};
-  const title=row=>{const m=/^(.*) (opened|closed|cleared)$/.exec(row.title);return m&&row.kind!=='precondition'?t('{0} '+m[2],t(m[1])):t(row.title);};
+  const title=row=>row.kind==='valet'?row.title:(()=>{const m=/^(.*) (opened|closed|cleared)$/.exec(row.title);return m&&row.kind!=='precondition'?t('{0} '+m[2],t(m[1])):t(row.title);})();
   const levelText=(a,b)=>(a!=null&&b!=null?Math.round(a)+'% → '+Math.round(b)+'%':b!=null?Math.round(b)+'%':a!=null?Math.round(a)+'%':'');
   const span=minutes=>minutes>=60?t('{0} h {1} min',Math.floor(minutes/60),minutes%60):t('{0} min',minutes);
   const tone=row=>row.sev==='critical'?'var(--ds-bad)':row.sev==='important'?'var(--ds-warn)':(TONES[row.cat]||TONES.security);
@@ -237,13 +242,32 @@ export async function mountCarLog(panel,stage){
     return parts.filter(Boolean).join(' · ');
   }
   const stamp=row=>(row.poll?'≈ ':'')+F().hm(row.time*1000);
-  function stepList(rows){
+  const VALET_ROLES={door_fl:'Front left door',door_fr:'Front right door',door_rl:'Rear left door',door_rr:'Rear right door',win_fl:'Front left window',win_fr:'Front right window',win_rl:'Rear left window',win_rr:'Rear right window',trunk:'Trunk',hood:'Bonnet'};
+  const valetRole=role=>{const key=VALET_ROLES[role];return key?t(key):'';};
+  const valetTitle=ev=>{
+    if(!ev)return '';
+    if(ev.kind==='handover')return t('You handed it over');
+    if(ev.kind==='parked')return t('It was parked and locked');
+    if(ev.kind==='received')return t('You got it back');
+    if(ev.kind==='locked')return t('It was locked');
+    if(ev.kind==='left_unlocked')return t('Left unlocked');
+    if(ev.kind==='unlocked_open'){const names=(ev.roles||[]).map(valetRole).filter(Boolean);return names.length?t('Unlocked and opened: {0}',names.join(', ')):t('It was unlocked');}
+    if(ev.kind==='unlocked')return t('It was unlocked');
+    if(['door_open','window_open','trunk_open','hood_open'].includes(ev.kind)){const role=valetRole(ev.role);return role?t('Opened: {0}',role):t('Something opened');}
+    return t('Something opened');
+  };
+  const valetSpan=(from,to)=>{const total=Math.max(0,Math.floor(Number(to)/60)-Math.floor(Number(from)/60));if(total<60)return t(total===1?'{0} minute':'{0} minutes',F().num(total,0));if(total<1440){const h=Math.floor(total/60),m=total%60,parts=[t(h===1?'{0} hour':'{0} hours',F().num(h,0))];if(m)parts.push(t(m===1?'{0} minute':'{0} minutes',F().num(m,0)));return parts.join(' ');}const d=Math.floor(total/1440),h=Math.floor((total%1440)/60),days=t(d===1?'{0} day':'{0} days',F().num(d,0)),hours=h?t(h===1?'{0} hour':'{0} hours',F().num(h,0)):'';return hours?days+' '+hours:days;};
+  const valetDist=s=>{if(s?.distance==null)return '—';const v=Number(s.distance);if(!Number.isFinite(v))return '—';const unit=String(s.unit||'').toLowerCase()==='mi'?'mi':'km';return F().num(v,v<100?1:0)+' '+unit;};
+  const valetBattery=s=>{const a=s?.battery_start,b=s?.battery_end;if(a==null)return b==null?'—':'— → '+F().num(b,0)+'%';if(b==null)return F().num(a,0)+' → —';return Number(a)===Number(b)?F().num(b,0)+'%':F().num(a,0)+' → '+F().num(b,0)+'%';};
+  const valetCount=v=>v==null?'—':F().num(v,0);
+  const valetRows=m=>{const s=m.spans[0]?.valet||{};return (s.timeline||[]).map(ev=>({id:'valet-'+ev.kind+'-'+ev.time,time:Number(ev.time)||0,cat:'security',kind:'valet',sev:'info',title:valetTitle(ev),detail:{}}));};
+  function stepList(rows,oldest=false,withDate=false){
     const list=el('ul','tl-steps');
-    for(const r of [...rows].sort((a,b)=>b.time-a.time)){
+    for(const r of [...rows].sort((a,b)=>(oldest?1:-1)*(a.time-b.time))){
       const li=document.createElement('li'),body=el('span',null,title(r)),sub=detail(r),dot=el('span','tl-dot');
       li.style.setProperty('--tone',stepTone(r));dot.setAttribute('aria-hidden','true');
       if(sub)body.append(el('small',null,sub));
-      const hm=F().hm(r.time*1000,true),time=el('time',null,hm?(r.poll?'≈ ':'')+hm:'');if(hm)time.dateTime=new Date(r.time*1000).toISOString();
+      const f=F(),hm=f.hm(r.time*1000,true),time=el('time',null,hm?(r.poll?'≈ ':'')+(withDate?f.dm(r.time*1000)+', ':'')+hm:'');if(hm)time.dateTime=new Date(r.time*1000).toISOString();
       li.append(dot,body,time);list.append(li);
     }
     return list;
@@ -276,6 +300,7 @@ export async function mountCarLog(panel,stage){
   function drawBoard(){
     const r=range(),box=q('.carlog-board'),grid=el('div','cb-grid'),held=document.activeElement?.classList.contains('cb-touch')&&host.contains(document.activeElement);
     box.replaceChildren();
+    if(!board.lanes.length)return; /* an empty day has no board at all, only the sentence of the pick area */
     board.lanes.forEach((lane,i)=>{
       if(i){const rule=el('i','cb-rule');rule.style.gridRow=i+1;grid.append(rule);}
       const cell=(cls,node)=>{const c=el('span','cb-cell '+cls);c.style.gridRow=i+1;c.style.setProperty('--c',lane.colour);c.append(node);grid.append(c);return c;};
@@ -303,6 +328,7 @@ export async function mountCarLog(panel,stage){
     if(m.kind==='trip'){
       const trip=m.spans[0].trip;line(t('Distance'),x.dist(trip.km));const level=x.levels(trip);if(level)line(t('Battery'),level+'%');
     }else if(m.kind==='charge'||m.kind==='climate'){const g=carLogGroup(m.spans[0].all,{t,format:f});line(g.head,g.badge,g.sub);}
+    else if(m.kind==='valet'){const s=m.spans[0]?.valet||{};line(t('Trip'),valetDist(s));line(t('Battery'),valetBattery(s));line(t('Openings'),valetCount(s.openings));line(t('Notifications'),valetCount(s.notifications));}
     else if(m.kind!=='visit')for(const row of m.rows)line(title(row),stamp(row),detail(row));
     else{
       const parts=new Map();
@@ -318,11 +344,19 @@ export async function mountCarLog(panel,stage){
   function drawPick(){
     const box=q('.carlog-pick'),m=chosen(),held=host.contains(document.activeElement)&&document.activeElement.closest('.carlog-pick')?document.activeElement.dataset.tr:null;box.replaceChildren();
     if(!m){box.append(el('p','cp-empty',t(shown()===today()?'Nothing has happened today yet.':'Nothing happened on this day.')));return;}
-    const card=el('section','dk-card cb-card'),long=m.b-m.a>=60?X().span(m.b-m.a):'';
-    const head=el('h3','cb-h');head.append(el('b',null,reach({a:m.a,b:m.b,going:m.going,before:m.spans.some(s=>s.before&&s.a===m.a)})),el('small',null,[m.kind==='visit'&&long?'':nameOf(m),long].filter(Boolean).join(', ')));card.append(head);
+    const card=el('section','dk-card cb-card'),valet=m.kind==='valet'?(m.spans[0]?.valet||null):null,long=valet?'':m.b-m.a>=60?X().span(m.b-m.a):'';
+    let headText,headSub,valetMulti=false;
+    if(valet){const start=Number(valet.start),end=Number(valet.end==null?Math.max(start,Date.now()/1000):valet.end),f=F();valetMulti=f.date(start*1000)!==f.date(end*1000);
+      if(valet.end==null)headText=t('since {0}',valetMulti?f.dm(start*1000)+', '+f.hm(start*1000):f.hm(start*1000));
+      else if(valetMulti)headText=f.dm(start*1000)+', '+f.hm(start*1000)+' – '+f.dm(end*1000)+', '+f.hm(end*1000);
+      else headText=between(start,end,true);
+      headSub=[nameOf(m),valetSpan(start,end)].filter(Boolean).join(', ');}
+    else{headText=reach({a:m.a,b:m.b,going:m.going,before:m.spans.some(s=>s.before&&s.a===m.a)});headSub=[m.kind==='visit'&&long?'':nameOf(m),long].filter(Boolean).join(', ');}
+    const head=el('h3','cb-h');head.append(el('b',null,headText),el('small',null,headSub));card.append(head);
     const list=el('ul','cb-facts');for(const [name,when,sub] of facts(m)){const li=el('li'),text=el('span',null,name);if(sub)text.append(el('small',null,sub));li.append(text,el('b',null,when));list.append(li);}
     card.append(list);
-    if(m.rows.length>1){const b=el('button','cb-all');b.type='button';b.dataset.tr='all';b.setAttribute('aria-expanded',String(all));b.append(el('span',null,all?t('Hide the changes'):t('Every change with its time')));b.insertAdjacentHTML('beforeend',K.chev());card.append(b);if(all)card.append(stepList(m.rows));}
+    const changes=valet?valetRows(m):m.rows;
+    if(changes.length>1){const b=el('button','cb-all');b.type='button';b.dataset.tr='all';b.setAttribute('aria-expanded',String(all));b.append(el('span',null,all?t('Hide the changes'):t('Every change with its time')));b.insertAdjacentHTML('beforeend',K.chev());card.append(b);if(all)card.append(stepList(changes,!!valet,valetMulti));}
     box.append(card);if(held)box.querySelector(`[data-tr=${held}]:not(:disabled)`)?.focus({preventScroll:true});
   }
   /* In a scrolled window a moment with fewer lines would pull the page down under the finger: the room stays until it is not needed. */
@@ -340,7 +374,7 @@ export async function mountCarLog(panel,stage){
     drawTop();q('.carlog-end').textContent=data.more?t('This day has more events than the board can show.'):'';
     if(data.day!==shown()){q('.carlog-board').replaceChildren();q('.carlog-pick').replaceChildren(el('p','cp-empty',t('Loading…')));return;}
     const r=range();board=carLogBoard({...data,trips,...r,now:Date.now()/1000});
-    drawBoard();drawCursor();drawPick();
+    steady(()=>{drawBoard();drawCursor();drawPick();});
   }
   function fail(error){
     if(dead)return;

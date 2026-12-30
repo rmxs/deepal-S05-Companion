@@ -19,6 +19,7 @@
   "order": [
     "hero",
     "actions",
+    "valet",
     "status",
     "charge",
     "curve",
@@ -46,7 +47,8 @@
     "find",
     "location",
     "departure",
-    "trips"
+    "trips",
+    "valet"
   ],
   "buttons_hidden": [
     "departure",

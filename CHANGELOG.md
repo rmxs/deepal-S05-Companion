@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.3.0 — Stable
+
+### New Features
+- **Valet Guard.** Hand the car to a valet and keep an eye on it from the card. The **Valet** button is on by default; switch it off under Card & appearance → Control buttons if you do not need it. The window shows whether the car is parked and locked, for how long it has been handed over, the last event and the last signal from the car. Press **I handed the car over** and later **I got the car back** for a summary of the trip, the battery, the openings and every change with its time. While the session is active, a line opens the same window, even when the button is hidden on another phone. The line is a section under Layout → Sections: you can move it and switch it off; existing profiles keep it right under the control buttons.
+- **Valet alerts and settings.** Under Alert Center → Security & openings there is now a **Valet** line. Choose if you want a message when the car unlocks, when something opens, when it moves more than 1, 2, 3, 5 or 10 km, or when the battery drops by 5% (not while charging). The messages go to the phones chosen in Departure and only while Valet is active. These settings are kept when the Alert Center saves or applies a preset.
+- **Valet in the car log.** A Valet row in the daily board shows each session from start to end; an active session runs to now, and a session over midnight appears on both days. Tap it for the real start and end, the trip, battery, openings and notifications, and every change with its time.
+
+### Bug Fixes
+- **Back returns you to your place.** Going back from an inner page (an alert, a service record, a schedule, the icon picker) now returns the window to where you were, instead of the top.
+- **The picture fills the hero on the phone page.** Under the car the photo no longer stops with a straight line, also with Roomy space around the car: the soft lower edge and the floor now go on to the bottom of the hero. The car, the costume and the light ring stay where they were. The bunny's ears, the hat and everything else a costume puts on the roof are shown whole; they no longer fade out at the top.
+- **A Valet sign beside the car.** While Valet is active, a small sign with the key stands on a post beside the car in the picture. From above, while charging and in the photo styles a green key sits beside the lock instead. It does nothing when tapped, it is hidden in the settings preview and on the map, and it stays when the Valet line is hidden in Layout → Sections.
+- **Valet and car log fixes from the trial.** The Valet button is on by default for new and old profiles; a profile that hides it keeps it hidden. The line while Valet is active can be moved in Layout → Sections and switched off; old profiles show it under the control buttons. The car log now draws only the rows that have something on that day, and an empty day has no board. Valet durations count minutes by the clock, so 10:37:11 to 10:40:10 says 3 minutes. The first Valet window keeps the big button below the notice, and an active session with no event no longer says “Last event”.
+- **Valet window, car log and settings polish.** The Valet header picture now fills the window width. A car log Valet session over several days shows both dates, a duration in days and hours, dates on its changes, and an active session says since when. On a car that counts miles, the Valet line and limit buttons in Alert Center show miles while the saved limit stays in km.
+- **Valet alerts get their icons, and the Valet note is right.** Every alert row in Alert Center → Rules now shows an icon that matches what it alerts about, in the same size and colour as the Valet key, from one icon list. The line under Valet now says the messages go to the phones chosen in the Alert Center, which is where they are actually set.
+
 ## 2.2.0 — Stable
 
 ### Improvements

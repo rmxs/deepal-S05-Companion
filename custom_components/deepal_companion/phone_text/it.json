@@ -184,8 +184,8 @@
   "Suspension bolts and joints": "Bulloni e giunti delle sospensioni",
   "Tyres": "Pneumatici",
   "Wheels and wheel nuts": "Ruote e dadi ruota",
-    "{0} day": "{0} giorno",
-    "{0} day overdue": "{0} giorno di ritardo",
+  "{0} day": "{0} giorno",
+  "{0} day overdue": "{0} giorno di ritardo",
   "No permission to control this": "Nessun permesso per controllare questo",
   "Departure: the cable is not plugged in": "Partenza: il cavo non è collegato",
   "Charging for your departure at {0} should have started. Plug in the cable.": "La ricarica per la tua partenza alle {0} sarebbe dovuta iniziare. Collega il cavo.",
@@ -203,5 +203,12 @@
   "The car keeps an older plan that could not be removed. Save the charge plan once more to try again.": "L'auto conserva un piano precedente che non è stato possibile rimuovere. Salva di nuovo il piano di ricarica per riprovare.",
   "Departure: an older charge plan is still on": "Partenza: un piano di ricarica precedente è ancora attivo",
   "Your normal charge plan is back, but the car also keeps an older plan that is on. To remove it, switch the charge plan off and save, then set it again.": "Il tuo piano di ricarica normale è tornato, ma l'auto conserva anche un piano precedente attivo. Per rimuoverlo, disattiva il piano di ricarica e salva, poi impostalo di nuovo.",
-  "Your charge plan is off again, but the car keeps an older plan that is on. To remove it, switch the charge plan on and save, then switch it off.": "Il tuo piano di ricarica è di nuovo disattivato, ma l'auto conserva un piano precedente attivo. Per rimuoverlo, attiva il piano di ricarica e salva, poi disattivalo."
+  "Your charge plan is off again, but the car keeps an older plan that is on. To remove it, switch the charge plan on and save, then switch it off.": "Il tuo piano di ricarica è di nuovo disattivato, ma l'auto conserva un piano precedente attivo. Per rimuoverlo, attiva il piano di ricarica e salva, poi disattivalo.",
+  "The car was unlocked at {0}.": "L'auto è stata sbloccata alle {0}.",
+  "Unlocked at {0} and opened: {1}.": "Sbloccata alle {0} e aperta: {1}.",
+  "Opened at {0}: {1}.": "Aperta alle {0}: {1}.",
+  "Found unlocked when the connection returned, at {0}.": "Trovata sbloccata al ritorno della connessione, alle {0}.",
+  "It drove {0} since you handed it over. The limit is {1}.": "Ha percorso {0} da quando l'hai consegnata. Il limite è {1}.",
+  "The battery dropped to {0}%. It was {1}% at handover.": "La batteria è scesa al {0}%. Alla consegna era al {1}%.",
+  "Valet has been active for 24 hours. If you have the car back, tap \"I got the car back\".": "Valet è attivo da 24 ore. Se hai ripreso l'auto, tocca «L'ho ripresa»."
 }

@@ -203,3 +203,23 @@ One departure per vehicle, kept in the database under `departure_state` (with it
 | `already_on`, `already_active`, `start_in_progress`, `stop_in_progress`, `battery_low`, `stopped_by_person`, `permission`, `too_late`, `interrupted`, `start_failed`, `not_confirmed` | why the cabin part was left alone or failed |
 
 Warnings, none of which stops Prepare: `not_plugged`, `plug_unknown`, `level_unknown`, `level_old`, `short`, `target_limited`, `stops_by_time`, `target_not_kept`, `clock_change`, `time_moved`, `battery_low`.
+
+### Valet operations
+
+One Valet session per vehicle, kept per vehicle in its own Home Assistant Store (`deepal_companion_valet_<vehicle>`, version 1). The state is shared by every user and device of the car and is separate from the notification rules: `valet_settings` never changes `notifications_set`, and Alert Center saves, restores or presets never change the Valet settings. Times are epoch seconds; distances are shown in the car's own unit (`km` or `mi`), battery values are percent. No Valet operation sends a command to the car. The rules are at the top of `valet.py`.
+
+| Operation | `data` | Answer | Who |
+| --- | --- | --- | --- |
+| `valet_get` | none | the view below | everyone who may see the vehicle |
+| `valet_start` | none | `accepted`, `reason`, and the view | everyone who may see the vehicle |
+| `valet_end` | `id` of the active session | `accepted`, `reason`, `summary`, and the view | everyone who may see the vehicle |
+| `valet_report` | `id` of a finished session | the summary (`summary`) | everyone who may see the vehicle |
+| `valet_settings` | any of `unlock`, `openings`, `distance`, `battery` (booleans) and `distance_km` (1, 2, 3, 5 or 10) | `accepted`, `reason`, and the view | administrator only |
+
+**View:** `revision`, `settings` (`unlock`, `openings`, `distance`, `distance_km`, `battery`), `now`, `notify` (`enabled`, `phones`), `active` and `last` (null when absent). `active` has `id`, `start`, `phase` (`waiting` or `guarding`), `parked_at`, `duration`, `distance`, `unit`, `distance_partial`, `battery`, `battery_start`, `notifications`, `incidents`, `last_event`, `last_signal`, `locked`, `unlocked`. `last` is the newest stored record.
+
+**Summary** (answer of `valet_end` and `valet_report`): `id`, `start`, `end`, `parked_at`, `odometer_start`, `odometer_end`, `distance`, `unit`, `distance_partial`, `battery_start`, `battery_end`, `openings`, `notifications`, `incidents`, `duration` and `timeline` (oldest first: `handover`, `parked` where guarding began, security events such as `unlocked`, `locked`, `unlocked_open` with `roles`, and `received`). A missing value is `null`, never zero. Openings count door, window, trunk and bonnet openings after joining a window with its door; notifications count messages actually sent (a silent update and a retry do not count again; the reminder counts). The timeline rows are read from the car log at view time and are never stored in the Valet file.
+
+**Car log:** `car_log_get` (and therefore `car_log.view()`) answers a separate `valet` list: the finished and active sessions that overlap the asked period, each with `start`, `end` (`null` while active), `active`, `duration`, `distance`, `unit`, `distance_partial`, `battery_start`, `battery_end`, `openings`, `notifications` and `timeline`. Sessions are not written into `rows`, so the other lanes, counts and filters are unchanged. The page cuts a session at midnight on the board and shows its real start and end on its card.
+
+Reasons for `accepted: false`: `already_active`, `not_active`, `wrong_session`. Validation errors are `invalid_format` (for example an unknown setting or a distance limit outside 1, 2, 3, 5 and 10).

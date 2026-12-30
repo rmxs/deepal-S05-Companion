@@ -83,7 +83,7 @@
 .hero[data-hmap="1"] .shade-left, .hero[data-hmap="1"] .shade-top, .hero[data-hmap="1"] .shade-bot,
 .hero[data-hmap="1"] .sky, .hero[data-hmap="1"] .bayover, .hero[data-hmap="1"] .fx, .hero[data-hmap="1"] .title, .hero[data-hmap="1"] .plate { visibility:hidden; opacity:0; }
 .hero[data-hmap="1"] .foot { display:none; }
-.hero[data-hmap="1"] .total { display:none; }
+.hero[data-hmap="1"] :is(.total, .vl-post) { display:none; }
 @media (prefers-reduced-motion: reduce) { .hmap { transition:none; } .loc-chev { transition:none; } }
 @media (max-width: 380px) {
   .meta .rfs { width:28px; height:28px; }

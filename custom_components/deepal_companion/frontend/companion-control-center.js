@@ -4,10 +4,10 @@
    read and saved by exactly one controller. This is the only application: the old page addresses (#card, #sessions,
    #notifications ...) are routes into its workspaces (#control-center/<workspace>), handled by the panel's openRoute.
    Widget figures come from the existing backend operations; nothing is priced, aggregated over currencies or rounded here. */
-import { preconditionStatus as canonicalPreconditionStatus } from "./companion-precondition.js?v=2.2.0&rev=20261229-23";
-import { carLogGroup } from "./companion-car-log.js?v=2.2.0&rev=20261229-23";
-import { buildRegistry, searchRegistry, fold as foldText } from "./settings-search.js?v=2.2.0&rev=20261229-23";
-import { temperatureRing, temperatureChoice, durationChoice, minuteStepper, paintClimate, climateStep, bindHold, comfortControls, comfortRows, comfortSummary, CLIMATE_CSS, INTELLIGENT_CSS, intelligentControls, intelligentPreview, intelligentStart, intelligentProblem, intelligentSet, intelligentMark, bindIntelligentRange } from "./precondition-controls.js?v=2.2.0&rev=20261229-23";
+import { preconditionStatus as canonicalPreconditionStatus } from "./companion-precondition.js?v=2.3.0&rev=20261230-32";
+import { carLogGroup } from "./companion-car-log.js?v=2.3.0&rev=20261230-32";
+import { buildRegistry, searchRegistry, fold as foldText } from "./settings-search.js?v=2.3.0&rev=20261230-32";
+import { temperatureRing, temperatureChoice, durationChoice, minuteStepper, paintClimate, climateStep, bindHold, comfortControls, comfortRows, comfortSummary, CLIMATE_CSS, INTELLIGENT_CSS, intelligentControls, intelligentPreview, intelligentStart, intelligentProblem, intelligentSet, intelligentMark, bindIntelligentRange } from "./precondition-controls.js?v=2.3.0&rev=20261230-32";
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DAY = 86400000;
 /* Accent table and feature tones: generated from source/colour-tokens.json by scripts/build-tokens.cjs.
@@ -1709,7 +1709,7 @@ class ControlCenter extends HTMLElement {
   DR() { return window.__DEEPAL_COMPANION_DATE_RANGE; }
   drReady() {
     if (window.__DEEPAL_COMPANION_DATE_RANGE) return Promise.resolve();
-    this.drLoad = this.drLoad || import("./date-range.js?v=2.2.0&rev=20261229-23").catch(() => null);
+    this.drLoad = this.drLoad || import("./date-range.js?v=2.3.0&rev=20261230-32").catch(() => null);
     return this.drLoad;
   }
   vehicleKey() { return this.page?.selected?.vehicle_id || "default"; }
@@ -2891,7 +2891,7 @@ class ControlCenter extends HTMLElement {
           + '<p class="hz-fn">' + escape(this.t("“Sent” means Home Assistant accepted the alert; it does not confirm that the phone received it. A failed send shows its error below.")) + '</p>'
           + '<button type="button" class="hz-link" data-act="open:alerts">' + this.icon("mdi:help-circle-outline", "lead") + '<span><strong>' + escape(this.t("Why isn’t an alert sending?")) + '</strong><small>' + escape(this.t("Open the alert in the Alert Center and choose “Why isn’t it sending?”")) + '</small></span>' + this.icon("mdi:chevron-right") + '</button></div><div class="hz-embed"></div>';
         const holder = document.createElement("section"); holder.className = "design-history"; this.healthShadow(box.querySelector(".hz-embed")).append(holder);
-        const { mountActivity } = await import("./notification-activity.js?v=2.2.0&rev=20261229-23");
+        const { mountActivity } = await import("./notification-activity.js?v=2.3.0&rev=20261230-32");
         if (!alive()) return;
         const activity = mountActivity(holder, (op, data) => this.req(op, data), this.UI, (message, error) => this.page.status?.(message, error ? "error" : "success"), () => this.hass);
         activity.set(res.activity || { rows: (res.history || []).slice(0, 5), total: (res.history || []).length, has_more: false, readonly: true });
@@ -2918,7 +2918,7 @@ class ControlCenter extends HTMLElement {
       if (area === "climate") {
         box.innerHTML = '<div class="hz-embed"></div>';
         const inner = document.createElement("div"); this.healthShadow(box.querySelector(".hz-embed")).append(inner);
-        const module = await import("./companion-precondition.js?v=2.2.0&rev=20261229-23");
+        const module = await import("./companion-precondition.js?v=2.3.0&rev=20261230-32");
         if (!alive()) return;
         const UI = this.UI, handle = box.__handle = module.mountPrecondition(inner, { request: (op, data) => this.req(op, data), t: UI.t, loaderHtml: UI.loaderHtml, loaderCss: sheetLoaderCss(), mode: "diagnostics", admin: this.admin(), notify: (message, error) => this.page.status?.(message, error ? "error" : "success"), getHass: () => this.hass, onMore: null });
         (this.healthHandles ||= []).push(handle);
@@ -3287,10 +3287,10 @@ class ControlCenter extends HTMLElement {
       quiet: ["Quiet hours", "compact", null, "mdi:weather-night", "Alerts wait until these hours end", "security"],
       comfort: ["Comfort defaults", "standard", null, "mdi:car-seat-heater", "For Start and for new schedules", "climate"],
       charge: ["Charge target", "standard", null, "mdi:ev-plug-type2", "Target for the card and the Charger limit", "charge"],
-      "charger-setup": ["Charger Setup", "task", async body => (await import("./companion-charger.js?v=2.2.0&rev=20261229-23")).mountCharger(this.page, body), "mdi:ev-station", "Charger, sensors and stop control", "charge"],
-      maintenance: ["Maintenance", "task", async (body, options = {}) => (await import("./companion-maintenance.js?v=2.2.0&rev=20261229-23")).mountMaintenance(this.page, body, { embedded: true, open: kind => this.open(kind), head: over => this.sheetHead(over), view: options.record ? "record" : options.fresh ? "new" : options.view }), "mdi:wrench-outline", "Service, history and configuration", "service"],
-      activity: ["Car logs", "wide", async body => (await import("./companion-car-log.js?v=2.2.0&rev=20261229-23")).mountCarLog(this.page, body), "mdi:timer-outline", "Vehicle activity timeline", "security"],
-      diagnostics: ["Health", "task", async (body, options = {}) => (await import("./companion-health.js?v=2.2.0&rev=20261229-23")).mountHealth(this.page, body, { focus: options.focus }), "mdi:heart-pulse", "System checks, diagnostics and reports", "health"],
+      "charger-setup": ["Charger Setup", "task", async body => (await import("./companion-charger.js?v=2.3.0&rev=20261230-32")).mountCharger(this.page, body), "mdi:ev-station", "Charger, sensors and stop control", "charge"],
+      maintenance: ["Maintenance", "task", async (body, options = {}) => (await import("./companion-maintenance.js?v=2.3.0&rev=20261230-32")).mountMaintenance(this.page, body, { embedded: true, open: kind => this.open(kind), head: over => this.sheetHead(over), view: options.record ? "record" : options.fresh ? "new" : options.view }), "mdi:wrench-outline", "Service, history and configuration", "service"],
+      activity: ["Car logs", "wide", async body => (await import("./companion-car-log.js?v=2.3.0&rev=20261230-32")).mountCarLog(this.page, body), "mdi:timer-outline", "Vehicle activity timeline", "security"],
+      diagnostics: ["Health", "task", async (body, options = {}) => (await import("./companion-health.js?v=2.3.0&rev=20261230-32")).mountHealth(this.page, body, { focus: options.focus }), "mdi:heart-pulse", "System checks, diagnostics and reports", "health"],
       energy: ["Energy", "full", null, "mdi:lightning-bolt", "Charging, costs and session history", "charge"],
       fuel: ["Fuel & Refuelling", "full", null, "mdi:gas-station-outline", "Refuelling, costs and consumption", "neutral"],
       plan: ["Charge Plan", "standard", null, "mdi:clock-outline", "Scheduled charging (vehicle)", "charge"],
@@ -3353,10 +3353,19 @@ class ControlCenter extends HTMLElement {
     const header = this.shadowRoot.querySelector(".cc-sheet .sh"); if (!header) return;
     header.innerHTML = this.headMarkupFor(head, this.parentSheet === "schedules" ? "sched-back" : (this.sheetStack || []).length ? "close" : "");
   }
+  /* Where the reader was in a window: taken before an inner page, given back once that page has closed. One place for
+     every window: the back arrow, Cancel, Save and Escape all pass here. A shorter list stops at its end. */
+  holdPlace() {
+    const body = this.shadowRoot.querySelector(".cc-sheet .sh-body"), top = body ? body.scrollTop : 0;
+    return () => { if (body?.isConnected) body.scrollTop = top; };
+  }
   sheetHead(over) {
     const energy = this.energy && (this.sheetKind === "energy" || this.sheetKind === "fuel");
     const header = this.shadowRoot.querySelector(".cc-sheet .sh"), spec = this.sheetSpec(energy ? (this.energy.tab === "fuel" ? "fuel" : "energy") : this.sheetKind);
     if (!header || !spec) return;
+    /* the page is still the old one here; it is painted by the caller before the microtask runs */
+    if (over?.back && !this.placeBack) this.placeBack = this.holdPlace();
+    else if (!over?.back && this.placeBack) { queueMicrotask(this.placeBack); this.placeBack = null; }
     this.sheetBack = over?.back || null;
     const head = over ? { title: over.title, subtitle: over.subtitle, icon: over.icon || spec.icon } : { title: this.t(spec.title), subtitle: this.headSubtitle(spec.kind, spec), icon: spec.icon, gear: spec.kind === "location" };
     header.innerHTML = this.headMarkupFor(head, over?.back ? "sheet-back" : (this.sheetStack || []).length ? "close" : "");
@@ -3433,7 +3442,7 @@ class ControlCenter extends HTMLElement {
        is the same Alert Center limited to its Quiet hours section: one model, one draft, one validation and one save. */
     if (kind === "alerts" || kind === "quiet") {
       try {
-        const handle = await (await import("./companion-alert-center.js?v=2.2.0&rev=20261229-23")).mountAlertCenter(this, body, sheet, kind === "quiet" ? { ...options, only: "quiet", onSaved: () => { if (this.sheetOpen && this.sheetKind === "quiet") this.closeSheet(); } } : options);
+        const handle = await (await import("./companion-alert-center.js?v=2.3.0&rev=20261230-32")).mountAlertCenter(this, body, sheet, kind === "quiet" ? { ...options, only: "quiet", onSaved: () => { if (this.sheetOpen && this.sheetKind === "quiet") this.closeSheet(); } } : options);
         if (!this.sheetOpen || this.sheetKind !== kind) { handle?.destroy?.(); return; }
         this.sheetHandle = handle;
       } catch (error) { body.innerHTML = '<p role="alert">' + escape(this.UI?.tError?.(error?.message) || error?.message || String(error)) + '</p>'; }
@@ -3530,7 +3539,7 @@ class ControlCenter extends HTMLElement {
     this.healthHandles = [];
     /* the workspace's own period stays in the workspace: the Overview's comes back as it was */
     if (this.energy || this.parked) { this.histPrefLoaded = false; this.unparkPeriod(); }
-    this.energy = null; this.fuelMount = null; this.editor = null; this.parentSheet = null; this.sheetBack = null;
+    this.energy = null; this.fuelMount = null; this.editor = null; this.parentSheet = null; this.sheetBack = null; this.placeBack = null;
     if (replacing) return;
     const settle = () => {
       if (gen !== this._sheetGen) return; /* a newer sheet owns the layer now */
@@ -3763,7 +3772,7 @@ class ControlCenter extends HTMLElement {
     const sheetKind = this.sheetKind, record = this.pcNow = { host, handle: null };
     slot.replaceWith(host);
     try {
-      const module = await import("./companion-precondition.js?v=2.2.0&rev=20261229-23");
+      const module = await import("./companion-precondition.js?v=2.3.0&rev=20261230-32");
       if (this.pcNow !== record || !this.sheetOpen || this.sheetKind !== sheetKind) return;
       const UI = this.UI;
       record.handle = module.mountPrecondition(inner, { request: (op, data) => this.req(op, data), t: UI.t, loaderHtml: UI.loaderHtml, loaderCss: sheetLoaderCss(), mode: "quick", admin: this.admin(), notify: (message, error) => this.page.status?.(message, error ? "error" : "success"), getHass: () => this.hass, onMore: null });
@@ -3856,7 +3865,7 @@ class ControlCenter extends HTMLElement {
   }
   async loadComfort() {
     if (this.comfortIcons) return;
-    try { const mod = await import("./companion-precondition.js?v=2.2.0&rev=20261229-23"); this.comfortIcons = mod.COMFORT_ICON_SVG; this.cycleComfort = mod.cycleComfortLevel; }
+    try { const mod = await import("./companion-precondition.js?v=2.3.0&rev=20261230-32"); this.comfortIcons = mod.COMFORT_ICON_SVG; this.cycleComfort = mod.cycleComfortLevel; }
     catch (_) { this.comfortIcons = {}; } /* without the module the editor still works, the buttons only lose their glyphs */
   }
   openSchedule(item) {
@@ -3869,6 +3878,7 @@ class ControlCenter extends HTMLElement {
     /* Intelligent Climate: off by default; a new configuration starts from the Comfort Defaults temperature, and a schedule
        that never had one is saved without it (it keeps running exactly as before) */
     draft.intelligent = item?.intelligent ? { ...item.intelligent } : intelligentStart(config.default_temperature);
+    this.placeBack = this.holdPlace();
     this.parentSheet = "schedules";
     this.sheetKind = "schedule-edit";
     this.editor = { kind: "schedule-edit", draft, isNew: !item, error: "" };
@@ -4197,6 +4207,7 @@ class ControlCenter extends HTMLElement {
     this.sheetKind = "schedules"; this.parentSheet = null; this.sheetBack = null; sheet.dataset.kind = "schedules";
     { const sp = this.sheetSpec("schedules"); sheet.dataset.size = sp.size; sheet.closest(".cc-veil").dataset.size = sp.size; this.sheetHeadPlain({ title: this.t(sp.title), subtitle: this.t(sp.subtitle), icon: sp.icon }); this.sheetArt("schedules"); } sheet.querySelector(".sh-foot")?.remove();
     this.editor = { kind: "schedules" }; this.paintEditor();
+    this.placeBack?.(); this.placeBack = null;
   }
   async toggleSchedule(id, on) {
     const config = this.data.precondition?.config || {};
@@ -4631,7 +4642,7 @@ class ControlCenter extends HTMLElement {
   async mountSessionCurve(row) {
     const state = this.energy;
     try {
-      const [module, data] = await Promise.all([import("./charging-curve.js?v=2.2.0&rev=20261229-23"), this.req("session_curve", { session_id: row.id })]);
+      const [module, data] = await Promise.all([import("./charging-curve.js?v=2.3.0&rev=20261230-32"), this.req("session_curve", { session_id: row.id })]);
       if (!this.energy || this.energy.detail !== row) return;
       const box = this.shadowRoot.querySelector(".cc-sheet [data-curve]"); if (!box) return;
       box.replaceChildren();
@@ -4799,7 +4810,7 @@ class ControlCenter extends HTMLElement {
     if (!this.sortableLoad) {
       this.sortableLoad = new Promise((resolve, reject) => {
         const script = document.createElement("script");
-        script.src = "/deepal_companion/frontend/sortable.min.js?v=2.2.0&rev=20261229-23";
+        script.src = "/deepal_companion/frontend/sortable.min.js?v=2.3.0&rev=20261230-32";
         script.onload = () => window.Sortable ? resolve(window.Sortable) : reject(Error("The drag engine did not start"));
         script.onerror = () => reject(Error("The drag engine could not be loaded"));
         document.head.append(script);
@@ -5132,7 +5143,7 @@ class ControlCenter extends HTMLElement {
     this.pendingReveal = button.dataset.sr ? this.searchById?.get(button.dataset.sr) || null : null;
     try {
       if (action === "customize") { this.beginEdit(); return; }
-      if (action === "add-dashboard") { import("./companion-dashboard.js?v=2.2.0&rev=20261229-23").then(module => module.showDashboardAdd(this.page)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
+      if (action === "add-dashboard") { import("./companion-dashboard.js?v=2.3.0&rev=20261230-32").then(module => module.showDashboardAdd(this.page)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
       if (action.startsWith("view:")) { this.go(action.slice(5)); return; }
       if (action === "close" || action === "sheet:cancel") { this.closeSheet(); return; }
       if (action === "dismiss") { this.closeSheet(false, false, true); return; }

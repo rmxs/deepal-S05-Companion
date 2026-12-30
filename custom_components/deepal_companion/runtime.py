@@ -189,6 +189,13 @@ class VehicleRuntime:
         except Exception:  # never block the vehicle when a saved departure cannot load
             _LOGGER.exception("Departure for %s could not start", self.vehicle)
             self.departure = None
+        from .valet import Valet
+        self.valet = Valet(self)  # after the notifications: it sends through the existing engine
+        try:
+            await self.valet.start()
+        except Exception:  # never block the vehicle when a saved Valet session cannot load
+            _LOGGER.exception("Valet for %s could not start", self.vehicle)
+            self.valet = None
 
     async def _shutdown(self, _event):
         # A fired listen_once listener is already removed by Home Assistant; unsubscribing it again logs an error.
@@ -260,6 +267,8 @@ class VehicleRuntime:
             self.plan_log.refresh()
         if getattr(self, "car_log", None) is not None:
             self.car_log.refresh()
+        if getattr(self, "valet", None) is not None:
+            self.valet.refresh()
         if getattr(self, "trips", None) is not None:
             self.trips.refresh()
         if getattr(self, "phone", None) is not None:
@@ -788,7 +797,7 @@ class VehicleRuntime:
         self._refresh_task = None
         if self._refuel_recovery is not None and not self._refuel_recovery.done():
             self._refuel_recovery.cancel()
-        for name in ("departure", "plan_log", "car_log", "phone", "trips"):  # the departure first: it commands the others
+        for name in ("departure", "valet", "plan_log", "car_log", "phone", "trips"):  # the departure first: it commands the others
             if getattr(self, name, None) is not None:
                 try:
                     await asyncio.wait_for(getattr(self, name).stop(), self.stop_timeout)

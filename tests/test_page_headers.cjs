@@ -45,9 +45,9 @@ module.exports=async page=>{
  await nav.close(page);await nav.open(page,'activity');
  await page.waitForFunction(()=>!!window.__dq('.carlog .cb-grid'),null,{timeout:15000});
  const logs=await page.evaluate(()=>{const root=window.__dq('.carlog'),cs=getComputedStyle(root),warn=window.__dqa('.cb-c').at?.(-1)??[...window.__dqa('.cb-c')].pop();
-   return {rows:window.__dqa('.cb-n').length,warn:warn?.textContent,
+   return {rows:window.__dqa('.cb-n').length,names:window.__dqa('.cb-n').map(n=>n.textContent),warn:warn?.textContent,
      inBox:!!root.closest('.box'),border:cs.borderTopWidth,background:cs.backgroundColor,padding:cs.paddingTop};});
- assert(logs.rows>=5,'car log: the board has a row for each part of the car');
+ assert.deepEqual(logs.names,['Unlocked','Charging','Warnings'],'car log: the board draws the rows that have something on the day');
  assert.match(logs.warn,/^\d/,'car log: the warnings row has its count');
  assert.deepEqual({inBox:logs.inBox,border:logs.border,background:logs.background,padding:logs.padding},{inBox:false,border:'0px',background:'rgba(0, 0, 0, 0)',padding:'0px'},'car log: the page root is a plain container');
  await nav.close(page);await nav.open(page,'diagnostics');

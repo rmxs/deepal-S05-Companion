@@ -1,12 +1,13 @@
 /* ───────────────────────── Defaults ───────────────────────── */
 /* sections the Minimal / Ultra designs do not draw: shown greyed out in the Sections list, saved order and visibility stay untouched */
 const DESIGN_UNUSED = { minimal: ["hero", "actions", "status", "stats", "costs"], ultra: ["hero", "actions", "status", "stats", "costs"] };
-const SECTIONS = ["hero", "actions", "status", "charge", "curve", "stats", "location", "info", "costs", "reminder", "refuel"]; /* refuel: the refuelling strip of a plug-in hybrid (companion-refuel.js) */ /* diagnostics is no longer a section: warnings live on the top Diagnostics button */
+const SECTIONS = ["hero", "actions", "valet", "status", "charge", "curve", "stats", "location", "info", "costs", "reminder", "refuel"]; /* refuel: the refuelling strip of a plug-in hybrid (companion-refuel.js) */ /* diagnostics is no longer a section: warnings live on the top Diagnostics button */
 /* Status is drawn on the vehicle image. In the Sections list it is its own tile, always directly after the Vehicle image tile: it is never dragged alone and moves with the image. */
 const keepStatus = (list) => { const rest = list.filter((x) => x !== "status"), h = rest.indexOf("hero"); rest.splice(h < 0 ? rest.length : h + 1, 0, "status"); return rest; };
 const SECTION_LABELS = {
   hero: "Vehicle image",
   actions: "Control buttons",
+  valet: "Valet (while active)",
   status: "Status (on the image)",
   stats: "Temperature & battery",
   location: "Map & Trips",
@@ -21,8 +22,8 @@ const HERO_SHOW_OPTS = [["name", "Name"], ["plate", "Plate"], ["range", "Total r
 const HERO_SPACE = { compact: [0, 0], standard: [8, 2.5], airy: [16, 5] }; // [top, bottom] as % of the card width
 const TOP_BTN_IDS = ["bell", "view", "diag", "refresh"]; // the small buttons at the top right of the hero (left to right)
 const TOP_BTN_LABELS = { diag: "Diagnostics", bell: "Notifications (bell)", view: "View switch (Car View)", refresh: "Refresh" };
-const BUTTON_IDS = ["lock", "windows", "trunk", "climate", "precondition", "tires", "cabin", "flash", "honk", "find", "location", "departure", "trips"];
-/* Optional buttons are off until the user switches them on. A list saved before a button existed does not name it, so it stays off there too. */
+const BUTTON_IDS = ["lock", "windows", "trunk", "climate", "precondition", "tires", "cabin", "flash", "honk", "find", "location", "departure", "trips", "valet"];
+/* Optional buttons are off until the user switches them on. A list saved before a button existed does not name it, so it stays off there too. Valet is not optional: it is on by default and a saved list that does not know it gets it at the end, visible; a saved list that hides it keeps it hidden. */
 const OPTIONAL_BUTTONS = ["departure", "trips"];
 const BUTTON_LABELS = {
   lock: "Lock",
@@ -38,6 +39,7 @@ const BUTTON_LABELS = {
   location: "Map & Trips",
   departure: "Departure",
   trips: "Trips",
+  valet: "Valet",
   refresh: "Refresh",
 };
 

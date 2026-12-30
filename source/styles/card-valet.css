@@ -1,0 +1,45 @@
+/* Valet Guard (companion-valet.js): what the design kit does not have. Every colour is a design token. */
+.vlbox { color: var(--primary-text-color); }
+.vlbox .hd .x { color: var(--primary-text-color); }
+.vlbox .vlbody { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; min-width:0; align-content:start; }
+.vlbox [data-vl-slot] { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; }
+.vlbox [data-vl-slot]:empty { display:none; }
+.vlbox [data-vl-slot]:focus, .vlbox .hd h3:focus { outline:0; }
+.vlbox .vl-text { margin:0; max-width:min(190px, 50%); font-size:15px; line-height:1.55; font-weight:500; color:var(--primary-text-color); overflow-wrap:anywhere; }
+.vlbox [data-vl-slot="text"] { padding:6px 0; min-height:min(calc(45vw - 48px), 225px); }
+.vlbox .vl-main { min-height:54px; font-size:16px; }
+.vlbox .vl-dur { text-align:start; max-width:min(195px, 52%); font-size:44px; line-height:1.08; font-weight:740; }
+.vlbox .vl-dur .vl-lines { display:grid; gap:2px; font-size:.64em; line-height:1.2; }
+.vlbox .vl-dur i { margin-inline-start:.3em; font-size:.46em; font-style:normal; font-weight:650; letter-spacing:0; }
+/* the header picture spans the full width (100% auto) and fades out down the header (82%), so no straight edge is left in the light theme */
+.vlbox .dk-art[data-pic]{-webkit-mask-image:linear-gradient(180deg,rgba(0,0,0,.8),rgba(0,0,0,.64) 45%,transparent 82%),linear-gradient(90deg,rgba(0,0,0,.3),#000 74%);-webkit-mask-composite:source-in;mask-image:linear-gradient(180deg,rgba(0,0,0,.8),rgba(0,0,0,.64) 45%,transparent 82%),linear-gradient(90deg,rgba(0,0,0,.3),#000 74%);mask-composite:intersect}
+.vlbox .vl-status { display:block; }
+.vlbox .vl-status .dk-chips { justify-content:flex-start; }
+.vlbox .vl-status .dk-chip { max-width:100%; min-height:34px; padding:5px 13px; line-height:1.25; text-align:start; }
+.vlbox .vl-time { font-size:13.5px; font-weight:600; line-height:1.3; white-space:nowrap; }
+.vlbox .vl-tiles .dk-tile { min-height:78px; padding:11px 12px; }
+.vlbox .vl-tiles .dk-tile > b { font-size:20px; }
+.vlbox .vl-tlrow { min-height:54px; }
+.vlbox .vl-p { font:inherit; font-size:15px; font-weight:800; line-height:1; }
+[data-vl-slot="partial"] .dk-note { font-size:12px; }
+/* The line under the control buttons: shown only while Valet is active, with a steady height so updates do not move the card. */
+.valet-live { display:block; min-width:0; }
+.valet-live[hidden] { display:none; }
+.valet-live .dk-list { border-radius:16px; }
+.valet-live .vl-live-row { min-height:64px; gap:10px; padding:10px 12px; cursor:pointer; }
+.valet-live .vl-live-row .dk-g { width:36px; height:36px; border-radius:11px; }
+.valet-live .vl-live-row .dk-x, .valet-live .vl-live-row .dk-x small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.valet-live .vl-live-row .dk-chev { flex:none; width:18px; height:18px; }
+.valet-live .vl-live-row:active { background:var(--cp-off-bg); }
+@media (min-width:640px) { .vlbox [data-vl-slot="text"] { min-height:159px; } }
+@media (min-width:640px) { .box.wide.vlbox { max-width:460px; } }
+@media (max-width:360px) {
+  .vlbox .vl-text { max-width:50%; font-size:15px; }
+  .vlbox .vl-dur { max-width:52%; font-size:38px; }
+  .vlbox .dk-row { gap:9px; padding:9px 10px; }
+  .vlbox .vl-tiles .dk-tile { padding:10px; }
+  .vlbox .vl-tiles .dk-tile > b { font-size:18px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .vlbox .dk-go, .vlbox .dk-row, .valet-live .dk-row { transition:none; }
+}

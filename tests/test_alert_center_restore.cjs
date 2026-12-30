@@ -219,11 +219,74 @@ module.exports=async page=>{
   assert.equal(await page.evaluate(()=>window.localNotifications.rules.find(r=>r.id==='custom_tpl_window').name),TEMPLATE.name,'editing the copy leaves the original');
   await confirmWith(true);await click('[data-ac-custom="'+copy.id+'"]');await view('custom');await click('[data-ac="custom-delete"]');await view('rules');
   assert.deepEqual(await page.evaluate(()=>window.localNotifications.rules.filter(r=>!r.preset).map(r=>r.id)),['custom_tpl_window'],'the copy is removable and only the copy goes');
+  /* Valet: its own line in Security & openings, saved with valet_settings; Alert Center saves and presets never touch it. */
+  await setSaved(PHONE,{enabled:true,ui:{},rules:[{id:'charge_done',preset:'charge_done',name:'x',enabled:true,devices:['notify.replacement_phone'],delay:0,repeat:0,max_sends:1,severity:'info',title:'',message:'',buttons:[],data:{}}]});
+  await page.evaluate(()=>{window.valetSettings={unlock:true,openings:true,distance:true,distance_km:3,battery:false};window.valetCalls=[];window.pageMocks={...window.pageMocks,
+    valet_get:()=>({revision:1,settings:structuredClone(window.valetSettings),now:0,notify:{enabled:true,phones:1},active:null,last:null}),
+    valet_settings:d=>{window.valetCalls.push(structuredClone(d));window.valetSettings={...window.valetSettings,...d};return {accepted:true,reason:null,revision:2,settings:structuredClone(window.valetSettings),now:0,notify:{enabled:true,phones:1},active:null,last:null};}};});
+  await open('rules');
+  await page.waitForFunction(()=>window.__dq('[data-valet-line] small')?.textContent.includes('Distance limit'));
+  const securityCountBefore=await text('[data-ac-cat="security"] summary small');
+  assert.equal(await has('[data-valet-line] [data-ac="valet-open"]'),true,'One Valet line sits in Security & openings');
+  assert.match(await text('[data-valet-line]'),/Valet.*Unlock · Openings · Distance limit 3 km/,'The line summarises the Valet settings');
+  const notifyBefore=await page.evaluate(()=>window.calls.filter(c=>c.op==='notifications_set').length);
+  await click('[data-ac="valet-open"]');await view('valet');
+  for(const label of ['Unlock','Openings','Distance limit','Battery drop','Every 5% below the start. Not while charging.','Sent to the phones you chose in the Alert Center, only while Valet is active.']) assert.ok((await text('[data-ac-view="valet"]')).includes(label),'Editor shows '+label);
+  await click('[data-ac-toggle="draft:battery"]');
+  await click('[data-ac-set="distance_km"][data-v="5"]');
+  await click('[data-ac="draft-save"]');await view('rules');
+  await page.waitForFunction(()=>window.valetCalls?.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.valetCalls[0]),{unlock:true,openings:true,distance:true,distance_km:5,battery:true},'Save sends the checked options through valet_settings');
+  assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.op==='notifications_set').length),notifyBefore,'Saving Valet does not write the notification rules');
+  assert.equal(await text('[data-ac-cat="security"] summary small'),securityCountBefore,'The Valet line is not counted in the group switch count');
+  assert.match(await text('[data-valet-line]'),/Distance limit 5 km.*Battery drop/,'The line follows the saved settings');
+  /* a preset and a notification save keep the Valet settings */
+  await confirmWith(true);
+  await click('[data-ac-preset="basic"]');
+  await page.waitForFunction(n=>window.calls.filter(c=>c.op==='notifications_set').length>n,notifyBefore);
+  await view('rules');
+  assert.equal(await page.evaluate(()=>window.valetCalls.length),1,'The preset never calls valet_settings');
+  assert.equal(await page.evaluate(()=>window.valetSettings.distance_km+' '+window.valetSettings.battery),'5 true','The preset leaves the Valet settings as they were');
+  assert.equal(await page.evaluate(()=>JSON.stringify(window.localNotifications).includes('distance_km')),false,'Valet settings are not stored in the notification rules');
+  await click('[data-ac="valet-open"]');await view('valet');
+  assert.equal(await page.evaluate(()=>window.__dq('[data-ac-set="distance_km"][data-v="5"]').getAttribute('aria-pressed')),'true','Reopening shows the saved distance limit');
+  assert.equal(await page.evaluate(()=>window.__dq('[data-ac-toggle="draft:battery"]').checked),true,'Reopening shows the saved battery option');
+  await click('[data-ac="draft-cancel"]');await view('rules');
+  /* Valet on a car that counts miles: the line and the limit buttons show miles; the saved value stays km. */
+  await page.evaluate(()=>{window.testHass.states['sensor.s05_total_odometer'].attributes.unit_of_measurement='mi';});
+  await open('rules');
+  await page.waitForFunction(()=>window.__dq('[data-valet-line] small')?.textContent.includes('Distance limit'));
+  assert.match(await text('[data-valet-line]'),/Distance limit 3\.1 mi.*Battery drop/,'The Valet line shows the limit in the car\'s own unit');
+  await click('[data-ac="valet-open"]');await view('valet');
+  const mileButtons=await page.evaluate(()=>window.__dqa('[data-ac-view="valet"] [data-ac-set="distance_km"]').map(b=>[b.dataset.v,b.textContent]));
+  assert.deepEqual(mileButtons,[['1','0.6 mi'],['2','1.2 mi'],['3','1.9 mi'],['5','3.1 mi'],['10','6.2 mi']],'The limit buttons show miles and keep the km value');
+  await click('[data-ac-set="distance_km"][data-v="10"]');
+  await click('[data-ac="draft-save"]');await view('rules');
+  await page.waitForFunction(()=>window.valetCalls?.length===2);
+  assert.equal(await page.evaluate(()=>window.valetCalls[1].distance_km),10,'The saved limit stays in km');
+  assert.match(await text('[data-valet-line]'),/Distance limit 6\.2 mi/,'The line follows the saved limit in miles');
+  await page.evaluate(()=>{window.testHass.states['sensor.s05_total_odometer'].attributes.unit_of_measurement='';});
+  /* An inner page gives the list back where it was: Back, Cancel, Save, and the icon picker on the way. */
+  {
+   const size=page.viewportSize();await page.setViewportSize({width:390,height:560});
+   await setSaved(PHONE,undefined);await open('rules');
+   const top=()=>page.evaluate(()=>window.__dq('.cc-sheet .sh-body').scrollTop);
+   const down=()=>page.evaluate(()=>{const b=window.__dq('.cc-sheet .sh-body');b.scrollTop=b.scrollHeight;return b.scrollTop;});
+   for(const way of ['.cc-sheet [data-act="sheet-back"]','[data-ac="draft-cancel"]','[data-ac="draft-save"]']){
+    const was=await down();assert.ok(was>50,'The rules list scrolls ('+was+')');
+    await page.evaluate(()=>[...window.__dqa('[data-ac-rule]')].at(-1).click());await view('rule');
+    assert.equal(await top(),0,'The inner page opens at its top');
+    if(way.includes('draft-save'))await click('.ac [data-ac-view="rule"] [role="switch"]');
+    await click(way);await view('rules');
+    assert.equal(await top(),was,'The list is where it was after '+way);
+   }
+   await page.setViewportSize(size);
+  }
   assert.equal(pageErrors.length,0,pageErrors.join(', '));
   console.log('PASS: Start here, Charge limit follow, live pages, presets, placeholder buttons and icon picker; mocked delivery only.');
  } finally {
   page.off('pageerror',onError);
-  await page.evaluate(()=>{const p=document.querySelector('deepal-companion-panel');if(p?.__keepConfirm){p.confirmDialog=p.__keepConfirm;delete p.__keepConfirm;}delete window.localNotifications;delete window.testRecipients;delete window.hintDismissed;delete window.hintCalls;delete window.liveCalls;if(window.pageMocks){delete window.pageMocks.notifications_get;delete window.pageMocks.notifications_live_status_test;delete window.pageMocks.notifications_live_status_stop_test;}}).catch(()=>{});
+  await page.evaluate(()=>{const p=document.querySelector('deepal-companion-panel');if(p?.__keepConfirm){p.confirmDialog=p.__keepConfirm;delete p.__keepConfirm;}delete window.localNotifications;delete window.testRecipients;delete window.hintDismissed;delete window.hintCalls;delete window.liveCalls;delete window.valetSettings;delete window.valetCalls;if(window.pageMocks){delete window.pageMocks.notifications_get;delete window.pageMocks.notifications_live_status_test;delete window.pageMocks.notifications_live_status_stop_test;delete window.pageMocks.valet_get;delete window.pageMocks.valet_settings;}}).catch(()=>{});
   await nav.close(page).catch(()=>{});
  }
 };

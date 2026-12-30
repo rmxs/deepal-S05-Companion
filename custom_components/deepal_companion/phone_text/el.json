@@ -184,8 +184,8 @@
   "Suspension bolts and joints": "Μπουλόνια και αρθρώσεις ανάρτησης",
   "Tyres": "Ελαστικά",
   "Wheels and wheel nuts": "Τροχοί και παξιμάδια τροχών",
-    "{0} day": "{0} \u03b7\u03bc\u03ad\u03c1\u03b1",
-    "{0} day overdue": "{0} \u03b7\u03bc\u03ad\u03c1\u03b1 \u03ba\u03b1\u03b8\u03c5\u03c3\u03c4\u03ad\u03c1\u03b7\u03c3\u03b7",
+  "{0} day": "{0} ημέρα",
+  "{0} day overdue": "{0} ημέρα καθυστέρηση",
   "No permission to control this": "Δεν υπάρχει άδεια για αυτόν τον έλεγχο",
   "Departure: the cable is not plugged in": "Αναχώρηση: το καλώδιο δεν είναι συνδεδεμένο",
   "Charging for your departure at {0} should have started. Plug in the cable.": "Η φόρτιση για την αναχώρησή σου στις {0} έπρεπε να έχει ξεκινήσει. Σύνδεσε το καλώδιο.",
@@ -203,5 +203,12 @@
   "The car keeps an older plan that could not be removed. Save the charge plan once more to try again.": "Το αυτοκίνητο κρατά ένα παλιότερο πρόγραμμα που δεν έφυγε. Αποθήκευσε ξανά το πρόγραμμα φόρτισης για νέα προσπάθεια.",
   "Departure: an older charge plan is still on": "Αναχώρηση: ένα παλιότερο πρόγραμμα φόρτισης είναι ακόμα ενεργό",
   "Your normal charge plan is back, but the car also keeps an older plan that is on. To remove it, switch the charge plan off and save, then set it again.": "Το κανονικό σου πρόγραμμα φόρτισης επανήλθε, αλλά το αυτοκίνητο κρατά ενεργό και ένα παλιότερο. Για να φύγει, κλείσε το πρόγραμμα φόρτισης και αποθήκευσε, και μετά όρισέ το ξανά.",
-  "Your charge plan is off again, but the car keeps an older plan that is on. To remove it, switch the charge plan on and save, then switch it off.": "Το πρόγραμμα φόρτισης είναι πάλι κλειστό, αλλά το αυτοκίνητο κρατά ενεργό ένα παλιότερο. Για να φύγει, άνοιξε το πρόγραμμα φόρτισης και αποθήκευσε, και μετά κλείσ' το."
+  "Your charge plan is off again, but the car keeps an older plan that is on. To remove it, switch the charge plan on and save, then switch it off.": "Το πρόγραμμα φόρτισης είναι πάλι κλειστό, αλλά το αυτοκίνητο κρατά ενεργό ένα παλιότερο. Για να φύγει, άνοιξε το πρόγραμμα φόρτισης και αποθήκευσε, και μετά κλείσ' το.",
+  "The car was unlocked at {0}.": "Το αμάξι ξεκλείδωσε στις {0}.",
+  "Unlocked at {0} and opened: {1}.": "Ξεκλείδωσε στις {0} και άνοιξε: {1}.",
+  "Opened at {0}: {1}.": "Άνοιξε στις {0}: {1}.",
+  "Found unlocked when the connection returned, at {0}.": "Βρέθηκε ξεκλείδωτο όταν επανήλθε η σύνδεση, στις {0}.",
+  "It drove {0} since you handed it over. The limit is {1}.": "Έκανε {0} από την ώρα που το παρέδωσες. Το όριο είναι {1}.",
+  "The battery dropped to {0}%. It was {1}% at handover.": "Η μπαταρία έπεσε στο {0}%. Στην παράδοση ήταν {1}%.",
+  "Valet has been active for 24 hours. If you have the car back, tap \"I got the car back\".": "Το Valet είναι ενεργό εδώ και 24 ώρες. Αν πήρες το αμάξι, πάτα «Το παρέλαβα»."
 }

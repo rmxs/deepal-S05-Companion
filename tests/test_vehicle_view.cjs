@@ -121,6 +121,16 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
     out.push({app,z,wheels:[[360,385],[612,328]].every(inside),same:Math.abs(im.left-r.left)<.6&&Math.abs(im.top-r.top)<.6&&Math.abs(im.width-r.width)<.6&&Math.abs(im.height-r.height)<.6,cover:im.left<=hr.left+.5&&im.right>=hr.right-.5,fits:z>1.2||(r.left+74*k>=hr.left&&r.left+1106*k<=hr.right)});}
    c1.removeAttribute("data-app");h.style.cssText=old[2];c1._c.hero_sky=old[0];c1._c.image_scale=old[1];c1._force();return out});
   ok(`${vn} photo circle goes around the wheels at every height and zoom`,around.length===9&&around.every(x=>x.wheels&&x.same&&x.cover&&x.fits),around.filter(x=>!(x.wheels&&x.same&&x.cover&&x.fits)));
+  /* full page (phone): the mask of the car box reaches the bottom of the tall hero, and the floor continues under the car */
+  const floor=await ev(()=>{const root=c1.shadowRoot,h=root.querySelector(".hero"),old=[c1._c.hero_sky,c1._c.hero_space,h.style.cssText],out=[];
+   if(c1._heroView()!=="iso")root.getElementById("vtg").click();c1._c.hero_sky="night";c1.setAttribute("data-app","");h.style.aspectRatio="auto";h.style.height="640px";h.style.flex="none";
+   const phone=matchMedia("(max-width:699px)").matches;
+   for(const sp of ["compact","standard","airy"]){c1._c.hero_space=sp;c1._force();
+    const hb=root.querySelector(".hbox"),sk=root.querySelector(".sky img.sk"),f=root.querySelector(".sky img.sk.floor"),R=e=>e.getBoundingClientRect(),m=getComputedStyle(hb);
+    out.push({sp,phone,floor:!!f,under:!!f&&!!sk&&f.getAttribute("src")===sk.getAttribute("src")&&f.getAttribute("src")!=="",flipped:!!f&&getComputedStyle(f).transform!=="none",mask:(m.maskImage||m.webkitMaskImage||""),photo:(()=>{const was=h.dataset.style;h.dataset.style="photo";const x=getComputedStyle(hb),v=x.maskImage||x.webkitMaskImage||"";h.dataset.style=was;return v})(),reaches:phone?R(hb).bottom>=R(h).bottom-.5:true});}
+   c1.removeAttribute("data-app");h.style.cssText=old[2];c1._c.hero_sky=old[0];c1._c.hero_space=old[1];c1._force();return out});
+  ok(`${vn} car view: a flipped copy of the sky photo continues the floor under the car`,floor.length===3&&floor.every(x=>x.floor&&x.under&&x.flipped),floor);
+  ok(`${vn} full page: nothing fades the car or what a costume puts on the roof; only the photos fade at the top, down to the bottom of the hero, in compact, standard and airy`,floor.every(x=>x.reaches&&x.mask==="none")&&(vn!=="mobile"||floor.every(x=>x.phone&&/linear-gradient/.test(x.photo))),floor);
   /* cable flow on the top view: only while charging and only when the chosen effect includes it */
   const flow=await ev(()=>{const root=c1.shadowRoot,set=(id,state)=>{const k=Object.keys(c1._hass.states).find(x=>x.endsWith(id));c1.hass={...c1._hass,states:{...c1._hass.states,[k]:{...c1._hass.states[k],state}}}};
    const see=()=>{const g=root.querySelector("#bayover .by-flow");return g?getComputedStyle(g).display:"none"};

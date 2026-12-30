@@ -51,6 +51,7 @@ WINDOWS = {"win_fl": "Front left window", "win_fr": "Front right window", "win_r
 TYRES = {"tire_fl": "Front left tyre pressure alarm", "tire_fr": "Front right tyre pressure alarm",
          "tire_rl": "Rear left tyre pressure alarm", "tire_rr": "Rear right tyre pressure alarm"}
 SOURCES = {"lock": ("binary_sensor", "_doors_locked"), "trunk": ("binary_sensor", "_trunk"), "hood": ("binary_sensor", "_hood"),
+           "last_updated": ("sensor", "_last_updated"),
            "key_battery": ("binary_sensor", "_key_battery_low"), "range": ("sensor", "_remaining_range"),
            "w_12v": ("binary_sensor", "_warning_12v_battery"), "w_tpms": ("binary_sensor", "_warning_tpms"),
            "w_abs": ("binary_sensor", "_warning_abs"), "w_airbag": ("binary_sensor", "_warning_airbag"),
@@ -424,6 +425,12 @@ class CarLog:
         self.baseline[role] = value
         late = role in self.gap
         self.gap.discard(role)
+        valet = getattr(self.runtime, "valet", None)
+        if valet is not None:  # one small hook: every valid reading, including batt, pow and odo
+            try:
+                valet.handle(role, value, previous, now, late)
+            except Exception:  # noqa: BLE001 - a fault in Valet must never reach the log
+                _LOGGER.warning("Valet reading hook failed for %s", role, exc_info=True)
         if role == "batt":
             self._recovered("data", now)
             if previous != value:
@@ -868,7 +875,7 @@ async def view(runtime, params=None):
     now = time.time()
     base = {"retention_days": RETENTION // 86400, "now": int(now)}
     if log is None:
-        return {"ready": False, "rows": [], "active": [], "more": False, "next_before": None, "counts": {}, "summary": {}, "status": {}, "since": int(now), **base}
+        return {"ready": False, "rows": [], "active": [], "more": False, "next_before": None, "counts": {}, "summary": {}, "status": {}, "valet": [], "since": int(now), **base}
     rows = list(log.rows)
     history = getattr(getattr(runtime, "preconditioning", None), "history", None)
     rows += precondition_rows(history, now - RETENTION)
@@ -883,6 +890,14 @@ async def view(runtime, params=None):
     rows = attach_energy(group_security(merged), sessions)
     rows.sort(key=lambda r: r["time"], reverse=True)
     window = {"today": day_start(now), "7": now - 7 * 86400}.get(str(params.get("range")), now - RETENTION)
+    valet_rows = []
+    valet = getattr(runtime, "valet", None)
+    if valet is not None:
+        try:
+            period_start, period_end = (first, last) if day else (window, now + 1)
+            valet_rows = await valet.car_log_sessions(period_start, period_end, now, rows)
+        except Exception:  # noqa: BLE001 - the car log still works without the Valet sessions
+            _LOGGER.warning("The Valet sessions could not be read for the car log", exc_info=True)
     in_range = [r for r in rows if (first <= r["time"] < last if day else r["time"] >= window)]
     counts = {cat: count_entries(in_range, cat) for cat in ("security", "charging", "others")}
     cat = params.get("cat") if params.get("cat") in counts else None
@@ -900,4 +915,5 @@ async def view(runtime, params=None):
     summary = {"security": {"locked": status["locked"], "since": int(last_lock["time"]) if last_lock else None},
                "charging": {"count": sum(1 for ok in month if ok), "kwh": round(kwh, 1)}}
     return {"ready": True, "status": status, "rows": page, "more": more, "next_before": page[-1]["time"] if more else None,
-            **({"carry": carried(rows, first)} if day else {}), "counts": counts, "summary": summary, "active": log.active(now), "since": int(log.since), **base}
+            **({"carry": carried(rows, first)} if day else {}), "counts": counts, "summary": summary, "active": log.active(now),
+            "valet": valet_rows, "since": int(log.since), **base}
