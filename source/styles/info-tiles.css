@@ -1,6 +1,13 @@
 /* The information strip: one surface, items separated by thin dividers. Each item is a framed icon, then the value with a smaller unit
    over its name. An item is as wide as its own words; when there are more than fit, the next one shows at the edge and fades out. */
 .info { position:relative; overflow:hidden; border-radius: var(--ds-tr); background: var(--ds-soft); border:1px solid var(--ds-line); }
+/* a small caret on the side that has more figures: the next figure or the previous one; it never takes a tap */
+.info::before, .info::after { content:""; position:absolute; top:50%; z-index:2; width:7px; height:7px; margin-top:-4px; border-right:2px solid var(--ds-fg2); border-bottom:2px solid var(--ds-fg2); opacity:0; pointer-events:none; transition:opacity .18s ease; }
+.info::after { right:8px; transform:rotate(-45deg); }
+.info::before { left:8px; transform:rotate(135deg); }
+.info:has(.itrack[data-r])::after { opacity:.65; }
+.info:has(.itrack[data-l])::before { opacity:.65; }
+@media (prefers-reduced-motion: reduce) { .info::before, .info::after { transition:none; } }
 .itrack { --e:0px; --fl:0px; --fr:0px; display:flex; overflow-x:auto; scroll-snap-type:x proximity; scrollbar-width:none; overscroll-behavior-x:contain; }
 .itrack::-webkit-scrollbar { display:none; }
 .itrack[data-scroll] { cursor:grab; -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); }

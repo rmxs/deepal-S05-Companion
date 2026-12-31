@@ -405,13 +405,13 @@ const SEC_MAP = {
   "Car image (hero)": { merge: "Car image and Car View" }, "Car View": { merge: "Car image and Car View" },
   "Waiting effect": { merge: "Button behaviour" }, "Ask for confirmation": { merge: "Button behaviour" },
   "Charging details": { merge: "Charging on the card" }, "Charging effect": { merge: "Charging on the card" },
-  "Card": { adv: "App", merge: "App settings" }, "Card page": { adv: "App", merge: "App settings" }, "Sidebar": { adv: "App", merge: "App settings" }, "Data update rate": { adv: "App", merge: "App settings" },
+  "Card": { adv: "Look" },
   "Tank": { adv: "Vehicle and sensors", merge: "Vehicle data" }, "Refuelling": { adv: "Vehicle and sensors" }, "Photos (hero & dashboard)": { adv: "Vehicle and sensors", merge: "Vehicle data" }, "Climate on-mode": { adv: "Vehicle and sensors", merge: "Vehicle data" },
   "Entity mapping": { adv: "Vehicle and sensors" },
   "Image size and space": { adv: "Look", merge: "Size and margins" }, "Margins": { adv: "Look", merge: "Size and margins" }, "Airflow colours": { adv: "Look" }, "Level colours": { adv: "Look" }, "Notification colours": { adv: "Look" },
   "Charging reminder": { adv: "Charging records", merge: "Charging records" }, "Charge detection": { adv: "Charging records", merge: "Charging records" }, "Charging curve": { adv: "Charging records", merge: "Charging records" },
 };
-const ADV_CATS = ["App", "Vehicle and sensors", "Look", "Charging records"];
+const ADV_CATS = ["Vehicle and sensors", "Look", "Charging records"];
 const SEC_KEY = "deepal-s05-settings-sections"; /* which settings sections are open (this browser only) */
 
 /* ───────────────────────── Styles ───────────────────────── */
@@ -1340,7 +1340,7 @@ class DeepalS05Card extends HTMLElement {
       preview: () => !!this._isCompanionPreview, sheetOpen: () => !!this._nfSheet });
   }
   _paintNotificationLink() { this._notificationPart().paint(); } /* adapter: design mount and settings changes repaint the bell */
-  /* Settings live in the Companion dashboard (admins only); the card just links there. */
+  /* Settings live in the Companion dashboard (read-only for non-administrators); the card just links there. */
   /* The preconditioning sheet links to Companion dashboard → Preconditioning (admins only); a section name scrolls to it, e.g. "notifications". */
   _openPreconditionSettings(section) {
     this._closeSheet();
@@ -2088,7 +2088,7 @@ class DeepalS05Card extends HTMLElement {
     el.foot.style.order = 99; this._lockKick();
     el.foot.classList.toggle("nosets", c.show_customize === false);
     { if (el.foot.parentNode !== el.hero) el.hero.appendChild(el.foot);
-      el.foot.hidden = c.show_customize === false || !!(this._hass && this._hass.user && this._hass.user.is_admin === false); /* settings need administrator rights */ }
+      el.foot.hidden = c.show_customize === false; /* the gear opens the Control Center; a non-administrator sees it read-only */ }
 
     /* hero */
     el.hero.classList.toggle("unlocked", v.unlocked);

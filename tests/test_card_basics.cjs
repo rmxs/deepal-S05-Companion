@@ -30,6 +30,11 @@ module.exports=async page=>{
   await page.waitForFunction(()=>document.getElementById("tablet")._c.battery_kwh===20);
   assert.equal(await page.evaluate(()=>window.calls.filter(m=>m.type==="lovelace/config/save").length),0);
   /* The Settings popup is gone from the card: the round gear opens the Companion dashboard instead. */
+  await page.evaluate(()=>{const c=document.getElementById("mobile");c.hass={...window.testHass,user:{...(window.testHass.user||{}),is_admin:false}};});
+  await page.waitForFunction(()=>document.getElementById("mobile")._hass?.user?.is_admin===false);
+  assert.equal(await page.evaluate(()=>document.getElementById("mobile")._el.foot.hidden),false,"A non-administrator sees the Control Center gear too (the page is read-only for them)");
+  await page.evaluate(()=>{document.getElementById("mobile").hass=window.testHass;});
+  await page.waitForFunction(()=>document.getElementById("mobile")._hass?.user?.is_admin!==false);
   assert.equal(await page.evaluate(()=>document.getElementById("mobile")._el.foot.hidden),false,"Administrators see the Settings gear");
   await page.evaluate(()=>document.getElementById("mobile")._el.foot.click());
   await page.waitForFunction(()=>location.pathname==="/deepal-companion");

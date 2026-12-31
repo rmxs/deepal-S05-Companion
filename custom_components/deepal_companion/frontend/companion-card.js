@@ -26,7 +26,7 @@ const CLIMATE_TURN_ON = 256; // ClimateEntityFeature.TURN_ON
 const SCRIPT_BASE = "/deepal_companion/frontend/";
 /* Bundled artwork takes the same version and revision query as the scripts: the frontend path is cached for 31 days,
    so a replaced photo must get a new URL. A user's image_path is used exactly as configured and never gets this query. */
-const assetUrl = (url) => `${url.replace(/\?.*$/, "")}?v=${CARD_VERSION}&rev=20261230-32`;
+const assetUrl = (url) => `${url.replace(/\?.*$/, "")}?v=${CARD_VERSION}&rev=20261231-36`;
 /* Car layers, neon scene, turn masks and seat layers are built from a folder base (see _layerBase), so the query cannot
    go into the base. Every finished bundled URL goes through this helper instead: same version and revision as the
    scripts. A user photo (a folder or file you set) never starts with SCRIPT_BASE, so it is used as it is. */
@@ -1865,7 +1865,7 @@ const I18N = {
     return new Promise((res) => {
       if (LANGS[code]) return res(true);
       const s = document.createElement("script");
-      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261230-32`; s.async = true;
+      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261231-36`; s.async = true;
       s.onload = () => res(!!LANGS[code]); s.onerror = () => res(false);
       document.head.appendChild(s);
     });
@@ -2504,13 +2504,13 @@ const SEC_MAP = {
   "Car image (hero)": { merge: "Car image and Car View" }, "Car View": { merge: "Car image and Car View" },
   "Waiting effect": { merge: "Button behaviour" }, "Ask for confirmation": { merge: "Button behaviour" },
   "Charging details": { merge: "Charging on the card" }, "Charging effect": { merge: "Charging on the card" },
-  "Card": { adv: "App", merge: "App settings" }, "Card page": { adv: "App", merge: "App settings" }, "Sidebar": { adv: "App", merge: "App settings" }, "Data update rate": { adv: "App", merge: "App settings" },
+  "Card": { adv: "Look" },
   "Tank": { adv: "Vehicle and sensors", merge: "Vehicle data" }, "Refuelling": { adv: "Vehicle and sensors" }, "Photos (hero & dashboard)": { adv: "Vehicle and sensors", merge: "Vehicle data" }, "Climate on-mode": { adv: "Vehicle and sensors", merge: "Vehicle data" },
   "Entity mapping": { adv: "Vehicle and sensors" },
   "Image size and space": { adv: "Look", merge: "Size and margins" }, "Margins": { adv: "Look", merge: "Size and margins" }, "Airflow colours": { adv: "Look" }, "Level colours": { adv: "Look" }, "Notification colours": { adv: "Look" },
   "Charging reminder": { adv: "Charging records", merge: "Charging records" }, "Charge detection": { adv: "Charging records", merge: "Charging records" }, "Charging curve": { adv: "Charging records", merge: "Charging records" },
 };
-const ADV_CATS = ["App", "Vehicle and sensors", "Look", "Charging records"];
+const ADV_CATS = ["Vehicle and sensors", "Look", "Charging records"];
 const SEC_KEY = "deepal-companion-settings-sections"; /* which settings sections are open (this browser only) */
 
 /* ───────────────────────── Styles ───────────────────────── */
@@ -3328,6 +3328,13 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 /* The information strip: one surface, items separated by thin dividers. Each item is a framed icon, then the value with a smaller unit
    over its name. An item is as wide as its own words; when there are more than fit, the next one shows at the edge and fades out. */
 .info { position:relative; overflow:hidden; border-radius: var(--ds-tr); background: var(--ds-soft); border:1px solid var(--ds-line); }
+/* a small caret on the side that has more figures: the next figure or the previous one; it never takes a tap */
+.info::before, .info::after { content:""; position:absolute; top:50%; z-index:2; width:7px; height:7px; margin-top:-4px; border-right:2px solid var(--ds-fg2); border-bottom:2px solid var(--ds-fg2); opacity:0; pointer-events:none; transition:opacity .18s ease; }
+.info::after { right:8px; transform:rotate(-45deg); }
+.info::before { left:8px; transform:rotate(135deg); }
+.info:has(.itrack[data-r])::after { opacity:.65; }
+.info:has(.itrack[data-l])::before { opacity:.65; }
+@media (prefers-reduced-motion: reduce) { .info::before, .info::after { transition:none; } }
 .itrack { --e:0px; --fl:0px; --fr:0px; display:flex; overflow-x:auto; scroll-snap-type:x proximity; scrollbar-width:none; overscroll-behavior-x:contain; }
 .itrack::-webkit-scrollbar { display:none; }
 .itrack[data-scroll] { cursor:grab; -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); }
@@ -3620,7 +3627,7 @@ h4 { margin:0 0 2px; font-size:11.5px; font-weight:700; color: var(--ds-fg2); }
 .lva { min-width:0; font-size:12px; font-style:normal; text-align:center; color:var(--ds-fg2); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; } .lverr { margin:0; font-size:12px; line-height:1.4; padding-left:9px; border-left:2px solid rgb(var(--ds-bad)); color:var(--ds-fg); } .lverr[hidden] { display:none; }
 .lvp { padding:10px var(--cp-item-p); border-radius:var(--cp-item-r); background:var(--ds-soft); } .lvt { display:flex; align-items:center; gap:7px; margin-bottom:8px; font-size:12px; font-weight:600; color:var(--ds-fg); } .lvt .i { --is:15px; flex:none; color:var(--ds-fg2); } .lvt span { flex:1; min-width:0; } .lvt small { flex:none; font-size:11px; font-weight:500; color:var(--ds-fg2); font-variant-numeric:tabular-nums; }
 .lvbar { display:flex; height:9px; overflow:hidden; border-radius:999px; } .lvbar i { flex:none; height:100%; transition:width .2s ease; } .lvax { position:relative; height:21px; font-size:10.5px; line-height:14px; color:var(--ds-fg2); font-variant-numeric:tabular-nums; } .lvax i { position:absolute; top:1px; width:1px; height:5px; margin-left:-.5px; background:var(--ds-fg2); } .lvax span { position:absolute; top:7px; white-space:nowrap; }
-.opt.nrow { flex-flow:row wrap; align-items:center; gap:2px 12px; min-height:52px; padding:4px 0; } .nx { flex:1 1 112px; min-width:0; line-height:1.3; } .nx small { display:block; margin-top:1px; font-size:11.5px; color:var(--ds-fg2); } .nlv { flex:none; display:flex; margin-left:auto; margin-right:-3px; } .nlv button { display:grid; place-items:center; width:40px; height:44px; padding:0; border:0; border-radius:var(--cp-ctl-r); background:none; cursor:pointer; } .nlv button:focus-visible, .sw-c input[type=color]:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:1px; }
+.opt.nrow { flex-flow:row wrap; align-items:center; gap:2px 12px; min-height:52px; padding:4px 0; } .nx { flex:1 1 112px; min-width:0; line-height:1.3; } .nx small { display:block; margin-top:1px; font-size:11.5px; color:var(--ds-fg2); } .nlv { flex:none; display:flex; margin-left:auto; margin-right:-3px; } .nlv button { display:grid; place-items:center; width:44px; height:44px; padding:0; border:0; border-radius:var(--cp-ctl-r); background:none; cursor:pointer; } .nlv button:focus-visible, .sw-c input[type=color]:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:1px; }
 .ndot { display:grid; place-items:center; width:26px; height:26px; border-radius:50%; box-shadow:0 0 0 1px var(--ds-line); transition:box-shadow .15s; } .ndot .i { --is:16px; opacity:0; } .nlv .on .ndot { box-shadow:0 0 0 2px var(--ds-card), 0 0 0 3.5px var(--ds-fg2); } .nlv .on .ndot .i { opacity:1; } @media (prefers-reduced-motion: reduce) { .lvbar i, .ndot { transition:none; } }
 
 .list { display:flex; flex-direction:column; gap:4px; }
@@ -3676,7 +3683,7 @@ input[type=number] { width:90px; }
 input[type=color] { padding:0; }
 select option { color:#000; }
 .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
-.custom-action-details{margin-top:8px;border:1px solid var(--ds-line);border-radius:12px;padding:10px 12px;background:var(--ds-soft)}.custom-action-details>summary{cursor:pointer;list-style:none;font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px}.custom-action-details>summary::-webkit-details-marker{display:none}.custom-action-details>summary:after{content:"+";font-size:20px;color:rgb(var(--ds-info))}.custom-action-details[open]>summary:after{content:"−"}.custom-action-fields [hidden]{display:none!important}.custom-action-fields input:not([type=checkbox]),.custom-action-fields select{border:1px solid var(--ds-line);border-radius:var(--cp-ctl-r);background:var(--ds-card,var(--card-background-color));color:var(--ds-fg);font:inherit;padding:10px 12px;min-height:44px}.custom-confirm{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;font-size:12px;min-height:40px;cursor:pointer}.custom-action-fields{display:grid;gap:8px;margin-top:8px;min-width:0}.custom-action-fields .field{font-size:11px}.custom-action-fields input,.custom-action-fields select{width:100%;box-sizing:border-box;min-width:0}.row:has(.custom-action-details[open]){align-items:flex-start}.row>.grip{flex:none}.list .row.custom-entity{display:block;padding:12px;border-radius:14px}.custom-entity-header{display:grid;grid-template-columns:18px 24px minmax(0,1fr) repeat(3,30px);gap:8px;align-items:center;min-height:44px}.custom-entity-header>.i{color:var(--ds-fg2);width:24px;height:24px}.custom-entity-header .grip{margin:0;justify-self:center}.custom-entity-title{min-width:0}.custom-entity-title strong{display:block;font-size:13px;font-weight:500;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.custom-entity-title small{display:block;font-size:11px;color:var(--ds-fg2);line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.custom-entity-header .mv{position:relative;width:30px;height:30px;padding:0;min-width:0}.custom-entity-header .mv::after{content:"";position:absolute;inset:-8px -5px}.custom-entity>.custom-action-details{margin:2px 0 0 50px}.custom-action-details{border:0;background:none;padding:0}.custom-action-details>summary{min-height:28px;font-size:11px;font-weight:400;color:var(--ds-fg2);justify-content:flex-start;gap:8px;width:fit-content;max-width:100%;border-radius:6px;outline-offset:3px}.custom-action-details>summary:after{content:'›';font-size:19px;color:var(--ds-fg2);transform:rotate(90deg);line-height:1}.custom-action-details[open]>summary:after{content:'›';transform:rotate(-90deg)}.custom-action-details[open]>.custom-action-fields{border-top:1px solid var(--ds-line);padding-top:12px;margin-top:8px}.custom-action-fields>.field{margin:0}.custom-action-fields>small{grid-column:1/-1;font-size:11px;line-height:1.5;color:var(--ds-fg2)}@container(min-width:560px){.custom-action-fields{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}}@container(max-width:359px){.custom-entity-header{grid-template-columns:14px 22px minmax(0,1fr) repeat(3,28px);gap:4px}.custom-entity-header .mv{width:28px;height:28px}.custom-entity-header .mv::after{inset:-9px -3px}.custom-entity>.custom-action-details{margin-left:44px}}
+.custom-action-details{margin-top:8px;border:1px solid var(--ds-line);border-radius:12px;padding:10px 12px;background:var(--ds-soft)}.custom-action-details>summary{cursor:pointer;list-style:none;font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px}.custom-action-details>summary::-webkit-details-marker{display:none}.custom-action-details>summary:after{content:"+";font-size:20px;color:rgb(var(--ds-info))}.custom-action-details[open]>summary:after{content:"−"}.custom-action-fields [hidden]{display:none!important}.custom-action-fields input:not([type=checkbox]),.custom-action-fields select{border:1px solid var(--ds-line);border-radius:var(--cp-ctl-r);background:var(--ds-card,var(--card-background-color));color:var(--ds-fg);font:inherit;padding:10px 12px;min-height:44px}.custom-confirm{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;font-size:12px;min-height:40px;cursor:pointer}.custom-action-fields{display:grid;gap:8px;margin-top:8px;min-width:0}.custom-action-fields .field{font-size:11px}.custom-action-fields input,.custom-action-fields select{width:100%;box-sizing:border-box;min-width:0}.row:has(.custom-action-details[open]){align-items:flex-start}.row>.grip{flex:none}.list .row.custom-entity{display:block;padding:12px;border-radius:14px}.custom-entity-header{display:grid;grid-template-columns:18px 24px minmax(0,1fr) repeat(3,40px);gap:8px;align-items:center;min-height:44px}.custom-entity-header>.i{color:var(--ds-fg2);width:24px;height:24px}.custom-entity-header .grip{margin:0;justify-self:center}.custom-entity-title{min-width:0}.custom-entity-title strong{display:block;font-size:13px;font-weight:500;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.custom-entity-title small{display:block;font-size:11px;color:var(--ds-fg2);line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.custom-entity-header .mv{position:relative;width:30px;height:30px;padding:0;min-width:0}.custom-entity-header .mv::after{content:"";position:absolute;inset:-7px}.custom-entity>.custom-action-details{margin:2px 0 0 50px}.custom-action-details{border:0;background:none;padding:0}.custom-action-details>summary{min-height:28px;font-size:11px;font-weight:400;color:var(--ds-fg2);justify-content:flex-start;gap:8px;width:fit-content;max-width:100%;border-radius:6px;outline-offset:3px}.custom-action-details>summary:after{content:'›';font-size:19px;color:var(--ds-fg2);transform:rotate(90deg);line-height:1}.custom-action-details[open]>summary:after{content:'›';transform:rotate(-90deg)}.custom-action-details[open]>.custom-action-fields{border-top:1px solid var(--ds-line);padding-top:12px;margin-top:8px}.custom-action-fields>.field{margin:0}.custom-action-fields>small{grid-column:1/-1;font-size:11px;line-height:1.5;color:var(--ds-fg2)}@container(min-width:560px){.custom-action-fields{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}}@container(max-width:359px){.custom-entity-header{grid-template-columns:14px 22px minmax(0,1fr) repeat(3,40px);gap:4px}.custom-entity-header .mv{width:28px;height:28px}.custom-entity-header .mv::after{inset:-8px}.custom-entity>.custom-action-details{margin-left:44px}}
 .ep-list { max-height:244px; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; border:1px solid var(--ds-line); border-radius:var(--cp-ctl-r); background:var(--ds-card,var(--card-background-color)); color:var(--ds-fg); }
 .ep-opt { min-height:48px; box-sizing:border-box; padding:7px 11px; display:flex; flex-direction:column; justify-content:center; gap:2px; cursor:pointer; border-bottom:1px solid var(--ds-line); } .ep-opt:last-child { border-bottom:0; } .ep-opt b { font-size:13.5px; font-weight:500; overflow-wrap:anywhere; } .ep-opt small { font-size:11px; color:var(--ds-fg2); overflow-wrap:anywhere; } .ep-opt:hover, .ep-opt[aria-selected=true] { background:rgba(var(--ds-info),.16); }
 .add { padding:10px; border-radius:14px; border:1px dashed var(--ds-line); display:flex; flex-direction:column; gap:8px; }
@@ -4608,7 +4615,7 @@ class DeepalS05Card extends HTMLElement {
       preview: () => !!this._isCompanionPreview, sheetOpen: () => !!this._nfSheet });
   }
   _paintNotificationLink() { this._notificationPart().paint(); } /* adapter: design mount and settings changes repaint the bell */
-  /* Settings live in the Companion dashboard (admins only); the card just links there. */
+  /* Settings live in the Companion dashboard (read-only for non-administrators); the card just links there. */
   /* The preconditioning sheet links to Companion dashboard → Preconditioning (admins only); a section name scrolls to it, e.g. "notifications". */
   _openPreconditionSettings(section) {
     this._closeSheet();
@@ -4624,7 +4631,7 @@ class DeepalS05Card extends HTMLElement {
     const card = this, UI = window.__DEEPAL_COMPANION_UI;
     this._ctWin = { loading: true }; this._ctGone = false;
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-control-center.js?v=${CARD_VERSION}&rev=20261230-32`);
+      const mod = await import(`${SCRIPT_BASE}companion-control-center.js?v=${CARD_VERSION}&rev=20261231-36`);
       const host = {
         get _hass() { return card._hass; }, get config() { return card._c || {}; }, get selected() { return card._companion || {}; }, vehicles: [], queue: Promise.resolve(),
         t: (en, ...a) => UI.t(en, ...a), request: (op, data) => card._hass.companionRequest(op, data || {}),
@@ -4645,7 +4652,7 @@ class DeepalS05Card extends HTMLElement {
     if (h && h.user && h.user.is_admin === false) return fail("Notifications are only available to administrators.");
     try {
       const request = (op, data) => h.companionRequest(op, data);
-      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261230-32`), request("notifications_history", { limit: 10 })]);
+      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261231-36`), request("notifications_history", { limit: 10 })]);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._nfAct = mod.mountActivity(host, request, { loaderHtml, loaderCss:LOADER_CSS, format:haFmt, t: T, kit: KIT, compact: true, unread: this._nfOpenUnread || 0, vehicle: String(this._c?.name || "Deepal S05"),
@@ -4662,12 +4669,12 @@ class DeepalS05Card extends HTMLElement {
     this._ask({ id: "charger_limit", key: "limit_resume", limit: true });
   }
   /* The shared cabin steps and press-and-hold (precondition-controls.js), for windows of the card that need them. */
-  _climateControls() { return import(`${SCRIPT_BASE}precondition-controls.js?v=${CARD_VERSION}&rev=20261230-32`); }
+  _climateControls() { return import(`${SCRIPT_BASE}precondition-controls.js?v=${CARD_VERSION}&rev=20261231-36`); }
   async _loadPrecondition(d) {
     const gone = () => this._pcEl !== d, h = this._hass;
     if (!h || !h.companionRequest) { d.innerHTML = `<p class="hint">${esc(T("Preconditioning needs the Deepal Companion integration."))}</p>`; return; }
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261230-32`);
+      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261231-36`);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._pcAct = mod.mountPrecondition(host, { request: (op, data) => h.companionRequest(op, data), t: T, loaderHtml, loaderCss: LOADER_CSS, mode: "quick", onMore: (section) => this._openPreconditionSettings(section),
@@ -5356,7 +5363,7 @@ class DeepalS05Card extends HTMLElement {
     el.foot.style.order = 99; this._lockKick();
     el.foot.classList.toggle("nosets", c.show_customize === false);
     { if (el.foot.parentNode !== el.hero) el.hero.appendChild(el.foot);
-      el.foot.hidden = c.show_customize === false || !!(this._hass && this._hass.user && this._hass.user.is_admin === false); /* settings need administrator rights */ }
+      el.foot.hidden = c.show_customize === false; /* the gear opens the Control Center; a non-administrator sees it read-only */ }
 
     /* hero */
     el.hero.classList.toggle("unlocked", v.unlocked);
@@ -5960,7 +5967,7 @@ function loadEnergy() {
     const bad = () => { _enP = null; res(false); };
     if (Eg() && Eg().init) return ok();
     const sc = document.createElement("script");
-    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261230-32`; sc.async = true; sc.onload = ok; sc.onerror = bad;
+    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261231-36`; sc.async = true; sc.onload = ok; sc.onerror = bad;
     document.head.appendChild(sc);
   }));
 }
@@ -5974,6 +5981,10 @@ const COLOUR_LIMITS = { air: ["air_t1", "air_t2"], bat: ["bat_t1", "bat_t2", "ba
 const COLOUR_NOTES = [["notify_alert_level", "Left open or unlocked", "unlock"], ["notify_ok_level", "Closed and locked", "lock"], ["notify_climate_level", "Climate", "fan"], ["notify_charge_level", "Charging", "bolt"]];
 const COLOUR_KEYS = new Set(["air_c1", "air_c2", "air_c3", ...COLOUR_LEVELS.map((x) => "lvl_" + x[0]), ...Object.values(COLOUR_LIMITS).flat(), ...COLOUR_NOTES.map((x) => x[0])]);
 /* The header of every section: [icon, what it is for (shown instead of the count), the same without a fuel tank]. A new section gets its icon here. */
+/* The settings one car shares between all its card profiles: the same list as SHARED_KEYS in const.py (a test compares them). */
+const CAR_SHARED = new Set(["prefix", "entities", "powertrain", "drive", "battery_kwh", "fuel_max", "charge_prompt_min_gain", "charge_prompt_recent", "charge_spike_jump",
+  "refuel_detection", "refuel_source", "fuel_tank_l", "charge_target", "phone_car_sensor", "phone_car_value", "phone_tracker",
+  "car_color", "iso_wheels", "hero_style", "hero_sky", "car_costume", "car_side", "image_path", "images"]);
 const TIRE_RANGE = [0.5, 6]; /* bar: what a limit of your own may be */
 const SEC_HEAD = {
   "Card design": ["sliders"], "Sections": ["rows"], "On the image": ["image"], "Top-right buttons": ["corner"], "Control buttons": ["power"], "Button style": ["switch"], "Info": ["info"], "Map & Trips": ["pin"],
@@ -5981,7 +5992,7 @@ const SEC_HEAD = {
   "Climate": ["thermo"], "Button behaviour": ["timer"],
   "Charging on the card": ["plug"], "Energy tile": ["bolt"],
   "Vehicle setup": ["carside"], "Tyres": ["tyregauge"],
-  "Card": ["sliders"], "App settings": ["sliders"], "Vehicle data": ["gauge"], "Refuelling": ["fuel"], "Entity mapping": ["pulse"], "Size and margins": ["expand"], "Charging records": ["plan"],
+  "Card": ["sliders"], "Card page": ["expand"], "Sidebar": ["rows"], "Data update rate": ["timer"], "Vehicle data": ["gauge"], "Refuelling": ["fuel"], "Entity mapping": ["pulse"], "Size and margins": ["expand"], "Charging records": ["plan"],
   "Airflow colours": ["fan", "Climate temperature ranges"], "Level colours": ["battery", "Battery and fuel thresholds", "Battery thresholds"], "Notification colours": ["chat", "Live notification appearance"],
 };
 class DeepalS05Settings extends HTMLElement {
@@ -6041,6 +6052,7 @@ class DeepalS05Settings extends HTMLElement {
   }
 
   _tabs() {
+    if (this.mode === "system") return ""; /* the settings of the whole app are one short page */
     const T = [["layout", "Layout", "eye"], ["look", "Appearance", "sliders"], ["controls", "Controls", "power"], ["charge", "Charging", "bolt"], ["vehicle", "Vehicle", "carside"], ["advanced", "Advanced", "gear"]];
     return `<div class="tabbar"><button class="tn l" data-tn="-1" aria-label="Previous tabs" hidden>${ico("chevr")}</button><div class="tabs">${T.map(([k, l, i]) => `<button data-tab="${k}" class="${this.tab === k ? "on" : ""}">${ico(i)}<span>${l}</span></button>`).join("")}</div><button class="tn r" data-tn="1" aria-label="Next tabs" hidden>${ico("chevr")}</button></div>`;
   }
@@ -6055,8 +6067,8 @@ class DeepalS05Settings extends HTMLElement {
       const off = hidden.includes(id), un = unused.includes(id);
       pos++;
       return `<div class="row ${off ? "off" : ""} ${un ? "unused" : ""}" data-dk="${kind}" data-id="${esc(id)}"${un ? ` title="${esc(T(why))}"` : ""}><i class="grip" aria-hidden="true" title="${T("Drag to reorder")}"></i><b class="pos" aria-hidden="true">${pos}</b><span>${esc(labelOf(id))}</span>
-        <button class="mv" data-mv="${kind}|${id}|-1" ${i === 0 ? "disabled" : ""} aria-label="Up">${ico("up")}</button>
-        <button class="mv" data-mv="${kind}|${id}|1" ${i === items.length - 1 ? "disabled" : ""} aria-label="Down">${ico("down")}</button>
+        <button class="mv" data-mv="${kind}|${id}|-1" ${i === 0 ? "disabled" : ""} aria-label="${esc(T("Move {0} up", T(labelOf(id))))}">${ico("up")}</button>
+        <button class="mv" data-mv="${kind}|${id}|1" ${i === items.length - 1 ? "disabled" : ""} aria-label="${esc(T("Move {0} down", T(labelOf(id))))}">${ico("down")}</button>
         <button class="swb" data-vis="${kind}|${id}" aria-label="${T("Show")} ${esc(labelOf(id))}" aria-pressed="${!off}"><i class="sw ${off ? "" : "on"}"></i></button></div>${sec && id === "hero" ? statusTile() : ""}`;
     }).join("")}${sec && !items.includes("hero") ? statusTile() : ""}</div>`;
   }
@@ -6095,7 +6107,7 @@ class DeepalS05Settings extends HTMLElement {
       <button class="btn sm" data-add="${kind}">${ico("plus")} Add</button></div>`;
   }
   _customRows(arr, kind) {
-    return arr.length?'<div class="list">'+arr.map((x,i)=>`<div class="row custom-entity" data-dk="${kind}"><div class="custom-entity-header"><i class="grip" aria-hidden="true" title="${T('Drag to reorder')}"></i>${ico(x.icon||'info')}<div class="custom-entity-title"><strong>${esc(x.label||x.entity)}</strong><small>${esc(x.entity)}</small></div><button class="mv" data-mv="${kind}|${i}|-1" ${i===0?'disabled':''} aria-label="Up">${ico('up')}</button><button class="mv" data-mv="${kind}|${i}|1" ${i===arr.length-1?'disabled':''} aria-label="Down">${ico('down')}</button><button class="mv" data-del="${kind}|${i}" aria-label="Delete">${ico('trash')}</button></div>${this._tapFields(kind,i,x)}</div>`).join('')+'</div>':'';
+    return arr.length?'<div class="list">'+arr.map((x,i)=>`<div class="row custom-entity" data-dk="${kind}"><div class="custom-entity-header"><i class="grip" aria-hidden="true" title="${T('Drag to reorder')}"></i>${ico(x.icon||'info')}<div class="custom-entity-title"><strong>${esc(x.label||x.entity)}</strong><small>${esc(x.entity)}</small></div><button class="mv" data-mv="${kind}|${i}|-1" ${i===0?'disabled':''} aria-label="${esc(T('Move {0} up', x.label||x.entity))}">${ico('up')}</button><button class="mv" data-mv="${kind}|${i}|1" ${i===arr.length-1?'disabled':''} aria-label="${esc(T('Move {0} down', x.label||x.entity))}">${ico('down')}</button><button class="mv" data-del="${kind}|${i}" aria-label="${esc(T('Delete {0}', x.label||x.entity))}">${ico('trash')}</button></div>${this._tapFields(kind,i,x)}</div>`).join('')+'</div>':'';
   }
 
   _infoHtml(c) {
@@ -6104,7 +6116,7 @@ class DeepalS05Settings extends HTMLElement {
     const order=c.info_order.filter(i=>(i==="charger_limit"||i==="next_service"||has(INFO_ITEMS[i][0]))&&((i!=="fuel_level"&&i!=="fuel_volume")||hasFuel(this._hass,c)));
     const U=this._carUnits(); /* "Odometer" reads miles on a car that counts miles */
     const iRows=order.map((id,i)=>`<div class="row" data-dk="info"><i class="grip" aria-hidden="true" title="${T('Drag to reorder')}"></i><b class="pos" aria-hidden="true">${i+1}</b>${ico(INFO_ITEMS[id][2])}<span>${esc(U.t(INFO_ITEMS[id][1]))}${nod(INFO_ITEMS[id][0])}</span>
-      <button class="mv" data-mv="info|${id}|-1" ${i===0?'disabled':''} aria-label="Up">${ico('up')}</button><button class="mv" data-mv="info|${id}|1" ${i===order.length-1?'disabled':''} aria-label="Down">${ico('down')}</button>
+      <button class="mv" data-mv="info|${id}|-1" ${i===0?'disabled':''} aria-label="${esc(T('Move {0} up', U.t(INFO_ITEMS[id][1])))}">${ico('up')}</button><button class="mv" data-mv="info|${id}|1" ${i===order.length-1?'disabled':''} aria-label="${esc(T('Move {0} down', U.t(INFO_ITEMS[id][1])))}">${ico('down')}</button>
       <button class="swb" data-info="${id}" aria-label="${esc(T(c.info.includes(id) ? 'Hide {0}' : 'Show {0}', U.t(INFO_ITEMS[id][1])))}" aria-pressed="${c.info.includes(id)}"><i class="sw ${c.info.includes(id)?'on':''}"></i></button></div>`).join('');
     return `<h4>Info</h4>
       <div class="list cols">${iRows}</div>
@@ -6355,6 +6367,25 @@ class DeepalS05Settings extends HTMLElement {
     catch (_) { this._cardPageSidebar = !wanted; }
     this._paintCardPage();
   }
+  /* Says which settings of a section belong to the car, in every card profile. Nothing is shown for a section of this profile only. */
+  _paintScope() {
+    const ROW = ".opt,.orow,.field,.row.tg,button.tile,.lvrow,.sw-c", OWN = "[data-conf],[data-vis],[data-hs],[data-info],[data-add]";
+    for (const g of this.shadowRoot.querySelectorAll(".grp[data-sec]")) {
+      const box = g.querySelector(":scope > .gb"), names = new Set(); let own = !!box.querySelector(OWN);
+      for (const el of box.querySelectorAll("[data-set],[data-sset],[data-tgl],[data-stp],[data-img],[data-addent]")) {
+        const d = el.dataset, raw = (d.set || d.sset || d.tgl || d.stp || "").split("|")[0], key = "img" in d ? "images" : "addent" in d || raw === "_mkey" ? "entities" : raw;
+        if (!key || key.startsWith("_")) continue;
+        if (!CAR_SHARED.has(key)) { own = true; continue; }
+        const row = el.closest(ROW), name = row && (row.querySelector(".ol,.hh > span,b,span") || row).cloneNode(true);
+        if (name) { name.querySelectorAll("small,i,input,select,textarea,svg,ha-icon").forEach((x) => x.remove()); const text = name.textContent.replace(/\s+/g, " ").trim(); if (text) names.add(T(text)); }
+        else names.add("");
+      }
+      if (!names.size) continue;
+      const list = [...names].filter(Boolean), note = document.createElement("p");
+      note.className = "hint scope"; note.textContent = own && list.length ? T("For all card profiles of this car: {0}.", list.join(", ")) : T("This section applies to all card profiles of this car.");
+      box.prepend(note);
+    }
+  }
   _mappingNow(key) {
     const id = key ? resolveId(this._hass, this._cfg, key) : "";
     return this._hass?.states?.[id] ? I18N.t("Used now: {0}", [id]) : "";
@@ -6383,7 +6414,7 @@ class DeepalS05Settings extends HTMLElement {
     if (!offered.includes(this._form.mkey)) this._form.mkey = "";
     /* A saved id that Home Assistant no longer knows is skipped by resolveId: say so, so it can be removed. */
     const stale = (id) => !!this._hass?.states && !this._hass.states[id] && !this._hass.entities?.[id];
-    return `${this._tabGeneral(c)}${this.mode === "app" ? this._cardPageSection() + this._updateRateSection() : ""}<h4>Vehicle setup</h4>
+    return `${this._tabGeneral(c)}<h4>Vehicle setup</h4>
       <label class="field">Entity prefix (e.g. s05)<input type="text" data-set="prefix" data-text value="${esc(c.prefix)}" list="dl-pfx"></label>
       <datalist id="dl-pfx">${pfxCandidates(this._hass).map((p) => `<option value="${esc(p)}"></option>`).join("")}</datalist>
       ${(() => { const e = effPrefix(this._hass, c); return e !== c.prefix ? `<p class="hint">${T("Prefix {0} not found; using {1} automatically. Edit the field to save it.", `<code>${esc(c.prefix)}</code>`, `<code>${esc(e)}</code>`)}</p>` : ""; })()}
@@ -6805,14 +6836,15 @@ class DeepalS05Settings extends HTMLElement {
     const c = this._cfg;
     if (!c) return;
     if(this._tabLoading){this._renderTabLoading();return;}
-    this.tab = { general: "vehicle", sections: "layout", buttons: "layout", images: "look", tires: "vehicle", sensors: "vehicle", colours: "look" }[this.tab] || this.tab; /* old tab names */
-    if (!["vehicle", "layout", "look", "controls", "charge", "general", "advanced"].includes(this.tab)) this.tab = "layout";
-    const body = this.tab === "advanced" ? this._tabAdvanced(c) : this._arrange(this.tab, { vehicle: () => this._tabVehicle(c), layout: () => this._tabLayout(c), look: () => this._tabLook(c), controls: () => this._tabControls(c), charge: () => this._tabCharge(c), general: () => this._tabGeneral(c) }[this.tab]());
+    const sys = this.mode === "system";
+    if (!sys) this.tab = { general: "vehicle", sections: "layout", buttons: "layout", images: "look", tires: "vehicle", sensors: "vehicle", colours: "look" }[this.tab] || this.tab; /* old tab names */
+    if (!sys && !["vehicle", "layout", "look", "controls", "charge", "general", "advanced"].includes(this.tab)) this.tab = "layout";
+    const body = sys ? this._updateRateSection() + this._cardPageSection() : this.tab === "advanced" ? this._tabAdvanced(c) : this._arrange(this.tab, { vehicle: () => this._tabVehicle(c), layout: () => this._tabLayout(c), look: () => this._tabLook(c), controls: () => this._tabControls(c), charge: () => this._tabCharge(c), general: () => this._tabGeneral(c) }[this.tab]());
     /* Each section is a collapsible card: a header with the title, a count of its controls and a chevron. Every section starts closed; the choice is kept in this browser only (never in the card settings). "all" expands everything. */
-    const secStore = lsRead(SEC_KEY) || {}, allOpen = secStore === "all" || secStore.all === true, parts = body.split(/<h4(?: data-cat="[^"]*")?>/), cats = [...body.matchAll(/<h4(?: data-cat="([^"]*)")?>/g)].map((m) => m[1] || "");
+    const secStore = lsRead(SEC_KEY) || {}, allOpen = sys || secStore === "all" || secStore.all === true, parts = body.split(/<h4(?: data-cat="[^"]*")?>/), cats = [...body.matchAll(/<h4(?: data-cat="([^"]*)")?>/g)].map((m) => m[1] || "");
     let lastCat = "";
     const grouped = parts[0] + parts.slice(1).map((x, i) => {
-      const cut = x.indexOf("</h4>"), title = x.slice(0, cut), rest = x.slice(cut + 5), plain = title.replace(/<[^>]*>/g, "").trim(), id = `${this.tab}:${plain}`;
+      const cut = x.indexOf("</h4>"), title = x.slice(0, cut), rest = x.slice(cut + 5), plain = title.replace(/<[^>]*>/g, "").trim(), id = `${sys ? "app" : this.tab}:${plain}`;
       const n = (rest.match(/\sdata-(?:set|tgl|conf|vis|hs|info|update-rate|addent|discover|card-page-sidebar|card-page-view|card-page-design)(?:="|\s|>)/g) || []).length + new Set((rest.match(/\sdata-sset="[^"|]+/g) || [])).size;
       const open = allOpen || (id in secStore ? secStore[id] === true : false);
       const catHead = cats[i] && cats[i] !== lastCat ? (lastCat = cats[i], T(cats[i]) === plain ? "" : `<div class="adv-cat">${esc(T(cats[i]))}</div>`) : "";
@@ -6821,23 +6853,21 @@ class DeepalS05Settings extends HTMLElement {
     }).join("");
     const flips = UI.flipSnap(this.shadowRoot);
     this._keepScroll(() => {
-      this.shadowRoot.innerHTML = `<style>${SETTINGS_CSS}</style><div class="wrap${this.readOnly ? " ro" : ""}">${this._tabs()}${this.readOnly ? `<p class="hint ro-note" role="note">${esc(T("Only an administrator can change the card settings. You can look at them here."))}</p>` : ""}${grouped}</div>`;
+      this.shadowRoot.innerHTML = `<style>${SETTINGS_CSS}</style><div class="wrap${this.readOnly ? " ro" : ""}">${this._tabs()}${this.readOnly ? `<p class="hint ro-note" role="note">${esc(T("Only an administrator can change the card settings. You can look at them here."))}</p>` : ""}<p class="hint scope-all">${esc(T(sys ? "These settings apply to the whole app: every car and every card profile." : "Changes here apply to this card profile, unless a section says otherwise."))}</p>${grouped}</div>`;
       const flip = UI.flipPrime(this.shadowRoot, flips);
-      this._bind(); this._wireTabs();
+      this._bind(); this._wireTabs(); if (!sys) this._paintScope();
       if (this.readOnly) this.shadowRoot.querySelectorAll(".gb input,.gb select,.gb textarea,.gb button").forEach((el) => { el.disabled = true; }); /* the section headers, tabs and the collapse choice stay personal and usable */
       this.shadowRoot.querySelectorAll(".grp > .gh").forEach((h) => h.addEventListener("click", () => { const g = h.parentElement, open = g.classList.toggle("cl") === false, st = lsRead(SEC_KEY), m = st && typeof st === "object" ? { ...st } : {}; delete m.all; this.shadowRoot.querySelectorAll(".grp[data-sec]").forEach((x) => { m[x.dataset.sec] = !x.classList.contains("cl"); }); h.setAttribute("aria-expanded", String(open)); lsWrite(SEC_KEY, m); this._fitTiles?.(); }));
       this._tro?.disconnect(); const wr = this.shadowRoot.querySelector(".wrap"); this._limitErr = null; this._paintColours(); this._fitTiles();
       if (wr && typeof ResizeObserver === "function") { let lw = wr.clientWidth; this._tro = new ResizeObserver(() => { if (wr.clientWidth !== lw) { lw = wr.clientWidth; this._fitTiles(); } }); this._tro.observe(wr); }
       UI.flipRun(flip);
     });
-    if (this.tab === "advanced") {
-      this._probe();
-      if (this.mode === "app") {
-        this.shadowRoot.querySelector("[data-card-page-sidebar]")?.addEventListener("click", () => this._setCardPageSidebar()); this._loadCardPageSwitch();
-        this.shadowRoot.querySelectorAll("[data-update-rate]").forEach((b) => b.addEventListener("click", () => this._setUpdateRate(Number(b.dataset.updateRate)))); this._loadUpdateRate();
-        this.shadowRoot.querySelector("[data-card-page-view]")?.addEventListener("change", (e) => { const [vehicle_id = "", view_id = ""] = e.target.value.split("|"); this._setCardPagePin({ vehicle_id, view_id }); });
-        this.shadowRoot.querySelector("[data-card-page-design]")?.addEventListener("change", (e) => this._setCardPagePin({ design: e.target.value }));
-      }
+    if (!sys && this.tab === "advanced") this._probe();
+    if (sys) {
+      this.shadowRoot.querySelector("[data-card-page-sidebar]")?.addEventListener("click", () => this._setCardPageSidebar()); this._loadCardPageSwitch();
+      this.shadowRoot.querySelectorAll("[data-update-rate]").forEach((b) => b.addEventListener("click", () => this._setUpdateRate(Number(b.dataset.updateRate)))); this._loadUpdateRate();
+      this.shadowRoot.querySelector("[data-card-page-view]")?.addEventListener("change", (e) => { const [vehicle_id = "", view_id = ""] = e.target.value.split("|"); this._setCardPagePin({ vehicle_id, view_id }); });
+      this.shadowRoot.querySelector("[data-card-page-design]")?.addEventListener("change", (e) => this._setCardPagePin({ design: e.target.value }));
     }
   }
 
@@ -7485,7 +7515,7 @@ DeepalS05Settings.prototype._bind=function(){
   window.__DEEPAL_COMPANION_UI?.enhanceChoices(this.shadowRoot,this._hass);
   {
     const style=document.createElement('style');
-    style.textContent=companionSettingsAppCss+(this.mode==='app'?':host{overflow:visible;max-height:none}.hd,.tabbar{touch-action:pan-y}.settings{overflow:visible;max-height:none}':'');
+    style.textContent=companionSettingsAppCss+(this.mode!=='card'?':host{overflow:visible;max-height:none}.hd,.tabbar{touch-action:pan-y}.settings{overflow:visible;max-height:none}':'');
     this.shadowRoot.append(style);
   }
   this.shadowRoot.querySelector('[data-set="_mkey"]')?.setAttribute("data-ha-name","");
@@ -9203,7 +9233,7 @@ function companionCurveUpdate(){
   if(this._chargingCurve){this._chargingCurve.update();return;}
   if(!this._curveLoad){
     const token={};this._curveLoad=token;
-    import('/deepal_companion/frontend/charging-curve.js?v=2.3.0&rev=20261230-32').then(module=>{
+    import('/deepal_companion/frontend/charging-curve.js?v=2.3.0&rev=20261231-36').then(module=>{
       if(this._curveLoad!==token||!this.isConnected)return;
       this._curveLoad=null;this._chargingCurve=module.mountCurve(this);this._chargingCurve.update();
     }).catch(()=>{if(this._curveLoad===token){this._curveLoad=null;this._toast('Charging curve could not be loaded.','error');}});

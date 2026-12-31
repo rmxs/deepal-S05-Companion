@@ -15,9 +15,9 @@
      preset button (Basic, Recommended, All) changes only which rules are on; the message editors insert the placeholders the
      engine supports at the cursor; the icon picker offers searchable Material Design icons (mdi:) from the one icon list.
    - options.only='quiet' is the Quiet hours sheet: the same model, draft, validation and save as the Quiet hours tab. */
-import {createNotificationRules} from './notification-rules.js?v=2.3.0&rev=20261230-32';
-import {readNotifications,compileNotifications} from './notification-model.js?v=2.3.0&rev=20261230-32';
-import {LIVE_KINDS,LIVE_ICONS,LIVE_GROUPS,LIVE_OPEN_ITEMS} from './companion-live.js?v=2.3.0&rev=20261230-32';
+import {createNotificationRules} from './notification-rules.js?v=2.3.0&rev=20261231-36';
+import {readNotifications,compileNotifications} from './notification-model.js?v=2.3.0&rev=20261231-36';
+import {LIVE_KINDS,LIVE_ICONS,LIVE_GROUPS,LIVE_OPEN_ITEMS} from './companion-live.js?v=2.3.0&rev=20261231-36';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 /* name, icon, tone of the design kit */
@@ -247,7 +247,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     const inner=document.createElement('div');shadow.append(inner);UI.slide?.(shadow);
     const record=pc={host,handle:null};slot.replaceWith(host);
     try{
-      const module=await import('./companion-precondition.js?v=2.3.0&rev=20261230-32');
+      const module=await import('./companion-precondition.js?v=2.3.0&rev=20261231-36');
       if(dead||pc!==record)return;
       record.handle=module.mountPrecondition(inner,{request:(op,data)=>cc.req(op,data),t:UI.t,loaderHtml:UI.loaderHtml,loaderCss:UI.loaderCss,mode:'notifications',admin:cc.admin(),notify:(message,error)=>panel.status?.(message,error?'error':'success'),getHass:()=>panel._hass,onMore:null});
     }catch(_){inner.textContent=t('Could not load preconditioning.');}

@@ -58,12 +58,12 @@ Companion has two places, and they share your settings.
 | Page | What you do there |
 |---|---|
 | **Overview** | See costs, energy, the next service, upcoming schedules, charges, alerts and recent car activity. Tap a widget to open it. |
-| **Settings** | Everything you set up: **Card & appearance**, **Map & Trips**, **Charger setup**, **Charging profiles & tariffs**, **Alert Center**, **Automation protection**, **Comfort defaults**, **Maintenance setup**, **Data management** and **Health**. **Quick access** at the top opens the most used ones. |
+| **Settings** | Everything you set up: **Card & appearance**, **Map & Trips**, **Charger setup**, **Charging profiles & tariffs**, **Alert Center**, **Automation protection**, **Comfort defaults**, **Maintenance setup**, **Data management** and **App**. **Quick access** at the top opens the most used ones. |
 | **Health** | Check that everything works, and why something does not. |
 
 **Cannot find a setting?** Type a word in **Settings → Search settings**. It finds every single setting, also by similar words, and opens the right window at the right place.
 
-**Who can change what.** Everyone in your home can read the pages and use the card. Settings, prices, the charge target, the charge plan, alerts and maintenance need a Home Assistant **administrator**. A person who is not an administrator does not see the gear on the card.
+**Who can change what.** Everyone in your home can read the pages and use the card. Settings, prices, the charge target, the charge plan, alerts and maintenance need a Home Assistant **administrator**. A person who is not an administrator can open the Control Center from the gear or the sidebar and read the pages, but cannot change them.
 
 ## Add the card to a dashboard
 
@@ -82,7 +82,7 @@ You can also do it from the dashboard: **Edit → Add card → Deepal Companion*
 - *The dashboard is not in the list, or cannot be changed:* dashboards written in YAML and automatic dashboards cannot be edited by Companion. Use the visual editor of another dashboard, or add `type: custom:deepal-companion-card` yourself.
 - *The card says that it does not exist:* reload the page. In the phone app use **Settings → Companion app → Debugging → Reset frontend cache**.
 
-**Only the card, full screen.** Open `/deepal-companion-card` in Home Assistant. To have it in the sidebar, an administrator turns on **Show “Deepal Card” in the sidebar** under **Card & appearance → Advanced → App**, then reloads the page.
+**Only the card, full screen.** Open `/deepal-companion-card` in Home Assistant. To have it in the sidebar, an administrator turns on **Show “Deepal Card” in the sidebar** under **Settings → App**, then reloads the page.
 
 ## Read the card
 
@@ -93,7 +93,7 @@ From top to bottom:
 | Big number on the picture | The total range | Opens your [real range](#see-your-real-range) |
 | Top-right buttons | Notifications (the red number is what you have not read), view, diagnostics, refresh | Opens each one |
 | Lock line | **Locked**, **Unlocked** or **In use**, and since when. The line below says what is open | Opens the lock window |
-| Gear at the bottom right of the picture | Administrators only | Opens the Control Center |
+| Gear at the bottom right of the picture | Everyone; changing needs an administrator | Opens the Control Center (read-only for a non-administrator) |
 | Control buttons | The state of each part. The small arrow below shows the rest of the buttons | Sends the command, or opens a window |
 | **Temperature** tile | The temperature in the cabin | Opens Climate |
 | **Energy** tile | Battery, petrol, ranges, and time left while charging | Opens [Energy](#see-what-you-used-and-what-you-paid) |

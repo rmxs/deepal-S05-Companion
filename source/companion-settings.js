@@ -7,6 +7,10 @@ const COLOUR_LIMITS = { air: ["air_t1", "air_t2"], bat: ["bat_t1", "bat_t2", "ba
 const COLOUR_NOTES = [["notify_alert_level", "Left open or unlocked", "unlock"], ["notify_ok_level", "Closed and locked", "lock"], ["notify_climate_level", "Climate", "fan"], ["notify_charge_level", "Charging", "bolt"]];
 const COLOUR_KEYS = new Set(["air_c1", "air_c2", "air_c3", ...COLOUR_LEVELS.map((x) => "lvl_" + x[0]), ...Object.values(COLOUR_LIMITS).flat(), ...COLOUR_NOTES.map((x) => x[0])]);
 /* The header of every section: [icon, what it is for (shown instead of the count), the same without a fuel tank]. A new section gets its icon here. */
+/* The settings one car shares between all its card profiles: the same list as SHARED_KEYS in const.py (a test compares them). */
+const CAR_SHARED = new Set(["prefix", "entities", "powertrain", "drive", "battery_kwh", "fuel_max", "charge_prompt_min_gain", "charge_prompt_recent", "charge_spike_jump",
+  "refuel_detection", "refuel_source", "fuel_tank_l", "charge_target", "phone_car_sensor", "phone_car_value", "phone_tracker",
+  "car_color", "iso_wheels", "hero_style", "hero_sky", "car_costume", "car_side", "image_path", "images"]);
 const TIRE_RANGE = [0.5, 6]; /* bar: what a limit of your own may be */
 const SEC_HEAD = {
   "Card design": ["sliders"], "Sections": ["rows"], "On the image": ["image"], "Top-right buttons": ["corner"], "Control buttons": ["power"], "Button style": ["switch"], "Info": ["info"], "Map & Trips": ["pin"],
@@ -14,7 +18,7 @@ const SEC_HEAD = {
   "Climate": ["thermo"], "Button behaviour": ["timer"],
   "Charging on the card": ["plug"], "Energy tile": ["bolt"],
   "Vehicle setup": ["carside"], "Tyres": ["tyregauge"],
-  "Card": ["sliders"], "App settings": ["sliders"], "Vehicle data": ["gauge"], "Refuelling": ["fuel"], "Entity mapping": ["pulse"], "Size and margins": ["expand"], "Charging records": ["plan"],
+  "Card": ["sliders"], "Card page": ["expand"], "Sidebar": ["rows"], "Data update rate": ["timer"], "Vehicle data": ["gauge"], "Refuelling": ["fuel"], "Entity mapping": ["pulse"], "Size and margins": ["expand"], "Charging records": ["plan"],
   "Airflow colours": ["fan", "Climate temperature ranges"], "Level colours": ["battery", "Battery and fuel thresholds", "Battery thresholds"], "Notification colours": ["chat", "Live notification appearance"],
 };
 class DeepalS05Settings extends HTMLElement {
@@ -74,6 +78,7 @@ class DeepalS05Settings extends HTMLElement {
   }
 
   _tabs() {
+    if (this.mode === "system") return ""; /* the settings of the whole app are one short page */
     const T = [["layout", "Layout", "eye"], ["look", "Appearance", "sliders"], ["controls", "Controls", "power"], ["charge", "Charging", "bolt"], ["vehicle", "Vehicle", "carside"], ["advanced", "Advanced", "gear"]];
     return `<div class="tabbar"><button class="tn l" data-tn="-1" aria-label="Previous tabs" hidden>${ico("chevr")}</button><div class="tabs">${T.map(([k, l, i]) => `<button data-tab="${k}" class="${this.tab === k ? "on" : ""}">${ico(i)}<span>${l}</span></button>`).join("")}</div><button class="tn r" data-tn="1" aria-label="Next tabs" hidden>${ico("chevr")}</button></div>`;
   }
@@ -88,8 +93,8 @@ class DeepalS05Settings extends HTMLElement {
       const off = hidden.includes(id), un = unused.includes(id);
       pos++;
       return `<div class="row ${off ? "off" : ""} ${un ? "unused" : ""}" data-dk="${kind}" data-id="${esc(id)}"${un ? ` title="${esc(T(why))}"` : ""}><i class="grip" aria-hidden="true" title="${T("Drag to reorder")}"></i><b class="pos" aria-hidden="true">${pos}</b><span>${esc(labelOf(id))}</span>
-        <button class="mv" data-mv="${kind}|${id}|-1" ${i === 0 ? "disabled" : ""} aria-label="Up">${ico("up")}</button>
-        <button class="mv" data-mv="${kind}|${id}|1" ${i === items.length - 1 ? "disabled" : ""} aria-label="Down">${ico("down")}</button>
+        <button class="mv" data-mv="${kind}|${id}|-1" ${i === 0 ? "disabled" : ""} aria-label="${esc(T("Move {0} up", T(labelOf(id))))}">${ico("up")}</button>
+        <button class="mv" data-mv="${kind}|${id}|1" ${i === items.length - 1 ? "disabled" : ""} aria-label="${esc(T("Move {0} down", T(labelOf(id))))}">${ico("down")}</button>
         <button class="swb" data-vis="${kind}|${id}" aria-label="${T("Show")} ${esc(labelOf(id))}" aria-pressed="${!off}"><i class="sw ${off ? "" : "on"}"></i></button></div>${sec && id === "hero" ? statusTile() : ""}`;
     }).join("")}${sec && !items.includes("hero") ? statusTile() : ""}</div>`;
   }
@@ -128,7 +133,7 @@ class DeepalS05Settings extends HTMLElement {
       <button class="btn sm" data-add="${kind}">${ico("plus")} Add</button></div>`;
   }
   _customRows(arr, kind) {
-    return arr.length?'<div class="list">'+arr.map((x,i)=>`<div class="row custom-entity" data-dk="${kind}"><div class="custom-entity-header"><i class="grip" aria-hidden="true" title="${T('Drag to reorder')}"></i>${ico(x.icon||'info')}<div class="custom-entity-title"><strong>${esc(x.label||x.entity)}</strong><small>${esc(x.entity)}</small></div><button class="mv" data-mv="${kind}|${i}|-1" ${i===0?'disabled':''} aria-label="Up">${ico('up')}</button><button class="mv" data-mv="${kind}|${i}|1" ${i===arr.length-1?'disabled':''} aria-label="Down">${ico('down')}</button><button class="mv" data-del="${kind}|${i}" aria-label="Delete">${ico('trash')}</button></div>${this._tapFields(kind,i,x)}</div>`).join('')+'</div>':'';
+    return arr.length?'<div class="list">'+arr.map((x,i)=>`<div class="row custom-entity" data-dk="${kind}"><div class="custom-entity-header"><i class="grip" aria-hidden="true" title="${T('Drag to reorder')}"></i>${ico(x.icon||'info')}<div class="custom-entity-title"><strong>${esc(x.label||x.entity)}</strong><small>${esc(x.entity)}</small></div><button class="mv" data-mv="${kind}|${i}|-1" ${i===0?'disabled':''} aria-label="${esc(T('Move {0} up', x.label||x.entity))}">${ico('up')}</button><button class="mv" data-mv="${kind}|${i}|1" ${i===arr.length-1?'disabled':''} aria-label="${esc(T('Move {0} down', x.label||x.entity))}">${ico('down')}</button><button class="mv" data-del="${kind}|${i}" aria-label="${esc(T('Delete {0}', x.label||x.entity))}">${ico('trash')}</button></div>${this._tapFields(kind,i,x)}</div>`).join('')+'</div>':'';
   }
 
   _infoHtml(c) {
@@ -137,7 +142,7 @@ class DeepalS05Settings extends HTMLElement {
     const order=c.info_order.filter(i=>(i==="charger_limit"||i==="next_service"||has(INFO_ITEMS[i][0]))&&((i!=="fuel_level"&&i!=="fuel_volume")||hasFuel(this._hass,c)));
     const U=this._carUnits(); /* "Odometer" reads miles on a car that counts miles */
     const iRows=order.map((id,i)=>`<div class="row" data-dk="info"><i class="grip" aria-hidden="true" title="${T('Drag to reorder')}"></i><b class="pos" aria-hidden="true">${i+1}</b>${ico(INFO_ITEMS[id][2])}<span>${esc(U.t(INFO_ITEMS[id][1]))}${nod(INFO_ITEMS[id][0])}</span>
-      <button class="mv" data-mv="info|${id}|-1" ${i===0?'disabled':''} aria-label="Up">${ico('up')}</button><button class="mv" data-mv="info|${id}|1" ${i===order.length-1?'disabled':''} aria-label="Down">${ico('down')}</button>
+      <button class="mv" data-mv="info|${id}|-1" ${i===0?'disabled':''} aria-label="${esc(T('Move {0} up', U.t(INFO_ITEMS[id][1])))}">${ico('up')}</button><button class="mv" data-mv="info|${id}|1" ${i===order.length-1?'disabled':''} aria-label="${esc(T('Move {0} down', U.t(INFO_ITEMS[id][1])))}">${ico('down')}</button>
       <button class="swb" data-info="${id}" aria-label="${esc(T(c.info.includes(id) ? 'Hide {0}' : 'Show {0}', U.t(INFO_ITEMS[id][1])))}" aria-pressed="${c.info.includes(id)}"><i class="sw ${c.info.includes(id)?'on':''}"></i></button></div>`).join('');
     return `<h4>Info</h4>
       <div class="list cols">${iRows}</div>
@@ -388,6 +393,25 @@ class DeepalS05Settings extends HTMLElement {
     catch (_) { this._cardPageSidebar = !wanted; }
     this._paintCardPage();
   }
+  /* Says which settings of a section belong to the car, in every card profile. Nothing is shown for a section of this profile only. */
+  _paintScope() {
+    const ROW = ".opt,.orow,.field,.row.tg,button.tile,.lvrow,.sw-c", OWN = "[data-conf],[data-vis],[data-hs],[data-info],[data-add]";
+    for (const g of this.shadowRoot.querySelectorAll(".grp[data-sec]")) {
+      const box = g.querySelector(":scope > .gb"), names = new Set(); let own = !!box.querySelector(OWN);
+      for (const el of box.querySelectorAll("[data-set],[data-sset],[data-tgl],[data-stp],[data-img],[data-addent]")) {
+        const d = el.dataset, raw = (d.set || d.sset || d.tgl || d.stp || "").split("|")[0], key = "img" in d ? "images" : "addent" in d || raw === "_mkey" ? "entities" : raw;
+        if (!key || key.startsWith("_")) continue;
+        if (!CAR_SHARED.has(key)) { own = true; continue; }
+        const row = el.closest(ROW), name = row && (row.querySelector(".ol,.hh > span,b,span") || row).cloneNode(true);
+        if (name) { name.querySelectorAll("small,i,input,select,textarea,svg,ha-icon").forEach((x) => x.remove()); const text = name.textContent.replace(/\s+/g, " ").trim(); if (text) names.add(T(text)); }
+        else names.add("");
+      }
+      if (!names.size) continue;
+      const list = [...names].filter(Boolean), note = document.createElement("p");
+      note.className = "hint scope"; note.textContent = own && list.length ? T("For all card profiles of this car: {0}.", list.join(", ")) : T("This section applies to all card profiles of this car.");
+      box.prepend(note);
+    }
+  }
   _mappingNow(key) {
     const id = key ? resolveId(this._hass, this._cfg, key) : "";
     return this._hass?.states?.[id] ? I18N.t("Used now: {0}", [id]) : "";
@@ -416,7 +440,7 @@ class DeepalS05Settings extends HTMLElement {
     if (!offered.includes(this._form.mkey)) this._form.mkey = "";
     /* A saved id that Home Assistant no longer knows is skipped by resolveId: say so, so it can be removed. */
     const stale = (id) => !!this._hass?.states && !this._hass.states[id] && !this._hass.entities?.[id];
-    return `${this._tabGeneral(c)}${this.mode === "app" ? this._cardPageSection() + this._updateRateSection() : ""}<h4>Vehicle setup</h4>
+    return `${this._tabGeneral(c)}<h4>Vehicle setup</h4>
       <label class="field">Entity prefix (e.g. s05)<input type="text" data-set="prefix" data-text value="${esc(c.prefix)}" list="dl-pfx"></label>
       <datalist id="dl-pfx">${pfxCandidates(this._hass).map((p) => `<option value="${esc(p)}"></option>`).join("")}</datalist>
       ${(() => { const e = effPrefix(this._hass, c); return e !== c.prefix ? `<p class="hint">${T("Prefix {0} not found; using {1} automatically. Edit the field to save it.", `<code>${esc(c.prefix)}</code>`, `<code>${esc(e)}</code>`)}</p>` : ""; })()}
@@ -838,14 +862,15 @@ class DeepalS05Settings extends HTMLElement {
     const c = this._cfg;
     if (!c) return;
     if(this._tabLoading){this._renderTabLoading();return;}
-    this.tab = { general: "vehicle", sections: "layout", buttons: "layout", images: "look", tires: "vehicle", sensors: "vehicle", colours: "look" }[this.tab] || this.tab; /* old tab names */
-    if (!["vehicle", "layout", "look", "controls", "charge", "general", "advanced"].includes(this.tab)) this.tab = "layout";
-    const body = this.tab === "advanced" ? this._tabAdvanced(c) : this._arrange(this.tab, { vehicle: () => this._tabVehicle(c), layout: () => this._tabLayout(c), look: () => this._tabLook(c), controls: () => this._tabControls(c), charge: () => this._tabCharge(c), general: () => this._tabGeneral(c) }[this.tab]());
+    const sys = this.mode === "system";
+    if (!sys) this.tab = { general: "vehicle", sections: "layout", buttons: "layout", images: "look", tires: "vehicle", sensors: "vehicle", colours: "look" }[this.tab] || this.tab; /* old tab names */
+    if (!sys && !["vehicle", "layout", "look", "controls", "charge", "general", "advanced"].includes(this.tab)) this.tab = "layout";
+    const body = sys ? this._updateRateSection() + this._cardPageSection() : this.tab === "advanced" ? this._tabAdvanced(c) : this._arrange(this.tab, { vehicle: () => this._tabVehicle(c), layout: () => this._tabLayout(c), look: () => this._tabLook(c), controls: () => this._tabControls(c), charge: () => this._tabCharge(c), general: () => this._tabGeneral(c) }[this.tab]());
     /* Each section is a collapsible card: a header with the title, a count of its controls and a chevron. Every section starts closed; the choice is kept in this browser only (never in the card settings). "all" expands everything. */
-    const secStore = lsRead(SEC_KEY) || {}, allOpen = secStore === "all" || secStore.all === true, parts = body.split(/<h4(?: data-cat="[^"]*")?>/), cats = [...body.matchAll(/<h4(?: data-cat="([^"]*)")?>/g)].map((m) => m[1] || "");
+    const secStore = lsRead(SEC_KEY) || {}, allOpen = sys || secStore === "all" || secStore.all === true, parts = body.split(/<h4(?: data-cat="[^"]*")?>/), cats = [...body.matchAll(/<h4(?: data-cat="([^"]*)")?>/g)].map((m) => m[1] || "");
     let lastCat = "";
     const grouped = parts[0] + parts.slice(1).map((x, i) => {
-      const cut = x.indexOf("</h4>"), title = x.slice(0, cut), rest = x.slice(cut + 5), plain = title.replace(/<[^>]*>/g, "").trim(), id = `${this.tab}:${plain}`;
+      const cut = x.indexOf("</h4>"), title = x.slice(0, cut), rest = x.slice(cut + 5), plain = title.replace(/<[^>]*>/g, "").trim(), id = `${sys ? "app" : this.tab}:${plain}`;
       const n = (rest.match(/\sdata-(?:set|tgl|conf|vis|hs|info|update-rate|addent|discover|card-page-sidebar|card-page-view|card-page-design)(?:="|\s|>)/g) || []).length + new Set((rest.match(/\sdata-sset="[^"|]+/g) || [])).size;
       const open = allOpen || (id in secStore ? secStore[id] === true : false);
       const catHead = cats[i] && cats[i] !== lastCat ? (lastCat = cats[i], T(cats[i]) === plain ? "" : `<div class="adv-cat">${esc(T(cats[i]))}</div>`) : "";
@@ -854,23 +879,21 @@ class DeepalS05Settings extends HTMLElement {
     }).join("");
     const flips = UI.flipSnap(this.shadowRoot);
     this._keepScroll(() => {
-      this.shadowRoot.innerHTML = `<style>${SETTINGS_CSS}</style><div class="wrap${this.readOnly ? " ro" : ""}">${this._tabs()}${this.readOnly ? `<p class="hint ro-note" role="note">${esc(T("Only an administrator can change the card settings. You can look at them here."))}</p>` : ""}${grouped}</div>`;
+      this.shadowRoot.innerHTML = `<style>${SETTINGS_CSS}</style><div class="wrap${this.readOnly ? " ro" : ""}">${this._tabs()}${this.readOnly ? `<p class="hint ro-note" role="note">${esc(T("Only an administrator can change the card settings. You can look at them here."))}</p>` : ""}<p class="hint scope-all">${esc(T(sys ? "These settings apply to the whole app: every car and every card profile." : "Changes here apply to this card profile, unless a section says otherwise."))}</p>${grouped}</div>`;
       const flip = UI.flipPrime(this.shadowRoot, flips);
-      this._bind(); this._wireTabs();
+      this._bind(); this._wireTabs(); if (!sys) this._paintScope();
       if (this.readOnly) this.shadowRoot.querySelectorAll(".gb input,.gb select,.gb textarea,.gb button").forEach((el) => { el.disabled = true; }); /* the section headers, tabs and the collapse choice stay personal and usable */
       this.shadowRoot.querySelectorAll(".grp > .gh").forEach((h) => h.addEventListener("click", () => { const g = h.parentElement, open = g.classList.toggle("cl") === false, st = lsRead(SEC_KEY), m = st && typeof st === "object" ? { ...st } : {}; delete m.all; this.shadowRoot.querySelectorAll(".grp[data-sec]").forEach((x) => { m[x.dataset.sec] = !x.classList.contains("cl"); }); h.setAttribute("aria-expanded", String(open)); lsWrite(SEC_KEY, m); this._fitTiles?.(); }));
       this._tro?.disconnect(); const wr = this.shadowRoot.querySelector(".wrap"); this._limitErr = null; this._paintColours(); this._fitTiles();
       if (wr && typeof ResizeObserver === "function") { let lw = wr.clientWidth; this._tro = new ResizeObserver(() => { if (wr.clientWidth !== lw) { lw = wr.clientWidth; this._fitTiles(); } }); this._tro.observe(wr); }
       UI.flipRun(flip);
     });
-    if (this.tab === "advanced") {
-      this._probe();
-      if (this.mode === "app") {
-        this.shadowRoot.querySelector("[data-card-page-sidebar]")?.addEventListener("click", () => this._setCardPageSidebar()); this._loadCardPageSwitch();
-        this.shadowRoot.querySelectorAll("[data-update-rate]").forEach((b) => b.addEventListener("click", () => this._setUpdateRate(Number(b.dataset.updateRate)))); this._loadUpdateRate();
-        this.shadowRoot.querySelector("[data-card-page-view]")?.addEventListener("change", (e) => { const [vehicle_id = "", view_id = ""] = e.target.value.split("|"); this._setCardPagePin({ vehicle_id, view_id }); });
-        this.shadowRoot.querySelector("[data-card-page-design]")?.addEventListener("change", (e) => this._setCardPagePin({ design: e.target.value }));
-      }
+    if (!sys && this.tab === "advanced") this._probe();
+    if (sys) {
+      this.shadowRoot.querySelector("[data-card-page-sidebar]")?.addEventListener("click", () => this._setCardPageSidebar()); this._loadCardPageSwitch();
+      this.shadowRoot.querySelectorAll("[data-update-rate]").forEach((b) => b.addEventListener("click", () => this._setUpdateRate(Number(b.dataset.updateRate)))); this._loadUpdateRate();
+      this.shadowRoot.querySelector("[data-card-page-view]")?.addEventListener("change", (e) => { const [vehicle_id = "", view_id = ""] = e.target.value.split("|"); this._setCardPagePin({ vehicle_id, view_id }); });
+      this.shadowRoot.querySelector("[data-card-page-design]")?.addEventListener("change", (e) => this._setCardPagePin({ design: e.target.value }));
     }
   }
 

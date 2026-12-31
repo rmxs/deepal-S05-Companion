@@ -28,7 +28,8 @@ module.exports=async page=>{
   const q=(fn,a)=>page.evaluate(fn,a);
   const geo=()=>q(()=>{const c=document.getElementById('isCard'),r=c.shadowRoot,t=r.querySelector('#itrack'),tiles=[...t.children],tr=t.getBoundingClientRect();
     const inView=tiles.filter(x=>{const b=x.getBoundingClientRect();return b.left>=tr.left-1&&b.right<=tr.right+1}).length;
-    return {count:tiles.length,inView,scrollable:t.scrollWidth>t.clientWidth+2,left:t.scrollLeft,max:t.scrollWidth-t.clientWidth,marked:t.hasAttribute('data-scroll'),l:t.hasAttribute('data-l'),r:t.hasAttribute('data-r'),dots:!!r.querySelector('#idots'),fills:Math.abs(tiles[tiles.length-1].getBoundingClientRect().right-tr.right)<=2,
+    const cue=side=>parseFloat(getComputedStyle(r.querySelector('#info'),side).opacity)>0.05;
+    return {count:tiles.length,inView,scrollable:t.scrollWidth>t.clientWidth+2,left:t.scrollLeft,max:t.scrollWidth-t.clientWidth,marked:t.hasAttribute('data-scroll'),l:t.hasAttribute('data-l'),r:t.hasAttribute('data-r'),cueL:cue('::before'),cueR:cue('::after'),dots:!!r.querySelector('#idots'),fills:Math.abs(tiles[tiles.length-1].getBoundingClientRect().right-tr.right)<=2,
       /* the next item shows at the right edge: its icon or its words are cut there, not only the space after them */
       peek:tiles.some(x=>{const i=x.querySelector('.i,ha-icon').getBoundingClientRect(),w=Math.max(...[...x.querySelectorAll('.v,.l>span')].map(e=>{const g=document.createRange();g.selectNodeContents(e);return Math.min(g.getBoundingClientRect().right,x.querySelector(':scope>div').getBoundingClientRect().right)}));return i.left<tr.right-12&&w>tr.right}),
       oneLine:tiles.every(x=>Math.abs(x.getBoundingClientRect().top-tiles[0].getBoundingClientRect().top)<1),framed:tiles.every(x=>{const c=getComputedStyle(x.querySelector('.i,ha-icon'));return parseFloat(c.paddingLeft)>=6&&c.backgroundColor!=='rgba(0, 0, 0, 0)'}),h:Math.round(r.querySelector('#info').getBoundingClientRect().height),labels:tiles.map(x=>x.querySelector('.l').textContent),
@@ -42,14 +43,14 @@ module.exports=async page=>{
       assert.equal(g.count,7,w+': all configured items are rendered');
       assert.equal(g.scrollable,!fits,w+': '+(fits?'a wide card shows all seven':'seven items scroll')+' '+JSON.stringify(g));assert(g.oneLine&&g.framed,w+': one row, every icon in its frame');assert.equal(g.dots,false,w+': no dots');
       assert.equal(g.overflow,false,w+': values and labels stay inside their item');assert.equal(g.overlap,false,w+': items do not overlap');
-      if(!fits){assert(g.inView>=1&&g.peek,w+': at least one whole item, and the next one shows at the edge '+JSON.stringify(g));assert(g.marked&&g.r&&!g.l,w+': only the side with more fades');}else assert(g.fills&&!g.marked&&!g.r&&!g.l,w+': the items fill the strip and nothing fades');
+      if(!fits){assert(g.inView>=1&&g.peek,w+': at least one whole item, and the next one shows at the edge '+JSON.stringify(g));assert(g.marked&&g.r&&!g.l,w+': only the side with more fades');assert(g.cueR&&!g.cueL,w+': the caret shows on the side with more figures');}else{assert(g.fills&&!g.marked&&!g.r&&!g.l,w+': the items fill the strip and nothing fades');assert(!g.cueL&&!g.cueR,w+': no caret when all figures fit');}
       assert(g.h>=56&&g.h<=80,w+': the two-row strip stays compact ('+g.h+' px)');
     }
     /* 2. one, two, three, six items; a long list */
     for(const [items,custom2] of [[['odometer'],[]],[['odometer','humidity'],[]],[['odometer','humidity','outside_temp'],[]],[full,['v12']],[full,['v12','tyre','long','gone','text']]]){
       await build({width:390,items,custom:custom2});const g=await geo();const total=items.length+custom2.length;
       assert.equal(g.count,total,'configured item count '+total);assert.equal(g.scrollable,total>3,'one to three short items fit without scrolling ('+total+') '+JSON.stringify(g));
-      assert.deepEqual([g.marked,g.r],[total>3,total>3],'the edge fades only when there is more ('+total+')');if(total>3)assert(g.peek,'the next item shows at the edge ('+total+')');else assert(g.fills&&g.inView===total,'all of them are whole and fill the strip ('+total+')');
+      assert.deepEqual([g.marked,g.r],[total>3,total>3],'the edge fades only when there is more ('+total+')');assert.deepEqual([g.cueR,g.cueL],[total>3,false],'the caret shows only on the side with more ('+total+')');if(total>3)assert(g.peek,'the next item shows at the edge ('+total+')');else assert(g.fills&&g.inView===total,'all of them are whole and fill the strip ('+total+')');
     }
     /* 3. order: the configured order, custom items last */
     await build({width:390,items:['humidity','odometer','outside_temp'],custom:['tyre','v12']});
@@ -79,10 +80,10 @@ module.exports=async page=>{
     assert.equal((await q(()=>window.__taps)).length,1,'a tap after a drag still works');
     /* the fade follows the position: right at the start, both in the middle, left at the end */
     await q(()=>{const t=document.getElementById('isCard').shadowRoot.querySelector('#itrack');t.scrollTo({left:t.scrollWidth});});await page.waitForTimeout(400);g=await geo();
-    assert.deepEqual([g.l,g.r,g.fills],[true,false,true],'at the end only the left side fades and the last item is whole');
-    await q(()=>{const t=document.getElementById('isCard').shadowRoot.querySelector('#itrack');t.scrollTo({left:0});});await page.waitForTimeout(400);g=await geo();assert.deepEqual([g.l,g.r],[false,true],'at the start only the right side fades');
+    assert.deepEqual([g.l,g.r,g.fills],[true,false,true],'at the end only the left side fades and the last item is whole');assert.deepEqual([g.cueL,g.cueR],[true,false],'at the end the caret points left only');
+    await q(()=>{const t=document.getElementById('isCard').shadowRoot.querySelector('#itrack');t.scrollTo({left:0});});await page.waitForTimeout(400);g=await geo();assert.deepEqual([g.l,g.r],[false,true],'at the start only the right side fades');assert.deepEqual([g.cueL,g.cueR],[false,true],'at the start the caret points right only');
     /* in the middle both sides fade */
-    await q(()=>{const t=document.getElementById('isCard').shadowRoot.querySelector('#itrack');t.scrollTo({left:t.children[2].offsetLeft-t.children[0].offsetLeft});});await page.waitForTimeout(700);g=await geo();assert.deepEqual([g.l,g.r],[true,true],'in the middle both sides fade');
+    await q(()=>{const t=document.getElementById('isCard').shadowRoot.querySelector('#itrack');t.scrollTo({left:t.children[2].offsetLeft-t.children[0].offsetLeft});});await page.waitForTimeout(700);g=await geo();assert.deepEqual([g.l,g.r],[true,true],'in the middle both sides fade');assert.deepEqual([g.cueL,g.cueR],[true,true],'in the middle both carets show');
     await q(()=>document.getElementById('isCard').shadowRoot.querySelector('#itrack').scrollTo({left:0}));await page.waitForTimeout(300);
     /* horizontal trackpad */
     b=await box();await page.mouse.move(b.x+b.w/2,b.y+b.h/2);await page.mouse.wheel(160,0);await page.waitForTimeout(500);g=await geo();assert(g.left>20,'horizontal trackpad scrolling moves the strip');

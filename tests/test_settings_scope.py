@@ -1,5 +1,6 @@
 """Visibility lives in `hidden` only; the car's look is shared by every display profile."""
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ pkg = types.ModuleType("companion_scope_test")
 pkg.__path__ = [str(ROOT / "custom_components" / "deepal_companion")]
 sys.modules[pkg.__name__] = pkg
 database = importlib.import_module("companion_scope_test.database")
+const = importlib.import_module("companion_scope_test.const")
 Database, normalise_view, VIEW_SCHEMA = database.Database, database.normalise_view, database.VIEW_SCHEMA
 
 
@@ -35,6 +37,20 @@ class VisibilityNormalisation(unittest.TestCase):
     def test_normalisation_is_idempotent(self):
         once = normalise_view({"charge_curve": False, "hidden": ["x"]})
         self.assertEqual(normalise_view(once), once)
+
+
+class CardListsMatchBackend(unittest.TestCase):
+    """The card names shared settings and number limits itself; both must stay equal to const.py."""
+    def test_shared_keys(self):
+        text = (ROOT / "source" / "companion-settings.js").read_text(encoding="utf-8")
+        listed = re.search(r"const CAR_SHARED = new Set\(\[(.*?)\]\)", text, re.S).group(1)
+        self.assertEqual(set(re.findall(r'"(\w+)"', listed)), set(const.SHARED_KEYS))
+
+    def test_number_limits(self):
+        text = (ROOT / "source" / "card.js").read_text(encoding="utf-8")
+        listed = re.search(r"const NUM_RANGE = \{(.*?)\};", text).group(1)
+        card = {k: (float(a), float(b)) for k, a, b in re.findall(r"(\w+): \[([\d.]+), ([\d.]+)\]", listed)}
+        self.assertEqual(card, {k: (float(a), float(b)) for k, (a, b) in {**const.RANGES, **const.CARD_RANGES}.items()})
 
 
 class LookIsVehicleScoped(unittest.TestCase):

@@ -6,7 +6,7 @@ Open **Deepal Companion** from the sidebar. The paths below use the English menu
 
 ## Searching the settings
 
-**Settings → Search settings** looks through every setting, not only the main categories: the windows, every tab, section and setting of **Card & appearance**, and the settings inside Charger setup, Alert Center, Automation protection, Comfort defaults, Maintenance, Data management and Health. It reads names, descriptions, common synonyms (for example GPS and map for Map & Trips) and the translated names, ignoring capitals and accents; a part of a word is enough.
+**Settings → Search settings** looks through every setting, not only the main categories: the windows, every tab, section and setting of **Card & appearance**, and the settings inside Charger setup, Alert Center, Automation protection, Comfort defaults, Maintenance, Data management, App and the Health checks. It reads names, descriptions, common synonyms (for example GPS and map for Map & Trips) and the translated names, ignoring capitals and accents; a part of a word is enough.
 
 - A name that matches ranks above a description that mentions the word, so **Location** lists **Map & Trips** first.
 - Each result shows its icon, its name, a short description and where it lives, for example *Settings › Card & appearance › Layout › Map & Trips*.
@@ -25,7 +25,7 @@ The **Profile** box starts closed. Use the arrow next to the connection badge to
 - **Design style:** Profile default, Mobile, Tablet, Energy, Minimal or Ultra minimal.
 - **Max width:** automatic (0), or 280–1600 px. Dashboard column width still limits the card.
 
-**Card & appearance** has six tabs: **Layout**, **Appearance**, **Controls**, **Charging**, **Vehicle** and **Advanced**. Advanced groups the less-often-changed settings into four categories: **App**, **Vehicle and sensors**, **Look** and **Charging records**.
+**Card & appearance** has six tabs: **Layout**, **Appearance**, **Controls**, **Charging**, **Vehicle** and **Advanced**. Advanced groups the less-often-changed settings into three categories: **Vehicle and sensors**, **Look** and **Charging records**.
 
 Every settings section starts closed. Tap a section title to open or close it, or use **Expand all**. Your choice is remembered in this browser.
 
@@ -143,16 +143,7 @@ The Diagnostics window always checks every warning the car reports; there is not
 
 ## Card & appearance → Advanced
 
-Advanced holds the settings most people set once. It has four categories: **App**, **Vehicle and sensors**, **Look** and **Charging records**.
-
-### App
-
-| Setting | What you can change |
-| --- | --- |
-| Card name | Name shown on the card |
-| Card page | The profile and design the Deepal Card page always uses, whatever is chosen elsewhere |
-| Show “Deepal Card” in the sidebar | Lists the **Deepal Card** page (just the card) in the sidebar. Off by default; an administrator changes it, then reloads the browser. The page keeps working from its address (`/deepal-companion-card`) and from notifications while hidden |
-| Data update rate | Live, 5 min or 10 min. See [Data update rate](#data-update-rate) |
+Advanced holds the settings most people set once. It has three categories: **Vehicle and sensors**, **Look** and **Charging records**. A line inside a section says when its settings apply to every card profile of the car; everything else belongs to the profile you are editing.
 
 ### Vehicle and sensors
 
@@ -174,6 +165,7 @@ Shown only for plug-in hybrids. **Refuelling detection** (on by default) detects
 
 | Setting | Available choices |
 | --- | --- |
+| Card name | The title shown on this card profile. It is not the **Vehicle name**: the Vehicle name is set when you add the car (Home Assistant → **Settings → Devices & services → Deepal Companion → Configure**) and names the integration entry and its entities |
 | Image zoom | Adjust the car image size |
 | Aspect ratio | Automatic or a ratio such as 16 / 9 |
 | Space around the car | Compact, Standard or Roomy |
@@ -352,6 +344,16 @@ See [Notifications](NOTIFICATIONS.md) for each alert, its purpose and full setup
 - Settings updates across cards using the same profile.
 - Date and time display using Home Assistant preferences.
 
+## App
+
+Control Center → **Settings → App** holds the settings of the whole integration. They apply to every car and every card profile, and only an administrator can change them.
+
+| Setting | What you can change |
+| --- | --- |
+| Card page | The profile and design the Deepal Card page always uses, whatever is chosen elsewhere |
+| Show “Deepal Card” in the sidebar | Lists the **Deepal Card** page (just the card) in the sidebar. Off by default; an administrator changes it, then reloads the browser. The page keeps working from its address (`/deepal-companion-card`) and from notifications while hidden |
+| Data update rate | Live, 5 min or 10 min. See [Data update rate](#data-update-rate) |
+
 ## Charging profile names and deletion
 
 In **Charging**, start typing a network name to see suggestions, or enter any custom name. Choose **Delete profile** inside an expanded profile, confirm, then save. Earlier sessions retain their saved location and cost. **Total paid** in a session selects **Manual charge** automatically.
@@ -385,7 +387,7 @@ Under **Alert Center → Delivery**, **Notification language** sets the language
 
 ### Data update rate
 
-In **Card & appearance → Advanced → App**, **Data update rate** sets how often Companion saves the car's readings and refreshes live notifications. It applies to every vehicle and to the whole integration, and only an administrator can change it.
+In **Settings → App**, **Data update rate** sets how often Companion saves the car's readings and refreshes live notifications. It applies to every vehicle and to the whole integration, and only an administrator can change it.
 
 - **Live** (the default): every change the car reports is saved and shown. Notifications follow their own **Update at most every** setting.
 - **5 min** or **10 min**: a reading is saved at most once in that time, and live notifications are never sent more often than that. A change that arrives sooner is not lost; it is saved as soon as the time has passed. Charging curves and history become coarser, but use less storage.

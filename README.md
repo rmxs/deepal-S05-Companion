@@ -272,7 +272,7 @@ If something does not work, see [Preconditioning troubleshooting](docs/TROUBLESH
 ### Notifications
 
 - Background alerts that work while the card and dashboard are closed.
-- Fifteen alert types covering charging, security, openings, tyres, vehicle warnings, battery, fuel, climate, comfort functions and connection loss.
+- Seventeen alert types covering charging, security, openings, tyres, vehicle warnings, battery, fuel, climate, comfort functions and connection loss.
 - Recipients selected from your Home Assistant Mobile App devices.
 - Basic, Recommended and All presets.
 - Quiet hours, alert delays, repeat intervals and maximum notification counts.
@@ -329,7 +329,7 @@ Your card profiles, settings, charging sessions and history are kept. Make a Hom
 
 ## Find your settings
 
-The Control Center has **Overview**, **Settings** and **Health**. Everything below is under **Settings**.
+The Control Center has **Overview**, **Settings** and **Health**. Everything below is under **Settings** (Health is in the Control Center bar).
 
 **Card & appearance** has six tabs: **Layout**, **Appearance**, **Controls**, **Charging**, **Vehicle** and **Advanced**.
 
@@ -341,11 +341,12 @@ The Control Center has **Overview**, **Settings** and **Health**. Everything bel
 | **Card & appearance → Controls** | Climate tile, confirm temperature change, and Button behaviour (waiting effect and action confirmations) |
 | **Card & appearance → Charging** | Charging details and effect on the card, the Energy tile and charging text, the charge plan button and cost selector |
 | **Card & appearance → Vehicle** | Entity prefix, vehicle type, battery capacity, car colour and wheels, and tyre pressure limits |
-| **Card & appearance → Advanced** | Four categories: **App** (card name, card page, sidebar, data update rate), **Vehicle and sensors** (full-tank range, photos, climate on-mode, new sensors, entity mapping), **Look** (image size and space, margins, airflow, level and notification colours) and **Charging records** (charging reminder, charge detection, charging curve) |
+| **Card & appearance → Advanced** | Three categories: **Vehicle and sensors** (full-tank range, photos, climate on-mode, new sensors, entity mapping), **Look** (card name, image size and space, margins, airflow, level and notification colours) and **Charging records** (charging reminder, charge detection, charging curve) |
 | **Alert Center** | Rules and custom alerts, devices, timing, messages, quiet hours, Live notifications, tests and activity |
 | **Schedules** (Quick access), **Comfort defaults**, **Automation protection** | Preconditioning start/stop and schedules, default temperature, duration and seats, battery protection and retries |
 | **Charging profiles & tariffs**, **Charger setup** | Locations, tariffs, free charging and charger sensors, and the Charger limit |
-| **Maintenance setup**, **Data management**, **Health** | Service intervals and reminders; export, backup and imports; checks and diagnostics |
+| **Maintenance setup**, **Data management** | Service intervals and reminders; export, backup and imports |
+| **App** | Data update rate, Card page and Sidebar; they apply to every car and every card profile |
 
 Charging history, costs and curves are on the Overview under **All sessions** and **Energy**.
 

@@ -80,6 +80,9 @@ const NESTED = [
   ["card-profile", "mdi:card-account-details-outline", "Card profile", "Layout, controls and preview", "open:card", "Card profile", "profile view duplicate new delete name", ["Card & appearance"], "", []],
   ["card-design", "mdi:palette-swatch-outline", "Design style", "Layout, controls and preview", "open:card", "Design style", "design mobile tablet energy minimal ultra", ["Card & appearance"], "", ["companion_design"]],
   ["card-width", "mdi:arrow-expand-horizontal", "Max width", "Layout, controls and preview", "open:card", "Max width", "width px size wide narrow", ["Card & appearance"], "", ["companion_width"]],
+  ["app-rate", "mdi:update", "Data update rate", "Data update rate, card page and sidebar", "open:app", "Data update rate", "live 5 min 10 min refresh interval save readings", ["App"]],
+  ["app-page", "mdi:page-layout-body", "Card page", "Data update rate, card page and sidebar", "open:app", "Card page", "full screen only the card profile design", ["App"]],
+  ["app-sidebar", "mdi:page-layout-sidebar-left", "Sidebar", "Data update rate, card page and sidebar", "open:app", "Sidebar", "menu show deepal card", ["App"]],
   ["health-checks", "mdi:heart-pulse", "Diagnostics", "Checks, diagnostics and reports", "open:diagnostics", "Diagnostics", "health errors problems logs report", ["Health"]],
 ];
 
@@ -93,7 +96,7 @@ const WORDS = {
   comfort: "temperature heating seat steering wheel climate defaults",
   maintenance: "service intervals reminders mileage odometer garage",
   data: "backup export import database json history restore delete",
-  system: "health diagnostics errors checks log report problems",
+  app: "app integration global every car data update rate card page sidebar",
   quiet: "silent night sleep do not disturb",
   schedules: "preconditioning climate schedule timer pre heat pre cool temperature",
   charge: "target limit percent soc stop full",

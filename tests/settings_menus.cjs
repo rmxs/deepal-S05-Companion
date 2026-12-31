@@ -25,9 +25,9 @@ module.exports=async page=>{
       assert.deepEqual(headers.filter(h=>technicalTitles.includes(h)),[],'Technical sections outside Advanced: '+tab);
     }else{
       assert.equal(await widget.locator('select[data-set="_mkey"]').count(),1,'Entity mapping belongs in Advanced');
-      assert.equal(await widget.locator('[data-update-rate]').count(),3,'Data update rate belongs in Advanced');
-      assert.equal(await widget.locator('[data-card-page-view]').count(),1,'Card page belongs in Advanced');
-      for(const title of ['App settings','Vehicle data','Entity mapping','Size and margins','Airflow colours','Level colours','Notification colours','Charging records'])assert(headers.includes(title),'Advanced section missing: '+title);
+      assert.equal(await widget.locator('[data-update-rate],[data-card-page-view],[data-card-page-sidebar]').count(),0,'The settings of the whole app are in Settings, App');
+      assert.match(await widget.locator('.grp',{has:page.locator('select[data-set="_mkey"]')}).locator('.scope').textContent(),/all card profiles/,'Entity mapping says that it applies to every profile');
+      for(const title of ['Card','Vehicle data','Entity mapping','Size and margins','Airflow colours','Level colours','Notification colours','Charging records'])assert(headers.includes(title),'Advanced section missing: '+title);
       const colourLabels=await widget.locator('.sw-c span').allTextContents();assert.deepEqual(colourLabels,['Cool','Mild','Warm','Red','Orange','Yellow','Green']);
       assert.equal(colourLabels.some(n=>/[\u0370-\u03ff]/.test(n)),false,'English UI colour labels');
     }

@@ -1,7 +1,7 @@
 """Constants for Deepal Companion."""
 DOMAIN = "deepal_companion"
 VERSION = "2.3.0"
-FRONTEND_REVISION = "20261230-32"
+FRONTEND_REVISION = "20261231-36"
 # The single query every served frontend URL carries (loader, panels, Lovelace resources). The build writes the same
 # version and revision into the bundled files, so a revision change always produces new URLs.
 FRONTEND_QUERY = f"?v={VERSION}&rev={FRONTEND_REVISION}"
@@ -91,6 +91,9 @@ DEFAULT_PROMPT_RECENT = 10  # latest charges the profile reminder looks at
 DEFAULT_SPIKE_JUMP = 20  # one reading this far above the charge so far waits for confirmation
 RANGES = {"charge_prompt_min_gain": (0, 100), "charge_prompt_recent": (1, 20), "charge_spike_jump": (5, 50), "charge_target": (0, 100),
           "fuel_tank_l": (20, 120)}
+# The card's other numeric settings (NUM_RANGE in source/card.js holds the same limits; a test compares them).
+CARD_RANGES = {"charge_curve_refresh": (1, 60), "charge_curve_gap": (1, 120), "image_scale": (0.5, 3),
+               **{"%s_t%d" % (kind, step): (0, 100) for kind in ("bat", "fuel") for step in (1, 2, 3)}}
 # The one product rule for a new Companion charging target. 0 = off. 100 = full: a valid target that can never stop
 # the charger before the car is full. New writes outside this set are refused. A value stored by an older version
 # (45, 77, 91, …) keeps the meaning it had then, so an upgrade never silently disables a working charger limit.

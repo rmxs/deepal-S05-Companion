@@ -14,7 +14,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
-from .const import (CAR_LOG_SIGNAL, CARD_PANEL_URL, CHARGE_TARGET_FINE_FROM, CHARGE_TARGET_FINE_STEP, CHARGE_TARGET_MAX,
+from .const import (CARD_RANGES, CAR_LOG_SIGNAL, CARD_PANEL_URL, CHARGE_TARGET_FINE_FROM, CHARGE_TARGET_FINE_STEP, CHARGE_TARGET_MAX,
                     CHARGE_TARGET_MIN, CHARGE_TARGET_STEP, DEFAULT_PROFILES, DOMAIN, PLAN_SIGNAL, RANGES, SETTING_CONSTRAINTS,
                     SHARED_KEYS, SIGNAL, legacy_charge_target, valid_charge_target)
 from .database import UNDO_DAYS
@@ -694,7 +694,7 @@ async def request(hass, connection, msg):
             for k in ("battery_kwh",):
                 if k in patch and (isinstance(patch[k], bool) or not isinstance(patch[k], (int, float)) or not 0 <= patch[k] <= 500):
                     raise ValueError("Invalid capacity")
-            for key, (low, high) in RANGES.items():
+            for key, (low, high) in {**RANGES, **CARD_RANGES}.items():
                 if key in patch and (isinstance(patch[key], bool) or not isinstance(patch[key], (int, float)) or not low <= patch[key] <= high):
                     raise ValueError("%s must be between %s and %s" % (key.replace("_", " "), low, high))
             if "charge_target" in patch and not valid_charge_target(patch["charge_target"]):

@@ -32,7 +32,7 @@ function dictionaries() {
     ["comfort", "mdi:car-seat-heater", "Comfort defaults", "Temperature, duration, seats and steering wheel", "open:comfort"],
     ["maintenance", "mdi:wrench-outline", "Maintenance setup", "Intervals and reminders", "open:maintenance"],
     ["data", "mdi:database-outline", "Data management", "History and backups", "open:data"],
-    ["system", "mdi:heart-pulse", "Health", "Checks, diagnostics and reports", "open:diagnostics"],
+    ["app", "mdi:tune-variant", "App", "Data update rate, card page and sidebar", "open:app"],
     ["quiet", "mdi:weather-night", "Quiet hours", "Alerts wait until these hours end", "open:quiet"],
     ["schedules", "mdi:fan", "Preconditioning", "Warm or cool the car before you drive", "open:schedules"],
     ["charge", "mdi:ev-plug-type2", "Charge target", "Target for the card and the Charger limit", "open:charge"],
@@ -70,7 +70,7 @@ function dictionaries() {
   assert.equal(first("protection"), "ws:protection");
   assert.equal(first("maintenance"), "ws:maintenance");
   assert.equal(first("preconditioning"), "ws:schedules");
-  assert.equal(first("health"), "ws:system");
+  assert.equal(first("health"), "nested:health-checks", "health still finds the Health checks (Health itself is in the Control Center bar)");
   assert.ok(ids("notification").slice(0, 5).includes("ws:alerts"), "notification finds the Alert Center near the top");
   assert.ok(ids("colour").some(id => id.startsWith("card:look:Colours")), "colour finds the Studio colours");
   assert.ok(ids("color").some(id => id.startsWith("card:look:Colours")), "color (US spelling) is a synonym");
@@ -151,7 +151,7 @@ function dictionaries() {
 
   // 2) nested settings: workspace, label in the app, label in every language
   const sources = fs.readdirSync(FRONT).filter(name => name.endsWith(".js") && !name.endsWith(".min.js") && !name.startsWith("lang")).map(name => fs.readFileSync(path.join(FRONT, name), "utf8")).join("\n");
-  const known = new Set(["open:alerts-rules", "open:alerts-delivery", "open:card", "open:charger-setup", "open:tariffs", "open:alerts", "open:quiet", "open:live", "open:comfort", "open:schedules", "open:protection", "open:charge", "open:plan", "open:maintenance", "open:record", "open:data", "open:diagnostics"]);
+  const known = new Set(["open:alerts-rules", "open:alerts-delivery", "open:card", "open:charger-setup", "open:tariffs", "open:alerts", "open:quiet", "open:live", "open:comfort", "open:schedules", "open:protection", "open:charge", "open:plan", "open:maintenance", "open:record", "open:data", "open:diagnostics", "open:app"]);
   const dicts = dictionaries(), problems = [];
   const control = fs.readFileSync(path.join(FRONT, "companion-control-center.js"), "utf8");
   for (const [id, icon, title, text, act, find, words, via] of NESTED) {

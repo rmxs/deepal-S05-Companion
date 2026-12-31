@@ -1158,19 +1158,18 @@ module.exports = async page => {
     assert.ok(mark?.named && mark.onScreen, query + ' marks its setting on screen: ' + JSON.stringify(mark));
     await closeSheet();
   }
-  /* the settings of the whole app, which only the Studio inside the Companion page draws */
+  /* the settings of the whole app have their own window, with every section open */
   for (const [query, label] of [['data update rate', 'Data update rate'], ['card page', 'Card page'], ['sidebar', 'Sidebar']]) {
     await search(query); hits = await found();
-    const hit = hits.find(item => item.title === label && item.act === 'open:card'); assert.ok(hit, query + ' is found: ' + JSON.stringify(hits.slice(0, 4)));
+    const hit = hits.find(item => item.title === label && item.act === 'open:app'); assert.ok(hit, query + ' is found: ' + JSON.stringify(hits.slice(0, 4)));
     await click('.st-found .cat[data-sr="' + hit.sr + '"]');
-    await page.waitForFunction(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle?.widget?.shadowRoot?.querySelector('.hl'), null, { timeout: 15000 });
-    assert.deepEqual(await page.evaluate(() => { const w = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle.widget; return { tab: w.tab, text: w.shadowRoot.querySelector('.hl').textContent.trim() }; }), { tab: 'advanced', text: label }, query + ' opens Advanced at its own heading');
+    await page.waitForFunction(name => { const w = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle?.widget; return w?.mode === 'system' && [...w.shadowRoot.querySelectorAll('.grp:not(.cl) > .gh h4')].some(h => h.textContent.trim() === name); }, label, { timeout: 15000 });
     await closeSheet();
   }
   await search('');
   assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.st-found .cat').length`), 10, 'the normal Settings page is back after the search');
   /* coverage: every user-facing setting of Card & appearance is in the registry (read from the editor, not copied) */
-  const coverage = await page.evaluate(() => { const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'), registry = center.searchRegistry(); const keys = new Set(registry.flatMap(entry => entry.keys || [])); return { keys: [...keys], studio: registry.filter(entry => entry.id.startsWith('card:')).length, nested: registry.filter(entry => entry.id.startsWith('nested:')).length, destinations: registry.filter(entry => entry.id.startsWith('ws:')).map(entry => entry.act) }; });
+  const coverage = await page.evaluate(() => { const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'), registry = center.searchRegistry(); const keys = new Set(registry.flatMap(entry => entry.keys || [])); return { keys: [...keys], studio: registry.filter(entry => entry.id.startsWith('card:')).length, nested: registry.filter(entry => entry.id.startsWith('nested:')).length, destinations: registry.filter(entry => entry.id.startsWith('ws:')).map(entry => entry.act), health: registry.filter(entry => entry.act === 'open:diagnostics').map(entry => entry.id) }; });
   assert.ok(coverage.studio > 90, 'the Studio contributes its sections and rows: ' + coverage.studio);
   assert.ok(coverage.keys.length > 60, 'the registry knows the setting keys of the Studio rows: ' + coverage.keys.length);
   const settingsDoc = require('fs').readFileSync(path.join(__dirname, '..', 'docs', 'SETTINGS.md'), 'utf8'), appendix = settingsDoc.slice(settingsDoc.indexOf('## Appendix: every stored setting key'));
@@ -1178,7 +1177,8 @@ module.exports = async page => {
   const exclusions = new Set(JSON.parse(require('fs').readFileSync(path.join(__dirname, 'settings_search_exclusions.json'), 'utf8')).keys);
   const missing = [...new Set(documented)].filter(key => !coverage.keys.includes(key) && !exclusions.has(key));
   assert.deepEqual(missing, [], 'every documented setting key is searchable, or listed with its reason in tests/settings_search_exclusions.json:\n' + missing.join(', '));
-  for (const act of ['open:card', 'open:charger-setup', 'open:tariffs', 'open:alerts', 'open:protection', 'open:comfort', 'open:maintenance', 'open:data', 'open:diagnostics', 'open:quiet', 'open:schedules', 'open:charge', 'open:plan', 'open:energy', 'open:activity', 'open:location', 'open:location-setup', 'open:sessions', 'open:battery-history']) assert.ok(coverage.destinations.includes(act), 'destination searchable: ' + act);
+  for (const act of ['open:card', 'open:charger-setup', 'open:tariffs', 'open:alerts', 'open:protection', 'open:comfort', 'open:maintenance', 'open:data', 'open:quiet', 'open:schedules', 'open:charge', 'open:plan', 'open:energy', 'open:activity', 'open:location', 'open:location-setup', 'open:sessions', 'open:battery-history']) assert.ok(coverage.destinations.includes(act), 'destination searchable: ' + act);
+  assert.deepEqual(coverage.health, ['nested:health-checks'], 'Health checks stay searchable (Health itself is in the Control Center bar, not in Settings)');
 
   /* conditions: an electric car has no fuel settings, a plug-in hybrid has; Record Service is for administrators only */
   const variants = await page.evaluate(() => {

@@ -154,6 +154,23 @@ module.exports=async page=>{
     answer=await typed('charge_prompt_recent','50');assert.deepEqual(answer.sent,[]);assert.match(answer.error,/1 .*20/);
     await page.evaluate(()=>{const w=document.querySelector('deepal-companion-panel').settings;w._cfg=window.numbersCfg;delete window.numbersCfg;w._render();});
 
+    /* 3e. Move and delete buttons are named after their row and have a 44 px tap area around the small visual button. */
+    await page.evaluate(()=>{const w=document.querySelector('deepal-companion-panel').settings;window.moveCfg=w._cfg;w._cfg={...w._cfg,info_custom:[{entity:'sensor.is_move',label:'Tyre FL',icon:'tire'}]};});
+    await setTab('layout');
+    await rerender();
+    const moves=await page.evaluate(()=>{
+      const sr=document.querySelector('deepal-companion-panel').settings.shadowRoot;
+      const row=sr.querySelector('.row[data-id="hero"]');
+      const cust=sr.querySelector('.custom-entity-header');cust.scrollIntoView({block:'center'});
+      const btns=[...cust.querySelectorAll('.mv')],b=btns[0],r=b.getBoundingClientRect(),side=Math.round(r.width/2);
+      const hit=[[-side-5,0],[side+5,0],[0,-side-5],[0,side+5]].map(([dx,dy])=>{const e=sr.elementFromPoint(r.left+r.width/2+dx,r.top+r.height/2+dy);return !!e&&(e===b||b.contains(e));});
+      return {names:row?[...row.querySelectorAll('.mv')].map(x=>x.getAttribute('aria-label')):null,custom:btns.map(x=>x.getAttribute('aria-label')),hit,w:Math.round(r.width)};
+    });
+    assert.deepEqual(moves.names,['Move Vehicle image up','Move Vehicle image down'],'the move buttons say which row they move');
+    assert.deepEqual(moves.custom,['Move Tyre FL up','Move Tyre FL down','Delete Tyre FL'],'custom rows name their move and delete buttons');
+    assert.deepEqual(moves.hit,[true,true,true,true],'a tap just outside the small move button still reaches it (44 px area around '+moves.w+' px)');
+    await page.evaluate(()=>{const w=document.querySelector('deepal-companion-panel').settings;w._cfg=window.moveCfg;delete window.moveCfg;w._render();});
+
     /* 4. Controls and Vehicle tabs render headers as buttons; Enter and Space toggle them from the keyboard. */
     await page.evaluate(k=>localStorage.removeItem(k),KEY);
     for(const tab of ['controls','vehicle']){

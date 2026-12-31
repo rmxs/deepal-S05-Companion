@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Improvements
+- **Settings are grouped by subject.** The Settings page shows four groups: Card & comfort, Charging & costs, Alerts & trips, and Car & app. Every page is still there, and the search works as before.
+- **App has its own place.** Data update rate, Card page and Sidebar moved from Card & appearance → Advanced to **Settings → App**, because they apply to every car and every card profile. Card name is now under Advanced → Look. Your saved choices stay as they are.
+- **You can see what a change affects.** Card & appearance says that changes belong to the profile you are editing, and names the settings that all profiles of the car share.
+- **Limits are checked on the server too.** Battery and fuel colour levels, image zoom and the charging curve times are now refused outside their limits, as the card already did.
+- **Health has one entry.** The duplicate Health tile is gone from the Settings list; Health stays in the Control Center bar, and the settings search still finds the Health checks.
+- **Card name and Vehicle name are explained.** The docs say that the Vehicle name is set when you add the car, while Card name only renames this card profile.
+- **Guide pictures show 2.3.0.** The Overview and Settings pictures are new, with the grouped Settings page.
+- **The Control Center gear is for everyone.** A person who is not an administrator now sees the gear at the bottom right of the card. It opens the Control Center read-only, from the gear or from the sidebar; changing settings still needs an administrator.
+- **A small arrow shows that the information strip has more figures.** When some figures are off the edge, a small arrow appears on that side of the strip. It stays away when all figures fit.
+- **Move and delete buttons say what they move.** Screen readers now hear the row name, for example "Move Lock up" or "Delete Tyre FL". The small move and delete buttons in the lists have a 44 px tap area around them.
+
 ## 2.3.0 — Stable
 
 ### New Features

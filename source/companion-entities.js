@@ -89,7 +89,7 @@ DeepalS05Settings.prototype._bind=function(){
   window.__DEEPAL_COMPANION_UI?.enhanceChoices(this.shadowRoot,this._hass);
   {
     const style=document.createElement('style');
-    style.textContent=companionSettingsAppCss+(this.mode==='app'?':host{overflow:visible;max-height:none}.hd,.tabbar{touch-action:pan-y}.settings{overflow:visible;max-height:none}':'');
+    style.textContent=companionSettingsAppCss+(this.mode!=='card'?':host{overflow:visible;max-height:none}.hd,.tabbar{touch-action:pan-y}.settings{overflow:visible;max-height:none}':'');
     this.shadowRoot.append(style);
   }
   this.shadowRoot.querySelector('[data-set="_mkey"]')?.setAttribute("data-ha-name","");

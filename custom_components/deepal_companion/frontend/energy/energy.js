@@ -1234,7 +1234,7 @@ class ChargingCosts {
       const g=this.model?.chg.find(row=>String(row.s)===button.dataset.start);if(!g)return;
       button.disabled=true;
       try{
-        const module=await import('/deepal_companion/frontend/charging-curve.js?v=2.3.0&rev=20261230-32');if(!this.host.isConnected)return;
+        const module=await import('/deepal_companion/frontend/charging-curve.js?v=2.3.0&rev=20261231-36');if(!this.host.isConnected)return;
         this.curveDialog?.remove();
         this.curveDialog=module.openCurveDialog(this.host.getRootNode(),this.card._hass,async()=>{
           if(g.id&&!String(g.id).startsWith('recorder_')){const data=await this.card._hass.companionRequest('session_curve',{session_id:g.id});return {...data,mode:data.mode||(typeof g.dc==='boolean'?(g.dc?'DC':'AC'):null)};}
@@ -1934,7 +1934,7 @@ EN.panel = (d, card, options = {}) => {
   const vehKey = card._c?.prefix || "s05";
   const DR = () => window.__DEEPAL_COMPANION_DATE_RANGE;
   const customActive = () => !!custom && !drOpen;
-  const drReady = window.__DEEPAL_COMPANION_DATE_RANGE ? Promise.resolve() : import("/deepal_companion/frontend/date-range.js?v=2.3.0&rev=20261230-32").catch(() => null);
+  const drReady = window.__DEEPAL_COMPANION_DATE_RANGE ? Promise.resolve() : import("/deepal_companion/frontend/date-range.js?v=2.3.0&rev=20261231-36").catch(() => null);
   drReady.then(() => { const M = DR(); if (!stop && M && d.isConnected && !d.querySelector("style[data-dr]")) { const s = document.createElement("style"); s.dataset.dr = "1"; s.textContent = M.CSS; d.append(s); } });
   const zone=()=>K.haFmt(get()).timeZone;
   /* calendar weeks and months in the Home Assistant time zone; `o` steps back (0 = the running one) */
